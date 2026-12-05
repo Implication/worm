@@ -1,0 +1,39 @@
+name: build-and-publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Build WASI module
+        run: cargo build --target wasm32-wasip2 --release
+
+      - name: Build and push image
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -t ghcr.io/implication/worm-lab-spin:latest .
+          docker push ghcr.io/implication/worm-lab-spin:latest
+
+      - name: Pin digest in deploy manifests
+        run: |
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/implication/worm-lab-spin:latest | sed 's/.*@//')
+          sed -i -E "s#(ghcr.io/implication/worm-lab-spin:latest@sha256:)[a-f0-9]{64}#\1${DIGEST}#" deploy/deployment.yaml
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "chore(deploy): pin image digest ${DIGEST}"
+            git push
+          fi
