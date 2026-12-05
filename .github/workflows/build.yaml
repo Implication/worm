@@ -33,7 +33,7 @@ jobs:
       - name: Pin digest in deploy manifests
         run: |
           DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/implication/worm-lab-spin:latest | sed -E 's/.*@sha256://')
-          sed -i -E "s#(ghcr.io/implication/worm-lab-spin:latest@sha256:)[a-f0-9]{64}#\1${DIGEST}#" deploy/deployment.yaml
+          sed -i -E "s#(ghcr.io/implication/worm-lab-spin@sha256:)[a-f0-9]{64}#\1${DIGEST}#" deploy/deployment.yaml
           if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
