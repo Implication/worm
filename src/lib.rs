@@ -1,0 +1,256 @@
+//! Worm Lab brains as a Spin HTTP component.
+//! The two trained MLPs (autopilot + environment director) behind a JSON API,
+//! plus the original game UI, a batch compare endpoint, a self-test, request
+//! stats, and a rolling prompt board.
+use http_body_util::BodyExt;
+use spin_sdk::http::{IntoResponse, Request, Response, StatusCode};
+use spin_sdk::http_service;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+
+mod brains;
+mod weights;
+
+const UI: &str = include_str!("../ui/index.html");
+const HEADS: [(&str, &[&str]); 5] = [
+    ("speed", &["SLOW", "NORMAL", "TURBO"]),
+    ("theme", &["CYBER", "MATRIX", "GARDEN", "VOLCANO"]),
+    ("walls", &["SOLID", "WRAP"]),
+    ("obstacles", &["CLEAR", "MAZE"]),
+    ("food", &["SINGLE", "FEAST", "FRENZY"]),
+];
+/// Curated prompts + expected head indices, straight from the build script.
+const CURATED: [(&str, [usize; 5]); 8] = [
+    ("cyberpunk neon turbo with a feast of apples and wrap walls", [2, 0, 1, 0, 1]),
+    ("slow peaceful garden with rock obstacles and single apple", [0, 2, 0, 1, 0]),
+    ("volcano lava maze with solid walls and turbo speed", [2, 3, 0, 1, 0]),
+    ("matrix hacker terminal with food frenzy and portal wrap edges", [1, 1, 1, 0, 2]),
+    ("make it super fast neon arcade with tons of apples and no walls", [2, 0, 1, 0, 2]),
+    ("calm zen nature forest with open flat board and one apple", [0, 2, 1, 0, 0]),
+    ("fire inferno dungeon with barriers and rapid overdrive", [2, 3, 0, 1, 1]),
+    ("retro green code mode steady speed classic", [1, 1, 0, 0, 0]),
+];
+const SELFTEST_SENSORS: [([f32; 8], usize); 3] = [
+    ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], 1),
+    ([0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0], 2),
+    ([1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0),
+];
+
+mod stats {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    pub static TOTAL: AtomicUsize = AtomicUsize::new(0);
+    pub static STEP: AtomicUsize = AtomicUsize::new(0);
+    pub static DIRECTOR: AtomicUsize = AtomicUsize::new(0);
+    pub static COMPARE: AtomicUsize = AtomicUsize::new(0);
+    pub static PROMPT_SAVE: AtomicUsize = AtomicUsize::new(0);
+    pub static PROMPT_GET: AtomicUsize = AtomicUsize::new(0);
+    pub static META: AtomicUsize = AtomicUsize::new(0);
+    pub static SELFTEST: AtomicUsize = AtomicUsize::new(0);
+    pub static STATS: AtomicUsize = AtomicUsize::new(0);
+    pub static HTML: AtomicUsize = AtomicUsize::new(0);
+    pub static OTHER: AtomicUsize = AtomicUsize::new(0);
+    pub fn bump(c: &AtomicUsize) { c.fetch_add(1, Ordering::Relaxed); }
+}
+static PROMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[http_service]
+async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
+    stats::TOTAL.fetch_add(1, Ordering::Relaxed);
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+    match (method.as_str(), path.as_str()) {
+        ("GET", "/") | ("GET", "/index.html") => {
+            stats::bump(&stats::HTML);
+            Ok(html(&with_banner(UI)))
+        }
+        ("GET", "/healthz") => Ok(json(200, serde_json::json!({"status": "ok", "app": "worm-lab-spin"}))),
+        ("GET", "/api") => {
+            stats::bump(&stats::HTML);
+            Ok(html(API_PAGE))
+        }
+        ("GET", "/api/meta") => {
+            stats::bump(&stats::META);
+            Ok(json(200, serde_json::json!({
+                "app": "worm-lab-spin",
+                "kind": "spin http component (wasm32-wasip2)",
+                "brains": {
+                    "autopilot": {"in": 8, "hidden": 12, "out": 3, "actions": ["straight", "left", "right"]},
+                    "director": {"in": 128, "hidden": 16, "logits": 14,
+                        "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()}
+                },
+                "endpoints": [
+                    "GET /            game UI (wasm runs in your browser)",
+                    "GET /healthz     liveness",
+                    "GET /api         this page",
+                    "GET /api/meta    model card",
+                    "POST /api/step   {sensors:[8]} -> {action,label,probs}",
+                    "POST /api/director {text} -> {speed,theme,walls,obstacles,food}",
+                    "POST /api/director/compare {texts:[..]} -> [patches]",
+                    "GET /api/selftest  curated-prompt + sensor parity check",
+                    "GET /api/stats   in-component request counters",
+                    "POST /api/prompt  {text} -> append to prompt board",
+                    "GET /api/prompt   last 10 prompt-board entries"
+                ],
+                "provenance": "weights ported from build_worm_wasm.py (seeds 7 and 123)"
+            })))
+        }
+        ("POST", "/api/step") => {
+            stats::bump(&stats::STEP);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let sensors = parse_sensors(&v)?;
+            let (action, probs) = brains::step(&sensors);
+            let label = ["straight", "left", "right"][action];
+            Ok(json(200, serde_json::json!({"action": action, "label": label, "probs": probs})))
+        }
+        ("POST", "/api/director") => {
+            stats::bump(&stats::DIRECTOR);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("");
+            Ok(json(200, director_patch(text)))
+        }
+        ("POST", "/api/director/compare") => {
+            stats::bump(&stats::COMPARE);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let texts = v.get("texts").and_then(|t| t.as_array()).ok_or_else(|| anyhow::anyhow!("missing texts array"))?;
+            if texts.len() > 8 { anyhow::bail!("compare accepts at most 8 texts"); }
+            let mut out = Vec::new();
+            for t in texts {
+                let text = t.as_str().unwrap_or("");
+                let mut p = director_patch(text);
+                if let Some(obj) = p.as_object_mut() { obj.insert("text".into(), serde_json::json!(text)); }
+                out.push(p);
+            }
+            Ok(json(200, serde_json::Value::Array(out)))
+        }
+        ("POST", "/api/prompt") => {
+            stats::bump(&stats::PROMPT_SAVE);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let text = v.get("text").and_then(|t| t.as_str()).ok_or_else(|| anyhow::anyhow!("missing text"))?;
+            let mut patch = director_patch(text);
+            if let Some(obj) = patch.as_object_mut() { obj.insert("text".into(), serde_json::json!(text)); }
+            let mut board = PROMPTS.lock().unwrap();
+            board.push(serde_json::to_string(&patch)?);
+            if board.len() > 10 { board.remove(0); }
+            Ok(json(201, serde_json::json!({"saved": true, "board_size": board.len()})))
+        }
+        ("GET", "/api/prompt") => {
+            stats::bump(&stats::PROMPT_GET);
+            let board = PROMPTS.lock().unwrap();
+            let entries: Vec<serde_json::Value> = board.iter().filter_map(|s| serde_json::from_str(s).ok()).collect();
+            Ok(json(200, serde_json::json!({"entries": entries})))
+        }
+        ("GET", "/api/selftest") => {
+            stats::bump(&stats::SELFTEST);
+            let mut prompts_ok = 0usize;
+            let mut details = Vec::new();
+            for (text, want) in CURATED {
+                let got = brains::director(text);
+                let ok = got == want;
+                prompts_ok += ok as usize;
+                details.push(serde_json::json!({"text": text, "want": want, "got": got, "ok": ok}));
+            }
+            let mut sensors_ok = 0usize;
+            let mut sdetails = Vec::new();
+            for (s, want) in SELFTEST_SENSORS {
+                let (got, _) = brains::step(&s);
+                let ok = got == want;
+                sensors_ok += ok as usize;
+                sdetails.push(serde_json::json!({"sensors": s, "want": want, "got": got, "ok": ok}));
+            }
+            Ok(json(200, serde_json::json!({
+                "prompts": {"passed": prompts_ok, "total": CURATED.len()},
+                "sensors": {"passed": sensors_ok, "total": SELFTEST_SENSORS.len()},
+                "prompt_details": details,
+                "sensor_details": sdetails
+            })))
+        }
+        ("GET", "/api/stats") => {
+            stats::bump(&stats::STATS);
+            Ok(json(200, serde_json::json!({
+                "total": stats::TOTAL.load(Ordering::Relaxed),
+                "html": stats::HTML.load(Ordering::Relaxed),
+                "step": stats::STEP.load(Ordering::Relaxed),
+                "director": stats::DIRECTOR.load(Ordering::Relaxed),
+                "compare": stats::COMPARE.load(Ordering::Relaxed),
+                "prompt_save": stats::PROMPT_SAVE.load(Ordering::Relaxed),
+                "prompt_get": stats::PROMPT_GET.load(Ordering::Relaxed),
+                "meta": stats::META.load(Ordering::Relaxed),
+                "selftest": stats::SELFTEST.load(Ordering::Relaxed),
+                "stats": stats::STATS.load(Ordering::Relaxed),
+                "other": stats::OTHER.load(Ordering::Relaxed),
+                "prompt_board": PROMPTS.lock().unwrap().len()
+            })))
+        }
+        _ => {
+            stats::bump(&stats::OTHER);
+            Ok(json(404, serde_json::json!({"error": "not found", "path": path})))
+        }
+    }
+}
+
+const API_PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Worm Lab Spin API</title>
+<style>body{font-family:ui-monospace,monospace;background:#0f172a;color:#e6edf7;margin:2rem;line-height:1.6}
+code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
+<h1>Worm Lab Spin API</h1>
+<p>The same brains the wasm ships with, served server-side. Try them:</p>
+<ul>
+<li><code>curl -X POST HOST/api/director -d '{"text":"volcano lava maze with solid walls and turbo speed"}'</code></li>
+<li><code>curl -X POST HOST/api/step -d '{"sensors":[1,0,0,1,0,0,0,0]}'</code></li>
+<li><code>curl -X POST HOST/api/director/compare -d '{"texts":["slow zen garden","turbo cyberpunk feast"]}'</code></li>
+<li><code>curl HOST/api/selftest</code> &middot; <code>curl HOST/api/meta</code> &middot; <code>curl HOST/api/stats</code></li>
+<li><code>curl -X POST HOST/api/prompt -d '{"text":"matrix hacker terminal with food frenzy"}'</code> then <code>curl HOST/api/prompt</code></li>
+</ul>
+<p><a href="/">back to the game</a></p>
+"#;
+
+fn director_patch(text: &str) -> serde_json::Value {
+    let idx = brains::director(text);
+    let mut patch = serde_json::Map::new();
+    for (i, (name, values)) in HEADS.iter().enumerate() {
+        patch.insert(name.to_string(), serde_json::json!(values[idx[i]]));
+    }
+    serde_json::Value::Object(patch)
+}
+
+async fn read_body(req: Request) -> anyhow::Result<Vec<u8>> {
+    let collected = req.into_body().collect().await?;
+    Ok(collected.to_bytes().to_vec())
+}
+
+fn parse_sensors(v: &serde_json::Value) -> anyhow::Result<[f32; 8]> {
+    let arr = v.get("sensors").and_then(|s| s.as_array()).ok_or_else(|| anyhow::anyhow!("missing sensors array"))?;
+    if arr.len() != 8 { anyhow::bail!("sensors must have 8 entries, got {}", arr.len()); }
+    let mut out = [0.0f32; 8];
+    for (i, item) in arr.iter().enumerate() {
+        out[i] = item.as_f64().ok_or_else(|| anyhow::anyhow!("sensor {} not a number", i))? as f32;
+    }
+    Ok(out)
+}
+
+fn with_banner(page: &str) -> String {
+    let banner = r#"<div style="position:fixed;bottom:8px;right:8px;background:#0f172a;color:#22d3ee;border:1px solid #22d3ee;border-radius:8px;padding:4px 10px;font:12px ui-monospace,monospace;z-index:99"><a style="color:#4ade80" href="/api">server brains API</a></div>"#;
+    page.replacen("</body>", &format!("{}</body>", banner), 1)
+}
+
+fn resp(status: u16, ctype: &str, body: String) -> Response<String> {
+    Response::builder()
+        .status(status)
+        .header("content-type", ctype)
+        .header("access-control-allow-origin", "*")
+        .body(body)
+        .unwrap()
+}
+
+fn html(body: &str) -> Response<String> { resp(200, "text/html; charset=utf-8", body.to_string()) }
+
+fn json(status: u16, value: serde_json::Value) -> Response<String> {
+    resp(status, "application/json", serde_json::to_string(&value).unwrap())
+}
+
+// silence unused warnings for helpers kept for parity with the template shape
+#[allow(dead_code)]
+fn _unused(_: StatusCode) {}

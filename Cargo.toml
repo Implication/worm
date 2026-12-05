@@ -1,0 +1,16 @@
+[package]
+name = "worm-lab-spin"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+spin-sdk = "8.0.0"
+serde_json = "1"
+http-body-util = "0.1"
+
+[workspace]

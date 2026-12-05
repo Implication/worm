@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: worm-lab-spin
+  namespace: app-local-platform-worm-lab
+  annotations:
+    tailscale.com/experimental-forward-cluster-traffic-via-ingress: "true"
+spec:
+  ingressClassName: tailscale
+  rules:
+    - host: worm-lab
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: worm-lab-spin
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - worm-lab
+      secretName: worm-lab-tls

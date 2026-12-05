@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worm-lab-spin
+  namespace: app-local-platform-worm-lab
+  labels:
+    app.kubernetes.io/name: worm-lab-spin
+    app.kubernetes.io/part-of: local-ai-platform
+    app.kubernetes.io/component: worm-lab-spin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worm-lab-spin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worm-lab-spin
+    spec:
+      runtimeClassName: wasmtime-spin-v2
+      containers:
+        - name: worm-lab-spin
+          image: ghcr.io/implication/worm-lab-spin:latest@sha256:236f5d03250289f167c01c3244b60d21839434897997d504130a655574d0bbf8
+          imagePullPolicy: IfNotPresent
+          command: ["/"]
+          ports:
+            - name: http
+              containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
