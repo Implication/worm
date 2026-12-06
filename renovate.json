@@ -1,0 +1,38 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Renovate config for worm (Rust/Spin app, container image, k8s manifests, GitHub Actions)",
+  "extends": ["config:recommended"],
+  "automerge": false,
+  "platformAutomerge": false,
+  "dependencyDashboard": true,
+  "dependencyDashboardOSVVulnerabilitySummary": "all",
+  "vulnerabilityAlerts": {
+    "enabled": true
+  },
+  "osvVulnerabilityAlerts": true,
+  "kubernetes": {
+    "managerFilePatterns": ["/^deploy\\/.+\\.ya?ml$/"]
+  },
+  "packageRules": [
+    {
+      "description": "Do not treat Kubernetes API versions as dependencies",
+      "matchDatasources": ["kubernetes-api"],
+      "enabled": false
+    },
+    {
+      "description": "Group Cargo dependencies",
+      "matchManagers": ["cargo"],
+      "groupName": "cargo-dependencies"
+    },
+    {
+      "description": "Group container image updates",
+      "matchManagers": ["dockerfile", "kubernetes"],
+      "groupName": "container-images"
+    },
+    {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions"
+    }
+  ]
+}
