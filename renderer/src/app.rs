@@ -794,6 +794,19 @@ fn wire_events(app: &Rc<RefCell<App>>) {
         });
         listen(&el, "click", &f);
     }
+
+    // Generic minimize utility: min button + restore chip per panel.
+    for panel in app.borrow().ui.collapse_panels.clone() {
+        let key = panel.key.clone();
+        let a = Rc::clone(app);
+        let f = ev_fn(move |_ev: Event| a.borrow_mut().ui.toggle_collapse(&key));
+        listen(&panel.min_btn, "click", &f);
+
+        let key = panel.key.clone();
+        let a = Rc::clone(app);
+        let f = ev_fn(move |_ev: Event| a.borrow_mut().ui.toggle_collapse(&key));
+        listen(&panel.chip, "click", &f);
+    }
 }
 
 // ----------------------------------------------------------------------

@@ -54,6 +54,7 @@ features = [
   "Headers",
   "Response",
   "console",
+  "Storage",
 ]
 
 # Size-optimized profile: the issue's acceptance criterion is a <2 MB wasm

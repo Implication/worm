@@ -63,6 +63,8 @@ pub struct Ui {
     pub dpad_buttons: Vec<(HtmlElement, usize)>,
     /// (button, prompt text) for the vibe presets.
     pub vibe_buttons: Vec<(HtmlElement, String)>,
+    /// Panels wired into the generic minimize utility (see `build_collapse`).
+    pub collapse_panels: Vec<CollapsePanel>,
 }
 
 impl Ui {
@@ -106,6 +108,7 @@ impl Ui {
             wc_buttons: Vec::new(),
             dpad_buttons: Vec::new(),
             vibe_buttons: Vec::new(),
+            collapse_panels: Vec::new(),
         };
 
         let mut ui = ui;
@@ -113,6 +116,7 @@ impl Ui {
         ui.wc_buttons = collect_wc_buttons(document);
         ui.dpad_buttons = collect_dpad_buttons(document);
         ui.vibe_buttons = collect_vibe_buttons(document);
+        ui.collapse_panels = build_collapse(document);
         Ok(ui)
     }
 
@@ -249,6 +253,13 @@ impl Ui {
         Ui::set_text(&self.sound_btn, if on { "Sound: on" } else { "Sound: off" });
     }
 
+    /// Flip a collapsible panel (min-button or restore-chip click).
+    pub fn toggle_collapse(&self, key: &str) {
+        if let Some(p) = self.collapse_panels.iter().find(|p| p.key == key) {
+            p.set_collapsed(!p.is_collapsed());
+        }
+    }
+
     /// Pilot bar: label + the three probability bars. Server probs order is
     /// [straight, left, right].
     pub fn set_pilot(&self, label: &str, probs: [f32; 3]) {
@@ -269,6 +280,149 @@ impl Ui {
         Ui::set_text(&self.fatal, msg);
         swap_classes(&self.fatal, &[], &["hidden"]);
     }
+}
+
+/// One panel wired into the generic minimize utility.
+#[derive(Clone)]
+pub struct CollapsePanel {
+    pub key: String,
+    pub panel: HtmlElement,
+    pub min_btn: HtmlElement,
+    pub chip: HtmlElement,
+    /// Optional companion swap while collapsed: (selector, class-when-open,
+    /// class-when-collapsed) — e.g. the arena widening when the side panel
+    /// collapses. Parsed from `data-collapsible-expand="#sel|from>to"`.
+    expand: Option<(String, String, String)>,
+}
+
+impl CollapsePanel {
+    pub fn is_collapsed(&self) -> bool {
+        self.panel.class_list().contains("w-collapsed")
+    }
+
+    /// Collapse or expand: toggles the panel + restore chip, applies the
+    /// companion class swap, and persists to localStorage.
+    pub fn set_collapsed(&self, collapsed: bool) {
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        if collapsed {
+            swap_classes(&self.panel, &[], &["w-collapsed"]);
+            swap_classes(&self.chip, &["hidden"], &[]);
+            if let Some((sel, from, to)) = &self.expand {
+                if let Some(el) = doc.query_selector(sel).ok().flatten() {
+                    let cl = el.class_list();
+                    let _ = cl.remove(&class_arr(&[from.as_str()]));
+                    let _ = cl.add(&class_arr(&[to.as_str()]));
+                }
+            }
+        } else {
+            swap_classes(&self.panel, &["w-collapsed"], &[]);
+            swap_classes(&self.chip, &[], &["hidden"]);
+            if let Some((sel, from, to)) = &self.expand {
+                if let Some(el) = doc.query_selector(sel).ok().flatten() {
+                    let cl = el.class_list();
+                    let _ = cl.remove(&class_arr(&[to.as_str()]));
+                    let _ = cl.add(&class_arr(&[from.as_str()]));
+                }
+            }
+        }
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = storage.set_item(
+                &format!("worm-collapsed-{}", self.key),
+                if collapsed { "1" } else { "0" },
+            );
+        }
+    }
+}
+
+/// Wire the generic minimize utility: every `[data-collapsible]` panel gets
+/// a min button (top-right) and a restore chip (in `#collapse-chips`); the
+/// collapsed state persists in localStorage under `worm-collapsed-<key>`.
+/// Panels may also swap a class on a companion element while collapsed via
+/// `data-collapsible-expand="#selector|class-when-open>class-when-collapsed"`.
+fn build_collapse(document: &Document) -> Vec<CollapsePanel> {
+    let mut out = Vec::new();
+    let nodes = match document.query_selector_all("[data-collapsible]") {
+        Ok(n) => n,
+        Err(_) => return out,
+    };
+    let chip_host = document.get_element_by_id("collapse-chips");
+    for i in 0..nodes.length() {
+        let Some(panel) = nodes.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+            continue;
+        };
+        let Some(key) = panel.get_attribute("data-collapsible") else {
+            continue;
+        };
+        let label = panel
+            .get_attribute("data-collapsible-label")
+            .unwrap_or_else(|| key.clone());
+        let expand = panel
+            .get_attribute("data-collapsible-expand")
+            .and_then(|spec| {
+                let mut parts = spec.split('|');
+                let sel = parts.next()?.to_string();
+                let mut swap = parts.next()?.split('>');
+                let from = swap.next()?.to_string();
+                let to = swap.next()?.to_string();
+                Some((sel, from, to))
+            });
+
+        let _ = panel.class_list().add(&class_arr(&["w-host"]));
+
+        let Ok(min_raw) = document.create_element("button") else {
+            continue;
+        };
+        let Ok(min_btn) = min_raw.dyn_into::<HtmlElement>() else {
+            continue;
+        };
+        let _ = min_btn.set_class_name("w-min-btn");
+        let _ = min_btn.set_attribute("type", "button");
+        let _ = min_btn.set_attribute("title", &format!("Minimize {label}"));
+        let _ = min_btn.set_text_content(Some("\u{2013}"));
+        let _ = panel.append_child(&min_btn);
+
+        let Ok(chip_raw) = document.create_element("button") else {
+            continue;
+        };
+        let Ok(chip) = chip_raw.dyn_into::<HtmlElement>() else {
+            continue;
+        };
+        let _ = chip.set_class_name("w-restore-chip hidden");
+        let _ = chip.set_attribute("type", "button");
+        let _ = chip.set_attribute("data-for", &key);
+        let _ = chip.set_text_content(Some(&format!("\u{25b8} {label}")));
+        if let Some(host) = &chip_host {
+            let _ = host.append_child(&chip);
+        }
+
+        let p = CollapsePanel {
+            key: key.clone(),
+            panel,
+            min_btn,
+            chip,
+            expand,
+        };
+        let persisted = web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item(&format!("worm-collapsed-{key}")).ok().flatten())
+            .map(|v| v == "1")
+            .unwrap_or(false);
+        if persisted {
+            p.set_collapsed(true);
+        }
+        out.push(p);
+    }
+    out
+}
+
+fn class_arr(items: &[&str]) -> js_sys::Array {
+    let arr = js_sys::Array::new();
+    for t in items {
+        arr.push(&wasm_bindgen::JsValue::from_str(t));
+    }
+    arr
 }
 
 /// Swap CSS classes on an element. web-sys' `DomTokenList::add`/`remove`
