@@ -27,6 +27,9 @@ const RENDERER_GLUE: &str = include_str!("../ui/renderer/worm_renderer.js");
 const RENDERER_WASM: &[u8] = include_bytes!("../ui/renderer/worm_renderer_bg.wasm");
 /// The original 2D client, kept for side-by-side comparison at `/legacy`.
 const LEGACY_UI: &str = include_str!("../ui/legacy.html");
+/// Rust/wgpu voxel renderer host page (WIP) — served at /rust while the
+/// catalogue port lands on this engine.
+const RUST_UI: &str = include_str!("../ui/rust.html");
 /// Director head names + value strings — the /api/director and /api/meta wire
 /// contract; must match the renderer's world_axis! enums exactly.
 const HEADS: [(&str, &[&str]); 9] = [
@@ -93,6 +96,10 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             stats::bump(&stats::HTML);
             html(LEGACY_UI)
         }
+        ("GET", "/rust") | ("GET", "/rust.html") => {
+            stats::bump(&stats::HTML);
+            html(RUST_UI)
+        }
         // Rust voxel renderer assets (issue #3). The glue fetches the wasm
         // module relative to its own URL, so both live under /renderer/.
         ("GET", "/renderer/worm_renderer.js") => {
@@ -114,10 +121,11 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                         "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()}
                 },
                 "endpoints": [
-                    "GET /            game UI — Rust/wgpu voxel renderer (wasm runs in your browser)",
+                    "GET /            game UI — theme-driven voxel client",
                     "GET /healthz     liveness",
                     "GET /api         this page",
                     "GET /legacy      the original 2D client",
+                    "GET /rust        Rust/wgpu voxel renderer (WIP port)",
                     "GET /renderer/worm_renderer.js      wasm-bindgen glue for the Rust renderer",
                     "GET /renderer/worm_renderer_bg.wasm the Rust renderer wasm module",
                     "GET /api/meta    model card",

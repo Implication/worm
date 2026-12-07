@@ -7,8 +7,11 @@ the `containerd-shim-spin` runtime class.
 ## Layout
 
 - `src/lib.rs` — Spin HTTP component: game state, both MLPs, embedded weights, inference endpoints, static assets (UI pages + renderer bundle)
-- `ui/index.html` — browser UI: host page for the Rust/wasm voxel renderer (canvas, world editor, pilot HUD)
-- `ui/legacy.html` — the original JS/three.js client, served at `/legacy` for comparison
+- `ui/index.html` — browser UI: theme-driven 3D voxel diorama renderer (three.js instanced cubes,
+  lighting + particles; `?renderer=2d` keeps the legacy canvas game), theme registry,
+  world controls, plain-language cue overlay
+- `ui/rust.html` — host page for the Rust/wgpu voxel renderer (WIP port), served at `/rust`
+- `ui/legacy.html` — the original JS client, served at `/legacy` for comparison
 - `ui/renderer/` — committed wasm-bindgen bundle (`worm_renderer.js` + `worm_renderer_bg.wasm`)
 - `renderer/` — the Rust browser client: a standalone cargo workspace (see [How the Rust renderer works](#how-the-rust-renderer-works))
 - `spin.toml` — Spin manifest (component source + build command)
@@ -31,8 +34,9 @@ workload manifests.
 
 ## Endpoints
 
-- `GET /` — game UI (Rust/wasm renderer)
-- `GET /legacy` — the original JS/three.js client
+- `GET /` — game UI (theme-driven voxel client)
+- `GET /legacy` — the original JS client
+- `GET /rust` — the Rust/wgpu voxel renderer (WIP port)
 - `GET /renderer/worm_renderer.js`, `GET /renderer/worm_renderer_bg.wasm` — the Rust client bundle
 - `GET /healthz` — liveness
 - `POST /api/step` — autopilot action from 12-dim sensor vector
@@ -41,7 +45,7 @@ workload manifests.
 
 ## How the Rust renderer works
 
-The browser client (`ui/index.html`) is a **pure Rust program compiled to
+The Rust browser client (`ui/rust.html`, served at `/rust`) is a **pure Rust program compiled to
 WebAssembly** — no JavaScript game code, no three.js. It draws the diorama
 with [wgpu](https://wgpu.rs), Rust's WebGPU wrapper: on browsers where a
 WebGPU adapter actually answers it uses WebGPU, and everywhere else it falls
