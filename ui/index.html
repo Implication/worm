@@ -722,8 +722,8 @@
         try {
           // Master bus: gentle level + safety compressor so nothing ever
           // clips or blasts, whatever the theme rig throws at it.
-          const master = new T.Gain(-8);
-          const comp = new T.Compressor({ threshold: -14, ratio: 12, attack: 0.003, release: 0.14 });
+          const master = new T.Gain(-10);
+          const comp = new T.Compressor({ threshold: -18, ratio: 8, attack: 0.004, release: 0.18 });
           master.connect(comp);
           comp.toDestination();
           this.master = master;
@@ -753,9 +753,9 @@
           bus.connect(del); del.connect(this.master);
           const inst = this.makeSynth(cfg.synth || "fat");
           inst.connect(bus);
-          const uiSynth = new T.Synth({ oscillator: { type: "sine" }, envelope: { attack: 0.001, decay: 0.03, sustain: 0, release: 0.03 }, volume: -24 });
+          const uiSynth = new T.Synth({ oscillator: { type: "sine" }, envelope: { attack: 0.002, decay: 0.04, sustain: 0, release: 0.05 }, volume: -30 });
           uiSynth.connect(this.master);
-          const noise = new T.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.01, decay: 0.4, sustain: 0.1, release: 0.2 }, volume: -16 });
+          const noise = new T.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.03, decay: 0.5, sustain: 0.05, release: 0.3 }, volume: -26 });
           noise.connect(bus);
           this.rig = { cfg, bus, inst, uiSynth, noise, nodes: [bus, rev, del, inst, uiSynth, noise] };
           this.rigTheme = themeId;
@@ -764,20 +764,22 @@
 
       makeSynth(kind) {
         const T = this.Tone;
+        // Soft-leaning voices throughout: low level, gentle envelopes, no
+        // piercing highs — the pilot world should feel chill, not harsh.
         switch (kind) {
-          case "square":   // MATRIX: dry digital blips
-            return new T.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.002, decay: 0.08, sustain: 0, release: 0.05 }, volume: -12 });
+          case "square":   // MATRIX: soft digital blips
+            return new T.Synth({ oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 });
           case "pluck":    // GARDEN: marimba/harp plucks
-            return new T.PluckSynth({ attackNoise: 0.3, dampening: 2400, release: 1.1, volume: -8 });
+            return new T.PluckSynth({ attackNoise: 0.2, dampening: 2000, release: 1.2, volume: -11 });
           case "membrane": // VOLCANO: deep thuds
-            return new T.MembraneSynth({ pitchDecay: 0.02, octaves: 3, envelope: { attack: 0.001, decay: 0.32, sustain: 0.01, release: 0.35 }, volume: -6 });
+            return new T.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.002, decay: 0.34, sustain: 0.01, release: 0.35 }, volume: -10 });
           case "bell":     // ARCTIC: crystalline FM bells
-            return new T.FMSynth({ harmonicity: 3.5, modulationIndex: 11, envelope: { attack: 0.002, decay: 0.45, sustain: 0, release: 0.55 }, volume: -13 });
+            return new T.FMSynth({ harmonicity: 3, modulationIndex: 8, envelope: { attack: 0.004, decay: 0.5, sustain: 0, release: 0.6 }, volume: -16 });
           case "warm":     // DUSK: soft AM pad-plucks
-            return new T.AMSynth({ harmonicity: 2, envelope: { attack: 0.015, decay: 0.22, sustain: 0.35, release: 0.5 }, volume: -10 });
+            return new T.AMSynth({ harmonicity: 2, envelope: { attack: 0.02, decay: 0.25, sustain: 0.35, release: 0.55 }, volume: -13 });
           case "fat":
-          default:         // CYBER: detuned saw lead
-            return new T.MonoSynth({ oscillator: { type: "sawtooth" }, detune: 8, envelope: { attack: 0.004, decay: 0.13, sustain: 0.25, release: 0.3 }, filterEnvelope: { attack: 0.004, decay: 0.2, sustain: 0.4, release: 0.3, baseFrequency: 200, octave: 2.2 }, volume: -11 });
+          default:         // CYBER: mellow filtered lead
+            return new T.MonoSynth({ oscillator: { type: "triangle" }, detune: 6, envelope: { attack: 0.008, decay: 0.16, sustain: 0.25, release: 0.35 }, filterEnvelope: { attack: 0.008, decay: 0.22, sustain: 0.4, release: 0.35, baseFrequency: 150, octave: 1.8 }, volume: -14 });
         }
       },
 
@@ -812,38 +814,41 @@
         const step = Math.max(0, opts.step | 0);
         switch (name) {
           case "eat": {
-            // Climbing scale run; every full pass of the scale lifts an octave.
-            const oct = 12 * Math.floor(step / scale.length);
-            this.fire(rig.inst, this.note(base, scale[step % scale.length] + oct), 0.14);
+            // Continuous ping-pong run up and back down the scale: collecting
+            // keeps the harmony moving forever, without ever climbing into
+            // shrill highs.
+            const cycle = scale.length * 2;
+            const pos = step % cycle;
+            const idx = pos < scale.length ? pos : cycle - 1 - pos;
+            this.fire(rig.inst, this.note(base, scale[idx]), 0.16, 0, 0.85);
             break;
           }
           case "death": {
+            // Gentle sighs, not scares: soft falling phrases, no noise bursts.
             switch (cfg.death) {
-              case "glitch":   // MATRIX: falling digital stutter + noise burst
-                ["C5", "G#4", "D4", "A3"].forEach((n, i) => this.fire(rig.inst, n, 0.05, i * 0.055));
-                rig.noise.triggerAttackRelease(0.25, T.now());
+              case "glitch":   // MATRIX: three-note digital sigh
+                ["C5", "G#4", "D4"].forEach((n, i) => this.fire(rig.inst, n, 0.12, i * 0.09, 0.6));
                 break;
               case "pluckDown":
-                this.fire(rig.inst, this.note(base, 7), 0.3);
-                this.fire(rig.inst, this.note(base, 0), 0.5, 0.16);
+                this.fire(rig.inst, this.note(base, 7), 0.3, 0, 0.7);
+                this.fire(rig.inst, this.note(base, 0), 0.5, 0.16, 0.6);
                 break;
               case "rumble":
-                this.fire(rig.inst, "C1", 0.7);
-                rig.noise.triggerAttackRelease(0.6, T.now());
+                this.fire(rig.inst, "C1", 0.6, 0, 0.7);
+                this.fire(rig.inst, "C1", 0.8, 0.25, 0.5);
                 break;
               case "bellDown":
-                this.fire(rig.inst, this.note(base, 0), 0.5);
-                this.fire(rig.inst, this.note(base, -5), 0.8, 0.2);
+                this.fire(rig.inst, this.note(base, 0), 0.5, 0, 0.6);
+                this.fire(rig.inst, this.note(base, -5), 0.8, 0.2, 0.5);
                 break;
               case "warmDown":
-                this.fire(rig.inst, this.note(base, 0), 0.4);
-                this.fire(rig.inst, this.note(base, -4), 0.7, 0.18);
+                this.fire(rig.inst, this.note(base, 0), 0.4, 0, 0.6);
+                this.fire(rig.inst, this.note(base, -4), 0.7, 0.18, 0.5);
                 break;
               case "sub":
-              default:         // CYBER: falling saw + noise wash
-                this.fire(rig.inst, this.note(base, 0), 0.45);
-                this.fire(rig.inst, this.note(base, -12), 0.6, 0.12);
-                rig.noise.triggerAttackRelease(0.4, T.now() + 0.05);
+              default:         // CYBER: soft falling sigh
+                this.fire(rig.inst, this.note(base, 0), 0.4, 0, 0.7);
+                this.fire(rig.inst, this.note(base, -5), 0.6, 0.16, 0.55);
                 break;
             }
             break;
@@ -883,12 +888,12 @@
             break;
           }
           case "reset":
-            this.fire(rig.inst, this.note(base, 0), 0.18, 0, 0.7);
-            this.fire(rig.inst, this.note(base, 7), 0.3, 0.12, 0.7);
+            this.fire(rig.inst, this.note(base, 0), 0.18, 0, 0.6);
+            this.fire(rig.inst, this.note(base, 7), 0.3, 0.12, 0.55);
             break;
           case "ui":
           default:
-            rig.uiSynth.triggerAttackRelease(this.note(base, 24), 0.03);
+            rig.uiSynth.triggerAttackRelease(this.note(base, 19), 0.04);
             break;
         }
       },
@@ -901,19 +906,19 @@
         const at = (fn, ms) => setTimeout(fn, ms);
         switch (name) {
           case "eat":
-            playTone(p * (1 + (step % 8) * 0.12), 0.06, "triangle", 0.06);
+            playTone(p * (1 + (step % 8) * 0.12), 0.06, "triangle", 0.045);
             break;
           case "death":
-            playTone(160, 0.22, "sawtooth", 0.08);
-            at(() => playTone(110, 0.3, "sawtooth", 0.06), 90);
+            playTone(220, 0.25, "sine", 0.05);
+            at(() => playTone(165, 0.35, "sine", 0.04), 120);
             break;
           case "theme":
-            playTone(p, 0.09, "sine", 0.06);
-            at(() => playTone(p * 1.5, 0.14, "sine", 0.05), 90);
+            playTone(p, 0.09, "sine", 0.045);
+            at(() => playTone(p * 1.5, 0.14, "sine", 0.04), 90);
             break;
           case "weather": {
             const w = (WEATHER_REGISTRY[game.env.weather] || {}).sound || "chime";
-            if (w === "rumble") playTone(80, 0.5, "sawtooth", 0.07);
+            if (w === "rumble") playTone(80, 0.5, "sine", 0.05);
             else if (w === "swell") playTone(300, 0.6, "sine", 0.035);
             else if (w === "air") playTone(900, 0.6, "sine", 0.03);
             else if (w === "shimmer") [0, 1, 2].forEach(i => at(() => playTone(p * 2 * (1 + i * 0.25), 0.08, "sine", 0.04), i * 110));
@@ -921,12 +926,12 @@
             break;
           }
           case "reset":
-            playTone(p * 0.75, 0.08, "sine", 0.05);
-            at(() => playTone(p, 0.12, "sine", 0.05), 90);
+            playTone(p * 0.75, 0.08, "sine", 0.04);
+            at(() => playTone(p, 0.12, "sine", 0.04), 90);
             break;
           case "ui":
           default:
-            playTone(1150, 0.025, "sine", 0.03);
+            playTone(880, 0.03, "sine", 0.02);
             break;
         }
       },
