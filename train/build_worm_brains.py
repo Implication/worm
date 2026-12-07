@@ -373,8 +373,59 @@ TASK = [
 
 # The UI vibe buttons (ui/index.html data-prompt attributes), cue-labelled.
 VIBE = [
-    "cozy christmas village at dusk with falling snow and a feast of golden apples",
-    "deep space galaxy at midnight with a meteor shower and cloudless sky",
+    "arctic frozen tundra with snow drifts and a lone frost berry",
+    "dusk sunset twilight with golden stars and a bountiful feast",
+]
+
+# v3 curated: nine-axis compound prompts, every head cue-expressed, so the
+# selftest can carry full 9-index expectations. Cue-port labelled; the matching
+# 9-index arrays live in src/lib.rs CURATED.
+CURATED_V3 = [
+    "calm cyber deep space at blue hour under the aurora with cloudless sky, solid walls, no obstacles and one apple",
+    "slow dusk desert canyon at golden hour with clear skies, no clouds, wrap walls, open board and a feast of apples",
+    "slow arctic ocean at midnight with snowstorm and cumulonimbus clouds, solid walls, maze hazards and a feast of apples",
+    "steady ocean at dusk with drizzle, altostratus clouds, portal walls, no hazards and a feast of apples",
+    "zen garden forest at dawn with petals, cirrus clouds, solid walls, no traps and a single apple",
+    "turbo downtown at night with clear skies, fourth of july celebration, puffy cumulus clouds, wrap walls, rocky obstacles and tons of apples",
+    "slow halloween haunted forest at midnight with eerie fog, no clouds, solid walls, maze hazards and a single apple",
+    "turbo christmas plaza at dawn with falling snow, cirrus clouds, wrap walls, no obstacles and tons of apples",
+]
+
+# Miss-case fixes + encoded least-wrong preferences for axes the cue layer does
+# not speak to. Hand labels: every cue-determined axis matches cue_labels exactly;
+# the extras are deliberate defaults (desert/canyon -> CLEAR atmosphere + DUSK
+# theme, aurora/snow -> ARCTIC theme, deep space -> CYBER theme, aurora -> BLUE).
+PREFS = [
+    ("snowstorm at midnight over the ocean with cumulonimbus clouds",
+     {"atmosphere": "SNOWSTORM", "scene": "OCEAN", "clouds": "CUMULONIMBUS", "time": "MIDNIGHT", "theme": "ARCTIC"}),
+    ("desert canyon at golden hour",
+     {"scene": "CANYON", "time": "GOLDEN", "atmosphere": "CLEAR", "theme": "DUSK"}),
+    ("floating in space under the aurora",
+     {"atmosphere": "AURORA", "scene": "SPACE", "time": "BLUE", "theme": "ARCTIC"}),
+    ("rain over the ocean at dusk",
+     {"theme": "DUSK", "atmosphere": "RAIN", "scene": "OCEAN", "time": "TWILIGHT"}),
+    ("snowstorm at midnight",
+     {"atmosphere": "SNOWSTORM", "time": "MIDNIGHT", "theme": "ARCTIC"}),
+    ("desert dunes at golden hour",
+     {"scene": "DESERT", "time": "GOLDEN", "atmosphere": "CLEAR", "theme": "DUSK"}),
+    ("sahara at sunset",
+     {"scene": "DESERT", "time": "TWILIGHT", "atmosphere": "CLEAR", "theme": "DUSK"}),
+    ("red rock canyon at noon",
+     {"scene": "CANYON", "time": "DAY", "atmosphere": "CLEAR", "theme": "DUSK"}),
+    ("canyon at dawn under a cloudless sky",
+     {"scene": "CANYON", "time": "DAWN", "clouds": "NONE", "atmosphere": "CLEAR", "theme": "DUSK"}),
+    ("aurora over the mountain peaks",
+     {"atmosphere": "AURORA", "scene": "MOUNTAIN", "theme": "ARCTIC", "time": "BLUE"}),
+    ("aurora over the ocean at blue hour",
+     {"theme": "ARCTIC", "atmosphere": "AURORA", "scene": "OCEAN", "time": "BLUE"}),
+    ("aurora over the mountains at midnight",
+     {"theme": "ARCTIC", "atmosphere": "AURORA", "scene": "MOUNTAIN", "time": "MIDNIGHT"}),
+    ("blizzard at night",
+     {"atmosphere": "SNOWSTORM", "time": "NIGHT", "theme": "ARCTIC"}),
+    ("snowfall over the plaza at midnight",
+     {"atmosphere": "SNOW", "scene": "PLAZA", "time": "MIDNIGHT", "theme": "ARCTIC"}),
+    ("starship crossing the galaxy at midnight",
+     {"scene": "SPACE", "time": "MIDNIGHT", "theme": "CYBER"}),
 ]
 
 # Hand-written natural sentences covering multi-axis combinations, negations,
@@ -454,6 +505,59 @@ COMBOS = [
     "stratocumulus modanus at golden hour",
     "altocumulus waves at sunrise",
     "altocumulus castellanus at noon",
+    # v3 expansion: full-catalog compound coverage (holidays, atmospheres,
+    # scenes, cloud genera, times) + speed/walls/obstacles/food compounds.
+    "cozy christmas village at dusk with falling snow and a feast of golden apples",
+    "deep space galaxy at midnight with a meteor shower and cloudless sky",
+    "christmas snowfall at the plaza", "halloween haunted forest at night",
+    "thanksgiving harvest feast at dusk", "new year countdown at the city at midnight",
+    "valentine hearts over the plaza at dawn", "st patrick shamrocks over the city",
+    "easter pastel eggs at dawn", "july fourth celebration downtown at night",
+    "lunar new year lanterns over the plaza", "diwali lights over the city at night",
+    "christmas market at dusk with falling snow", "halloween pumpkins at midnight",
+    "easter egg hunt at the plaza", "july fourth parade downtown at night",
+    "lunar lanterns at dusk", "diwali rangoli over the plaza",
+    "gentle rain over the forest at dawn", "thunderstorm over the city at night",
+    "hurricane winds over the ocean", "thick fog over the canyon at dawn",
+    "soft rain over the ocean", "eerie fog over the abandoned plaza",
+    "soft snow over the mountain at dawn", "blizzard over the mountain pass at midnight",
+    "floating embers over the volcano at dusk", "cherry blossom petals in the garden",
+    "aurora over the ocean at midnight", "meteor shower over the desert at night",
+    "volcanic ash over the city", "fog rolling over the forest at dawn",
+    "snow flurries over the plaza", "ember fall over the mountain at dusk",
+    "petals in the wind over the garden", "aurora borealis over the mountains",
+    "meteors over the space station", "lava rain over the volcano at noon",
+    "thunder and lightning over the ocean",
+    "quiet plaza at dawn", "neon city at night", "red rock canyon at golden hour",
+    "sahara dunes at noon", "waves over the ocean at sunset",
+    "starship drifting past the galaxy at noon", "misty forest at dawn",
+    "snowy peaks at midnight",
+    "wispy cirrus over the ocean at dawn", "mackerel sky of cirrocumulus over the ocean",
+    "cirrostratus halo over the city at night", "altocumulus sheep at golden hour",
+    "altostratus veil over the city", "nimbostratus drizzle over the ocean",
+    "puffy cumulus over the plaza at noon", "flat stratus deck at dusk",
+    "stratocumulus waves over the mountain", "anvil cumulonimbus over the ocean",
+    "cloudless sky over the desert", "stratus overcast at the plaza",
+    "cirrus streaks at golden hour", "cumulonimbus anvil over the desert",
+    "sunrise over the mountain", "bright day at the beach", "magic hour over the canyon",
+    "twilight over the city", "night falls over the forest", "midnight oil over the plaza",
+    "blue hour over the ocean", "dawn over the ocean with calm waves", "high noon at the plaza",
+    "evening twilight over the canyon", "midnight in the forest", "blue hour at the space station",
+    "cyberpunk neon plaza at night with a feast", "matrix green rain over the city",
+    "garden of flowers at dawn with petals", "volcanic inferno at midnight",
+    "arctic glacier at noon", "dusk synthwave over the city",
+    "slow zen garden at dawn with petals and a single apple",
+    "turbo cyberpunk city at night with tons of apples",
+    "calm matrix terminal with no obstacles and one apple",
+    "steady volcano maze with solid walls and a feast", "turbo arctic tundra with wrap walls",
+    "leisurely ocean at dusk with portal edges and drizzle", "snail pace forest with no hazards",
+    "hyper city at midnight with a frenzy of apples", "turtle garden with a clear board",
+    "rapid space station with solid walls and no traps",
+    "slow and steady garden with a single apple", "turbo maze with wrap edges and no obstacles",
+    "calm ocean at dawn with one apple", "feast at the cyber city", "frenzy of apples in the matrix",
+    "solid walls and a clear board in the volcano", "portal walls over the ocean at dusk",
+    "maze of hazards in the forest at night", "open board at the plaza",
+    "calm speed in the garden at dawn",
 ]
 
 TEMPLATES = ["{p} please", "{p} today", "make it {p}", "{p} over the board",
@@ -529,6 +633,11 @@ def build_corpus(templates_per_phrase=5, max_per_value=3):
         nonlocal dropped
         if text in seen:
             return False
+        labels = dict(labels)
+        # Neutral default for an axis the sentence does not express: matches the
+        # renderer's Env::default atmosphere (CLEAR), so a weather-less prompt no
+        # longer free-associates SNOW/CHRISTMAS on the unexpressed atmosphere head.
+        labels.setdefault("atmosphere", "CLEAR")
         key = bag_key(text)
         prev = bag_labels.get(key)
         if prev is not None:
@@ -548,6 +657,10 @@ def build_corpus(templates_per_phrase=5, max_per_value=3):
         try_add(text, labels, "task")
     for text in VIBE:
         try_add(text, cue_labels(text), "vibe")
+    for text in CURATED_V3:
+        try_add(text, cue_labels(text), "curated3")
+    for text, labels in PREFS:
+        try_add(text, labels, "pref")
     for text in COMBOS:
         try_add(text, cue_labels(text), "combo")
 
@@ -776,20 +889,32 @@ def evaluate(feats, model):
 
 
 def curated_regression(model):
-    """The 8 frozen v1 prompts must reproduce their old-5-axis expectations."""
+    """The 8 frozen v1 prompts (old 5 axes) and 8 v3 prompts (all 9 axes) must
+    reproduce their expectations. Returns (v1_ok, v1_fails, v3_ok, v3_fails)."""
     w1, b1, w2, b2 = model
-    ok = 0
-    fails = []
-    for text, labels in CURATED:
+
+    def bad_axes(text, labels, naxes):
         nz = [(i, v) for i, v in enumerate(featurize(text)) if v > 0.0]
         pred = predict_heads(w1, b1, w2, b2, nz)
-        bad = {AXES[ai]: (labels[AXES[ai]], VALUES[AXES[ai]][pred[ai]])
-               for ai in range(5) if pred[ai] != VALUES[AXES[ai]].index(labels[AXES[ai]])}
+        return {AXES[ai]: (labels[AXES[ai]], VALUES[AXES[ai]][pred[ai]])
+                for ai in range(naxes)
+                if pred[ai] != VALUES[AXES[ai]].index(labels[AXES[ai]])}
+
+    ok1, fails1 = 0, []
+    for text, labels in CURATED:
+        bad = bad_axes(text, labels, 5)
         if bad:
-            fails.append((text, bad))
+            fails1.append((text, bad))
         else:
-            ok += 1
-    return ok, fails
+            ok1 += 1
+    ok3, fails3 = 0, []
+    for text in CURATED_V3:
+        bad = bad_axes(text, cue_labels(text), 9)
+        if bad:
+            fails3.append((text, bad))
+        else:
+            ok3 += 1
+    return ok1, fails1, ok3, fails3
 
 
 # ------------------------------------------------------------------ artifacts
@@ -824,7 +949,7 @@ def gen_weights_rs(w1, b1, w2, b2, hidden, seed, epochs) -> str:
 
 
 def write_baselines(stats, train_n, hold_n, full, tot, ph_ok, ph_n, cur_ok,
-                    fixed_full, fixed_tot, seed, hidden, epochs, lr, dropped):
+                    cur3_ok, fixed_full, fixed_tot, seed, hidden, epochs, lr, dropped):
     agree = full / tot if tot else 0.0
     lines = [
         "# Director training baselines (world-catalog vocabulary)",
@@ -842,11 +967,13 @@ def write_baselines(stats, train_n, hold_n, full, tot, ph_ok, ph_n, cur_ok,
         "## Corpus",
         "",
         f"- {stats['entries']} oracle sentences ({stats['fixed']} fixed: 8 frozen v1 curated",
-        f"  prompts + 12 catalog-brief examples + 2 UI vibe buttons + combos;",
+        f"  prompts + 8 v3 nine-axis curated + 12 catalog-brief examples + 2 UI vibe",
+        f"  buttons + 15 miss-case preferences + combo sentences;",
         f"  {stats['generated']} generated from {stats['phrases_selected']} cue phrases",
         f"  in template contexts).",
         f"- Labels: 1:1 port of renderer/src/cues.rs (first-match-wins), validated",
-        "  against the renderer's own test expectations at build time.",
+        "  against the renderer's own test expectations at build time. Unexpressed",
+        "  atmosphere defaults to CLEAR (matches the renderer's Env::default).",
         f"- Hash-collision guard: {dropped} sentences dropped because their 128-bucket",
         "  bag would collide with a conflicting label (same axis, different value).",
         "  Audit: 0 impossible pairs, every head value covered by >= 3 entries.",
@@ -855,8 +982,9 @@ def write_baselines(stats, train_n, hold_n, full, tot, ph_ok, ph_n, cur_ok,
         "",
         f"- Holdout oracle agreement (phrase-stratified 25%, full match on all",
         f"  labelled axes): **{full}/{tot} = {agree:.1%}**",
-        f"- Frozen v1 curated regression (old 5 axes): {cur_ok}/8",
-        f"- Fixed-entry agreement (in-sample, task/vibe/combo/curated): "
+        f"- Frozen v1 curated regression (old 5 axes): {cur_ok}/{len(CURATED)}",
+        f"- v3 curated regression (all 9 axes): {cur3_ok}/{len(CURATED_V3)}",
+        f"- Fixed-entry agreement (in-sample, task/vibe/combo/curated/pref): "
         f"{fixed_full}/{fixed_tot} = {fixed_full / fixed_tot:.1%}" if fixed_tot else "",
         "- Per-head holdout accuracy: " + ", ".join(
             f"{a} {ph_ok[i]}/{ph_n[i]}" for i, a in enumerate(AXES) if ph_n[i]),
@@ -904,14 +1032,17 @@ def cmd_train(args):
 
     full, tot, ph_ok, ph_n = evaluate(hold_feats, model)
     agree = full / tot if tot else 0.0
-    cur_ok, cur_fails = curated_regression(model)
+    cur_ok, cur_fails, cur3_ok, cur3_fails = curated_regression(model)
     fixed_feats = [feats[i] for i in train_idx if entries[i][2] != "generated"]
     fixed_full, fixed_tot, _, _ = evaluate(fixed_feats, model)
 
     print(f"holdout oracle agreement: {full}/{tot} = {agree:.1%}")
-    print(f"curated regression (old 5 axes): {cur_ok}/8")
+    print(f"curated regression (v1, old 5 axes): {cur_ok}/{len(CURATED)}")
     for text, bad in cur_fails:
         print(f"  CURATED FAIL {text!r}: {bad}")
+    print(f"curated regression (v3, all 9 axes): {cur3_ok}/{len(CURATED_V3)}")
+    for text, bad in cur3_fails:
+        print(f"  CURATED_V3 FAIL {text!r}: {bad}")
     print(f"fixed-entry agreement: {fixed_full}/{fixed_tot}")
 
     ok = True
@@ -919,7 +1050,10 @@ def cmd_train(args):
         print(f"FAIL: holdout agreement {agree:.1%} below 97%")
         ok = False
     if cur_ok != len(CURATED):
-        print("FAIL: curated regression incomplete")
+        print("FAIL: v1 curated regression incomplete")
+        ok = False
+    if cur3_ok != len(CURATED_V3):
+        print("FAIL: v3 curated regression incomplete")
         ok = False
 
     w1, b1, w2, b2 = model
@@ -928,8 +1062,8 @@ def cmd_train(args):
                                            args.seed, args.epochs))
     print(f"wrote {weights_path.relative_to(REPO)}")
     write_baselines(stats, len(train_feats), len(hold_feats), full, tot, ph_ok,
-                    ph_n, cur_ok, fixed_full, fixed_tot, args.seed, args.hidden,
-                    args.epochs, args.lr, stats["dropped"])
+                    ph_n, cur_ok, cur3_ok, fixed_full, fixed_tot, args.seed,
+                    args.hidden, args.epochs, args.lr, stats["dropped"])
     print("wrote train/baselines.md")
     print("TRAIN", "ok" if ok else "FAILED")
     return ok
@@ -974,7 +1108,7 @@ def cmd_verify(args):
     hold_feats = [feats[i] for i in hold_idx]
     full, tot, ph_ok, ph_n = evaluate(hold_feats, model)
     agree = full / tot if tot else 0.0
-    cur_ok, cur_fails = curated_regression(model)
+    cur_ok, cur_fails, cur3_ok, cur3_fails = curated_regression(model)
     fixed_feats = [feats[i] for i in range(len(entries)) if entries[i][2] != "generated"]
     fixed_full, fixed_tot, _, _ = evaluate(fixed_feats, model)
 
@@ -982,9 +1116,12 @@ def cmd_verify(args):
     for i, a in enumerate(AXES):
         if ph_n[i]:
             print(f"  {a}: {ph_ok[i]}/{ph_n[i]}")
-    print(f"curated regression (old 5 axes): {cur_ok}/8")
+    print(f"curated regression (v1, old 5 axes): {cur_ok}/{len(CURATED)}")
     for text, bad in cur_fails:
         print(f"  CURATED FAIL {text!r}: {bad}")
+    print(f"curated regression (v3, all 9 axes): {cur3_ok}/{len(CURATED_V3)}")
+    for text, bad in cur3_fails:
+        print(f"  CURATED_V3 FAIL {text!r}: {bad}")
     print(f"fixed-entry agreement: {fixed_full}/{fixed_tot}")
 
     ok = True
@@ -992,7 +1129,10 @@ def cmd_verify(args):
         print(f"FAIL: holdout agreement {agree:.1%} below 97%")
         ok = False
     if cur_ok != len(CURATED):
-        print("FAIL: curated regression incomplete")
+        print("FAIL: v1 curated regression incomplete")
+        ok = False
+    if cur3_ok != len(CURATED_V3):
+        print("FAIL: v3 curated regression incomplete")
         ok = False
     if fixed_tot and fixed_full < fixed_tot:
         print(f"WARN: fixed-entry agreement {fixed_full}/{fixed_tot} < 100%")
