@@ -44,15 +44,26 @@ const HEADS: [(&str, &[&str]); 9] = [
     ("time", &["DAWN", "DAY", "GOLDEN", "TWILIGHT", "NIGHT", "MIDNIGHT", "BLUE"]),
 ];
 /// Curated prompts + expected head indices, straight from the build script.
-const CURATED: [(&str, [usize; 5]); 8] = [
-    ("cyberpunk neon turbo with a feast of apples and wrap walls", [2, 0, 1, 0, 1]),
-    ("slow peaceful garden with rock obstacles and single apple", [0, 2, 0, 1, 0]),
-    ("volcano lava maze with solid walls and turbo speed", [2, 3, 0, 1, 0]),
-    ("matrix hacker terminal with food frenzy and portal wrap edges", [1, 1, 1, 0, 2]),
-    ("make it super fast neon arcade with tons of apples and no walls", [2, 0, 1, 0, 2]),
-    ("calm zen nature forest with open flat board and one apple", [0, 2, 1, 0, 0]),
-    ("fire inferno dungeon with barriers and rapid overdrive", [2, 3, 0, 1, 1]),
-    ("retro green code mode steady speed classic", [1, 1, 0, 0, 0]),
+/// v1 prompts label the original 5 axes (prefix-compared); v3 prompts are
+/// nine-axis compounds that lock the cosmetic axes into the selftest
+/// (full-length compared). Index order = HEADS order in this file.
+const CURATED: [(&str, &[usize]); 16] = [
+    ("cyberpunk neon turbo with a feast of apples and wrap walls", &[2, 0, 1, 0, 1]),
+    ("slow peaceful garden with rock obstacles and single apple", &[0, 2, 0, 1, 0]),
+    ("volcano lava maze with solid walls and turbo speed", &[2, 3, 0, 1, 0]),
+    ("matrix hacker terminal with food frenzy and portal wrap edges", &[1, 1, 1, 0, 2]),
+    ("make it super fast neon arcade with tons of apples and no walls", &[2, 0, 1, 0, 2]),
+    ("calm zen nature forest with open flat board and one apple", &[0, 2, 1, 0, 0]),
+    ("fire inferno dungeon with barriers and rapid overdrive", &[2, 3, 0, 1, 1]),
+    ("retro green code mode steady speed classic", &[1, 1, 0, 0, 0]),
+    ("calm cyber deep space at blue hour under the aurora with cloudless sky, solid walls, no obstacles and one apple", &[0, 0, 0, 0, 0, 13, 5, 0, 6]),
+    ("slow dusk desert canyon at golden hour with clear skies, no clouds, wrap walls, open board and a feast of apples", &[0, 5, 1, 0, 1, 0, 2, 0, 2]),
+    ("slow arctic ocean at midnight with snowstorm and cumulonimbus clouds, solid walls, maze hazards and a feast of apples", &[0, 4, 0, 1, 1, 8, 4, 10, 5]),
+    ("steady ocean at dusk with drizzle, altostratus clouds, portal walls, no hazards and a feast of apples", &[1, 5, 1, 0, 1, 1, 4, 5, 3]),
+    ("zen garden forest at dawn with petals, cirrus clouds, solid walls, no traps and a single apple", &[0, 2, 0, 0, 0, 11, 6, 1, 0]),
+    ("turbo downtown at night with clear skies, fourth of july celebration, puffy cumulus clouds, wrap walls, rocky obstacles and tons of apples", &[2, 13, 1, 1, 2, 0, 1, 7, 4]),
+    ("slow halloween haunted forest at midnight with eerie fog, no clouds, solid walls, maze hazards and a single apple", &[0, 7, 0, 1, 0, 6, 6, 0, 5]),
+    ("turbo christmas plaza at dawn with falling snow, cirrus clouds, wrap walls, no obstacles and tons of apples", &[2, 6, 1, 0, 2, 7, 0, 1, 0]),
 ];
 const SELFTEST_SENSORS: [([f32; 8], usize); 3] = [
     ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], 1),
@@ -195,8 +206,9 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             let mut details = Vec::new();
             for (text, want) in CURATED {
                 let got = brains::director(text);
-                // v1 curated prompts label the original 5 axes; compare the prefix.
-                let ok = got[..5] == want;
+                // v1 prompts label the original 5 axes (prefix); v3 prompts carry
+                // full 9-axis expectations. Compare exactly want.len() heads.
+                let ok = &got[..want.len()] == want;
                 prompts_ok += ok as usize;
                 details.push(serde_json::json!({"text": text, "want": want, "got": got, "ok": ok}));
             }
