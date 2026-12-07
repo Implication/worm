@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 mod brains;
 mod weights;
+mod weights_director;
 
 /// Concrete WASI HTTP response type. Text and binary asset routes share this
 /// one handler return type: every branch converts its `http::Response<_>` via
@@ -26,12 +27,18 @@ const RENDERER_GLUE: &str = include_str!("../ui/renderer/worm_renderer.js");
 const RENDERER_WASM: &[u8] = include_bytes!("../ui/renderer/worm_renderer_bg.wasm");
 /// The original 2D client, kept for side-by-side comparison at `/legacy`.
 const LEGACY_UI: &str = include_str!("../ui/legacy.html");
-const HEADS: [(&str, &[&str]); 5] = [
+/// Director head names + value strings — the /api/director and /api/meta wire
+/// contract; must match the renderer's world_axis! enums exactly.
+const HEADS: [(&str, &[&str]); 9] = [
     ("speed", &["SLOW", "NORMAL", "TURBO"]),
-    ("theme", &["CYBER", "MATRIX", "GARDEN", "VOLCANO"]),
+    ("theme", &["CYBER", "MATRIX", "GARDEN", "VOLCANO", "ARCTIC", "DUSK", "CHRISTMAS", "HALLOWEEN", "THANKSGIVING", "NEWYEAR", "VALENTINE", "STPATRICK", "EASTER", "JULY4", "LUNAR", "DIWALI"]),
     ("walls", &["SOLID", "WRAP"]),
     ("obstacles", &["CLEAR", "MAZE"]),
     ("food", &["SINGLE", "FEAST", "FRENZY"]),
+    ("atmosphere", &["CLEAR", "RAIN", "STORM", "HURRICANE", "FOG", "WETFOG", "EERIE", "SNOW", "SNOWSTORM", "LAVARAIN", "EMBERFALL", "PETALS", "FIREFLIES", "AURORA", "METEORS", "ASHFALL"]),
+    ("scene", &["PLAZA", "CITY", "CANYON", "DESERT", "OCEAN", "SPACE", "FOREST", "MOUNTAIN"]),
+    ("clouds", &["NONE", "CIRRUS", "CIRROCUMULUS", "CIRROSTRATUS", "ALTOCUMULUS", "ALTOSTRATUS", "NIMBOSTRATUS", "CUMULUS", "STRATUS", "STRATOCUMULUS", "CUMULONIMBUS"]),
+    ("time", &["DAWN", "DAY", "GOLDEN", "TWILIGHT", "NIGHT", "MIDNIGHT", "BLUE"]),
 ];
 /// Curated prompts + expected head indices, straight from the build script.
 const CURATED: [(&str, [usize; 5]); 8] = [
@@ -103,7 +110,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "kind": "spin http component (wasm32-wasip2)",
                 "brains": {
                     "autopilot": {"in": 8, "hidden": 12, "out": 3, "actions": ["straight", "left", "right"]},
-                    "director": {"in": 128, "hidden": 16, "logits": 14,
+                    "director": {"in": 128, "hidden": 32, "logits": 68,
                         "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()}
                 },
                 "endpoints": [
@@ -115,14 +122,14 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                     "GET /renderer/worm_renderer_bg.wasm the Rust renderer wasm module",
                     "GET /api/meta    model card",
                     "POST /api/step   {sensors:[8]} -> {action,label,probs}",
-                    "POST /api/director {text} -> {speed,theme,walls,obstacles,food}",
+                    "POST /api/director {text} -> {speed,theme,walls,obstacles,food,atmosphere,scene,clouds,time}",
                     "POST /api/director/compare {texts:[..]} -> [patches]",
                     "GET /api/selftest  curated-prompt + sensor parity check",
                     "GET /api/stats   in-component request counters",
                     "POST /api/prompt  {text} -> append to prompt board",
                     "GET /api/prompt   last 10 prompt-board entries"
                 ],
-                "provenance": "weights ported from build_worm_wasm.py (seeds 7 and 123)"
+                "provenance": "autopilot ported from build_worm_wasm.py (seeds 7 and 123); director trained by train/build_worm_brains.py on the world-catalog vocabulary"
             }))
         }
         ("POST", "/api/step") => {
@@ -180,7 +187,8 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             let mut details = Vec::new();
             for (text, want) in CURATED {
                 let got = brains::director(text);
-                let ok = got == want;
+                // v1 curated prompts label the original 5 axes; compare the prefix.
+                let ok = got[..5] == want;
                 prompts_ok += ok as usize;
                 details.push(serde_json::json!({"text": text, "want": want, "got": got, "ok": ok}));
             }
@@ -230,6 +238,7 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 <p>The same brains the wasm ships with, served server-side. Try them:</p>
 <ul>
 <li><code>curl -X POST HOST/api/director -d '{"text":"volcano lava maze with solid walls and turbo speed"}'</code></li>
+<li><code>curl -X POST HOST/api/director -d '{"text":"snowstorm lunar new year at midnight over the city"}'</code></li>
 <li><code>curl -X POST HOST/api/step -d '{"sensors":[1,0,0,1,0,0,0,0]}'</code></li>
 <li><code>curl -X POST HOST/api/director/compare -d '{"texts":["slow zen garden","turbo cyberpunk feast"]}'</code></li>
 <li><code>curl HOST/api/selftest</code> &middot; <code>curl HOST/api/meta</code> &middot; <code>curl HOST/api/stats</code></li>
