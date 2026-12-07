@@ -79,6 +79,9 @@
             <button id="btn-sound" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="Toggle synthesized sound">
               SFX: On
             </button>
+            <button id="btn-adv" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 transition" title="Adversarial director: the world hates you (issue #5)">
+              Adversarial: Off
+            </button>
           </div>
         </div>
 
@@ -115,6 +118,30 @@
               <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-right" class="bar-smooth h-1.5 bg-emerald-400 rounded-full" style="width:0%"></div></div>
             </div>
           </div>
+        </div>
+
+        <!-- Adversarial Director: both-sides improvement chart (issue #5) -->
+        <div id="adv-panel" class="hidden bg-slate-900/90 border border-rose-500/30 rounded-2xl px-4 py-3 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <div class="text-xs font-semibold text-rose-300">Adversarial Director — both-sides improvement</div>
+              <div class="text-[11px] text-slate-400">Zero-sum minimax: the director learns to place hazards; the pilot learns fear. Headless replay of the frozen-seed autopilot on a 22&times;16 SOLID/MAZE/FEAST board.</div>
+            </div>
+            <button id="btn-adv-sim" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition">
+              Run simulation
+            </button>
+          </div>
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] font-mono">
+            <span id="adv-live-status" class="text-slate-400">Live director idle</span>
+            <span id="adv-sim-status" class="text-slate-500"></span>
+          </div>
+          <canvas id="adv-chart" class="block w-full rounded-xl bg-slate-950 border border-slate-800" height="240"></canvas>
+          <div class="flex items-center gap-4 flex-wrap text-[11px]">
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 bg-cyan-400 inline-block"></span><span class="text-slate-300">Adversarial score</span></span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 bg-slate-500 inline-block" style="border-top:2px dashed #64748b;height:0"></span><span class="text-slate-300">No-director control</span></span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 bg-rose-400 inline-block"></span><span class="text-slate-300">Pilot fear gain</span></span>
+          </div>
+          <div id="adv-verdict" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]"></div>
         </div>
 
         <!-- On-Screen Controls for Manual Mode -->
@@ -573,7 +600,13 @@
 
     function syncFoodCount() {
       const target = FOOD_COUNT[game.env.food] || 1;
-      while (game.foods.length > target) game.foods.pop();
+      // Trim only non-bait food so director-placed bait persists (mirrors
+      // run_sim's sync_food); then top up to the target on free cells.
+      while (game.foods.filter(f => !f.bait).length > target) {
+        const pos = game.foods.findIndex(f => !f.bait);
+        if (pos === -1) break;
+        game.foods.splice(pos, 1);
+      }
       let tries = 0;
       while (game.foods.length < target && tries < 200) {
         tries++;
@@ -601,6 +634,9 @@
       game.foods = [];
       syncFoodCount();
       drawGame();
+      // A new worm life is a new generation for the adversarial director: its
+      // policy persists and keeps learning; per-generation credit state resets.
+      if (advLive.on) { advResetGeneration(); advUpdateLiveStatus(); }
     }
 
     function nextPos(head, dIdx) {
@@ -696,6 +732,9 @@
       if (isDanger(next)) {
         playTone(160, 0.22, "sawtooth", 0.08);
         if (game.aiMode) {
+          // Credit the crash to the director action that placed the rock hit
+          // (causal, zero-sum) before the generation resets.
+          if (advLive.on) { advLiveCrashCredit(next); advLive.deaths++; }
           // Auto-respawn smoothly in AI mode so the page always stays alive!
           resetGame();
           return;
@@ -711,6 +750,7 @@
       if (fIdx !== -1) {
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         spawnBurst(next.x, next.y, pal.food);
+        const eaten = game.foods[fIdx];
         game.foods.splice(fIdx, 1);
         game.score += 10;
         if (game.score > game.best) game.best = game.score;
@@ -718,8 +758,19 @@
         document.getElementById("best-val").textContent = String(game.best);
         playTone(580 + Math.min(game.score * 2, 400), 0.07, "triangle", 0.07);
         syncFoodCount();
+        if (advLive.on) {
+          advLive.momentum = 0.95 * advLive.momentum + 0.05;
+          if (eaten.bait) advLiveBaitCredit(); // the literal +10 score delta the director loses
+        }
       } else {
         game.worm.pop();
+        if (advLive.on) advLive.momentum = 0.95 * advLive.momentum;
+      }
+
+      // --- adversarial director acts on its own cadence (mirrors run_sim) ---
+      if (advLive.on && game.aiMode) {
+        advLive.tick++;
+        if (advLive.tick % A_ADV_INTERVAL === 0) { advLiveAct(); advUpdateLiveStatus(); }
       }
     }
 
@@ -751,17 +802,26 @@
         ctx.fill();
       }
 
-      // Pulsing Foods
+      // Pulsing Foods (director-placed bait glows rose so traps are visible)
       for (const f of game.foods) {
         const pulse = 1 + Math.sin(ts * 0.008 + f.phase) * 0.14;
         const rad = (cellSize * 0.34) * pulse;
+        const bait = !!f.bait;
         ctx.save();
-        ctx.shadowColor = pal.food;
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = pal.food;
+        ctx.shadowColor = bait ? "#fb7185" : pal.food;
+        ctx.shadowBlur = bait ? 16 : 10;
+        ctx.fillStyle = bait ? "#fb7185" : pal.food;
         ctx.beginPath();
         ctx.arc((f.x + 0.5) * cellSize, (f.y + 0.5) * cellSize, rad, 0, Math.PI * 2);
         ctx.fill();
+        if (bait) {
+          // ring marker: a lure glued to a rock reads as a trap, not a freebie
+          ctx.strokeStyle = "#fecdd3";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc((f.x + 0.5) * cellSize, (f.y + 0.5) * cellSize, rad + 2.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
@@ -930,6 +990,591 @@
       }
     }
 
+    // =========================================================================
+    // 4. Adversarial Director — "the world hates you" minimax mode (issue #5)
+    //
+    // 1:1 JavaScript mirror of src/adversary.rs. Pure functions, identical op
+    // order, same constants. Two consumers:
+    //   • the LIVE director places hazards/bait/blocks on the running board
+    //     under the exact fairness guardrails (min safe distance + winnability
+    //     probe), learning a zero-sum bandit policy across worm deaths;
+    //   • the CHART replays headless generations (frozen-seed autopilot MLP,
+    //     optionally with the learned fear override) to show both-sides
+    //     improvement: director score pressure vs the no-director control, and
+    //     the pilot's fear/survival adaptation.
+    //
+    // The in-browser replay uses a fast 32-bit PRNG for exploration noise; the
+    // authoritative xorshift64* reproduction (and the exact per-generation
+    // seeds) lives in the Rust `POST /api/adversarial/simulate` endpoint. The
+    // algorithm, constants, guardrails, and credit channels are mirrored exactly.
+    // =========================================================================
+
+    const A_COLS = 22, A_ROWS = 16;
+    const A_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // 0 RIGHT,1 DOWN,2 LEFT,3 UP
+    const A_MAZE_PILLARS = [[5,4],[5,5],[5,10],[5,11],[16,4],[16,5],[16,10],[16,11],[10,3],[11,3],[10,12],[11,12]];
+    const A_N_ACTIONS = 4, A_N_FEATURES = 8;
+    const A_MIN_SAFE_DIST = 3, A_MAX_ROCKS = 40, A_MAX_FOODS = 24, A_ADV_INTERVAL = 5, A_MIN_BAIT_DIST = 2;
+    const A_LR = 0.12, A_EPS_START = 0.30, A_EPS_FLOOR = 0.08, A_EPS_DECAY = 0.94, A_BASELINE_LR = 0.05;
+    const A_EAT_PENALTY = 0.15, A_CRASH_REWARD = 0.5, A_LURE_CREDIT = 0.35, A_LURE_RADIUS = 3, A_EPISODE_REWARD_CLIP = -3.0;
+    const A_FEAR_MAX = 2.5, A_FEAR_DEATH_BUMP = 0.15, A_FEAR_FOOD_DECAY = 0.001, A_FEAR_FULL = 1.0;
+    const A_MAX_GEN_TICKS = 900, A_FOOD_TARGET = 6, A_IMPROVE_MARGIN = 5.0;
+    const A_FEATURE_LABELS = ["hunger","growth","openness","headroom","food_density","hazard_density","momentum","exposure"];
+
+    // Fast 32-bit PRNG (mulberry32) — deterministic per generation seed.
+    function A_Rng(seed) { this.s = (seed === 0 ? 0x9E3779B9 : (seed >>> 0)) || 0x9E3779B9; }
+    A_Rng.prototype.nextU32 = function () {
+      let t = (this.s = (this.s + 0x6D2B79F5) >>> 0);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return (t ^ (t >>> 14)) >>> 0;
+    };
+    A_Rng.prototype.nextF32 = function () { return this.nextU32() / 4294967296; };
+    A_Rng.prototype.range = function (n) { return this.nextU32() % n; };
+
+    const aKey = (x, y) => y * A_COLS + x;
+    const aClamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    const aManh = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    const aCheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
+    function aNewBoard() {
+      return {
+        worm: [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }],
+        dir: 0, foods: [], rocks: A_MAZE_PILLARS.map(([x, y]) => ({ x, y })), wrap: false,
+      };
+    }
+    const aHead = (b) => b.worm[0];
+    function aNextPos(b, head, dIdx) {
+      let nx = head.x + A_DIRS[dIdx][0], ny = head.y + A_DIRS[dIdx][1];
+      if (b.wrap) { nx = (nx + A_COLS) % A_COLS; ny = (ny + A_ROWS) % A_ROWS; }
+      return { x: nx, y: ny };
+    }
+    const aInBounds = (b, x, y) => x >= 0 && x < A_COLS && y >= 0 && y < A_ROWS;
+    function aIsDanger(b, pos) {
+      if (!aInBounds(b, pos.x, pos.y)) return true;
+      if (b.rocks.some((r) => r.x === pos.x && r.y === pos.y)) return true;
+      for (let i = 0; i < b.worm.length - 1; i++) if (b.worm[i].x === pos.x && b.worm[i].y === pos.y) return true;
+      return false;
+    }
+    function aSafeNeighbors(b, pos) {
+      let n = 0;
+      for (let d = 0; d < 4; d++) if (!aIsDanger(b, aNextPos(b, pos, d))) n++;
+      return n;
+    }
+    function aBlockedNeighbors(b, pos) {
+      let n = 0;
+      for (let d = 0; d < 4; d++) {
+        let nx = pos.x + A_DIRS[d][0], ny = pos.y + A_DIRS[d][1];
+        if (b.wrap) { nx = (nx + A_COLS) % A_COLS; ny = (ny + A_ROWS) % A_ROWS; }
+        if (!aInBounds(b, nx, ny) || b.rocks.some((r) => r.x === nx && r.y === ny) || b.worm.some((s) => s.x === nx && s.y === ny)) n++;
+      }
+      return n;
+    }
+    function aForwardFreeDist(b) {
+      let cur = aHead(b), d = 0;
+      while (d < 16) {
+        const np = aNextPos(b, cur, b.dir);
+        if (!aInBounds(b, np.x, np.y) || aIsDanger(b, np)) break;
+        cur = np; d++;
+      }
+      return d;
+    }
+    function aNearestFood(b, head) {
+      let best = null, bestD = 2147483647;
+      for (const f of b.foods) { const d = aManh(head, f); if (d < bestD) { bestD = d; best = f; } }
+      return best;
+    }
+
+    // Pilot sensors — mirrors computeSensors() / Rust pilot_sensors (turbo = 0
+    // for the headless replay; the live game feeds its own env-speed sensor).
+    function aPilotSensors(b) {
+      const head = aHead(b), dS = b.dir, dL = (b.dir + 3) % 4, dR = (b.dir + 1) % 4;
+      const dangerS = aIsDanger(b, aNextPos(b, head, dS)) ? 1 : 0;
+      const dangerL = aIsDanger(b, aNextPos(b, head, dL)) ? 1 : 0;
+      const dangerR = aIsDanger(b, aNextPos(b, head, dR)) ? 1 : 0;
+      const t = aNearestFood(b, head) || { x: 10, y: 8 };
+      const dx = t.x - head.x, dy = t.y - head.y;
+      const fwd = dx * A_DIRS[dS][0] + dy * A_DIRS[dS][1];
+      const right = dx * A_DIRS[dR][0] + dy * A_DIRS[dR][1];
+      return [dangerS, dangerL, dangerR, fwd > 0 ? 1 : 0, right < 0 ? 1 : 0, right > 0 ? 1 : 0, (fwd < 0 && right === 0) ? 1 : 0, 0];
+    }
+    // The frozen autopilot brain — the SAME wasm/JS-fallback MLP the live game
+    // uses (runPilotStep), so the replay flies the real trained pilot.
+    const aPilotAction = (sensors) => runPilotStep(sensors).action;
+
+    function aDirectorFeatures(b, momentumEma) {
+      const head = aHead(b), s = aPilotSensors(b);
+      const nf = aNearestFood(b, head);
+      const hunger = nf ? aClamp01(1.0 - aManh(head, nf) / 30.0) : 0.0;
+      const growth = aClamp01(b.worm.length / 24.0);
+      const openness = aSafeNeighbors(b, head) / 4.0;
+      const headroom = aClamp01(aForwardFreeDist(b) / 12.0);
+      const foodDensity = aClamp01(b.foods.length / 12.0);
+      const hazardDensity = aClamp01(b.rocks.length / A_MAX_ROCKS);
+      const momentum = aClamp01(momentumEma / 0.5);
+      const exposure = (s[0] + s[1] + s[2]) / 3.0;
+      return [hunger, growth, openness, headroom, foodDensity, hazardDensity, momentum, exposure];
+    }
+
+    // ---- fairness guardrails (mirrored exactly; the fairness-critical part) ----
+    function aCanPlace(b, x, y) {
+      if (!aInBounds(b, x, y)) return false;
+      const pos = { x, y };
+      if (b.worm.some((s) => s.x === x && s.y === y) || b.rocks.some((r) => r.x === x && r.y === y) || b.foods.some((f) => f.x === x && f.y === y)) return false;
+      if (aCheb(aHead(b), pos) < A_MIN_SAFE_DIST) return false;
+      return b.rocks.length < A_MAX_ROCKS;
+    }
+    const aHeadHasEscape = (b) => aSafeNeighbors(b, aHead(b)) > 0;
+    function aFoodReachable(b, extra) {
+      if (b.foods.length === 0) return false;
+      const visited = new Uint8Array(A_COLS * A_ROWS);
+      const head = aHead(b);
+      const queue = [head];
+      visited[aKey(head.x, head.y)] = 1;
+      const bodyEnd = Math.max(0, b.worm.length - 1);
+      while (queue.length) {
+        const cur = queue.pop();
+        for (let d = 0; d < 4; d++) {
+          const np = aNextPos(b, cur, d);
+          if (!aInBounds(b, np.x, np.y)) continue;
+          const i = aKey(np.x, np.y);
+          if (visited[i]) continue;
+          visited[i] = 1;
+          if (b.foods.some((f) => f.x === np.x && f.y === np.y)) return true;
+          if (b.rocks.some((r) => r.x === np.x && r.y === np.y) || extra.some((e) => e.x === np.x && e.y === np.y)) continue;
+          if (b.worm.slice(0, bodyEnd).some((s) => s.x === np.x && s.y === np.y)) continue;
+          queue.push(np);
+        }
+      }
+      return false;
+    }
+    function aWinnableAfter(b, x, y) {
+      if (b.rocks.length + 1 > A_MAX_ROCKS) return false;
+      if (!aHeadHasEscape(b)) return false;
+      return aFoodReachable(b, [{ x, y }]);
+    }
+
+    // ---- placement strategies (mirrored) ----
+    function aPlanHazard(b, rng) {
+      const head = aHead(b), h = A_DIRS[b.dir];
+      let best = null, bestScore = -Infinity;
+      for (let y = 0; y < A_ROWS; y++) for (let x = 0; x < A_COLS; x++) {
+        const d = aManh(head, { x, y });
+        if (d < A_MIN_SAFE_DIST || d > 8) continue;
+        if (!aCanPlace(b, x, y)) continue;
+        const align = ((x - head.x) * h[0] + (y - head.y) * h[1]) / d;
+        const score = align + rng.nextF32() * 0.6;
+        if (score > bestScore) { bestScore = score; best = { x, y }; }
+      }
+      return best;
+    }
+    function aPlanBait(b, rng) {
+      if (b.foods.length >= A_MAX_FOODS) return null;
+      const head = aHead(b);
+      let best = null, bestScore = -Infinity;
+      for (let y = 0; y < A_ROWS; y++) for (let x = 0; x < A_COLS; x++) {
+        const d = aManh(head, { x, y });
+        if (d < A_MIN_BAIT_DIST || d > 7) continue;
+        if (!aCanPlace(b, x, y)) continue;
+        const rockAdj = A_DIRS.some(([dx, dy]) => b.rocks.some((r) => r.x === x + dx && r.y === y + dy));
+        if (!rockAdj) continue;
+        const score = aBlockedNeighbors(b, { x, y }) + rng.nextF32() * 0.5;
+        if (score > bestScore) { bestScore = score; best = { x, y }; }
+      }
+      return best;
+    }
+    function aPlanBlock(b, rng) {
+      const head = aHead(b), target = aNearestFood(b, head);
+      let best = null, bestScore = -Infinity;
+      for (let y = 0; y < A_ROWS; y++) for (let x = 0; x < A_COLS; x++) {
+        if (!aCanPlace(b, x, y)) continue;
+        const pos = { x, y };
+        let score = aBlockedNeighbors(b, pos) * 2.0;
+        if (target) {
+          const span = Math.max(1, aManh(head, target));
+          const detour = (aManh(head, pos) + aManh(pos, target)) / span;
+          score += Math.max(0.0, 2.0 - detour);
+        }
+        score += rng.nextF32() * 0.4;
+        if (score > bestScore) { bestScore = score; best = pos; }
+      }
+      return best;
+    }
+
+    // ---- linear bandit policy (mirrored) ----
+    function aNewPolicy() {
+      return {
+        w: Array.from({ length: A_N_ACTIONS }, () => new Float64Array(A_N_FEATURES)),
+        eps: A_EPS_START, baseline: 0.0, generation: 0, cumReward: 0.0,
+        actionCounts: [0, 0, 0, 0],
+      };
+    }
+    function aQValues(p, f) {
+      const q = [0, 0, 0, 0];
+      for (let a = 0; a < A_N_ACTIONS; a++) { let z = 0; for (let i = 0; i < A_N_FEATURES; i++) z += p.w[a][i] * f[i]; q[a] = z; }
+      return q;
+    }
+    function aPolicyChoose(p, rng, f) {
+      const q = aQValues(p, f);
+      const explored = rng.nextF32() < p.eps;
+      let action;
+      if (explored) action = rng.range(A_N_ACTIONS);
+      else { let best = 0; for (let a = 1; a < A_N_ACTIONS; a++) if (q[a] > q[best]) best = a; action = best; }
+      p.actionCounts[action]++;
+      return action;
+    }
+    function aPolicyObserveOne(p, action, f, reward) {
+      const adv = reward - p.baseline;
+      for (let i = 0; i < A_N_FEATURES; i++) p.w[action][i] += A_LR * adv * f[i];
+      p.baseline += A_BASELINE_LR * (reward - p.baseline);
+      p.cumReward += reward;
+    }
+    const aEpisodeReward = (score) => Math.min(0.0, Math.max(A_EPISODE_REWARD_CLIP, -(score / 50.0)));
+
+    // ---- pilot move with the fear-gated trap-avoidance override (mirrored) ----
+    function aAdaptedStep(b, fearGain, rng) {
+      const action = aPilotAction(aPilotSensors(b));
+      if (fearGain <= 0.0) return action;
+      const openness = (a) => {
+        const d = a === 1 ? (b.dir + 3) % 4 : a === 2 ? (b.dir + 1) % 4 : b.dir;
+        const np = aNextPos(b, aHead(b), d);
+        return aIsDanger(b, np) ? -1 : aSafeNeighbors(b, np);
+      };
+      const cur = openness(action);
+      if (cur > 1) return action;
+      const food = aNearestFood(b, aHead(b));
+      let best = null; // [action, openness, foodDist]
+      for (const a of [1, 2]) {
+        const o = openness(a);
+        if (o < 2) continue;
+        const d = a === 1 ? (b.dir + 3) % 4 : (b.dir + 1) % 4;
+        const np = aNextPos(b, aHead(b), d);
+        const fd = food ? aManh(np, food) : 2147483647;
+        if (!best || fd < best[2]) best = [a, o, fd];
+      }
+      if (!best) for (const a of [1, 2]) { const o = openness(a); if (o > cur && (!best || o > best[1])) best = [a, o, 2147483647]; }
+      if (!best) return action;
+      return rng.nextF32() < aClamp01(fearGain / A_FEAR_FULL) ? best[0] : action;
+    }
+
+    function aSyncFood(b, rng) {
+      while (b.foods.filter((f) => !f.bait).length > A_FOOD_TARGET) {
+        const pos = b.foods.findIndex((f) => !f.bait);
+        if (pos === -1) break;
+        b.foods.splice(pos, 1);
+      }
+      let tries = 0;
+      while (b.foods.length < A_FOOD_TARGET && tries < 200) {
+        tries++;
+        const x = rng.range(A_COLS), y = rng.range(A_ROWS);
+        const occupied = b.worm.some((s) => s.x === x && s.y === y) || b.rocks.some((r) => r.x === x && r.y === y) || b.foods.some((f) => f.x === x && f.y === y);
+        if (!occupied) b.foods.push({ x, y, bait: false });
+      }
+    }
+
+    const aMean = (v) => (v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0.0);
+
+    function aComputeVerdict(series, control) {
+      const n = series.length;
+      const controlScores = control.map((g) => g.score);
+      const controlMean = aMean(controlScores);
+      if (n === 0) return { directorImproved: false, firstHalfMeanScore: 0, secondHalfMeanScore: 0, peakScoreGen: 0, dipThenRecover: false, fearGainEnd: 0, controlMean, adversarialMean: 0, survivalVsControl: 0 };
+      const half = Math.floor(n / 2);
+      const scores = series.map((g) => g.score);
+      const advMean = aMean(scores);
+      const ctrlTicks = aMean(control.map((g) => g.ticks));
+      const advTicks = aMean(series.map((g) => g.ticks));
+      const survivalVsControl = ctrlTicks > 0 ? advTicks / ctrlTicks : 0.0;
+      let peakGen = 0, peak = -1;
+      for (const g of series) if (g.score > peak) { peak = g.score; peakGen = g.gen; }
+      const directorImproved = advMean < controlMean - A_IMPROVE_MARGIN;
+      // dip_then_recover: smoothed trough in the middle 60% clearly below the
+      // opening, followed by a recovery of at least a third of the dip.
+      let dipThenRecover = false;
+      {
+        const w = Math.min(12, Math.max(5, Math.floor(n / 8)));
+        const win = Math.min(w, n);
+        const smooth = [];
+        for (let i = 0; i + win <= n; i++) smooth.push(aMean(scores.slice(i, i + win)));
+        const sn = smooth.length;
+        if (sn >= 4) {
+          const head = Math.max(1, Math.floor(sn / 6)), tail = Math.max(1, Math.floor(sn / 6));
+          const opening = aMean(smooth.slice(0, head));
+          const late = aMean(smooth.slice(sn - tail));
+          const lo = Math.max(1, Math.floor(sn / 5)), hi = Math.max(lo + 1, Math.floor((sn * 4) / 5));
+          let trough = Infinity;
+          for (let i = lo; i < hi; i++) trough = Math.min(trough, smooth[i]);
+          const dip = opening - trough;
+          dipThenRecover = dip > 0.25 * opening && late > trough + 0.35 * dip;
+        }
+      }
+      return {
+        directorImproved,
+        firstHalfMeanScore: aMean(scores.slice(0, half)),
+        secondHalfMeanScore: aMean(scores.slice(half)),
+        peakScoreGen: peakGen, dipThenRecover,
+        fearGainEnd: series[n - 1].fearGain,
+        controlMean, adversarialMean: advMean, survivalVsControl,
+      };
+    }
+
+    // No-director control: same frozen pilot, same per-generation food layout.
+    function aRunControl(generations, seed) {
+      const series = [];
+      for (let gen = 0; gen < generations; gen++) {
+        const b = aNewBoard();
+        const foodRng = new A_Rng((seed + 1 + gen) >>> 0);
+        aSyncFood(b, foodRng);
+        let score = 0, ticks = 0;
+        for (;;) {
+          ticks++;
+          const action = aPilotAction(aPilotSensors(b));
+          if (action === 1) b.dir = (b.dir + 3) % 4; else if (action === 2) b.dir = (b.dir + 1) % 4;
+          const next = aNextPos(b, aHead(b), b.dir);
+          if (aIsDanger(b, next)) break;
+          b.worm.unshift(next);
+          const fi = b.foods.findIndex((f) => f.x === next.x && f.y === next.y);
+          if (fi !== -1) { b.foods.splice(fi, 1); score += 10; aSyncFood(b, foodRng); } else b.worm.pop();
+          if (ticks >= A_MAX_GEN_TICKS) break;
+        }
+        series.push({ gen, score, ticks, reward: aEpisodeReward(score), fearGain: 0.0, actions: [0, 0, 0, 0], placed: 0, blocked: 0, minPlaceDist: null });
+      }
+      return series;
+    }
+
+    // Headless adversarial replay — mirrors Rust run_sim (dual per-generation
+    // RNG streams, causal crash credit, lure assist, bait-eaten penalty).
+    function aRunSim(generations, seed, adaptPilot) {
+      const control = aRunControl(generations, seed);
+      const policy = aNewPolicy();
+      const series = [];
+      let fearGain = 0.0;
+      const actionStats = Array.from({ length: A_N_ACTIONS }, () => ({ chosen: 0, placed: 0, blocked: 0, crashCredits: 0, lureCredits: 0, baitEaten: 0 }));
+
+      for (let gen = 0; gen < generations; gen++) {
+        const foodRng = new A_Rng((seed + 1 + gen) >>> 0);
+        const actRng = new A_Rng((seed + 100003 + gen) >>> 0);
+        const b = aNewBoard();
+        aSyncFood(b, foodRng);
+        let momentum = 0.0;
+        const rockSources = new Map(); // aKey -> [action, features]
+        let lastBait = null; // [cell, features]
+        const actions = [0, 0, 0, 0];
+        let placed = 0, blocked = 0, minPlaceDist = null, score = 0, ticks = 0, died = false;
+
+        for (;;) {
+          ticks++;
+          const fear = adaptPilot ? fearGain : 0.0;
+          const action = aAdaptedStep(b, fear, actRng);
+          if (action === 1) b.dir = (b.dir + 3) % 4; else if (action === 2) b.dir = (b.dir + 1) % 4;
+
+          const next = aNextPos(b, aHead(b), b.dir);
+          if (aIsDanger(b, next)) {
+            died = true;
+            const src = rockSources.get(aKey(next.x, next.y));
+            if (src) { actionStats[src[0]].crashCredits++; aPolicyObserveOne(policy, src[0], src[1], A_CRASH_REWARD); }
+            if (lastBait && aCheb(next, lastBait[0]) <= A_LURE_RADIUS) { actionStats[1].lureCredits++; aPolicyObserveOne(policy, 1, lastBait[1], A_LURE_CREDIT); }
+            break;
+          }
+          b.worm.unshift(next);
+          const fi = b.foods.findIndex((f) => f.x === next.x && f.y === next.y);
+          if (fi !== -1) {
+            const wasBait = b.foods[fi].bait;
+            b.foods.splice(fi, 1);
+            score += 10;
+            momentum = 0.95 * momentum + 0.05;
+            if (adaptPilot) fearGain = Math.max(0.0, fearGain - A_FEAR_FOOD_DECAY);
+            if (wasBait) { actionStats[1].baitEaten++; if (lastBait) aPolicyObserveOne(policy, 1, lastBait[1], -A_EAT_PENALTY); lastBait = null; }
+            aSyncFood(b, foodRng);
+          } else { b.worm.pop(); momentum = 0.95 * momentum; }
+
+          if (ticks >= A_MAX_GEN_TICKS) break;
+
+          if (ticks % A_ADV_INTERVAL === 0) {
+            const feats = aDirectorFeatures(b, momentum);
+            const da = aPolicyChoose(policy, actRng, feats);
+            actions[da]++; actionStats[da].chosen++;
+            let cell = null, isBait = false, isBlocked = false;
+            if (da === 0) { cell = aPlanHazard(b, actRng); if (cell && !aWinnableAfter(b, cell.x, cell.y)) { cell = null; isBlocked = true; } }
+            else if (da === 1) { cell = aPlanBait(b, actRng); isBait = true; }
+            else if (da === 2) { cell = aPlanBlock(b, actRng); if (cell && !aWinnableAfter(b, cell.x, cell.y)) { cell = null; isBlocked = true; } }
+            if (isBlocked || !cell) { blocked++; actionStats[da].blocked++; }
+            else {
+              placed++; actionStats[da].placed++;
+              const dist = aCheb(aHead(b), cell);
+              minPlaceDist = (minPlaceDist == null) ? dist : Math.min(minPlaceDist, dist);
+              if (da === 0 || da === 2) { b.rocks.push(cell); rockSources.set(aKey(cell.x, cell.y), [da, feats]); }
+              if (da === 1) { b.foods.push({ x: cell.x, y: cell.y, bait: true }); lastBait = [cell, feats]; }
+            }
+          }
+        }
+
+        const reward = aEpisodeReward(score);
+        policy.generation++;
+        policy.eps = Math.max(A_EPS_FLOOR, policy.eps * A_EPS_DECAY);
+        if (adaptPilot && died) fearGain = Math.min(A_FEAR_MAX, fearGain + A_FEAR_DEATH_BUMP);
+        series.push({ gen, score, ticks, reward, fearGain, actions, placed, blocked, minPlaceDist });
+      }
+
+      return {
+        generations, seed, adaptPilot,
+        verdict: aComputeVerdict(series, control),
+        policy: { eps: policy.eps, generation: policy.generation, cumReward: policy.cumReward, baseline: policy.baseline, actionCounts: policy.actionCounts.slice() },
+        series, actionStats, control,
+      };
+    }
+
+    // =========================================================================
+    // 4b. LIVE adversarial director + both-sides chart
+    // =========================================================================
+    const advLive = {
+      on: false, policy: aNewPolicy(), rng: new A_Rng(12345),
+      momentum: 0, tick: 0, rockSources: new Map(), lastBait: null,
+      generation: 0, deaths: 0, placedTotal: 0, blockedTotal: 0,
+    };
+    let advChartReport = null;
+
+    function advUpdateLiveStatus() {
+      const el = document.getElementById("adv-live-status");
+      if (el) el.textContent = `gen ${advLive.generation} · deaths ${advLive.deaths} · placed ${advLive.placedTotal} · blocked ${advLive.blockedTotal} · eps ${advLive.policy.eps.toFixed(2)}`;
+    }
+
+    // Build a read-only board view over the LIVE game state for planning +
+    // guardrails (shares the rock/food/worm references so checks see live state).
+    function advLiveView() {
+      return {
+        worm: game.worm, dir: game.dirIdx, rocks: game.rocks,
+        foods: game.foods.map((f) => ({ x: f.x, y: f.y, bait: !!f.bait })),
+        wrap: game.env.walls === "WRAP",
+      };
+    }
+
+    // One live director decision: choose + place under the exact guardrails.
+    function advLiveAct() {
+      const view = advLiveView();
+      const feats = aDirectorFeatures(view, advLive.momentum);
+      const da = aPolicyChoose(advLive.policy, advLive.rng, feats);
+      let cell = null, isBait = false, isBlocked = false;
+      if (da === 0) { cell = aPlanHazard(view, advLive.rng); if (cell && !aWinnableAfter(view, cell.x, cell.y)) { cell = null; isBlocked = true; } }
+      else if (da === 1) { cell = aPlanBait(view, advLive.rng); isBait = true; }
+      else if (da === 2) { cell = aPlanBlock(view, advLive.rng); if (cell && !aWinnableAfter(view, cell.x, cell.y)) { cell = null; isBlocked = true; } }
+      if (isBlocked || !cell) { advLive.blockedTotal++; return; }
+      if (isBait) {
+        game.foods.push({ x: cell.x, y: cell.y, bait: true, phase: Math.random() * Math.PI * 2 });
+        advLive.lastBait = [cell, feats];
+      } else {
+        game.rocks.push({ x: cell.x, y: cell.y });
+        advLive.rockSources.set(aKey(cell.x, cell.y), [da, feats]);
+      }
+      advLive.placedTotal++;
+    }
+
+    // Credit a live crash to the action that placed the rock (causal, mirrored).
+    function advLiveCrashCredit(next) {
+      const src = advLive.rockSources.get(aKey(next.x, next.y));
+      if (src) aPolicyObserveOne(advLive.policy, src[0], src[1], A_CRASH_REWARD);
+      if (advLive.lastBait && aCheb(next, advLive.lastBait[0]) <= A_LURE_RADIUS) aPolicyObserveOne(advLive.policy, 1, advLive.lastBait[1], A_LURE_CREDIT);
+    }
+    // Credit an eaten bait (the literal +10 score delta the director loses).
+    function advLiveBaitCredit() {
+      if (advLive.lastBait) aPolicyObserveOne(advLive.policy, 1, advLive.lastBait[1], -A_EAT_PENALTY);
+      advLive.lastBait = null;
+    }
+    // New worm life = new generation for the director: policy persists and keeps
+    // learning; per-generation credit state resets (mirrors run_sim).
+    function advResetGeneration() {
+      advLive.generation++;
+      advLive.momentum = 0; advLive.tick = 0;
+      advLive.rockSources = new Map(); advLive.lastBait = null;
+      advLive.policy.generation++;
+      advLive.policy.eps = Math.max(A_EPS_FLOOR, advLive.policy.eps * A_EPS_DECAY);
+    }
+
+    // ---- both-sides improvement chart ----
+    function advRunChart(seed = 7, generations = 60) {
+      const status = document.getElementById("adv-sim-status");
+      if (status) status.textContent = "Running headless replay…";
+      // Yield to the browser so the status paints before the (synchronous) sim.
+      setTimeout(() => {
+        const rep = aRunSim(generations, seed, true);
+        advChartReport = rep;
+        advRenderChart(rep);
+        if (status) status.textContent = `${generations} generations · seed ${seed}`;
+      }, 16);
+    }
+
+    function advMovingAvg(v, w) {
+      const out = [];
+      for (let i = 0; i < v.length; i++) {
+        const a = Math.max(0, i - w + 1);
+        out.push(aMean(v.slice(a, i + 1)));
+      }
+      return out;
+    }
+
+    function advRenderChart(rep) {
+      const cv = document.getElementById("adv-chart");
+      if (!cv) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = cv.clientWidth || 600, cssH = 240;
+      cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+      const g = cv.getContext("2d");
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, cssW, cssH);
+      const padL = 34, padR = 30, padT = 12, padB = 22;
+      const plotW = cssW - padL - padR, plotH = cssH - padT - padB;
+      const n = rep.series.length;
+      const advScores = rep.series.map((r) => r.score);
+      const ctrlScores = rep.control.map((r) => r.score);
+      const fears = rep.series.map((r) => r.fearGain);
+      const maxScore = Math.max(10, ...advScores, ...ctrlScores);
+      const xAt = (i) => padL + (n <= 1 ? 0 : (i / (n - 1)) * plotW);
+      const yScore = (s) => padT + plotH - (s / maxScore) * plotH;
+      const yFear = (f) => padT + plotH - (f / A_FEAR_MAX) * plotH;
+
+      // grid + axes
+      g.strokeStyle = "#1e293b"; g.fillStyle = "#64748b"; g.font = "9px ui-monospace, monospace"; g.lineWidth = 1;
+      const scoreSteps = 4;
+      for (let i = 0; i <= scoreSteps; i++) {
+        const sVal = (maxScore / scoreSteps) * i, y = yScore(sVal);
+        g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + plotW, y); g.stroke();
+        g.fillText(String(Math.round(sVal)), 6, y + 3);
+      }
+      for (let i = 0; i <= 4; i++) { const fVal = (A_FEAR_MAX / 4) * i; g.fillText(fVal.toFixed(1), padL + plotW + 6, yFear(fVal) + 3); }
+      g.fillStyle = "#475569";
+      for (let i = 0; i < n; i += Math.ceil(n / 6)) g.fillText(String(i), xAt(i) - 4, cssH - 8);
+
+      const line = (vals, yFn, color, width, dash) => {
+        g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []);
+        g.beginPath();
+        vals.forEach((v, i) => { const x = xAt(i), y = yFn(v); if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
+        g.stroke(); g.setLineDash([]);
+      };
+      const w = Math.max(3, Math.round(n / 12));
+      // control (dashed) + its moving average
+      line(ctrlScores, yScore, "#64748b", 1, [4, 3]);
+      line(advMovingAvg(ctrlScores, w), yScore, "#94a3b8", 1.5);
+      // adversarial score + moving average
+      line(advScores, yScore, "#22d3ee", 1, []);
+      line(advMovingAvg(advScores, w), yScore, "#06b6d4", 2);
+      // fear gain (rose, right axis)
+      line(fears, yFear, "#fb7185", 1.5);
+
+      // verdict chips
+      const v = rep.verdict;
+      const chip = (label, value, tone) =>
+        `<div class="rounded-lg bg-slate-800/60 border border-slate-700 px-2 py-1.5"><div class="text-slate-400">${label}</div><div class="font-mono font-semibold ${tone}">${value}</div></div>`;
+      const el = document.getElementById("adv-verdict");
+      if (el) {
+        el.innerHTML =
+          chip("Director improves", v.directorImproved ? "YES ✓" : "no", v.directorImproved ? "text-emerald-400" : "text-slate-300") +
+          chip("Adversarial vs control", `${v.adversarialMean.toFixed(0)} < ${v.controlMean.toFixed(0)}`, "text-cyan-300") +
+          chip("Pilot survival", `${v.survivalVsControl.toFixed(2)}× control`, v.survivalVsControl > 1 ? "text-emerald-400" : "text-slate-300") +
+          chip("Fear gain (end)", v.fearGainEnd.toFixed(2), "text-rose-300") +
+          chip("Dip → recover", v.dipThenRecover ? "yes ✓" : "partial", v.dipThenRecover ? "text-emerald-400" : "text-amber-300") +
+          chip("Director action mix", rep.policy.actionCounts.map((c, i) => `${["H", "B", "K", "P"][i]}${c}`).join(" "), "text-slate-300");
+      }
+    }
+
     // Event Listeners
     document.getElementById("btn-apply-env").addEventListener("click", () => applyEnvironmentPrompt(true));
 
@@ -978,6 +1623,32 @@
       sfxEnabled = !sfxEnabled;
       document.getElementById("btn-sound").textContent = sfxEnabled ? "SFX: On" : "SFX: Off";
     });
+
+    // Adversarial director toggle (issue #5): flip the world from decorator to
+    // opponent. The live director learns a zero-sum placement policy across
+    // worm deaths; the panel replays both-sides improvement headlessly.
+    document.getElementById("btn-adv").addEventListener("click", () => {
+      advLive.on = !advLive.on;
+      const btn = document.getElementById("btn-adv");
+      btn.textContent = advLive.on ? "Adversarial: On" : "Adversarial: Off";
+      btn.className = advLive.on
+        ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition"
+        : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 transition";
+      document.getElementById("adv-panel").classList.toggle("hidden", !advLive.on);
+      if (advLive.on) {
+        // Fresh director policy + clean board when switching adversarial on.
+        advLive.policy = aNewPolicy();
+        advLive.rng = new A_Rng((Date.now() >>> 0) || 12345);
+        advLive.generation = 0; advLive.deaths = 0; advLive.placedTotal = 0; advLive.blockedTotal = 0;
+        resetGame(); // clears the board; advResetGeneration opens the first generation
+        advUpdateLiveStatus();
+        advRunChart(); // render the both-sides improvement chart
+      } else {
+        advUpdateLiveStatus();
+      }
+    });
+
+    document.getElementById("btn-adv-sim").addEventListener("click", () => advRunChart());
 
     document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
       game.allowIo = e.target.checked;

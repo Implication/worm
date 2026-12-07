@@ -8,6 +8,7 @@ use spin_sdk::http_service;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
+mod adversary;
 mod brains;
 mod weights;
 
@@ -47,11 +48,40 @@ mod stats {
     pub static META: AtomicUsize = AtomicUsize::new(0);
     pub static SELFTEST: AtomicUsize = AtomicUsize::new(0);
     pub static STATS: AtomicUsize = AtomicUsize::new(0);
+    pub static ADVERSARY: AtomicUsize = AtomicUsize::new(0);
     pub static HTML: AtomicUsize = AtomicUsize::new(0);
     pub static OTHER: AtomicUsize = AtomicUsize::new(0);
     pub fn bump(c: &AtomicUsize) { c.fetch_add(1, Ordering::Relaxed); }
 }
 static PROMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Server-side adversarial director state (issue #5): the API flag, the live
+/// bandit policy, and the reported generation history. The browser game runs
+/// its own mirrored copy; API consumers drive this one through
+/// /api/adversarial{,/decide,/observe,/simulate}.
+struct AdvServer {
+    enabled: bool,
+    policy: adversary::Policy,
+    history: Vec<adversary::GenRecord>,
+    placed: usize,
+    blocked: usize,
+    /// Guardrail violations observed — must stay 0 forever.
+    violations: usize,
+}
+impl AdvServer {
+    const fn new() -> Self {
+        AdvServer {
+            enabled: false,
+            policy: adversary::Policy::new(),
+            history: Vec::new(),
+            placed: 0,
+            blocked: 0,
+            violations: 0,
+        }
+    }
+}
+static ADV_STATE: Mutex<AdvServer> = Mutex::new(AdvServer::new());
+const ADV_HISTORY_CAP: usize = 200;
 
 #[http_service]
 async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
@@ -76,7 +106,14 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 "brains": {
                     "autopilot": {"in": 8, "hidden": 12, "out": 3, "actions": ["straight", "left", "right"]},
                     "director": {"in": 128, "hidden": 16, "logits": 14,
-                        "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()}
+                        "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()},
+                    "adversarial_director": {
+                        "kind": "linear bandit over placement actions",
+                        "actions": adversary::ACTION_LABELS,
+                        "features": adversary::FEATURE_LABELS,
+                        "reward": "zero-sum: windowed r = -(worm score delta) per apple eaten + crash bonus when the worm's run ends",
+                        "guardrails": {"min_safe_dist_chebyshev": adversary::MIN_SAFE_DIST, "max_rocks": adversary::MAX_ROCKS}
+                    }
                 },
                 "endpoints": [
                     "GET /            game UI (wasm runs in your browser)",
@@ -86,7 +123,12 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                     "POST /api/step   {sensors:[8]} -> {action,label,probs}",
                     "POST /api/director {text} -> {speed,theme,walls,obstacles,food}",
                     "POST /api/director/compare {texts:[..]} -> [patches]",
-                    "GET /api/selftest  curated-prompt + sensor parity check",
+                    "GET /api/adversarial           adversarial mode state + guardrails + policy",
+                    "POST /api/adversarial          {adversarial:bool, reset?:bool} -> toggle the mode flag",
+                    "POST /api/adversarial/decide   {features:[8]} -> {action,label,q,eps}",
+                    "POST /api/adversarial/observe  {action,reward,features:[8]} -> policy update",
+                    "POST /api/adversarial/simulate {generations?,seed?,adapt_pilot?} -> chart series + improvement verdict",
+                    "GET /api/selftest  curated-prompt + sensor parity + adversarial guardrail/improvement probes",
                     "GET /api/stats   in-component request counters",
                     "POST /api/prompt  {text} -> append to prompt board",
                     "GET /api/prompt   last 10 prompt-board entries"
@@ -124,6 +166,111 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 out.push(p);
             }
             Ok(json(200, serde_json::Value::Array(out)))
+        }
+        ("GET", "/api/adversarial") => {
+            stats::bump(&stats::ADVERSARY);
+            Ok(json(200, adversarial_state_json()))
+        }
+        ("POST", "/api/adversarial") => {
+            stats::bump(&stats::ADVERSARY);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let enabled = v.get("adversarial").and_then(|a| a.as_bool());
+            let enabled = match enabled {
+                Some(b) => b,
+                None => anyhow::bail!("missing or non-boolean \"adversarial\" flag"),
+            };
+            let reset = v.get("reset").and_then(|r| r.as_bool()).unwrap_or(false);
+            let mut st = ADV_STATE.lock().unwrap();
+            st.enabled = enabled;
+            if reset {
+                st.policy = adversary::Policy::new();
+                st.history.clear();
+                st.placed = 0;
+                st.blocked = 0;
+                st.violations = 0;
+            }
+            Ok(json(200, serde_json::json!({"adversarial": st.enabled, "reset": reset})))
+        }
+        ("POST", "/api/adversarial/decide") => {
+            stats::bump(&stats::ADVERSARY);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let feats = parse_adv_features(&v)?;
+            let mut st = ADV_STATE.lock().unwrap();
+            let (action, explored) = st.policy.choose(&mut adversary::Rng::new(0x5EED), &feats);
+            let q = st.policy.q_values(&feats);
+            Ok(json(200, serde_json::json!({
+                "action": action,
+                "label": adversary::ACTION_LABELS[action],
+                "explored": explored,
+                "q": q,
+                "eps": st.policy.eps
+            })))
+        }
+        ("POST", "/api/adversarial/observe") => {
+            stats::bump(&stats::ADVERSARY);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let action = v.get("action").and_then(|a| a.as_u64());
+            let action = match action {
+                Some(a) if (a as usize) < adversary::N_ACTIONS => a as usize,
+                _ => anyhow::bail!("action must be 0..={}", adversary::N_ACTIONS - 1),
+            };
+            let reward = v.get("reward").and_then(|r| r.as_f64());
+            let reward = match reward {
+                Some(r) => r as f32,
+                None => anyhow::bail!("missing or non-numeric \"reward\" (worm score delta, negated)"),
+            };
+            let feats = parse_adv_features(&v)?;
+            let mut st = ADV_STATE.lock().unwrap();
+            st.policy.observe_one(action, &feats, reward);
+            // Each observe closes one reported generation: decay exploration
+            // and keep a bounded history, mirroring observe_episode bookkeeping.
+            st.policy.eps = (st.policy.eps * adversary::EPS_DECAY).max(adversary::EPS_FLOOR);
+            let rec = adversary::GenRecord {
+                gen: st.policy.generation,
+                // Approximate: reward is clipped at -1.5, so very high scores
+                // compress here. Callers charting exact scores should use
+                // /api/adversarial/simulate series instead.
+                score: ((-reward * 50.0).round().max(0.0)) as u32,
+                ticks: 0,
+                reward,
+                fear_gain: 0.0,
+                actions: {
+                    let mut a = [0usize; adversary::N_ACTIONS];
+                    a[action] = 1;
+                    a
+                },
+                placed: 0,
+                blocked: 0,
+                min_place_dist: None,
+            };
+            st.history.push(rec);
+            if st.history.len() > ADV_HISTORY_CAP {
+                st.history.remove(0);
+            }
+            st.policy.generation += 1;
+            Ok(json(200, serde_json::json!({
+                "ok": true,
+                "generation": st.policy.generation,
+                "eps": st.policy.eps,
+                "cum_reward": st.policy.cum_reward,
+                "baseline": st.policy.baseline
+            })))
+        }
+        ("POST", "/api/adversarial/simulate") => {
+            stats::bump(&stats::ADVERSARY);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let generations = v.get("generations").and_then(|g| g.as_u64()).unwrap_or(30);
+            if generations < 1 || generations > 200 {
+                anyhow::bail!("generations must be 1..=200");
+            }
+            let seed = v.get("seed").and_then(|s| s.as_u64()).unwrap_or(7);
+            let adapt_pilot = v.get("adapt_pilot").and_then(|a| a.as_bool()).unwrap_or(false);
+            let report = adversary::run_sim(generations as u32, seed, adapt_pilot);
+            Ok(json(200, sim_report_json(&report)))
         }
         ("POST", "/api/prompt") => {
             stats::bump(&stats::PROMPT_SAVE);
@@ -164,6 +311,7 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
             Ok(json(200, serde_json::json!({
                 "prompts": {"passed": prompts_ok, "total": CURATED.len()},
                 "sensors": {"passed": sensors_ok, "total": SELFTEST_SENSORS.len()},
+                "adversarial": adversarial_selftest(),
                 "prompt_details": details,
                 "sensor_details": sdetails
             })))
@@ -176,6 +324,7 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 "step": stats::STEP.load(Ordering::Relaxed),
                 "director": stats::DIRECTOR.load(Ordering::Relaxed),
                 "compare": stats::COMPARE.load(Ordering::Relaxed),
+                "adversary": stats::ADVERSARY.load(Ordering::Relaxed),
                 "prompt_save": stats::PROMPT_SAVE.load(Ordering::Relaxed),
                 "prompt_get": stats::PROMPT_GET.load(Ordering::Relaxed),
                 "meta": stats::META.load(Ordering::Relaxed),
@@ -201,6 +350,8 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 <li><code>curl -X POST HOST/api/director -d '{"text":"volcano lava maze with solid walls and turbo speed"}'</code></li>
 <li><code>curl -X POST HOST/api/step -d '{"sensors":[1,0,0,1,0,0,0,0]}'</code></li>
 <li><code>curl -X POST HOST/api/director/compare -d '{"texts":["slow zen garden","turbo cyberpunk feast"]}'</code></li>
+<li><code>curl HOST/api/adversarial</code> &middot; <code>curl -X POST HOST/api/adversarial -d '{"adversarial":true}'</code></li>
+<li><code>curl -X POST HOST/api/adversarial/simulate -d '{"generations":30,"seed":7}'</code> &middot; add <code>"adapt_pilot":true</code> for the minimax dynamics</li>
 <li><code>curl HOST/api/selftest</code> &middot; <code>curl HOST/api/meta</code> &middot; <code>curl HOST/api/stats</code></li>
 <li><code>curl -X POST HOST/api/prompt -d '{"text":"matrix hacker terminal with food frenzy"}'</code> then <code>curl HOST/api/prompt</code></li>
 </ul>
@@ -214,6 +365,215 @@ fn director_patch(text: &str) -> serde_json::Value {
         patch.insert(name.to_string(), serde_json::json!(values[idx[i]]));
     }
     serde_json::Value::Object(patch)
+}
+
+fn parse_adv_features(v: &serde_json::Value) -> anyhow::Result<[f32; adversary::N_FEATURES]> {
+    let arr = v
+        .get("features")
+        .and_then(|s| s.as_array())
+        .ok_or_else(|| anyhow::anyhow!("missing features array"))?;
+    if arr.len() != adversary::N_FEATURES {
+        anyhow::bail!(
+            "features must have {} entries ({}), got {}",
+            adversary::N_FEATURES,
+            adversary::FEATURE_LABELS.join(","),
+            arr.len()
+        );
+    }
+    let mut out = [0.0f32; adversary::N_FEATURES];
+    for (i, item) in arr.iter().enumerate() {
+        out[i] = item
+            .as_f64()
+            .ok_or_else(|| anyhow::anyhow!("feature {} not a number", i))? as f32;
+    }
+    Ok(out)
+}
+
+fn gen_record_json(g: &adversary::GenRecord) -> serde_json::Value {
+    serde_json::json!({
+        "gen": g.gen,
+        "score": g.score,
+        "ticks": g.ticks,
+        "reward": g.reward,
+        "fear_gain": g.fear_gain,
+        "actions": g.actions,
+        "placed": g.placed,
+        "blocked": g.blocked,
+        "min_place_dist": g.min_place_dist
+    })
+}
+
+fn adversarial_state_json() -> serde_json::Value {
+    let st = ADV_STATE.lock().unwrap();
+    serde_json::json!({
+        "adversarial": st.enabled,
+        "mode": "adversarial-director",
+        "description": "The director opposes the worm: placement actions learned from worm outcomes with zero-sum reward r = -(worm score delta). Every placement passes fairness guardrails.",
+        "actions": (0..adversary::N_ACTIONS).map(|a| serde_json::json!({
+            "action": a,
+            "label": adversary::ACTION_LABELS[a],
+            "desc": match a {
+                0 => "spawn a hazard in the worm's forward cone",
+                1 => "bait an apple near the head at a risky spot",
+                2 => "block the most-connected corridor, biased toward the worm's path",
+                _ => "conserve — place nothing this tick"
+            }
+        })).collect::<Vec<_>>(),
+        "features": adversary::FEATURE_LABELS,
+        "guardrails": {
+            "min_safe_dist_chebyshev": adversary::MIN_SAFE_DIST,
+            "max_rocks": adversary::MAX_ROCKS,
+            "act_every_ticks": adversary::ADV_INTERVAL,
+            "winnability": "head-escape + food-reachability BFS; unwinnable placements are rejected, never forced"
+        },
+        "policy": {
+            "eps": st.policy.eps,
+            "generation": st.policy.generation,
+            "cum_reward": st.policy.cum_reward,
+            "baseline": st.policy.baseline,
+            "action_counts": st.policy.action_counts
+        },
+        "totals": {
+            "placed": st.placed,
+            "blocked_by_guardrail": st.blocked,
+            "guardrail_violations": st.violations
+        },
+        "history": st.history.iter().rev().take(20).rev().map(gen_record_json).collect::<Vec<_>>()
+    })
+}
+
+fn sim_report_json(r: &adversary::SimReport) -> serde_json::Value {
+    serde_json::json!({
+        "generations": r.generations,
+        "seed": r.seed,
+        "adapt_pilot": r.adapt_pilot,
+        "scenario": "22x16 SOLID walls, MAZE pillars, FEAST food, frozen-seed autopilot MLP",
+        "series": r.series.iter().map(gen_record_json).collect::<Vec<_>>(),
+        "control": r.control.iter().map(gen_record_json).collect::<Vec<_>>(),
+        "verdict": {
+            "director_improved": r.verdict.director_improved,
+            "first_half_mean_reward": r.verdict.first_half_mean_reward,
+            "second_half_mean_reward": r.verdict.second_half_mean_reward,
+            "first_half_mean_score": r.verdict.first_half_mean_score,
+            "second_half_mean_score": r.verdict.second_half_mean_score,
+            "peak_score_gen": r.verdict.peak_score_gen,
+            "dip_then_recover": r.verdict.dip_then_recover,
+            "fear_gain_end": r.verdict.fear_gain_end,
+            "control_mean": r.verdict.control_mean,
+            "adversarial_mean": r.verdict.adversarial_mean,
+            "survival_vs_control": r.verdict.survival_vs_control
+        },
+        "policy": {
+            "eps": r.policy.eps,
+            "generation": r.policy.generation,
+            "cum_reward": r.policy.cum_reward,
+            "baseline": r.policy.baseline,
+            "action_counts": r.policy.action_counts
+        },
+        "action_stats": r.action_stats.iter().enumerate().map(|(i, s)| serde_json::json!({
+            "action": adversary::ACTION_LABELS[i],
+            "chosen": s.chosen,
+            "placed": s.placed,
+            "blocked": s.blocked,
+            "crash_credits": s.crash_credits,
+            "lure_credits": s.lure_credits,
+            "bait_eaten": s.bait_eaten
+        })).collect::<Vec<_>>()
+    })
+}
+
+/// Guardrail + improvement probes for /api/selftest (issue #5 acceptance:
+/// safety guardrails prevent unwinnable boards; director policy improves).
+fn adversarial_selftest() -> serde_json::Value {
+    // Probe 1: cells near the head are rejected, the boundary cell is not.
+    let near = adversary::Board {
+        worm: vec![(10, 8), (9, 8), (8, 8), (7, 8)],
+        dir: 0,
+        foods: vec![adversary::Food { x: 15, y: 8, bait: false }],
+        rocks: vec![],
+        wrap: true,
+    };
+    let near_ok = !adversary::can_place(&near, 11, 8)
+        && !adversary::can_place(&near, 12, 9)
+        && adversary::can_place(&near, 13, 8);
+
+    // Probe 2: sealing the last gap to reachable food is rejected as
+    // unwinnable even though it passes the cheap min-distance gate.
+    let mut wall: Vec<(i32, i32)> = Vec::new();
+    for y in 0..adversary::ROWS {
+        if y != 5 {
+            wall.push((8, y));
+        }
+    }
+    let sealed = adversary::Board {
+        worm: vec![(5, 5), (4, 5), (3, 5)],
+        dir: 0,
+        foods: vec![adversary::Food { x: 12, y: 8, bait: false }],
+        rocks: wall,
+        wrap: false,
+    };
+    let seal_ok = adversary::food_reachable(&sealed, &[])
+        && adversary::can_place(&sealed, 8, 5)
+        && !adversary::winnable_after(&sealed, 8, 5);
+
+    // Probe 3: a trapped head forces PASS — no placement may proceed.
+    let trapped = adversary::Board {
+        worm: vec![(0, 0), (0, 1), (0, 2)],
+        dir: 0,
+        foods: vec![adversary::Food { x: 12, y: 8, bait: false }],
+        rocks: vec![(1, 0)],
+        wrap: false,
+    };
+    let trap_ok = !adversary::head_has_escape(&trapped)
+        && !adversary::winnable_after(&trapped, 12, 12);
+
+    // Probe 4: against a frozen autopilot the worm must score less in the
+    // second half of the run as the bandit learns placements.
+    let frozen = adversary::run_sim(30, 7, false);
+    let improve_ok = frozen.verdict.director_improved;
+
+    // Probe 5: with adaptation on, crashes raise the pilot's fear gain.
+    // 40 generations (matching the adaptive_survival_beats_control test) so the
+    // fear layer saturates and probe 6's survival ratio is meaningful.
+    let adaptive = adversary::run_sim(40, 11, true);
+    let adapt_ok = adaptive
+        .series
+        .last()
+        .map_or(false, |g| g.fear_gain > 0.0 && g.fear_gain <= adversary::FEAR_MAX);
+
+    // Probe 6: the fear layer is the autopilot's adaptation — under the
+    // director's hazards the worm must outlive the same brain on the undefended
+    // control board (robust adaptation signal; score recovery is bounded).
+    let surv_ok = adaptive.verdict.survival_vs_control > 1.3;
+
+    let passed = [near_ok, seal_ok, trap_ok, improve_ok, adapt_ok, surv_ok]
+        .iter()
+        .filter(|b| **b)
+        .count();
+    serde_json::json!({
+        "passed": passed,
+        "total": 6,
+        "details": {
+            "min_safe_distance": near_ok,
+            "unwinnable_seal_rejected": seal_ok,
+            "trapped_head_forces_pass": trap_ok,
+            "director_improves_vs_control": improve_ok,
+            "pilot_fear_adapts": adapt_ok,
+            "pilot_survival_beats_control": surv_ok
+        },
+        "frozen_probe": {
+            "first_half_mean_reward": frozen.verdict.first_half_mean_reward,
+            "second_half_mean_reward": frozen.verdict.second_half_mean_reward,
+            "first_half_mean_score": frozen.verdict.first_half_mean_score,
+            "second_half_mean_score": frozen.verdict.second_half_mean_score,
+            "control_mean": frozen.verdict.control_mean,
+            "adversarial_mean": frozen.verdict.adversarial_mean
+        },
+        "adaptive_probe": {
+            "survival_vs_control": adaptive.verdict.survival_vs_control,
+            "fear_gain_end": adaptive.verdict.fear_gain_end
+        }
+    })
 }
 
 async fn read_body(req: Request) -> anyhow::Result<Vec<u8>> {
