@@ -1,8 +1,8 @@
 //! Worm Lab brains as a Spin HTTP component.
 //! The two trained MLPs (autopilot + environment director) behind a JSON API,
-//! plus the original game UI, a batch compare endpoint, a self-test, request
-//! stats, and a rolling prompt board.
-use http_body_util::BodyExt;
+//! plus the Rust/wgpu voxel renderer page, a batch compare endpoint, a
+//! self-test, request stats, and a rolling prompt board.
+use http_body_util::{BodyExt, Full};
 use spin_sdk::http::{IntoResponse, Request, Response, StatusCode};
 use spin_sdk::http_service;
 use std::sync::atomic::Ordering;
@@ -11,7 +11,21 @@ use std::sync::Mutex;
 mod brains;
 mod weights;
 
+/// Concrete WASI HTTP response type. Text and binary asset routes share this
+/// one handler return type: every branch converts its `http::Response<_>` via
+/// `IntoResponse::into_response`.
+type WasipResponse = spin_sdk::wasip3::http::types::Response;
+
 const UI: &str = include_str!("../ui/index.html");
+/// Rust voxel renderer (issue #3): the wasm-bindgen glue + module generated
+/// from the `renderer/` crate. Committed like the other build artifacts
+/// (`weights.rs`, the legacy page's embedded brain wasm) so CI and `spin up`
+/// need no extra build steps. Rebuild instructions: README, "How the Rust
+/// renderer works".
+const RENDERER_GLUE: &str = include_str!("../ui/renderer/worm_renderer.js");
+const RENDERER_WASM: &[u8] = include_bytes!("../ui/renderer/worm_renderer_bg.wasm");
+/// The original 2D client, kept for side-by-side comparison at `/legacy`.
+const LEGACY_UI: &str = include_str!("../ui/legacy.html");
 const HEADS: [(&str, &[&str]); 5] = [
     ("speed", &["SLOW", "NORMAL", "TURBO"]),
     ("theme", &["CYBER", "MATRIX", "GARDEN", "VOLCANO"]),
@@ -54,23 +68,37 @@ mod stats {
 static PROMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[http_service]
-async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
+async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
     stats::TOTAL.fetch_add(1, Ordering::Relaxed);
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     match (method.as_str(), path.as_str()) {
         ("GET", "/") | ("GET", "/index.html") => {
             stats::bump(&stats::HTML);
-            Ok(html(&with_banner(UI)))
+            html(&with_banner(UI))
         }
-        ("GET", "/healthz") => Ok(json(200, serde_json::json!({"status": "ok", "app": "worm-lab-spin"}))),
+        ("GET", "/healthz") => json(200, serde_json::json!({"status": "ok", "app": "worm-lab-spin"})),
         ("GET", "/api") => {
             stats::bump(&stats::HTML);
-            Ok(html(API_PAGE))
+            html(API_PAGE)
+        }
+        ("GET", "/legacy") | ("GET", "/legacy.html") => {
+            stats::bump(&stats::HTML);
+            html(LEGACY_UI)
+        }
+        // Rust voxel renderer assets (issue #3). The glue fetches the wasm
+        // module relative to its own URL, so both live under /renderer/.
+        ("GET", "/renderer/worm_renderer.js") => {
+            stats::bump(&stats::OTHER);
+            resp(200, "text/javascript; charset=utf-8", RENDERER_GLUE.to_string())
+        }
+        ("GET", "/renderer/worm_renderer_bg.wasm") => {
+            stats::bump(&stats::OTHER);
+            bin(200, "application/wasm", RENDERER_WASM)
         }
         ("GET", "/api/meta") => {
             stats::bump(&stats::META);
-            Ok(json(200, serde_json::json!({
+            json(200, serde_json::json!({
                 "app": "worm-lab-spin",
                 "kind": "spin http component (wasm32-wasip2)",
                 "brains": {
@@ -79,9 +107,12 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                         "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()}
                 },
                 "endpoints": [
-                    "GET /            game UI (wasm runs in your browser)",
+                    "GET /            game UI — Rust/wgpu voxel renderer (wasm runs in your browser)",
                     "GET /healthz     liveness",
                     "GET /api         this page",
+                    "GET /legacy      the original 2D client",
+                    "GET /renderer/worm_renderer.js      wasm-bindgen glue for the Rust renderer",
+                    "GET /renderer/worm_renderer_bg.wasm the Rust renderer wasm module",
                     "GET /api/meta    model card",
                     "POST /api/step   {sensors:[8]} -> {action,label,probs}",
                     "POST /api/director {text} -> {speed,theme,walls,obstacles,food}",
@@ -92,7 +123,7 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                     "GET /api/prompt   last 10 prompt-board entries"
                 ],
                 "provenance": "weights ported from build_worm_wasm.py (seeds 7 and 123)"
-            })))
+            }))
         }
         ("POST", "/api/step") => {
             stats::bump(&stats::STEP);
@@ -101,14 +132,14 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
             let sensors = parse_sensors(&v)?;
             let (action, probs) = brains::step(&sensors);
             let label = ["straight", "left", "right"][action];
-            Ok(json(200, serde_json::json!({"action": action, "label": label, "probs": probs})))
+            json(200, serde_json::json!({"action": action, "label": label, "probs": probs}))
         }
         ("POST", "/api/director") => {
             stats::bump(&stats::DIRECTOR);
             let body = read_body(req).await?;
             let v: serde_json::Value = serde_json::from_slice(&body)?;
             let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("");
-            Ok(json(200, director_patch(text)))
+            json(200, director_patch(text))
         }
         ("POST", "/api/director/compare") => {
             stats::bump(&stats::COMPARE);
@@ -123,7 +154,7 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 if let Some(obj) = p.as_object_mut() { obj.insert("text".into(), serde_json::json!(text)); }
                 out.push(p);
             }
-            Ok(json(200, serde_json::Value::Array(out)))
+            json(200, serde_json::Value::Array(out))
         }
         ("POST", "/api/prompt") => {
             stats::bump(&stats::PROMPT_SAVE);
@@ -135,13 +166,13 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
             let mut board = PROMPTS.lock().unwrap();
             board.push(serde_json::to_string(&patch)?);
             if board.len() > 10 { board.remove(0); }
-            Ok(json(201, serde_json::json!({"saved": true, "board_size": board.len()})))
+            json(201, serde_json::json!({"saved": true, "board_size": board.len()}))
         }
         ("GET", "/api/prompt") => {
             stats::bump(&stats::PROMPT_GET);
             let board = PROMPTS.lock().unwrap();
             let entries: Vec<serde_json::Value> = board.iter().filter_map(|s| serde_json::from_str(s).ok()).collect();
-            Ok(json(200, serde_json::json!({"entries": entries})))
+            json(200, serde_json::json!({"entries": entries}))
         }
         ("GET", "/api/selftest") => {
             stats::bump(&stats::SELFTEST);
@@ -161,16 +192,16 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 sensors_ok += ok as usize;
                 sdetails.push(serde_json::json!({"sensors": s, "want": want, "got": got, "ok": ok}));
             }
-            Ok(json(200, serde_json::json!({
+            json(200, serde_json::json!({
                 "prompts": {"passed": prompts_ok, "total": CURATED.len()},
                 "sensors": {"passed": sensors_ok, "total": SELFTEST_SENSORS.len()},
                 "prompt_details": details,
                 "sensor_details": sdetails
-            })))
+            }))
         }
         ("GET", "/api/stats") => {
             stats::bump(&stats::STATS);
-            Ok(json(200, serde_json::json!({
+            json(200, serde_json::json!({
                 "total": stats::TOTAL.load(Ordering::Relaxed),
                 "html": stats::HTML.load(Ordering::Relaxed),
                 "step": stats::STEP.load(Ordering::Relaxed),
@@ -183,11 +214,11 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 "stats": stats::STATS.load(Ordering::Relaxed),
                 "other": stats::OTHER.load(Ordering::Relaxed),
                 "prompt_board": PROMPTS.lock().unwrap().len()
-            })))
+            }))
         }
         _ => {
             stats::bump(&stats::OTHER);
-            Ok(json(404, serde_json::json!({"error": "not found", "path": path})))
+            json(404, serde_json::json!({"error": "not found", "path": path}))
         }
     }
 }
@@ -236,19 +267,33 @@ fn with_banner(page: &str) -> String {
     page.replacen("</body>", &format!("{}</body>", banner), 1)
 }
 
-fn resp(status: u16, ctype: &str, body: String) -> Response<String> {
-    Response::builder()
+fn resp(status: u16, ctype: &str, body: String) -> anyhow::Result<WasipResponse> {
+    Ok(Response::builder()
         .status(status)
         .header("content-type", ctype)
         .header("access-control-allow-origin", "*")
         .body(body)
         .unwrap()
+        .into_response()?)
 }
 
-fn html(body: &str) -> Response<String> { resp(200, "text/html; charset=utf-8", body.to_string()) }
+fn html(body: &str) -> anyhow::Result<WasipResponse> { resp(200, "text/html; charset=utf-8", body.to_string()) }
 
-fn json(status: u16, value: serde_json::Value) -> Response<String> {
+fn json(status: u16, value: serde_json::Value) -> anyhow::Result<WasipResponse> {
     resp(status, "application/json", serde_json::to_string(&value).unwrap())
+}
+
+/// Single-chunk binary response (the renderer wasm module). `&'static [u8]`
+/// (from `include_bytes!`) satisfies `http_body_util::Full`'s `Buf` bound —
+/// no extra deps and no base64 wire bloat.
+fn bin(status: u16, ctype: &str, bytes: &'static [u8]) -> anyhow::Result<WasipResponse> {
+    Ok(Response::builder()
+        .status(status)
+        .header("content-type", ctype)
+        .header("access-control-allow-origin", "*")
+        .body(Full::new(bytes))
+        .unwrap()
+        .into_response()?)
 }
 
 // silence unused warnings for helpers kept for parity with the template shape
