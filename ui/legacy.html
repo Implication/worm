@@ -1,0 +1,1037 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WASI Worm Lab — Live Micro-AI Game & Environment Editor</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    code, pre, textarea.editor-mono, .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    .bar-smooth { transition: width 120ms linear; }
+    @keyframes popGlow {
+      0% { transform: scale(1.03); }
+      100% { transform: scale(1); }
+    }
+    .pop-glow { animation: popGlow 260ms ease-out; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden bg-slate-800 text-white text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-xl border border-slate-700">
+    <span id="toast-msg">Updated</span>
+  </div>
+
+  <!-- Compact Header -->
+  <header class="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center text-slate-950 font-bold text-sm shadow">W</div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">WASI Worm Lab</h1>
+          <p class="text-[11px] text-slate-400">Dual Micro-AI in 11.9 KB WebAssembly: Neural Pilot + Live World Editor</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span id="engine-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Native Wasm VM</span>
+        </span>
+        <button id="btn-download" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+          Download .wasm
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-5">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- ==================== LEFT 7 COLS: LIVE WORM ARENA ==================== -->
+      <section class="lg:col-span-7 space-y-3">
+        <!-- Top Game Bar -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-4">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Score</div>
+              <div id="score-val" class="text-lg font-bold font-mono text-white leading-tight">0</div>
+            </div>
+            <div class="h-7 w-px bg-slate-800"></div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Best</div>
+              <div id="best-val" class="text-lg font-bold font-mono text-cyan-400 leading-tight">0</div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button id="btn-mode" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+              Mode: WASI AI Pilot
+            </button>
+            <button id="btn-pause" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+              Pause
+            </button>
+            <button id="btn-reset" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+              Reset
+            </button>
+            <button id="btn-sound" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="Toggle synthesized sound">
+              SFX: On
+            </button>
+          </div>
+        </div>
+
+        <!-- Canvas Container -->
+        <div id="arena-wrap" class="relative rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-950 shadow-2xl">
+          <canvas id="game-canvas" class="block w-full"></canvas>
+          <!-- Subtle Game Over Overlay -->
+          <div id="gameover-overlay" class="hidden absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-4 text-center">
+            <div class="text-xl font-bold text-white">Worm Crashed!</div>
+            <div id="gameover-score" class="text-sm text-slate-300 font-mono">Score: 0</div>
+            <button id="btn-restart-overlay" type="button" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+              Respawn Now
+            </button>
+          </div>
+        </div>
+
+        <!-- Live Wasm Neural Pilot Brain Strip -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
+          <div class="flex items-center justify-between text-xs mb-2">
+            <span class="font-semibold text-slate-200">Live Wasm Pilot Brain <code class="text-[11px] text-cyan-400 font-mono ml-1">step_worm()</code></span>
+            <span id="pilot-action-pill" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">STRAIGHT</span>
+          </div>
+          <div class="grid grid-cols-3 gap-3 text-[11px]">
+            <div>
+              <div class="flex justify-between text-slate-400 mb-1"><span>Turn Left</span><span id="p-left" class="font-mono">0%</span></div>
+              <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-left" class="bar-smooth h-1.5 bg-fuchsia-500 rounded-full" style="width:0%"></div></div>
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-400 mb-1"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
+              <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-straight" class="bar-smooth h-1.5 bg-cyan-400 rounded-full" style="width:0%"></div></div>
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-400 mb-1"><span>Turn Right</span><span id="p-right" class="font-mono">0%</span></div>
+              <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-right" class="bar-smooth h-1.5 bg-emerald-400 rounded-full" style="width:0%"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- On-Screen Controls for Manual Mode -->
+        <div id="manual-controls" class="hidden bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
+          <span class="text-xs text-slate-400">Use Arrow Keys / WASD or tap:</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-dir="LEFT" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&larr;</button>
+            <button type="button" data-dir="UP" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&uarr;</button>
+            <button type="button" data-dir="DOWN" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&darr;</button>
+            <button type="button" data-dir="RIGHT" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&rarr;</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== RIGHT 5 COLS: LIVE ENVIRONMENT EDITOR ==================== -->
+      <section class="lg:col-span-5 space-y-4">
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-white">Live World Editor</h2>
+              <p class="text-xs text-slate-400">Type naturally — the WASI model reshapes the arena live.</p>
+            </div>
+            <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+              <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 accent-cyan-400 rounded" />
+              <span>Live</span>
+            </label>
+          </div>
+
+          <textarea id="env-editor" rows="4" class="editor-mono w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-3 text-sm text-cyan-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
+
+          <div class="flex flex-wrap gap-1.5 text-xs">
+            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-fuchsia-300 border border-fuchsia-500/30 transition" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
+            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
+            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/30 transition" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
+            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-lime-500/15 hover:bg-lime-500/25 text-lime-300 border border-lime-500/30 transition" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
+          </div>
+
+          <p class="text-[11px] text-slate-500 leading-relaxed">Type anything in plain words — synonyms, negations
+            ("no obstacles"), intensity ("blazing") and moods ("zen picnic") all resolve to world cues; the neural
+            pilot adds vibes on top. Matched cues show up as chips below.</p>
+          <div id="heard-chips" class="flex flex-wrap gap-1.5 text-[11px] min-h-[18px]"></div>
+          <details class="mt-2 text-[11px] text-slate-400">
+            <summary class="cursor-pointer select-none text-cyan-400 hover:text-cyan-300">Try saying…</summary>
+            <ul class="mt-1.5 space-y-1 list-disc list-inside">
+              <li><code class="text-cyan-400">blazing synthwave city with tons of apples and ghost walls</code></li>
+              <li><code class="text-cyan-400">zen pastoral picnic, no rocks, just one apple</code></li>
+              <li><code class="text-cyan-400">hacker terminal rain, solid walls, dodge the hazards</code></li>
+              <li><code class="text-cyan-400">volcano inferno with a bountiful banquet</code></li>
+              <li><code class="text-cyan-400">calm medium pace, open field, plenty of apples</code></li>
+            </ul>
+          </details>
+
+          <div class="flex items-center justify-between gap-3">
+            <button id="btn-apply-env" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition shadow-sm">
+              <span>Apply via WASI</span>
+              <span id="env-run-count" class="text-[11px] font-mono bg-slate-950/20 px-1.5 py-0.5 rounded">#0</span>
+            </button>
+            <span id="env-latency" class="text-xs font-mono text-slate-400">--</span>
+          </div>
+
+          <!-- Active World State Pills -->
+          <div id="world-pills" class="pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Speed</div>
+              <div id="pill-speed" class="font-mono font-bold text-cyan-300 mt-0.5">NORMAL</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Theme</div>
+              <div id="pill-theme" class="font-mono font-bold text-fuchsia-300 mt-0.5">CYBER</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Walls</div>
+              <div id="pill-walls" class="font-mono font-bold text-emerald-300 mt-0.5">WRAP</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Obstacles</div>
+              <div id="pill-obstacles" class="font-mono font-bold text-amber-300 mt-0.5">CLEAR</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2 col-span-2 sm:col-span-2">
+              <div class="text-[10px] uppercase text-slate-500">Food Mode</div>
+              <div id="pill-food" class="font-mono font-bold text-rose-300 mt-0.5">FEAST</div>
+            </div>
+          </div>
+
+          <!-- Direct World Controls -->
+          <div class="pt-3 border-t border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-white">World Controls</h3>
+              <span class="text-[10px] text-slate-500">click to set — no typing needed</span>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
+              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Speed</span>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SLOW">SLOW</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="NORMAL">NORMAL</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="TURBO">TURBO</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="theme">
+              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Theme</span>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="CYBER">CYBER</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MATRIX">MATRIX</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="GARDEN">GARDEN</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="VOLCANO">VOLCANO</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
+              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Walls</span>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SOLID">SOLID</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="WRAP">WRAP</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
+              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Obstacles</span>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="CLEAR">CLEAR</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MAZE">MAZE</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
+              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Food</span>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SINGLE">SINGLE</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FEAST">FEAST</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FRENZY">FRENZY</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible WASI Sandbox Inspector (Clean & Out of the Way) -->
+        <details class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 text-xs">
+          <summary class="font-semibold text-slate-200 cursor-pointer select-none flex items-center justify-between">
+            <span>Peek Under the Hood (WASI Sandbox)</span>
+            <span class="font-mono text-[11px] text-slate-400">11,942 B .wasm</span>
+          </summary>
+          <div class="mt-3 pt-3 border-t border-slate-800 space-y-3">
+            <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+              <div>
+                <div class="font-mono font-semibold text-slate-200">Allow WASI stdin / stdout</div>
+                <div class="text-[11px] text-slate-500">Turn off to block editor commands with EACCES</div>
+              </div>
+              <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4 accent-cyan-400" />
+            </label>
+
+            <div>
+              <div class="text-[11px] text-slate-400 mb-1">Last WASI <code class="font-mono text-cyan-300">stdout</code> JSON:</div>
+              <pre id="wasi-stdout" class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 whitespace-pre-wrap break-all">{}</pre>
+            </div>
+
+            <div id="wasi-syscalls" class="flex flex-wrap gap-1.5 font-mono text-[11px]"></div>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. Embedded Dual-Model WASI Binary (wasi_worm_brain.wasm — 11,942 bytes)
+    // =========================================================================
+    const WASM_BASE64 = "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";
+
+    function decodeB64(b64) {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    const WASM_BYTES = decodeB64(WASM_BASE64);
+    let compiledMod = null;
+    let pilotInstance = null;
+    let wasmBlocked = false;
+    let fallbackW = null;
+
+    const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
+    const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
+    const WALLS = ["SOLID", "WRAP"];
+    const OBSTACLES = ["CLEAR", "MAZE"];
+    const FOODS = ["SINGLE", "FEAST", "FRENZY"];
+
+    const THEME_PALETTES = {
+      CYBER:   { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
+      MATRIX:  { bg: "#040d07", grid: "#0b2413", head: "#4ade80", body: "#16a34a", food: "#bef264", rock: "#1e3a29", border: "#22c55e" },
+      GARDEN:  { bg: "#f4f7ee", grid: "#e2ebd5", head: "#15803d", body: "#4ade80", food: "#e11d48", rock: "#78716c", border: "#16a34a" },
+      VOLCANO: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
+    };
+
+    const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
+    const FOOD_COUNT = { SINGLE: 1, FEAST: 6, FRENZY: 12 };
+
+    function softmax(arr) {
+      const m = Math.max(...arr);
+      const ex = arr.map(v => Math.exp(v - m));
+      const s = ex.reduce((a, b) => a + b, 0) || 1;
+      return ex.map(v => v / s);
+    }
+
+    // Parse all 8 float32 weight tensors from WASM_BYTES Data Section (only if CSP blocks WebAssembly.compile)
+    function extractWeights(bytes) {
+      let pos = 8;
+      const uleb = () => { let r = 0, sh = 0; while (true) { const b = bytes[pos++]; r |= (b & 0x7f) << sh; if (!(b & 0x80)) return r; sh += 7; } };
+      const sleb = () => { let r = 0, sh = 0, b; do { b = bytes[pos++]; r |= (b & 0x7f) << sh; sh += 7; } while (b & 0x80); return r; };
+      const segs = [];
+      while (pos < bytes.length) {
+        const id = bytes[pos++], len = uleb(), end = pos + len;
+        if (id === 11) {
+          const cnt = uleb();
+          for (let i = 0; i < cnt; i++) {
+            pos++; pos++; sleb(); pos++;
+            const dl = uleb();
+            segs.push(bytes.slice(pos, pos + dl));
+            pos += dl;
+          }
+        }
+        pos = end;
+      }
+      const f32 = (s, n) => new Float32Array(s.buffer, s.byteOffset, n);
+      return {
+        WW1: f32(segs[0], 12 * 8), Wb1: f32(segs[1], 12),
+        WW2: f32(segs[2], 3 * 12), Wb2: f32(segs[3], 3),
+        EW1: f32(segs[4], 16 * 128), Eb1: f32(segs[5], 16),
+        EW2: f32(segs[6], 14 * 16), Eb2: f32(segs[7], 14),
+      };
+    }
+
+    async function initWasm() {
+      try {
+        compiledMod = await WebAssembly.compile(WASM_BYTES);
+        pilotInstance = await WebAssembly.instantiate(compiledMod, {
+          wasi_snapshot_preview1: {
+            fd_read: () => 0, fd_write: () => 0, clock_time_get: () => 0, proc_exit: () => {}
+          }
+        });
+      } catch (e) {
+        wasmBlocked = true;
+        fallbackW = extractWeights(WASM_BYTES);
+        const pill = document.getElementById("engine-pill");
+        pill.className = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30";
+        pill.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>JS Mirror (CSP)</span>';
+      }
+    }
+
+    // Real-time Neural Pilot call (every game tick!)
+    function runPilotStep(sensors) {
+      if (!wasmBlocked && pilotInstance) {
+        const action = pilotInstance.exports.step_worm(...sensors);
+        const logits = Array.from(new Float32Array(pilotInstance.exports.memory.buffer, 0x00A0, 3));
+        return { action, probs: softmax(logits) };
+      }
+      // Fallback mirror using exact extracted weights
+      const { WW1, Wb1, WW2, Wb2 } = fallbackW;
+      const h = new Float32Array(12);
+      for (let j = 0; j < 12; j++) {
+        let a = Wb1[j];
+        for (let i = 0; i < 8; i++) a += WW1[j * 8 + i] * sensors[i];
+        h[j] = a > 0 ? a : 0;
+      }
+      const y = [0, 0, 0];
+      for (let k = 0; k < 3; k++) {
+        let a = Wb2[k];
+        for (let j = 0; j < 12; j++) a += WW2[k * 12 + j] * h[j];
+        y[k] = a;
+      }
+      let best = 0;
+      if (y[1] > y[best]) best = 1;
+      if (y[2] > y[best]) best = 2;
+      return { action: best, probs: softmax(y) };
+    }
+
+    // WASI CLI Environment Director call (_start via fd_read -> fd_write)
+    async function runWasiDirector(text, allowIo) {
+      const syscalls = [];
+      if (!wasmBlocked && compiledMod) {
+        const stdinBytes = new TextEncoder().encode(text);
+        let stdinOff = 0;
+        const outChunks = [];
+        let memRef = null;
+        class WasiExit extends Error {}
+
+        const inst = await WebAssembly.instantiate(compiledMod, {
+          wasi_snapshot_preview1: {
+            fd_read(fd, iovsPtr, iovsLen, nreadPtr) {
+              if (!allowIo) {
+                syscalls.push({ fn: "fd_read", ok: false });
+                if (memRef) new DataView(memRef.buffer).setUint32(nreadPtr, 0, true);
+                return 2;
+              }
+              const dv = new DataView(memRef.buffer), u8 = new Uint8Array(memRef.buffer);
+              let tot = 0;
+              for (let i = 0; i < iovsLen; i++) {
+                const p = dv.getUint32(iovsPtr + i * 8, true), l = dv.getUint32(iovsPtr + i * 8 + 4, true);
+                const n = Math.min(l, stdinBytes.length - stdinOff);
+                if (n > 0) { u8.set(stdinBytes.subarray(stdinOff, stdinOff + n), p); stdinOff += n; tot += n; }
+              }
+              dv.setUint32(nreadPtr, tot, true);
+              syscalls.push({ fn: "fd_read", ok: true });
+              return 0;
+            },
+            fd_write(fd, iovsPtr, iovsLen, nwPtr) {
+              if (!allowIo) {
+                syscalls.push({ fn: "fd_write", ok: false });
+                if (memRef) new DataView(memRef.buffer).setUint32(nwPtr, 0, true);
+                return 2;
+              }
+              const dv = new DataView(memRef.buffer), u8 = new Uint8Array(memRef.buffer);
+              let tot = 0;
+              for (let i = 0; i < iovsLen; i++) {
+                const p = dv.getUint32(iovsPtr + i * 8, true), l = dv.getUint32(iovsPtr + i * 8 + 4, true);
+                outChunks.push(u8.slice(p, p + l));
+                tot += l;
+              }
+              dv.setUint32(nwPtr, tot, true);
+              syscalls.push({ fn: "fd_write", ok: true });
+              return 0;
+            },
+            clock_time_get(id, prec, outPtr) {
+              new DataView(memRef.buffer).setBigUint64(outPtr, BigInt(Math.round(performance.now() * 1e6)), true);
+              syscalls.push({ fn: "clock_time_get", ok: true });
+              return 0;
+            },
+            proc_exit() { syscalls.push({ fn: "proc_exit", ok: true }); throw new WasiExit(); }
+          }
+        });
+        memRef = inst.exports.memory;
+        try { inst.exports._start(); } catch (e) { if (!(e instanceof WasiExit)) throw e; }
+
+        const dv = new DataView(memRef.buffer);
+        const elapsedNs = Number(dv.getBigUint64(0x0038, true));
+        const dec = new TextDecoder();
+        const stdoutText = outChunks.map(c => dec.decode(c)).join("").trim();
+        let parsed = null;
+        try { parsed = JSON.parse(stdoutText); } catch (e) {}
+        return { parsed, stdoutText, elapsedNs, syscalls };
+      }
+
+      // Fallback mirror
+      const t0 = performance.now();
+      syscalls.push({ fn: "fd_read", ok: allowIo }, { fn: "clock_time_get", ok: true });
+      const { EW1, Eb1, EW2, Eb2 } = fallbackW;
+      const data = allowIo ? new TextEncoder().encode(text) : new Uint8Array(0);
+      const x = new Float32Array(128);
+      let h = 2166136261 >>> 0, inW = false;
+      for (let i = 0; i < data.length; i++) {
+        let b = data[i]; if (b >= 65 && b <= 90) b += 32;
+        if ((b >= 97 && b <= 122) || (b >= 48 && b <= 57)) {
+          if (!inW) { h = 2166136261 >>> 0; inW = true; }
+          h = Math.imul(h ^ b, 16777619) >>> 0;
+        } else if (inW) { x[h & 127] += 1; inW = false; }
+      }
+      if (inW) x[h & 127] += 1;
+      let ss = 0; for (let i = 0; i < 128; i++) ss += x[i] * x[i];
+      const inv = 1 / Math.sqrt(ss + 1e-6);
+      for (let i = 0; i < 128; i++) x[i] *= inv;
+      const hid = new Float32Array(16);
+      for (let j = 0; j < 16; j++) {
+        let a = Eb1[j]; for (let i = 0; i < 128; i++) a += EW1[j * 128 + i] * x[i];
+        hid[j] = a > 0 ? a : 0;
+      }
+      const y = new Float32Array(14);
+      for (let k = 0; k < 14; k++) {
+        let a = Eb2[k]; for (let j = 0; j < 16; j++) a += EW2[k * 16 + j] * hid[j];
+        y[k] = a;
+      }
+      const argmax = (s, n) => { let b = 0; for (let i = 1; i < n; i++) if (y[s + i] > y[s + b]) b = i; return b; };
+      const parsed = allowIo ? {
+        speed: SPEEDS[argmax(0, 3)], theme: THEMES[argmax(3, 4)],
+        walls: WALLS[argmax(7, 2)], obstacles: OBSTACLES[argmax(9, 2)], food: FOODS[argmax(11, 3)]
+      } : null;
+      syscalls.push({ fn: "clock_time_get", ok: true }, { fn: "fd_write", ok: allowIo }, { fn: "proc_exit", ok: true });
+      const stdoutText = parsed ? JSON.stringify(parsed) : "";
+      return { parsed, stdoutText, elapsedNs: Math.round((performance.now() - t0) * 1e6), syscalls };
+    }
+
+    // =========================================================================
+    // 2. Synthesized Web Audio SFX (Zero external files, starts on gesture)
+    // =========================================================================
+    let audioCtx = null;
+    let sfxEnabled = true;
+
+    function playTone(freq, dur = 0.08, type = "sine", vol = 0.08) {
+      if (!sfxEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 3. Live Worm Game Engine (<canvas>)
+    // =========================================================================
+    const COLS = 22, ROWS = 16;
+    const DIRS = [
+      { x: 1, y: 0 },  // 0: RIGHT
+      { x: 0, y: 1 },  // 1: DOWN
+      { x: -1, y: 0 }, // 2: LEFT
+      { x: 0, y: -1 }, // 3: UP
+    ];
+
+    const game = {
+      worm: [],
+      dirIdx: 0,
+      pendingDir: null,
+      foods: [],
+      rocks: [],
+      particles: [],
+      score: 0,
+      best: 0,
+      aiMode: true,
+      paused: false,
+      gameOver: false,
+      env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST" },
+      envRuns: 0,
+      allowIo: true,
+      lastTick: 0,
+      rafId: null,
+    };
+
+    const canvas = document.getElementById("game-canvas");
+    const ctx = canvas.getContext("2d");
+    let cellSize = 24;
+
+    function resizeCanvas() {
+      const wrap = document.getElementById("arena-wrap");
+      const w = Math.max(280, wrap.clientWidth);
+      cellSize = Math.floor(w / COLS);
+      canvas.width = cellSize * COLS;
+      canvas.height = cellSize * ROWS;
+      drawGame();
+    }
+
+    function isOccupied(x, y) {
+      return game.worm.some(s => s.x === x && s.y === y)
+        || game.rocks.some(r => r.x === x && r.y === y)
+        || game.foods.some(f => f.x === x && f.y === y);
+    }
+
+    function spawnRocks() {
+      game.rocks = [];
+      if (game.env.obstacles !== "MAZE") return;
+      // Clean symmetrical pillars that never trap the center spawn
+      const candidates = [
+        {x:5,y:4},{x:5,y:5},{x:5,y:10},{x:5,y:11},
+        {x:16,y:4},{x:16,y:5},{x:16,y:10},{x:16,y:11},
+        {x:10,y:3},{x:11,y:3},{x:10,y:12},{x:11,y:12}
+      ];
+      for (const c of candidates) {
+        if (!game.worm.some(s => s.x === c.x && s.y === c.y)) {
+          game.rocks.push(c);
+        }
+      }
+    }
+
+    function syncFoodCount() {
+      const target = FOOD_COUNT[game.env.food] || 1;
+      while (game.foods.length > target) game.foods.pop();
+      let tries = 0;
+      while (game.foods.length < target && tries < 200) {
+        tries++;
+        const x = Math.floor(Math.random() * COLS);
+        const y = Math.floor(Math.random() * ROWS);
+        if (!isOccupied(x, y)) game.foods.push({ x, y, phase: Math.random() * Math.PI * 2 });
+      }
+    }
+
+    function resetGame() {
+      game.worm = [
+        { x: 10, y: 8 },
+        { x: 9, y: 8 },
+        { x: 8, y: 8 },
+        { x: 7, y: 8 },
+      ];
+      game.dirIdx = 0;
+      game.pendingDir = null;
+      game.score = 0;
+      game.gameOver = false;
+      game.particles = [];
+      document.getElementById("score-val").textContent = "0";
+      document.getElementById("gameover-overlay").classList.add("hidden");
+      spawnRocks();
+      game.foods = [];
+      syncFoodCount();
+      drawGame();
+    }
+
+    function nextPos(head, dIdx) {
+      let nx = head.x + DIRS[dIdx].x;
+      let ny = head.y + DIRS[dIdx].y;
+      if (game.env.walls === "WRAP") {
+        nx = (nx + COLS) % COLS;
+        ny = (ny + ROWS) % ROWS;
+      }
+      return { x: nx, y: ny };
+    }
+
+    function isDanger(pos) {
+      if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
+      if (game.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+      // Ignore tail tip since it moves away unless growing
+      for (let i = 0; i < game.worm.length - 1; i++) {
+        if (game.worm[i].x === pos.x && game.worm[i].y === pos.y) return true;
+      }
+      return false;
+    }
+
+    function computeSensors() {
+      const head = game.worm[0];
+      const dS = game.dirIdx;
+      const dL = (game.dirIdx + 3) % 4;
+      const dR = (game.dirIdx + 1) % 4;
+
+      const dangerS = isDanger(nextPos(head, dS)) ? 1 : 0;
+      const dangerL = isDanger(nextPos(head, dL)) ? 1 : 0;
+      const dangerR = isDanger(nextPos(head, dR)) ? 1 : 0;
+
+      // Nearest food
+      let target = game.foods[0] || { x: 10, y: 8 };
+      let bestDist = 1e9;
+      for (const f of game.foods) {
+        const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
+        if (d < bestDist) { bestDist = d; target = f; }
+      }
+      const dx = target.x - head.x;
+      const dy = target.y - head.y;
+      // Project onto local heading frame (forward dot, right dot)
+      const fwd = dx * DIRS[dS].x + dy * DIRS[dS].y;
+      const right = dx * DIRS[dR].x + dy * DIRS[dR].y;
+
+      return [
+        dangerS, dangerL, dangerR,
+        fwd > 0 ? 1 : 0,
+        right < 0 ? 1 : 0,
+        right > 0 ? 1 : 0,
+        (fwd < 0 && right === 0) ? 1 : 0,
+        game.env.speed === "TURBO" ? 1.0 : 0.0
+      ];
+    }
+
+    function spawnBurst(gx, gy, color) {
+      const cx = (gx + 0.5) * cellSize, cy = (gy + 0.5) * cellSize;
+      for (let i = 0; i < 10; i++) {
+        const ang = (Math.PI * 2 * i) / 10 + Math.random() * 0.3;
+        const sp = 1.5 + Math.random() * 2.5;
+        game.particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 1.0, color });
+      }
+    }
+
+    function stepGame() {
+      if (game.paused || game.gameOver) return;
+
+      if (game.aiMode) {
+        const sensors = computeSensors();
+        const { action, probs } = runPilotStep(sensors);
+        if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
+        else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
+
+        // Update live brain pulse strip
+        const labels = ["STRAIGHT", "TURN LEFT", "TURN RIGHT"];
+        document.getElementById("pilot-action-pill").textContent = labels[action];
+        const pL = Math.round(probs[1] * 100), pS = Math.round(probs[0] * 100), pR = Math.round(probs[2] * 100);
+        document.getElementById("p-left").textContent = pL + "%";
+        document.getElementById("p-straight").textContent = pS + "%";
+        document.getElementById("p-right").textContent = pR + "%";
+        document.getElementById("bar-left").style.width = pL + "%";
+        document.getElementById("bar-straight").style.width = pS + "%";
+        document.getElementById("bar-right").style.width = pR + "%";
+      } else if (game.pendingDir !== null) {
+        // Prevent 180-degree instant reversal
+        if ((game.pendingDir + 2) % 4 !== game.dirIdx) {
+          game.dirIdx = game.pendingDir;
+        }
+        game.pendingDir = null;
+      }
+
+      const next = nextPos(game.worm[0], game.dirIdx);
+      if (isDanger(next)) {
+        playTone(160, 0.22, "sawtooth", 0.08);
+        if (game.aiMode) {
+          // Auto-respawn smoothly in AI mode so the page always stays alive!
+          resetGame();
+          return;
+        }
+        game.gameOver = true;
+        document.getElementById("gameover-score").textContent = "Score: " + game.score;
+        document.getElementById("gameover-overlay").classList.remove("hidden");
+        return;
+      }
+
+      game.worm.unshift(next);
+      const fIdx = game.foods.findIndex(f => f.x === next.x && f.y === next.y);
+      if (fIdx !== -1) {
+        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        spawnBurst(next.x, next.y, pal.food);
+        game.foods.splice(fIdx, 1);
+        game.score += 10;
+        if (game.score > game.best) game.best = game.score;
+        document.getElementById("score-val").textContent = String(game.score);
+        document.getElementById("best-val").textContent = String(game.best);
+        playTone(580 + Math.min(game.score * 2, 400), 0.07, "triangle", 0.07);
+        syncFoodCount();
+      } else {
+        game.worm.pop();
+      }
+    }
+
+    function drawGame(ts = 0) {
+      const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+      const wrap = document.getElementById("arena-wrap");
+      wrap.style.borderColor = game.env.walls === "WRAP" ? pal.border : "#334155";
+      wrap.style.borderStyle = game.env.walls === "WRAP" ? "dashed" : "solid";
+
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle grid
+      ctx.strokeStyle = pal.grid;
+      ctx.lineWidth = 1;
+      for (let x = 1; x < COLS; x++) {
+        ctx.beginPath(); ctx.moveTo(x * cellSize, 0); ctx.lineTo(x * cellSize, canvas.height); ctx.stroke();
+      }
+      for (let y = 1; y < ROWS; y++) {
+        ctx.beginPath(); ctx.moveTo(0, y * cellSize); ctx.lineTo(canvas.width, y * cellSize); ctx.stroke();
+      }
+
+      // Obstacles
+      ctx.fillStyle = pal.rock;
+      for (const r of game.rocks) {
+        const pad = 2;
+        ctx.beginPath();
+        ctx.roundRect(r.x * cellSize + pad, r.y * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
+        ctx.fill();
+      }
+
+      // Pulsing Foods
+      for (const f of game.foods) {
+        const pulse = 1 + Math.sin(ts * 0.008 + f.phase) * 0.14;
+        const rad = (cellSize * 0.34) * pulse;
+        ctx.save();
+        ctx.shadowColor = pal.food;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = pal.food;
+        ctx.beginPath();
+        ctx.arc((f.x + 0.5) * cellSize, (f.y + 0.5) * cellSize, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Worm
+      for (let i = game.worm.length - 1; i >= 0; i--) {
+        const seg = game.worm[i];
+        const isHead = i === 0;
+        const pad = isHead ? 1.5 : 2.5;
+        ctx.save();
+        if (isHead) {
+          ctx.shadowColor = pal.head;
+          ctx.shadowBlur = 12;
+          ctx.fillStyle = pal.head;
+        } else {
+          ctx.globalAlpha = Math.max(0.45, 1 - (i / (game.worm.length + 6)));
+          ctx.fillStyle = pal.body;
+        }
+        ctx.beginPath();
+        ctx.roundRect(seg.x * cellSize + pad, seg.y * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, isHead ? 7 : 5);
+        ctx.fill();
+        ctx.restore();
+
+        // Eyes on head
+        if (isHead) {
+          ctx.fillStyle = "#0f172a";
+          const cx = (seg.x + 0.5) * cellSize, cy = (seg.y + 0.5) * cellSize;
+          const d = DIRS[game.dirIdx];
+          const px = -d.y * (cellSize * 0.18), py = d.x * (cellSize * 0.18);
+          const fx = d.x * (cellSize * 0.16), fy = d.y * (cellSize * 0.16);
+          ctx.beginPath(); ctx.arc(cx + fx + px, cy + fy + py, 2.3, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx + fx - px, cy + fy - py, 2.3, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // Particles
+      for (let i = game.particles.length - 1; i >= 0; i--) {
+        const p = game.particles[i];
+        p.x += p.vx; p.y += p.vy; p.life -= 0.06;
+        if (p.life <= 0) { game.particles.splice(i, 1); continue; }
+        ctx.save();
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function gameLoop(ts) {
+      const interval = SPEED_MS[game.env.speed] || 95;
+      if (ts - game.lastTick >= interval) {
+        game.lastTick = ts;
+        stepGame();
+      }
+      drawGame(ts);
+      game.rafId = requestAnimationFrame(gameLoop);
+    }
+
+    // =========================================================================
+    // 4. Environment Editor <-> WASI Wiring
+    // =========================================================================
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      document.getElementById("toast-msg").textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add("hidden"), 2000);
+    }
+
+    // Plain-language cue overlay: deterministic word -> world attribute, so free
+    // typing behaves predictably instead of relying on the tiny MLP's vibes.
+    const WORLD_CUES = [
+      // speed — negations first so "not so fast" reads SLOW, not TURBO
+      [/no turbo|not (?:so )?fast|don'?t (?:go )?turbo|ease off|slow(?:er|ing)? it down|cut the speed/i, "speed", "SLOW"],
+      [/turbo|hyper|zoom|blazing|rapid|speed ?up|faster|quicker|full (?:speed|throttle)|floor it|gas it|max(?:imum)? speed|warp/i, "speed", "TURBO"],
+      [/slow|zen|calm|chill|leisurely|snail|relaxed|slower|low(?:er)? speed|turtle|meditat|serene/i, "speed", "SLOW"],
+      [/normal(?:ly)?|default|medium|steady|balanced|standard|middle/i, "speed", "NORMAL"],
+      // theme
+      [/cyber|neon|synth|retro ?wave|vapor ?wave|electric|night ?city|futura?listic|80s?|arcade|glow/i, "theme", "CYBER"],
+      [/matrix|hacker|terminal|green (?:code|rain|screen)|code ?rain|mainframe|glitch|digits|binary/i, "theme", "MATRIX"],
+      [/garden|floral|meadow|pastoral|bloom|spring|botanic|countryside|farm|picnic|pollen|blossom/i, "theme", "GARDEN"],
+      [/volcano|lava|magma|inferno|fire|molten|ember|ash|hellscape|fiery|burning|blaze/i, "theme", "VOLCANO"],
+      // walls — negations first so "no portals" reads SOLID, not WRAP
+      [/no portals?|no wrap|don'?t wrap|solid walls?|closed (?:walls|arena)|hard walls?|walled|fenced|bounded|crash/i, "walls", "SOLID"],
+      [/wrap|portal|edgeless|infinite|wraparound|ghost walls?|pass through|through the walls/i, "walls", "WRAP"],
+      // obstacles — negations first so "no obstacles" reads CLEAR, not MAZE
+      [/no (?:rocks|obstacles|hazards|traps)|without (?:rocks|obstacles|hazards|traps)|obstacle-free|free of/i, "obstacles", "CLEAR"],
+      [/maze|labyrinth|rocky|pillars|hazards|traps|minefield|gauntlet|dodge|spikes|danger/i, "obstacles", "MAZE"],
+      [/clear|open|empty|blank|clean|safe|unguarded/i, "obstacles", "CLEAR"],
+      // food — negations first so "no apples" reads SINGLE
+      [/no apples|zero apples|without apples/i, "food", "SINGLE"],
+      [/frenzy|swarm|lots? of|tons?|heaps?|butt-?load|multiplying|endless|countless/i, "food", "FRENZY"],
+      [/feast|banquet|abundant|bountiful|plentiful|plenty|more apples|extra apples|rich/i, "food", "FEAST"],
+      [/single|lone|one apple|only one|just one|scarce|rare|solitary/i, "food", "SINGLE"],
+    ];
+    function heardCues(text) {
+      const patch = {}, hits = [];
+      for (const [re, attr, val] of WORLD_CUES) {
+        if (re.test(text) && !(attr in patch)) { patch[attr] = val; hits.push(val.toLowerCase()); }
+      }
+      return { patch, hits };
+    }
+    function syncWorldUI() {
+      document.getElementById("pill-speed").textContent = game.env.speed;
+      document.getElementById("pill-theme").textContent = game.env.theme;
+      document.getElementById("pill-walls").textContent = game.env.walls;
+      document.getElementById("pill-obstacles").textContent = game.env.obstacles;
+      document.getElementById("pill-food").textContent = game.env.food;
+      document.querySelectorAll(".wc-row").forEach(row => {
+        const attr = row.dataset.attr;
+        row.querySelectorAll(".wc-btn").forEach(b => {
+          const on = b.dataset.val === game.env[attr];
+          b.className = "wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border transition " +
+            (on ? "bg-cyan-500 text-slate-950 border-cyan-400 font-bold"
+                : "border-slate-700 text-slate-300 hover:bg-slate-800");
+        });
+      });
+    }
+    function renderHeard(hits, muted) {
+      const el = document.getElementById("heard-chips");
+      if (!hits.length) {
+        el.innerHTML = muted
+          ? '<span class="px-2 py-0.5 rounded border bg-rose-500/15 text-rose-300 border-rose-500/30">no cues matched — neural pilot only</span>'
+          : "";
+        return;
+      }
+      el.innerHTML = hits.map(h =>
+        `<span class="px-2 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">heard: ${h}</span>`
+      ).join("");
+    }
+    function applyWorld(patch, showFeedback = true) {
+      const prevObs = game.env.obstacles;
+      game.env = { ...game.env, ...patch };
+      if (prevObs !== game.env.obstacles) spawnRocks();
+      syncFoodCount();
+      syncWorldUI();
+      if (showFeedback) {
+        const pills = document.getElementById("world-pills");
+        pills.classList.remove("pop-glow");
+        void pills.offsetWidth;
+        pills.classList.add("pop-glow");
+        playTone(440, 0.06, "sine", 0.06);
+        showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food}`);
+      }
+    }
+
+    async function applyEnvironmentPrompt(showFeedback = true) {
+      const text = document.getElementById("env-editor").value.trim();
+      if (!text) return;
+
+      const res = await runWasiDirector(text, game.allowIo);
+      game.envRuns++;
+      document.getElementById("env-run-count").textContent = "#" + game.envRuns;
+      document.getElementById("env-latency").textContent = (res.elapsedNs / 1000).toFixed(1) + " µs in WASI";
+      document.getElementById("wasi-stdout").textContent = res.stdoutText || "(blocked — WASI I/O disabled, returned EACCES)";
+      document.getElementById("wasi-syscalls").innerHTML = res.syscalls.map(s => {
+        const cls = s.ok ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" : "bg-rose-500/15 text-rose-300 border-rose-500/30";
+        return `<span class="px-2 py-0.5 rounded border ${cls}">${s.fn}:${s.ok ? "OK" : "EACCES"}</span>`;
+      }).join("");
+
+      const cues = heardCues(text);
+      renderHeard(cues.hits, !res.parsed && cues.hits.length === 0);
+      if (res.parsed || cues.hits.length) {
+        applyWorld({ ...(res.parsed || {}), ...cues.patch }, showFeedback);
+      } else if (showFeedback) {
+        showToast("Blocked by WASI sandbox (EACCES)");
+      }
+    }
+
+    // Event Listeners
+    document.getElementById("btn-apply-env").addEventListener("click", () => applyEnvironmentPrompt(true));
+
+    let debounceTimer = null;
+    document.getElementById("env-editor").addEventListener("input", () => {
+      if (!document.getElementById("auto-apply").checked) return;
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => applyEnvironmentPrompt(false), 320);
+    });
+
+    document.querySelectorAll(".vibe-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("env-editor").value = btn.dataset.prompt;
+        applyEnvironmentPrompt(true);
+      });
+    });
+
+    document.querySelectorAll(".wc-row").forEach(row => {
+      row.querySelectorAll(".wc-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          applyWorld({ [row.dataset.attr]: btn.dataset.val }, true);
+        });
+      });
+    });
+
+    document.getElementById("btn-mode").addEventListener("click", () => {
+      game.aiMode = !game.aiMode;
+      const btn = document.getElementById("btn-mode");
+      btn.textContent = game.aiMode ? "Mode: WASI AI Pilot" : "Mode: Manual Play";
+      btn.className = game.aiMode
+        ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition"
+        : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition";
+      document.getElementById("manual-controls").classList.toggle("hidden", game.aiMode);
+      if (game.gameOver) resetGame();
+    });
+
+    document.getElementById("btn-pause").addEventListener("click", () => {
+      game.paused = !game.paused;
+      document.getElementById("btn-pause").textContent = game.paused ? "Resume" : "Pause";
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", resetGame);
+    document.getElementById("btn-restart-overlay").addEventListener("click", resetGame);
+
+    document.getElementById("btn-sound").addEventListener("click", () => {
+      sfxEnabled = !sfxEnabled;
+      document.getElementById("btn-sound").textContent = sfxEnabled ? "SFX: On" : "SFX: Off";
+    });
+
+    document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
+      game.allowIo = e.target.checked;
+      applyEnvironmentPrompt(true);
+    });
+
+    document.querySelectorAll(".dpad-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const map = { RIGHT: 0, DOWN: 1, LEFT: 2, UP: 3 };
+        game.pendingDir = map[btn.dataset.dir];
+      });
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (document.activeElement && document.activeElement.tagName === "TEXTAREA") {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          applyEnvironmentPrompt(true);
+        }
+        return;
+      }
+      const map = { ArrowRight: 0, d: 0, D: 0, ArrowDown: 1, s: 1, S: 1, ArrowLeft: 2, a: 2, A: 2, ArrowUp: 3, w: 3, W: 3 };
+      if (e.key in map && !game.aiMode) {
+        e.preventDefault();
+        game.pendingDir = map[e.key];
+      }
+    });
+
+    document.getElementById("btn-download").addEventListener("click", () => {
+      const blob = new Blob([WASM_BYTES], { type: "application/wasm" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "wasi_worm_brain.wasm";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Downloaded wasi_worm_brain.wasm (11.9 KB)");
+    });
+
+    window.addEventListener("resize", resizeCanvas);
+
+    // Boot
+    window.onload = async () => {
+      await initWasm();
+      document.getElementById("env-editor").value = "cyberpunk neon turbo with a feast of apples and wrap walls";
+      resizeCanvas();
+      syncWorldUI();
+      resetGame();
+      await applyEnvironmentPrompt(false);
+      if (game.rafId) cancelAnimationFrame(game.rafId);
+      game.rafId = requestAnimationFrame(gameLoop);
+    };
+  </script>
+</body>
+</html>

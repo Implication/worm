@@ -1,0 +1,71 @@
+[package]
+name = "worm-renderer"
+version = "0.1.0"
+edition = "2021"
+description = "Worm Lab browser client: voxel renderer + game sim in Rust -> WebGPU/WebGL2 wasm"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+# Trimmed feature set: on wasm32-unknown-unknown only the browser-webgpu and
+# WebGL2 backends can run, so we drop dx12/metal/vulkan and the naga
+# shader-output backends they need (msl/hlsl/spv). WebGL2 on wasm needs BOTH
+# features: "webgl" compiles the wasm GL hal (wgpu-core-deps-wasm/webgl →
+# wgpu-hal/gles), while wgpu-core only *registers* the Gles backend under its
+# own "gles" cfg (its native deps are target-gated, so enabling it on wasm
+# adds the registration without building anything native). Both stay well
+# inside the issue's <2 MB bundle budget.
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "webgpu", "gles", "webgl"] }
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+  "Window",
+  "Document",
+  "Element",
+  "HtmlElement",
+  "HtmlCanvasElement",
+  "HtmlTextAreaElement",
+  "HtmlInputElement",
+  "HtmlAnchorElement",
+  "DomTokenList",
+  "NodeList",
+  "CssStyleDeclaration",
+  "Event",
+  "KeyboardEvent",
+  "TouchEvent",
+  "TouchList",
+  "Touch",
+  "Performance",
+  "AudioContext",
+  "BaseAudioContext",
+  "AudioNode",
+  "AudioDestinationNode",
+  "OscillatorNode",
+  "OscillatorType",
+  "GainNode",
+  "AudioParam",
+  "Request",
+  "RequestInit",
+  "Headers",
+  "Response",
+  "console",
+]
+
+# Size-optimized profile: the issue's acceptance criterion is a <2 MB wasm
+# bundle, so we trade compile time and peak speed for a small binary.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Standalone workspace: the browser renderer targets wasm32-unknown-unknown
+# while the Spin component targets wasm32-wasip2. The Spin app embeds the
+# built artifacts (renderer/dist/) with include_str!/include_bytes! and serves
+# them; rebuilding is documented in the root README.
+[workspace]
