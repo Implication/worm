@@ -16,6 +16,7 @@
 //! initializes the GPU and starts the frame loop. The page
 //! (`ui/index.html`) loads the wasm-bindgen glue as a module script.
 
+mod catalog;
 mod cues;
 mod game;
 #[allow(dead_code)] // consumed by net.rs (wasm32-only); host builds compile it for its tests

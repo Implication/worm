@@ -19,7 +19,9 @@ use web_sys::{Document, Event, HtmlCanvasElement, KeyboardEvent, TouchEvent, Win
 
 use crate::audio::{Audio, Tone};
 use crate::cues::{heard_cues, CueAttr};
-use crate::game::{FoodMode, Game, Obstacles, Speed, StepOutcome, Theme, Walls};
+use crate::game::{
+    Atmosphere, CloudKind, FoodMode, Game, Obstacles, Scene, Speed, StepOutcome, Theme, TimeOfDay, Walls,
+};
 use crate::net::{post_director, post_step, DirectorPatch};
 use crate::palette::Palette;
 use crate::render::{build_frame, Gpu};
@@ -355,7 +357,38 @@ impl App {
                 if let Some(t) = Theme::parse(val) {
                     if self.game.env.theme != t {
                         self.game.env.theme = t;
-                        self.pal = Palette::for_theme(t.as_str());
+                        changed = true;
+                    }
+                }
+            }
+            "atmosphere" => {
+                if let Some(a) = Atmosphere::parse(val) {
+                    if self.game.env.atmosphere != a {
+                        self.game.env.atmosphere = a;
+                        changed = true;
+                    }
+                }
+            }
+            "scene" => {
+                if let Some(s) = Scene::parse(val) {
+                    if self.game.env.scene != s {
+                        self.game.env.scene = s;
+                        changed = true;
+                    }
+                }
+            }
+            "clouds" => {
+                if let Some(c) = CloudKind::parse(val) {
+                    if self.game.env.clouds != c {
+                        self.game.env.clouds = c;
+                        changed = true;
+                    }
+                }
+            }
+            "time" => {
+                if let Some(t) = TimeOfDay::parse(val) {
+                    if self.game.env.time != t {
+                        self.game.env.time = t;
                         changed = true;
                     }
                 }
@@ -389,6 +422,7 @@ impl App {
             _ => {}
         }
         if changed {
+            self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
             self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
         }
@@ -435,7 +469,6 @@ impl App {
                     if let Some(t) = Theme::parse(value) {
                         if self.game.env.theme != t {
                             self.game.env.theme = t;
-                            self.pal = Palette::for_theme(t.as_str());
                             changed = true;
                         }
                     }
@@ -466,9 +499,42 @@ impl App {
                         }
                     }
                 }
+                CueAttr::Atmosphere => {
+                    if let Some(a) = Atmosphere::parse(value) {
+                        if self.game.env.atmosphere != a {
+                            self.game.env.atmosphere = a;
+                            changed = true;
+                        }
+                    }
+                }
+                CueAttr::Scene => {
+                    if let Some(s) = Scene::parse(value) {
+                        if self.game.env.scene != s {
+                            self.game.env.scene = s;
+                            changed = true;
+                        }
+                    }
+                }
+                CueAttr::Clouds => {
+                    if let Some(c) = CloudKind::parse(value) {
+                        if self.game.env.clouds != c {
+                            self.game.env.clouds = c;
+                            changed = true;
+                        }
+                    }
+                }
+                CueAttr::TimeOfDay => {
+                    if let Some(t) = TimeOfDay::parse(value) {
+                        if self.game.env.time != t {
+                            self.game.env.time = t;
+                            changed = true;
+                        }
+                    }
+                }
             }
         }
         if changed {
+            self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
             self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
         }
@@ -487,7 +553,6 @@ impl App {
         if let Some(t) = patch.theme.as_deref().and_then(Theme::parse) {
             if self.game.env.theme != t {
                 self.game.env.theme = t;
-                self.pal = Palette::for_theme(t.as_str());
                 changed = true;
             }
         }
@@ -511,9 +576,34 @@ impl App {
                 changed = true;
             }
         }
+        if let Some(a) = patch.atmosphere.as_deref().and_then(Atmosphere::parse) {
+            if self.game.env.atmosphere != a {
+                self.game.env.atmosphere = a;
+                changed = true;
+            }
+        }
+        if let Some(s) = patch.scene.as_deref().and_then(Scene::parse) {
+            if self.game.env.scene != s {
+                self.game.env.scene = s;
+                changed = true;
+            }
+        }
+        if let Some(c) = patch.clouds.as_deref().and_then(CloudKind::parse) {
+            if self.game.env.clouds != c {
+                self.game.env.clouds = c;
+                changed = true;
+            }
+        }
+        if let Some(t) = patch.time.as_deref().and_then(TimeOfDay::parse) {
+            if self.game.env.time != t {
+                self.game.env.time = t;
+                changed = true;
+            }
+        }
         self.env_runs += 1;
         Ui::set_text(&self.ui.run_count, &self.env_runs.to_string());
         if changed {
+            self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
             self.audio.tone(520.0, 0.1, Tone::Triangle, 0.18);
         }
@@ -723,12 +813,14 @@ pub async fn start() -> Result<(), String> {
         .map_err(|_| "#game-canvas is not a <canvas>".to_string())?;
 
     let now = js_sys::Date::now();
+    let game = Game::new(now as u64);
+    let pal = Palette::for_env(&game.env);
     let app = App {
-        game: Game::new(now as u64),
+        game,
         gpu: None,
         ui,
         audio: Audio::new(),
-        pal: Palette::for_theme("CYBER"),
+        pal,
         doc,
         win: win.clone(),
         canvas: canvas.clone(),

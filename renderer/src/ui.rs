@@ -44,6 +44,10 @@ pub struct Ui {
     pub pill_walls: HtmlElement,
     pub pill_obstacles: HtmlElement,
     pub pill_food: HtmlElement,
+    pub pill_atmos: HtmlElement,
+    pub pill_scene: HtmlElement,
+    pub pill_clouds: HtmlElement,
+    pub pill_time: HtmlElement,
     pub toast: HtmlElement,
     pub toast_msg: HtmlElement,
     pub engine_pill: HtmlElement,
@@ -52,7 +56,9 @@ pub struct Ui {
     /// Hidden fatal-error banner; `show_error` reveals it with a message.
     pub fatal: HtmlElement,
     /// (button, attribute name, value) triples for the world-control buttons.
-    pub wc_buttons: Vec<(HtmlElement, &'static str, &'static str)>,
+    /// Rows are generated from the world catalog at boot, so attr/val are
+    /// owned Strings rather than 'static literals.
+    pub wc_buttons: Vec<(HtmlElement, String, String)>,
     /// (button, direction index) for the d-pad.
     pub dpad_buttons: Vec<(HtmlElement, usize)>,
     /// (button, prompt text) for the vibe presets.
@@ -87,6 +93,10 @@ impl Ui {
             pill_walls: need!(document, "pill-walls", HtmlElement),
             pill_obstacles: need!(document, "pill-obstacles", HtmlElement),
             pill_food: need!(document, "pill-food", HtmlElement),
+            pill_atmos: need!(document, "pill-atmos", HtmlElement),
+            pill_scene: need!(document, "pill-scene", HtmlElement),
+            pill_clouds: need!(document, "pill-clouds", HtmlElement),
+            pill_time: need!(document, "pill-time", HtmlElement),
             toast: need!(document, "toast", HtmlElement),
             toast_msg: need!(document, "toast-msg", HtmlElement),
             engine_pill: need!(document, "engine-pill", HtmlElement),
@@ -99,6 +109,7 @@ impl Ui {
         };
 
         let mut ui = ui;
+        build_wc_rows(document);
         ui.wc_buttons = collect_wc_buttons(document);
         ui.dpad_buttons = collect_dpad_buttons(document);
         ui.vibe_buttons = collect_vibe_buttons(document);
@@ -113,25 +124,37 @@ impl Ui {
         Ui::set_text(&self.engine_pill, label);
     }
 
-    /// Push the five world pills + active states of the world-control buttons.
+    /// Push the world pills + active states of the world-control buttons.
     pub fn sync_world_pills(&self, env: &crate::game::Env) {
         Ui::set_text(&self.pill_speed, env.speed.as_str());
         Ui::set_text(&self.pill_theme, env.theme.as_str());
         Ui::set_text(&self.pill_walls, env.walls.as_str());
         Ui::set_text(&self.pill_obstacles, env.obstacles.as_str());
         Ui::set_text(&self.pill_food, env.food.as_str());
+        Ui::set_text(&self.pill_atmos, env.atmosphere.as_str());
+        Ui::set_text(&self.pill_scene, env.scene.as_str());
+        Ui::set_text(&self.pill_clouds, env.clouds.as_str());
+        Ui::set_text(&self.pill_time, env.time.as_str());
 
+        // (row attribute, current value) for every world-control axis.
         let current = [
-            env.speed.as_str(),
-            env.theme.as_str(),
-            env.walls.as_str(),
-            env.obstacles.as_str(),
-            env.food.as_str(),
+            ("speed", env.speed.as_str()),
+            ("theme", env.theme.as_str()),
+            ("walls", env.walls.as_str()),
+            ("obstacles", env.obstacles.as_str()),
+            ("food", env.food.as_str()),
+            ("atmosphere", env.atmosphere.as_str()),
+            ("scene", env.scene.as_str()),
+            ("clouds", env.clouds.as_str()),
+            ("time", env.time.as_str()),
         ];
-        let attrs = ["speed", "theme", "walls", "obstacles", "food"];
         for (btn, attr, val) in &self.wc_buttons {
-            let attr_idx = attrs.iter().position(|a| *a == *attr).unwrap_or(0);
-            let on = *val == current[attr_idx];
+            let now = current
+                .iter()
+                .find(|(a, _)| *a == attr.as_str())
+                .map(|(_, v)| *v)
+                .unwrap_or("");
+            let on = val.as_str() == now;
             if on {
                 swap_classes(
                     btn,
@@ -268,7 +291,98 @@ fn swap_classes(el: &HtmlElement, add: &[&str], remove: &[&str]) {
     }
 }
 
-fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'static str)> {
+/// Generate the World Controls rows from the world catalog (`catalog.rs`):
+/// one row per axis, one button per catalog entry. Called once at boot,
+/// before `collect_wc_buttons`. Adding a catalog entry adds a button here
+/// with no further UI work.
+fn build_wc_rows(document: &Document) {
+    use crate::catalog;
+
+    let Some(container) = document
+        .get_element_by_id("wc-rows")
+        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+    else {
+        return;
+    };
+
+    // (data-attr, row label, [(value, button label)])
+    let mut rows: Vec<(&str, &str, Vec<(&str, &str)>)> = Vec::new();
+    rows.push((
+        "speed",
+        "Speed",
+        vec![("SLOW", "Slow"), ("NORMAL", "Normal"), ("TURBO", "Turbo")],
+    ));
+    rows.push((
+        "theme",
+        "Theme",
+        catalog::THEMES.iter().map(|t| (t.name, t.label)).collect(),
+    ));
+    rows.push((
+        "walls",
+        "Walls",
+        vec![("SOLID", "Solid"), ("WRAP", "Wrap")],
+    ));
+    rows.push((
+        "obstacles",
+        "Obstacles",
+        vec![("CLEAR", "Clear"), ("MAZE", "Maze")],
+    ));
+    rows.push((
+        "food",
+        "Food",
+        vec![("SINGLE", "Single"), ("FEAST", "Feast"), ("FRENZY", "Frenzy")],
+    ));
+    rows.push((
+        "atmosphere",
+        "Atmos",
+        catalog::ATMOSPHERES.iter().map(|a| (a.name, a.label)).collect(),
+    ));
+    rows.push((
+        "scene",
+        "Scene",
+        catalog::SCENES.iter().map(|s| (s.name, s.label)).collect(),
+    ));
+    rows.push((
+        "clouds",
+        "Clouds",
+        catalog::CLOUDS.iter().map(|c| (c.name, c.label)).collect(),
+    ));
+    rows.push((
+        "time",
+        "Time",
+        catalog::TIMES.iter().map(|t| (t.name, t.label)).collect(),
+    ));
+
+    for (attr, label, values) in rows {
+        let Ok(row) = document.create_element("div") else {
+            continue;
+        };
+        let _ = row.set_class_name("wc-row flex items-center gap-1.5 flex-wrap");
+        let _ = row.set_attribute("data-attr", attr);
+
+        let Ok(span) = document.create_element("span") else {
+            continue;
+        };
+        let _ = span.set_class_name("text-[10px] uppercase text-slate-500 w-16 shrink-0");
+        let _ = span.set_text_content(Some(label));
+        let _ = row.append_child(&span);
+
+        for (val, vlabel) in values {
+            let Ok(btn) = document.create_element("button") else {
+                continue;
+            };
+            let _ = btn.set_class_name(
+                "wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition",
+            );
+            let _ = btn.set_attribute("data-val", val);
+            let _ = btn.set_text_content(Some(vlabel));
+            let _ = row.append_child(&btn);
+        }
+        let _ = container.append_child(&row);
+    }
+}
+
+fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, String, String)> {
     let mut out = Vec::new();
     let rows = document.query_selector_all(".wc-row");
     let Ok(rows) = rows else {
@@ -278,16 +392,10 @@ fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'
         let Some(row) = rows.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
             continue;
         };
-        let attr = row.get_attribute("data-attr").unwrap_or_default();
-        // data-attr comes from a fixed set in the page; map to 'static strs
-        // without leaking (unknown attrs are skipped).
-        let attr: &'static str = match attr.as_str() {
-            "speed" => "speed",
-            "theme" => "theme",
-            "walls" => "walls",
-            "obstacles" => "obstacles",
-            "food" => "food",
-            _ => continue,
+        // Rows come from `build_wc_rows`, so data-attr is always present;
+        // skip anything malformed defensively.
+        let Some(attr) = row.get_attribute("data-attr") else {
+            continue;
         };
         let btns = row.query_selector_all(".wc-btn");
         let Ok(btns) = btns else { continue };
@@ -295,25 +403,10 @@ fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'
             let Some(btn) = btns.item(j).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
                 continue;
             };
-            let val = btn.get_attribute("data-val").unwrap_or_default();
-            let val: &'static str = match val.as_str() {
-                "SLOW" => "SLOW",
-                "NORMAL" => "NORMAL",
-                "TURBO" => "TURBO",
-                "CYBER" => "CYBER",
-                "MATRIX" => "MATRIX",
-                "GARDEN" => "GARDEN",
-                "VOLCANO" => "VOLCANO",
-                "SOLID" => "SOLID",
-                "WRAP" => "WRAP",
-                "CLEAR" => "CLEAR",
-                "MAZE" => "MAZE",
-                "SINGLE" => "SINGLE",
-                "FEAST" => "FEAST",
-                "FRENZY" => "FRENZY",
-                _ => continue,
+            let Some(val) = btn.get_attribute("data-val") else {
+                continue;
             };
-            out.push((btn, attr, val));
+            out.push((btn, attr.clone(), val));
         }
     }
     out
