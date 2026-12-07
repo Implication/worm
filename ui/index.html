@@ -67,6 +67,18 @@
 
     #weather-vignette { background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.9) 100%); opacity: 0; transition: opacity 0.8s ease; z-index: 5; }
 
+    /* ---- Collapsible HUD panels (generic: data-collapsible + w-min-btn) ---- */
+    .w-min-btn { padding: 2px 9px; border-radius: 8px; font-size: 11px; line-height: 1.4; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-text) 8%, transparent); color: var(--w-dim); cursor: pointer; }
+    .w-min-btn:hover { color: var(--w-text); background: color-mix(in srgb, var(--w-text) 16%, transparent); }
+    [data-collapsible] { transition: opacity 0.28s ease, transform 0.28s ease; }
+    .w-collapsed { opacity: 0; pointer-events: none; transform: translateY(-8px); }
+    #hud-brain.w-collapsed { transform: translateY(8px); }
+    .w-restore-chip { position: absolute; z-index: 25; cursor: pointer; }
+    .w-restore-chip[data-for="top"] { top: 14px; left: 14px; }
+    .w-restore-chip[data-for="brain"] { bottom: 14px; left: 14px; }
+    .w-restore-chip[data-for="side"] { top: 14px; right: 14px; }
+    @media (max-width: 1023px) { .w-collapsed { display: none; } }
+
     /* ---- Open arena: full-bleed borderless world; HUD panels float over it ---- */
     .arena-h { height: 62vh; min-height: 400px; background: var(--w-bg); transition: background-color 0.5s ease; }
     @media (min-width: 1024px) { .arena-h { height: 80vh; min-height: 540px; } }
@@ -115,7 +127,7 @@
     <div id="arena-shell" class="relative">
 
       <!-- Floating HUD: score + transport controls -->
-      <div id="hud-top" class="hud hud-tl w-panel px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div id="hud-top" class="hud hud-tl w-panel px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2" data-collapsible="top" data-collapsible-label="Score &amp; Controls">
         <div class="flex items-center gap-4">
           <div>
             <div class="w-label">Score</div>
@@ -133,6 +145,7 @@
           <button id="btn-pause" type="button" class="w-btn">Pause</button>
           <button id="btn-reset" type="button" class="w-btn">Reset</button>
           <button id="btn-sound" type="button" class="w-btn" title="Toggle synthesized sound">SFX: On</button>
+          <button id="collapse-top" type="button" class="w-min-btn" title="Minimize HUD">▾</button>
         </div>
       </div>
 
@@ -152,10 +165,13 @@
       </div>
 
       <!-- Floating HUD: live neural pilot brain -->
-      <div id="hud-brain" class="hud hud-bl w-panel px-4 py-3">
+      <div id="hud-brain" class="hud hud-bl w-panel px-4 py-3" data-collapsible="brain" data-collapsible-label="Pilot Brain">
         <div class="flex items-center justify-between text-xs mb-2 gap-2">
           <span class="font-semibold tx">Live Wasm Pilot Brain <code class="text-[11px] tx-accent font-mono ml-1">step_worm()</code></span>
-          <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
+          <span class="flex items-center gap-1.5">
+            <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
+            <button id="collapse-brain" type="button" class="w-min-btn" title="Minimize pilot brain">▾</button>
+          </span>
         </div>
         <div class="grid grid-cols-3 gap-3 text-[11px]">
           <div>
@@ -185,17 +201,20 @@
       </div>
 
       <!-- Floating world editor panel -->
-      <aside id="side-panel">
+      <aside id="side-panel" data-collapsible="side" data-collapsible-label="World Editor">
         <div class="w-panel p-4 sm:p-5 space-y-4">
           <div class="flex items-center justify-between gap-2">
             <div>
               <h2 class="w-head text-sm tx-strong">Live World Editor</h2>
               <p class="text-xs tx-dim">Type naturally — the WASI model reshapes the arena live.</p>
             </div>
-            <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
-              <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
-              <span>Live</span>
-            </label>
+            <div class="flex items-center gap-2">
+              <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
+                <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
+                <span>Live</span>
+              </label>
+              <button id="collapse-side" type="button" class="w-min-btn" title="Minimize world editor">▾</button>
+            </div>
           </div>
 
           <textarea id="env-editor" rows="4" class="editor-mono w-full w-inset px-3.5 py-3 text-sm tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
@@ -362,6 +381,7 @@
     //   atmosphere — fog + light rig + ambient mote style
     //   chrome     — page-wide CSS vars written to :root by applyChrome()
     //   fruits     — FRUIT_SHAPES pool spawned while this theme is active
+    //   audio      — synth voice + fx character for the theme's sound rig
     //   weatherHint— weather applied on theme switch unless the user set one
     // ---------------------------------------------------------------------------
     const THEME_REGISTRY = {
@@ -370,30 +390,35 @@
         atmosphere: { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
         chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
         fruits: ["apple", "gem"],
+        audio: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.3, del: 0.2 }, death: "sub" },
       },
       MATRIX: {
         palette: { bg: "#040d07", grid: "#0b2413", head: "#4ade80", body: "#16a34a", food: "#bef264", rock: "#1e3a29", border: "#22c55e" },
         atmosphere: { fog: 0.030, sun: "#4ade80", sunI: 0.95, amb: "#0c2a16", ambI: 0.70, fill: "#16a34a", fillI: 0.22, motes: "rain" },
         chrome: { bg: "#040d07", panel: "rgba(8,28,16,0.72)", inset: "rgba(2,8,4,0.55)", border: "rgba(74,222,128,0.16)", text: "#d3f2dd", dim: "#6fae86", strong: "#f0fff4", accent: "#4ade80", accent2: "#bef264", onAccent: "#04140a", overlay: "rgba(2,8,4,0.74)" },
         fruits: ["berry", "gem"],
+        audio: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
       },
       GARDEN: {
         palette: { bg: "#f4f7ee", grid: "#e2ebd5", head: "#15803d", body: "#4ade80", food: "#e11d48", rock: "#78716c", border: "#16a34a" },
         atmosphere: { fog: 0.008, sun: "#fff6dd", sunI: 1.35, amb: "#e9f1de", ambI: 0.85, fill: "#86efac", fillI: 0.25, motes: "pollen" },
         chrome: { bg: "#f4f7ee", panel: "rgba(255,255,255,0.76)", inset: "rgba(22,101,52,0.07)", border: "rgba(22,101,52,0.18)", text: "#3d5240", dim: "#7d8f7e", strong: "#16281a", accent: "#16a34a", accent2: "#e11d48", onAccent: "#f2fff5", overlay: "rgba(244,247,238,0.78)" },
         fruits: ["berry", "apple"],
+        audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.4, del: 0.05 }, death: "pluckDown" },
       },
       VOLCANO: {
         palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
         atmosphere: { fog: 0.018, sun: "#fb923c", sunI: 1.05, amb: "#39100a", ambI: 0.60, fill: "#dc2626", fillI: 0.30, motes: "embers" },
         chrome: { bg: "#140906", panel: "rgba(42,16,9,0.72)", inset: "rgba(12,4,2,0.55)", border: "rgba(251,146,60,0.16)", text: "#f3ddd2", dim: "#bd8a72", strong: "#fff7ed", accent: "#fb923c", accent2: "#facc15", onAccent: "#1c0a02", overlay: "rgba(12,4,2,0.74)" },
         fruits: ["star", "cherry"],
+        audio: { synth: "membrane", scale: [0, 3, 5, 7, 10], base: "C2", fx: { rev: 0.2, del: 0.1 }, death: "rumble" },
       },
       ARCTIC: {
         palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
         atmosphere: { fog: 0.011, sun: "#f0f9ff", sunI: 1.30, amb: "#c4d9e8", ambI: 0.85, fill: "#38bdf8", fillI: 0.22, motes: "snow" },
         chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
         fruits: ["gem", "berry"],
+        audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
         weatherHint: "SNOW",
       },
       DUSK: {
@@ -401,6 +426,7 @@
         atmosphere: { fog: 0.019, sun: "#fda4af", sunI: 1.00, amb: "#43205c", ambI: 0.62, fill: "#7c3aed", fillI: 0.35, motes: "drift" },
         chrome: { bg: "#1a0b26", panel: "rgba(42,18,60,0.72)", inset: "rgba(12,4,20,0.55)", border: "rgba(232,121,249,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#e879f9", accent2: "#fb923c", onAccent: "#1d0729", overlay: "rgba(12,4,20,0.74)" },
         fruits: ["star", "cherry"],
+        audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.35, del: 0.25 }, death: "warmDown" },
       },
     };
     const ALL_THEMES = Object.keys(THEME_REGISTRY);
@@ -445,11 +471,11 @@
     // flash enables storm lightning; snow renders flakes instead of streaks.
     // Adding weather = adding one entry here.
     const WEATHER_REGISTRY = {
-      CLEAR: { rain: 0, fogMul: 1.0, vignette: 0 },
-      RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16 },
-      STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true },
-      FOG: { rain: 0, fogMul: 3.4, vignette: 0.48 },
-      SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true },
+      CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
+      RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell" },
+      STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true, sound: "rumble" },
+      FOG: { rain: 0, fogMul: 3.4, vignette: 0.48, sound: "air" },
+      SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, sound: "shimmer" },
     };
 
     const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
@@ -639,11 +665,12 @@
     }
 
     // =========================================================================
-    // 2. Synthesized Web Audio SFX (Zero external files, starts on gesture)
+    // 2. Synthesized SFX — tone.js rig per theme, raw WebAudio fallback
     // =========================================================================
     let audioCtx = null;
     let sfxEnabled = true;
 
+    // Fallback primitive (also used when the tone.js CDN is unreachable).
     function playTone(freq, dur = 0.08, type = "sine", vol = 0.08) {
       if (!sfxEnabled) return;
       try {
@@ -661,6 +688,249 @@
         osc.stop(audioCtx.currentTime + dur);
       } catch (e) {}
     }
+
+    const AUDIO_CDN_SOURCES = [
+      "https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js",
+      "https://unpkg.com/tone@15.1.22/build/Tone.js",
+    ];
+
+    function loadToneScript(urls) {
+      return new Promise((resolve) => {
+        if (!urls.length) return resolve(null);
+        const s = document.createElement("script");
+        s.src = urls[0];
+        s.onload = () => resolve(window.Tone || null);
+        s.onerror = () => { s.remove(); loadToneScript(urls.slice(1)).then(resolve); };
+        document.head.appendChild(s);
+      });
+    }
+
+    // Fallback pitches so even the beep mode keeps a per-theme character.
+    const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349 };
+
+    const sfx = {
+      Tone: null,
+      master: null,
+      ready: false,
+      rig: null,          // { cfg, bus, inst, uiSynth, noise, nodes[] }
+      rigTheme: "",
+
+      async init() {
+        this.Tone = await loadToneScript(AUDIO_CDN_SOURCES);
+        if (!this.Tone) return;   // fallback mode: playTone beeps
+        const T = this.Tone;
+        try {
+          // Master bus: gentle level + safety compressor so nothing ever
+          // clips or blasts, whatever the theme rig throws at it.
+          const master = new T.Gain(-8);
+          const comp = new T.Compressor({ threshold: -14, ratio: 12, attack: 0.003, release: 0.14 });
+          master.connect(comp);
+          comp.toDestination();
+          this.master = master;
+          const resume = () => { T.start(); };
+          document.addEventListener("pointerdown", resume, { once: true });
+          document.addEventListener("keydown", resume, { once: true });
+          this.ready = true;
+          this.setTheme(game.env.theme);
+        } catch (e) { this.ready = false; }
+      },
+
+      // Rebuild the instrument + fx chain for a theme. Adding a theme with an
+      // `audio` registry entry is all it takes to get its own sound.
+      setTheme(themeId) {
+        if (!this.ready || themeId === this.rigTheme) return;
+        const T = this.Tone;
+        const entry = THEME_REGISTRY[themeId] || THEME_REGISTRY.CYBER;
+        const cfg = entry.audio || {};
+        const fx = cfg.fx || {};
+        try {
+          if (this.rig) for (const n of this.rig.nodes) { try { n.dispose(); } catch (e) {} }
+          const bus = new T.Gain(1);
+          const rev = new T.Reverb({ decay: 1.4 + (fx.rev || 0) * 2.4, wet: fx.rev ?? 0.3 });
+          const del = new T.FeedbackDelay({ delayTime: 0.24, feedback: 0.32, wet: fx.del ?? 0.12 });
+          bus.connect(this.master);
+          bus.connect(rev); rev.connect(this.master);
+          bus.connect(del); del.connect(this.master);
+          const inst = this.makeSynth(cfg.synth || "fat");
+          inst.connect(bus);
+          const uiSynth = new T.Synth({ oscillator: { type: "sine" }, envelope: { attack: 0.001, decay: 0.03, sustain: 0, release: 0.03 }, volume: -24 });
+          uiSynth.connect(this.master);
+          const noise = new T.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.01, decay: 0.4, sustain: 0.1, release: 0.2 }, volume: -16 });
+          noise.connect(bus);
+          this.rig = { cfg, bus, inst, uiSynth, noise, nodes: [bus, rev, del, inst, uiSynth, noise] };
+          this.rigTheme = themeId;
+        } catch (e) { this.rig = null; this.rigTheme = ""; }
+      },
+
+      makeSynth(kind) {
+        const T = this.Tone;
+        switch (kind) {
+          case "square":   // MATRIX: dry digital blips
+            return new T.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.002, decay: 0.08, sustain: 0, release: 0.05 }, volume: -12 });
+          case "pluck":    // GARDEN: marimba/harp plucks
+            return new T.PluckSynth({ attackNoise: 0.3, dampening: 2400, release: 1.1, volume: -8 });
+          case "membrane": // VOLCANO: deep thuds
+            return new T.MembraneSynth({ pitchDecay: 0.02, octaves: 3, envelope: { attack: 0.001, decay: 0.32, sustain: 0.01, release: 0.35 }, volume: -6 });
+          case "bell":     // ARCTIC: crystalline FM bells
+            return new T.FMSynth({ harmonicity: 3.5, modulationIndex: 11, envelope: { attack: 0.002, decay: 0.45, sustain: 0, release: 0.55 }, volume: -13 });
+          case "warm":     // DUSK: soft AM pad-plucks
+            return new T.AMSynth({ harmonicity: 2, envelope: { attack: 0.015, decay: 0.22, sustain: 0.35, release: 0.5 }, volume: -10 });
+          case "fat":
+          default:         // CYBER: detuned saw lead
+            return new T.MonoSynth({ oscillator: { type: "sawtooth" }, detune: 8, envelope: { attack: 0.004, decay: 0.13, sustain: 0.25, release: 0.3 }, filterEnvelope: { attack: 0.004, decay: 0.2, sustain: 0.4, release: 0.3, baseFrequency: 200, octave: 2.2 }, volume: -11 });
+        }
+      },
+
+      note(base, deg) { return this.Tone.Frequency(base).transpose(deg).toNote(); },
+
+      fire(inst, note, dur, when = 0, vel) {
+        const t = this.Tone.now() + when;
+        if (typeof inst.triggerAttackRelease === "function") {
+          if (vel !== undefined) inst.triggerAttackRelease(note, dur, t, vel);
+          else inst.triggerAttackRelease(note, dur, t);
+        } else {
+          inst.triggerAttack(note, t, vel);
+        }
+      },
+
+      play(name, opts = {}) {
+        if (!sfxEnabled) return;
+        try {
+          if (this.ready && this.rig) {
+            if (this.Tone.context.state === "suspended") this.Tone.start();
+            this.playRig(name, opts);
+          } else {
+            this.playFallback(name, opts);
+          }
+        } catch (e) { /* audio must never break the game */ }
+      },
+
+      playRig(name, opts) {
+        const T = this.Tone, rig = this.rig, cfg = rig.cfg;
+        const base = cfg.base || "C4";
+        const scale = cfg.scale || [0, 2, 4, 7, 9];
+        const step = Math.max(0, opts.step | 0);
+        switch (name) {
+          case "eat": {
+            // Climbing scale run; every full pass of the scale lifts an octave.
+            const oct = 12 * Math.floor(step / scale.length);
+            this.fire(rig.inst, this.note(base, scale[step % scale.length] + oct), 0.14);
+            break;
+          }
+          case "death": {
+            switch (cfg.death) {
+              case "glitch":   // MATRIX: falling digital stutter + noise burst
+                ["C5", "G#4", "D4", "A3"].forEach((n, i) => this.fire(rig.inst, n, 0.05, i * 0.055));
+                rig.noise.triggerAttackRelease(0.25, T.now());
+                break;
+              case "pluckDown":
+                this.fire(rig.inst, this.note(base, 7), 0.3);
+                this.fire(rig.inst, this.note(base, 0), 0.5, 0.16);
+                break;
+              case "rumble":
+                this.fire(rig.inst, "C1", 0.7);
+                rig.noise.triggerAttackRelease(0.6, T.now());
+                break;
+              case "bellDown":
+                this.fire(rig.inst, this.note(base, 0), 0.5);
+                this.fire(rig.inst, this.note(base, -5), 0.8, 0.2);
+                break;
+              case "warmDown":
+                this.fire(rig.inst, this.note(base, 0), 0.4);
+                this.fire(rig.inst, this.note(base, -4), 0.7, 0.18);
+                break;
+              case "sub":
+              default:         // CYBER: falling saw + noise wash
+                this.fire(rig.inst, this.note(base, 0), 0.45);
+                this.fire(rig.inst, this.note(base, -12), 0.6, 0.12);
+                rig.noise.triggerAttackRelease(0.4, T.now() + 0.05);
+                break;
+            }
+            break;
+          }
+          case "theme": {
+            // Chord built from the theme's own scale — the world announces itself.
+            const notes = [this.note(base, scale[0]), this.note(base, scale[2 % scale.length]), this.note(base, scale[4 % scale.length])];
+            if (typeof rig.inst.triggerAttackRelease === "function") {
+              try { rig.inst.triggerAttackRelease(notes, 0.5); } catch (e) { this.fire(rig.inst, notes[0], 0.5); }
+            } else {
+              this.fire(rig.inst, notes[0], 0.5);
+            }
+            break;
+          }
+          case "weather": {
+            const w = (WEATHER_REGISTRY[game.env.weather] || {}).sound || "chime";
+            switch (w) {
+              case "swell":   // RAIN: soft noise wash
+                rig.noise.triggerAttackRelease(0.9);
+                break;
+              case "rumble":  // STORM: low thunder + noise
+                this.fire(rig.inst, "C1", 0.8);
+                rig.noise.triggerAttackRelease(0.7, T.now() + 0.1);
+                break;
+              case "air":     // FOG: airy sustained hiss
+                rig.noise.triggerAttackRelease(1.2);
+                break;
+              case "shimmer": // SNOW: three high sparkles
+                [12, 16, 19].forEach((d, i) => this.fire(rig.inst, this.note(base, d), 0.25, i * 0.13, 0.5));
+                break;
+              case "chime":
+              default:        // CLEAR: soft lift
+                this.fire(rig.inst, this.note(base, 0), 0.3, 0, 0.6);
+                this.fire(rig.inst, this.note(base, 4), 0.4, 0.14, 0.6);
+                break;
+            }
+            break;
+          }
+          case "reset":
+            this.fire(rig.inst, this.note(base, 0), 0.18, 0, 0.7);
+            this.fire(rig.inst, this.note(base, 7), 0.3, 0.12, 0.7);
+            break;
+          case "ui":
+          default:
+            rig.uiSynth.triggerAttackRelease(this.note(base, 24), 0.03);
+            break;
+        }
+      },
+
+      // Raw-oscillator fallback (tone.js CDN unreachable): same events,
+      // theme-tinted pitch via FALLBACK_PITCH.
+      playFallback(name, opts) {
+        const p = FALLBACK_PITCH[game.env.theme] || 440;
+        const step = Math.max(0, opts.step | 0);
+        const at = (fn, ms) => setTimeout(fn, ms);
+        switch (name) {
+          case "eat":
+            playTone(p * (1 + (step % 8) * 0.12), 0.06, "triangle", 0.06);
+            break;
+          case "death":
+            playTone(160, 0.22, "sawtooth", 0.08);
+            at(() => playTone(110, 0.3, "sawtooth", 0.06), 90);
+            break;
+          case "theme":
+            playTone(p, 0.09, "sine", 0.06);
+            at(() => playTone(p * 1.5, 0.14, "sine", 0.05), 90);
+            break;
+          case "weather": {
+            const w = (WEATHER_REGISTRY[game.env.weather] || {}).sound || "chime";
+            if (w === "rumble") playTone(80, 0.5, "sawtooth", 0.07);
+            else if (w === "swell") playTone(300, 0.6, "sine", 0.035);
+            else if (w === "air") playTone(900, 0.6, "sine", 0.03);
+            else if (w === "shimmer") [0, 1, 2].forEach(i => at(() => playTone(p * 2 * (1 + i * 0.25), 0.08, "sine", 0.04), i * 110));
+            else { playTone(p, 0.1, "sine", 0.05); at(() => playTone(p * 1.25, 0.14, "sine", 0.05), 120); }
+            break;
+          }
+          case "reset":
+            playTone(p * 0.75, 0.08, "sine", 0.05);
+            at(() => playTone(p, 0.12, "sine", 0.05), 90);
+            break;
+          case "ui":
+          default:
+            playTone(1150, 0.025, "sine", 0.03);
+            break;
+        }
+      },
+    };
 
     // =========================================================================
     // 3. Live Worm Game Engine (<canvas>)
@@ -858,7 +1128,7 @@
 
       const next = nextPos(game.worm[0], game.dirIdx);
       if (isDanger(next)) {
-        playTone(160, 0.22, "sawtooth", 0.08);
+        sfx.play("death");
         if (rendererMode === "3d" && voxel3D) voxel3D.death(game.worm[0]);
         if (game.aiMode) {
           // Auto-respawn smoothly in AI mode so the page always stays alive!
@@ -882,7 +1152,7 @@
         if (game.score > game.best) game.best = game.score;
         document.getElementById("score-val").textContent = String(game.score);
         document.getElementById("best-val").textContent = String(game.best);
-        playTone(580 + Math.min(game.score * 2, 400), 0.07, "triangle", 0.07);
+        sfx.play("eat", { step: Math.floor(game.score / 10) });
         syncFoodCount();
       } else {
         game.worm.pop();
@@ -1045,6 +1315,7 @@
       document.getElementById("pill-food").textContent = game.env.food;
       document.getElementById("pill-weather").textContent = game.env.weather;
       applyChrome(game.env.theme);
+      sfx.setTheme(game.env.theme);
       document.querySelectorAll(".wc-row").forEach(row => {
         const attr = row.dataset.attr;
         row.querySelectorAll(".wc-btn").forEach(b => {
@@ -1070,6 +1341,38 @@
         }
       }
     }
+
+    // Generic HUD collapse: any [data-collapsible] element gets a floating
+    // restore chip; state persists per panel. New panels opt in by adding the
+    // attribute + a button with id collapse-<key>.
+    const collapseState = {};
+    function setCollapsed(key, collapsed) {
+      const apply = collapseState[key];
+      if (!apply) return;
+      apply(collapsed);
+      try { localStorage.setItem("worm-collapsed-" + key, collapsed ? "1" : "0"); } catch (e) {}
+      sfx.play("ui");
+    }
+    function initCollapsibles() {
+      document.querySelectorAll("[data-collapsible]").forEach(el => {
+        const key = el.dataset.collapsible;
+        const label = el.dataset.collapsibleLabel || key;
+        const btn = document.getElementById("collapse-" + key);
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "w-restore-chip w-chip";
+        chip.dataset.for = key;
+        chip.textContent = "▸ " + label;
+        chip.hidden = true;
+        document.getElementById("arena-shell").appendChild(chip);
+        collapseState[key] = (c) => { el.classList.toggle("w-collapsed", c); chip.hidden = !c; };
+        if (btn) btn.addEventListener("click", () => setCollapsed(key, true));
+        chip.addEventListener("click", () => setCollapsed(key, false));
+        let stored = null;
+        try { stored = localStorage.getItem("worm-collapsed-" + key); } catch (e) {}
+        collapseState[key](stored === "1");
+      });
+    }
     function renderHeard(hits, muted) {
       const el = document.getElementById("heard-chips");
       if (!hits.length) {
@@ -1085,6 +1388,7 @@
     let weatherTouched = false;
     function applyWorld(patch, showFeedback = true) {
       const prevObs = game.env.obstacles;
+      const prevTheme = game.env.theme, prevWeather = game.env.weather;
       if (patch.weather) weatherTouched = true;
       // Themes may carry their own weather (e.g. ARCTIC -> SNOW) unless the
       // user has explicitly picked one.
@@ -1101,7 +1405,7 @@
         pills.classList.remove("pop-glow");
         void pills.offsetWidth;
         pills.classList.add("pop-glow");
-        playTone(440, 0.06, "sine", 0.06);
+        sfx.play(prevTheme !== game.env.theme ? "theme" : prevWeather !== game.env.weather ? "weather" : "ui");
         showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food} · ${game.env.weather}`);
       }
     }
@@ -1155,6 +1459,7 @@
     });
 
     document.getElementById("btn-mode").addEventListener("click", () => {
+      sfx.play("ui");
       game.aiMode = !game.aiMode;
       const btn = document.getElementById("btn-mode");
       btn.textContent = game.aiMode ? "Mode: WASI AI Pilot" : "Mode: Manual Play";
@@ -1164,16 +1469,18 @@
     });
 
     document.getElementById("btn-pause").addEventListener("click", () => {
+      sfx.play("ui");
       game.paused = !game.paused;
       document.getElementById("btn-pause").textContent = game.paused ? "Resume" : "Pause";
     });
 
-    document.getElementById("btn-reset").addEventListener("click", resetGame);
-    document.getElementById("btn-restart-overlay").addEventListener("click", resetGame);
+    document.getElementById("btn-reset").addEventListener("click", () => { sfx.play("reset"); resetGame(); });
+    document.getElementById("btn-restart-overlay").addEventListener("click", () => { sfx.play("reset"); resetGame(); });
 
     document.getElementById("btn-sound").addEventListener("click", () => {
       sfxEnabled = !sfxEnabled;
       document.getElementById("btn-sound").textContent = sfxEnabled ? "SFX: On" : "SFX: Off";
+      if (sfxEnabled) sfx.play("ui");
     });
 
     document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
@@ -2059,6 +2366,8 @@
       await initWasm();
       document.getElementById("env-editor").value = "cyberpunk neon turbo with a feast of apples and wrap walls";
       buildWorldControls();
+      initCollapsibles();
+      sfx.init();
       await pickRenderer();
       resizeCanvas();
       syncWorldUI();
