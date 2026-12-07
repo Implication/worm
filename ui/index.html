@@ -40,6 +40,9 @@
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
           <span>Native Wasm VM</span>
         </span>
+        <button id="btn-brain-card" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition" title="Download the model card from the Spin component — includes the current reward-shaping sliders and the run log, so a session can be reproduced.">
+          Brain card
+        </button>
         <button id="btn-download" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
           Download .wasm
         </button>
@@ -233,6 +236,57 @@
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SINGLE">SINGLE</button>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FEAST">FEAST</button>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FRENZY">FRENZY</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reward Shaping Sliders (hunger / fear / curiosity) -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-white">Reward Shaping</h2>
+              <p class="text-xs text-slate-400">Warp what the pilot craves — the very next tick obeys.</p>
+            </div>
+            <span id="warp-sync" class="text-[10px] font-mono text-slate-500 shrink-0" title="Slider values are POSTed to the Spin component and logged with run metadata, so a session can be reproduced from the brain card.">idle</span>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <div class="flex items-center justify-between text-xs mb-1">
+                <label for="warp-hunger" class="font-semibold text-amber-300 cursor-help" title="Hunger = how much the pilot craves apples. It scales the food-proximity sensors (apple ahead / left / right / behind), so at 100% a visible apple pulls the worm ~3× harder. 0% = the trained baseline.">Hunger</label>
+                <span id="warp-hunger-val" class="font-mono text-slate-300">0%</span>
+              </div>
+              <input id="warp-hunger" type="range" min="0" max="100" step="1" value="0" class="w-full accent-amber-400 cursor-pointer" />
+              <p class="text-[11px] text-slate-500 mt-0.5">Higher &rarr; visible apples pull harder.</p>
+            </div>
+            <div>
+              <div class="flex items-center justify-between text-xs mb-1">
+                <label for="warp-fear" class="font-semibold text-rose-300 cursor-help" title="Fear = how threatening danger looks. It amplifies the threat sensors (danger ahead / left / right — walls, rocks, your own tail), so at 100% the worm swerves away ~3× harder. 0% = the trained baseline.">Fear</label>
+                <span id="warp-fear-val" class="font-mono text-slate-300">0%</span>
+              </div>
+              <input id="warp-fear" type="range" min="0" max="100" step="1" value="0" class="w-full accent-rose-400 cursor-pointer" />
+              <p class="text-[11px] text-slate-500 mt-0.5">Higher &rarr; walls, rocks and the tail scare harder.</p>
+            </div>
+            <div>
+              <div class="flex items-center justify-between text-xs mb-1">
+                <label for="warp-curiosity" class="font-semibold text-cyan-300 cursor-help" title="Curiosity = the urge to explore. It softens the threat sensors (a braver worm) and boosts the apple-behind-you sensor, so it peeks around corners more. At 100% it fights Fear over the same threat sensors — try both at once.">Curiosity</label>
+                <span id="warp-curiosity-val" class="font-mono text-slate-300">0%</span>
+              </div>
+              <input id="warp-curiosity" type="range" min="0" max="100" step="1" value="0" class="w-full accent-cyan-400 cursor-pointer" />
+              <p class="text-[11px] text-slate-500 mt-0.5">Higher &rarr; braver, peeks behind more.</p>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-800">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <h3 class="text-xs font-bold text-white">Presets</h3>
+              <span class="text-[10px] text-slate-500">named slider configs</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 text-xs">
+              <button type="button" class="warp-preset-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition" data-warp='{"hunger":0,"fear":0,"curiosity":0}'>Neutral</button>
+              <button type="button" class="warp-preset-btn px-2.5 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition" data-warp='{"hunger":1,"fear":0,"curiosity":0}'>Glutton</button>
+              <button type="button" class="warp-preset-btn px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition" data-warp='{"hunger":0,"fear":1,"curiosity":0}'>Paranoid</button>
+              <button type="button" class="warp-preset-btn px-2.5 py-1 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition" data-warp='{"hunger":0,"fear":0,"curiosity":1}'>Explorer</button>
             </div>
           </div>
         </div>
@@ -532,6 +586,7 @@
       env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST" },
       envRuns: 0,
       allowIo: true,
+      warp: { hunger: 0, fear: 0, curiosity: 0 },
       lastTick: 0,
       rafId: null,
     };
@@ -656,6 +711,24 @@
       ];
     }
 
+    // Pure reward-shaping warp — mirrors Shaping::apply() in src/lib.rs 1:1
+    // (identical op order; the Rust side casts the same slider values to f32).
+    // Threat dims 0-2 scale by fear (damped by curiosity), food dims 3-6 scale
+    // by hunger, and food-behind (dim 6) gets an extra curiosity boost so the
+    // worm peeks around corners. Applied to the sensor vector before every
+    // inference call — both the wasm path and the JS mirror — so slider moves
+    // change behavior on the very next tick, no reload.
+    function warpSensors(sensors, w) {
+      const fearGain = 1 + 2 * w.fear;
+      const hungerGain = 1 + 2 * w.hunger;
+      const curiousDamp = 1 - 0.5 * w.curiosity;
+      const out = sensors.slice();
+      for (let i = 0; i < 3; i++) out[i] = sensors[i] * (fearGain * curiousDamp);
+      for (let i = 3; i < 7; i++) out[i] = sensors[i] * hungerGain;
+      out[6] = out[6] * (1 + w.curiosity);
+      return out;
+    }
+
     function spawnBurst(gx, gy, color) {
       const cx = (gx + 0.5) * cellSize, cy = (gy + 0.5) * cellSize;
       for (let i = 0; i < 10; i++) {
@@ -670,7 +743,7 @@
 
       if (game.aiMode) {
         const sensors = computeSensors();
-        const { action, probs } = runPilotStep(sensors);
+        const { action, probs } = runPilotStep(warpSensors(sensors, game.warp));
         if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
         else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
 
@@ -984,6 +1057,67 @@
       applyEnvironmentPrompt(true);
     });
 
+    // =========================================================================
+    // 4b. Reward-shaping sliders: hunger / fear / curiosity (live warp + log)
+    // =========================================================================
+    const WARP_DIMS = ["hunger", "fear", "curiosity"];
+    let warpPostTimer = null;
+
+    function setWarpSync(text, cls) {
+      const el = document.getElementById("warp-sync");
+      el.textContent = text;
+      el.className = "text-[10px] font-mono shrink-0 " + cls;
+    }
+
+    function setWarpValue(dim, pct, post) {
+      const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+      game.warp[dim] = clamped / 100;
+      const slider = document.getElementById("warp-" + dim);
+      const label = document.getElementById("warp-" + dim + "-val");
+      if (slider) slider.value = String(clamped);
+      if (label) label.textContent = clamped + "%";
+      if (post !== false) scheduleWarpPost();
+    }
+
+    function scheduleWarpPost() {
+      setWarpSync("syncing…", "text-slate-500");
+      clearTimeout(warpPostTimer);
+      warpPostTimer = setTimeout(postWarp, 250);
+    }
+
+    // Sliders POST to the component so values are logged with run metadata and
+    // exported with the brain card; the game keeps running if the server is
+    // unreachable (the warp itself is local — it never gates a tick on network).
+    async function postWarp() {
+      try {
+        const res = await fetch("/api/warp", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(game.warp),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        setWarpSync("synced", "text-emerald-400");
+      } catch (e) {
+        setWarpSync("offline", "text-amber-400");
+      }
+    }
+
+    WARP_DIMS.forEach((dim) => {
+      document.getElementById("warp-" + dim).addEventListener("input", (e) => {
+        setWarpValue(dim, Number(e.target.value), true);
+      });
+    });
+
+    document.querySelectorAll(".warp-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cfg = JSON.parse(btn.dataset.warp);
+        WARP_DIMS.forEach((dim) => setWarpValue(dim, (cfg[dim] || 0) * 100, false));
+        scheduleWarpPost();
+        showToast("Warp → " + btn.textContent.trim());
+        playTone(520, 0.06, "sine", 0.06);
+      });
+    });
+
     document.querySelectorAll(".dpad-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         const map = { RIGHT: 0, DOWN: 1, LEFT: 2, UP: 3 };
@@ -1003,6 +1137,26 @@
       if (e.key in map && !game.aiMode) {
         e.preventDefault();
         game.pendingDir = map[e.key];
+      }
+    });
+
+    document.getElementById("btn-brain-card").addEventListener("click", async () => {
+      try {
+        const res = await fetch("/api/meta");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const card = await res.json();
+        const blob = new Blob([JSON.stringify(card, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "worm-brain-card.json";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("Downloaded worm-brain-card.json (sliders + run log inside)");
+      } catch (e) {
+        showToast("Brain card needs the Spin server (/api/meta)");
       }
     });
 
