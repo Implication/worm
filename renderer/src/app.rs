@@ -179,13 +179,13 @@ impl App {
         let outcome = self.game.step(action);
         match outcome {
             StepOutcome::Ate { pos } => {
-                self.audio.tone(660.0, 0.08, Tone::Sine, 0.22);
+                self.audio.eat(self.game.env.theme.as_str(), self.game.score as usize);
                 let color = self.pal.food;
                 self.game.spawn_burst(pos, 0.55, color);
                 self.hud_dirty = true;
             }
             StepOutcome::Crashed { respawned } => {
-                self.audio.tone(110.0, 0.35, Tone::Sawtooth, 0.3);
+                self.audio.death(self.game.env.theme.as_str());
                 if let Some(&head) = self.game.worm.first() {
                     let color = self.pal.head;
                     self.game.spawn_burst(head, 0.55, color);
@@ -322,6 +322,7 @@ impl App {
     }
 
     fn do_reset(&mut self) {
+        self.audio.reset();
         self.game.reset();
         self.ui.hide_overlay();
         self.tick_acc_ms = 0.0;
@@ -344,6 +345,8 @@ impl App {
 
     fn wc_click(&mut self, attr: &str, val: &str) {
         let mut changed = false;
+        let mut theme_changed = false;
+        let mut atmos_changed = false;
         match attr {
             "speed" => {
                 if let Some(s) = Speed::parse(val) {
@@ -358,6 +361,7 @@ impl App {
                     if self.game.env.theme != t {
                         self.game.env.theme = t;
                         changed = true;
+                        theme_changed = true;
                     }
                 }
             }
@@ -366,6 +370,7 @@ impl App {
                     if self.game.env.atmosphere != a {
                         self.game.env.atmosphere = a;
                         changed = true;
+                        atmos_changed = true;
                     }
                 }
             }
@@ -424,7 +429,15 @@ impl App {
         if changed {
             self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
-            self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            if theme_changed {
+                self.audio.theme_sting(self.game.env.theme.as_str());
+            }
+            if atmos_changed {
+                self.audio.weather(self.game.env.atmosphere.as_str());
+            }
+            if !theme_changed && !atmos_changed {
+                self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            }
         }
     }
 
@@ -455,6 +468,8 @@ impl App {
     /// Apply locally-matched cue hits (first match wins per attribute).
     fn apply_hits(&mut self, hits: &[(CueAttr, &'static str)]) {
         let mut changed = false;
+        let mut theme_changed = false;
+        let mut atmos_changed = false;
         for (attr, value) in hits {
             match attr {
                 CueAttr::Speed => {
@@ -470,6 +485,7 @@ impl App {
                         if self.game.env.theme != t {
                             self.game.env.theme = t;
                             changed = true;
+                            theme_changed = true;
                         }
                     }
                 }
@@ -504,6 +520,7 @@ impl App {
                         if self.game.env.atmosphere != a {
                             self.game.env.atmosphere = a;
                             changed = true;
+                            atmos_changed = true;
                         }
                     }
                 }
@@ -536,7 +553,15 @@ impl App {
         if changed {
             self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
-            self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            if theme_changed {
+                self.audio.theme_sting(self.game.env.theme.as_str());
+            }
+            if atmos_changed {
+                self.audio.weather(self.game.env.atmosphere.as_str());
+            }
+            if !theme_changed && !atmos_changed {
+                self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            }
         }
     }
 
@@ -544,6 +569,8 @@ impl App {
     /// "TURBO"/"CYBER"). Counts as one director run for the UI.
     fn apply_patch(&mut self, patch: &DirectorPatch) {
         let mut changed = false;
+        let mut theme_changed = false;
+        let mut atmos_changed = false;
         if let Some(s) = patch.speed.as_deref().and_then(Speed::parse) {
             if self.game.env.speed != s {
                 self.game.env.speed = s;
@@ -554,6 +581,7 @@ impl App {
             if self.game.env.theme != t {
                 self.game.env.theme = t;
                 changed = true;
+                theme_changed = true;
             }
         }
         if let Some(w) = patch.walls.as_deref().and_then(Walls::parse) {
@@ -580,6 +608,7 @@ impl App {
             if self.game.env.atmosphere != a {
                 self.game.env.atmosphere = a;
                 changed = true;
+                atmos_changed = true;
             }
         }
         if let Some(s) = patch.scene.as_deref().and_then(Scene::parse) {
@@ -605,7 +634,17 @@ impl App {
         if changed {
             self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
-            self.audio.tone(520.0, 0.1, Tone::Triangle, 0.18);
+            // Theme changes get the soft chord, atmosphere changes swap the
+            // ambient bed; anything else keeps the neutral confirm blip.
+            if theme_changed {
+                self.audio.theme_sting(self.game.env.theme.as_str());
+            }
+            if atmos_changed {
+                self.audio.weather(self.game.env.atmosphere.as_str());
+            }
+            if !theme_changed && !atmos_changed {
+                self.audio.tone(520.0, 0.1, Tone::Triangle, 0.18);
+            }
         }
     }
 
