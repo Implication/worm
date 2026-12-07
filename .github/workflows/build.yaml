@@ -5,6 +5,7 @@ on:
     paths-ignore:
       - 'deploy/**'
       - '*.md'
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -12,7 +13,24 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Unit tests
+        run: cargo test --locked
+
+      - name: Build WASI module
+        run: cargo build --target wasm32-wasip2 --release --locked
+
   build:
+    needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +40,7 @@ jobs:
           targets: wasm32-wasip2
 
       - name: Build WASI module
-        run: cargo build --target wasm32-wasip2 --release
+        run: cargo build --target wasm32-wasip2 --release --locked
 
       - name: Build and push image
         run: |

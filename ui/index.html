@@ -117,6 +117,29 @@
           </div>
         </div>
 
+        <!-- Personality Presets (worm#8) -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
+          <div class="flex items-center justify-between gap-2 text-xs mb-2">
+            <span class="font-semibold text-slate-200">Personality Presets <code class="text-[11px] text-fuchsia-400 font-mono ml-1">GET /api/presets</code></span>
+            <span id="preset-source" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">loading…</span>
+          </div>
+          <div id="preset-chips" class="flex flex-wrap gap-1.5 text-[11px]"></div>
+          <p id="preset-summary" class="text-[11px] text-slate-500 mt-2 leading-relaxed">Base brain — the raw trained pilot, no warp.</p>
+        </div>
+
+        <!-- Headless Personality Race (worm#8) -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
+          <div class="flex items-center justify-between gap-2 text-xs mb-2">
+            <span class="font-semibold text-slate-200">Race Mode <code class="text-[11px] text-emerald-400 font-mono ml-1">POST /api/race</code></span>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-race" type="button" class="px-3 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">Race all brains</button>
+              <button id="btn-race-seed" type="button" class="px-2 py-1 rounded-lg text-[11px] font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="New seed">seed 42 🎲</button>
+            </div>
+          </div>
+          <p class="text-[11px] text-slate-500 mb-2">Every personality runs the <span class="text-slate-300">same seeded board</span>, headless on the server — greedy charges into traps, cautious survives.</p>
+          <div id="race-results" class="space-y-1.5 text-[11px]"></div>
+        </div>
+
         <!-- On-Screen Controls for Manual Mode -->
         <div id="manual-controls" class="hidden bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
           <span class="text-xs text-slate-400">Use Arrow Keys / WASD or tap:</span>
@@ -306,6 +329,30 @@
       return ex.map(v => v / s);
     }
 
+    // =========================================================================
+    // 2b. Personality Presets (worm#8) — JS mirror of src/warp.rs
+    // =========================================================================
+    let presets = [];          // from GET /api/presets (declarative data, no code forks)
+    let activePreset = null;   // null = base brain (raw trained pilot)
+    let raceSeed = 42;
+
+    function warpSensors(sensors, warp) {
+      // Mirror of warp::warp_sensors — fear gain on danger dims 0..2, hunger gain on food dims 3..6.
+      const fearGain = Math.max(0.05, 1 + warp.fear);
+      const hungerGain = Math.max(0.05, 1 + warp.hunger);
+      return sensors.map((v, i) => i < 3 ? v * fearGain : (i >= 3 && i < 7 ? v * hungerGain : v));
+    }
+    function shapeLogits(logits, bias) {
+      // Mirror of warp::decide's bias step — additive reward weights per action.
+      return [logits[0] + bias.straight, logits[1] + bias.left, logits[2] + bias.right];
+    }
+    function argmax3(v) {
+      let best = 0;
+      if (v[1] > v[best]) best = 1;
+      if (v[2] > v[best]) best = 2;
+      return best;
+    }
+
     // Parse all 8 float32 weight tensors from WASM_BYTES Data Section (only if CSP blocks WebAssembly.compile)
     function extractWeights(bytes) {
       let pos = 8;
@@ -352,30 +399,35 @@
     }
 
     // Real-time Neural Pilot call (every game tick!)
+    // With an active personality preset, sensors flow through the reward warp
+    // first and the action comes from the biased logits — same single code
+    // path the server uses (src/warp.rs), mirrored here for the wasm/JS engines.
     function runPilotStep(sensors) {
+      const w = activePreset ? activePreset.warp : null;
+      const s = w ? warpSensors(sensors, w) : sensors;
       if (!wasmBlocked && pilotInstance) {
-        const action = pilotInstance.exports.step_worm(...sensors);
-        const logits = Array.from(new Float32Array(pilotInstance.exports.memory.buffer, 0x00A0, 3));
-        return { action, probs: softmax(logits) };
+        const action = pilotInstance.exports.step_worm(...s);
+        let logits = Array.from(new Float32Array(pilotInstance.exports.memory.buffer, 0x00A0, 3));
+        if (!w) return { action, probs: softmax(logits) };
+        logits = shapeLogits(logits, w.bias);
+        return { action: argmax3(logits), probs: softmax(logits) };
       }
       // Fallback mirror using exact extracted weights
       const { WW1, Wb1, WW2, Wb2 } = fallbackW;
       const h = new Float32Array(12);
       for (let j = 0; j < 12; j++) {
         let a = Wb1[j];
-        for (let i = 0; i < 8; i++) a += WW1[j * 8 + i] * sensors[i];
+        for (let i = 0; i < 8; i++) a += WW1[j * 8 + i] * s[i];
         h[j] = a > 0 ? a : 0;
       }
-      const y = [0, 0, 0];
+      let y = [0, 0, 0];
       for (let k = 0; k < 3; k++) {
         let a = Wb2[k];
         for (let j = 0; j < 12; j++) a += WW2[k * 12 + j] * h[j];
         y[k] = a;
       }
-      let best = 0;
-      if (y[1] > y[best]) best = 1;
-      if (y[2] > y[best]) best = 2;
-      return { action: best, probs: softmax(y) };
+      if (w) y = shapeLogits(y, w.bias);
+      return { action: argmax3(y), probs: softmax(y) };
     }
 
     // WASI CLI Environment Director call (_start via fd_read -> fd_write)
@@ -955,6 +1007,121 @@
       });
     });
 
+    // =========================================================================
+    // 6b. Personality Presets UI + Race Panel (worm#8)
+    // =========================================================================
+    async function loadPresets() {
+      const el = document.getElementById("preset-chips");
+      const src = document.getElementById("preset-source");
+      try {
+        const res = await fetch("/api/presets");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+        presets = data.presets || [];
+        src.textContent = data.count + " brains · data, not code";
+      } catch (e) {
+        src.textContent = "presets unavailable";
+        el.innerHTML = '<span class="text-slate-500">GET /api/presets unreachable — base brain only.</span>';
+        return;
+      }
+      renderPresetChips();
+    }
+
+    function renderPresetChips() {
+      const el = document.getElementById("preset-chips");
+      const chips = [{ name: "", label: "Base", color: "#94a3b8", summary: "raw trained pilot — no warp" }].concat(presets);
+      el.innerHTML = chips.map(p => {
+        const on = (activePreset ? activePreset.name : "") === p.name;
+        const style = on
+          ? "background:" + p.color + "22;border-color:" + p.color + ";color:" + p.color + ";font-weight:700"
+          : "border-color:#334155;color:#cbd5e1";
+        const title = (p.summary || "").replace(/"/g, "&quot;");
+        return '<button type="button" class="preset-chip px-2.5 py-1 rounded-full text-[11px] font-mono border transition" data-preset="' + p.name + '" style="' + style + '" title="' + title + '">' + p.label + "</button>";
+      }).join("");
+      el.querySelectorAll(".preset-chip").forEach(btn => {
+        btn.addEventListener("click", () => selectPreset(btn.dataset.preset || null));
+      });
+    }
+
+    function selectPreset(name) {
+      activePreset = name ? presets.find(p => p.name === name) || null : null;
+      renderPresetChips();
+      const sum = document.getElementById("preset-summary");
+      if (!activePreset) {
+        sum.textContent = "Base brain — the raw trained pilot, no warp.";
+      } else {
+        const w = activePreset.warp;
+        sum.innerHTML = '<span class="font-semibold" style="color:' + activePreset.color + '">' + activePreset.label + "</span> — " +
+          activePreset.summary +
+          ' <span class="font-mono text-slate-400">fear×' + (1 + w.fear).toFixed(2) + " hunger×" + (1 + w.hunger).toFixed(2) +
+          " bias[" + w.bias.straight.toFixed(1) + ", " + w.bias.left.toFixed(1) + ", " + w.bias.right.toFixed(1) + "]</span>";
+        // Personalities bring their preferred arena; the world editor still overrides afterwards.
+        applyWorld({ ...activePreset.world }, true);
+      }
+      if (game.gameOver) resetGame();
+    }
+
+    async function runRace() {
+      const btn = document.getElementById("btn-race");
+      const out = document.getElementById("race-results");
+      btn.disabled = true;
+      btn.textContent = "Racing…";
+      try {
+        const res = await fetch("/api/race", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ticks: 1500,
+            seed: raceSeed,
+            world: {
+              walls: game.env.walls,
+              obstacles: game.env.obstacles,
+              food: game.env.food,
+              speed: game.env.speed,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+        renderRace(data);
+      } catch (e) {
+        out.innerHTML = '<span class="text-rose-300">race failed: ' + e.message + "</span>";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Race all brains";
+      }
+    }
+
+    function renderRace(data) {
+      const out = document.getElementById("race-results");
+      const maxSteps = Math.max(1, ...data.results.map(r => r.steps_survived));
+      const medal = ["🥇", "🥈", "🥉"];
+      const ranked = data.results
+        .slice()
+        .sort((a, b) => data.ranking.indexOf(a.preset) - data.ranking.indexOf(b.preset));
+      out.innerHTML = ranked.map((r, i) => {
+        const pct = Math.round((r.steps_survived / maxSteps) * 100);
+        const status = r.crashed
+          ? '<span class="text-rose-300">💥 ' + r.cause + " @ " + r.steps_survived + "</span>"
+          : '<span class="text-emerald-300">survived ' + r.steps_survived + "</span>";
+        return '<div class="flex items-center gap-2">' +
+          '<span class="w-5 text-center shrink-0">' + (medal[i] || i + 1 + ".") + "</span>" +
+          '<span class="w-20 font-mono font-semibold truncate shrink-0" style="color:' + r.color + '" title="' + r.label + '">' + r.label + "</span>" +
+          '<div class="flex-1 bg-slate-800 rounded-full h-2 overflow-hidden"><div class="h-2 rounded-full" style="width:' + pct + "%;background:" + r.color + '"></div></div>' +
+          '<span class="w-32 text-right font-mono text-slate-400 shrink-0">' + status + "</span>" +
+          '<span class="w-14 text-right font-mono text-slate-300 shrink-0">score ' + r.score + "</span>" +
+          "</div>";
+      }).join("") +
+      '<div class="text-[10px] text-slate-500 pt-1 font-mono">seed ' + data.seed + " · " + data.ticks + " ticks · " +
+      data.world.walls + " " + data.world.obstacles + " " + data.world.food + " " + data.world.speed + "</div>";
+    }
+
+    document.getElementById("btn-race").addEventListener("click", runRace);
+    document.getElementById("btn-race-seed").addEventListener("click", () => {
+      raceSeed = Math.floor(Math.random() * 100000);
+      document.getElementById("btn-race-seed").textContent = "seed " + raceSeed + " 🎲";
+    });
+
     document.getElementById("btn-mode").addEventListener("click", () => {
       game.aiMode = !game.aiMode;
       const btn = document.getElementById("btn-mode");
@@ -1029,6 +1196,7 @@
       syncWorldUI();
       resetGame();
       await applyEnvironmentPrompt(false);
+      loadPresets();
       if (game.rafId) cancelAnimationFrame(game.rafId);
       game.rafId = requestAnimationFrame(gameLoop);
     };

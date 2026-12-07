@@ -9,7 +9,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 mod brains;
+mod presets;
+mod race;
 mod weights;
+mod warp;
 
 const UI: &str = include_str!("../ui/index.html");
 const HEADS: [(&str, &[&str]); 5] = [
@@ -47,11 +50,84 @@ mod stats {
     pub static META: AtomicUsize = AtomicUsize::new(0);
     pub static SELFTEST: AtomicUsize = AtomicUsize::new(0);
     pub static STATS: AtomicUsize = AtomicUsize::new(0);
+    pub static PRESETS: AtomicUsize = AtomicUsize::new(0);
+    pub static RACE: AtomicUsize = AtomicUsize::new(0);
     pub static HTML: AtomicUsize = AtomicUsize::new(0);
     pub static OTHER: AtomicUsize = AtomicUsize::new(0);
     pub fn bump(c: &AtomicUsize) { c.fetch_add(1, Ordering::Relaxed); }
 }
 static PROMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Runtime preset overrides (POST /api/presets) — editable without a rebuild,
+/// merged over the shipped `presets/personalities.json` data.
+static OVERRIDES: Mutex<Vec<presets::Preset>> = Mutex::new(Vec::new());
+
+fn merged_presets() -> anyhow::Result<Vec<presets::Preset>> {
+    let file = presets::load()?;
+    let mut out = file.presets;
+    let overrides = OVERRIDES.lock().unwrap();
+    for o in overrides.iter() {
+        match out.iter_mut().find(|p| p.name == o.name) {
+            Some(slot) => *slot = o.clone(),
+            None => out.push(o.clone()),
+        }
+    }
+    Ok(out)
+}
+
+fn find_preset(all: &[presets::Preset], name: &str) -> anyhow::Result<presets::Preset> {
+    all.iter()
+        .find(|p| p.name == name)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("unknown preset {name:?}; available: {}", preset_names(all)))
+}
+
+fn preset_by_name(name: &str) -> anyhow::Result<presets::Preset> {
+    find_preset(&merged_presets()?, name)
+}
+
+fn preset_names(all: &[presets::Preset]) -> String {
+    all.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Parse + validate the optional race world. Defaults are the standard
+/// gauntlet: solid walls, maze obstacles, feast food, normal speed.
+/// Only simulation-relevant keys are accepted (theme is cosmetic, lives in
+/// the live UI / preset worlds).
+fn parse_race_world(v: Option<&serde_json::Value>) -> anyhow::Result<(race::Board, serde_json::Value)> {
+    let obj = match v {
+        None => serde_json::json!({}),
+        Some(x) => x.clone(),
+    };
+    let map = obj.as_object().ok_or_else(|| anyhow::anyhow!("world must be an object"))?;
+    for k in map.keys() {
+        if !["walls", "obstacles", "food", "speed"].contains(&k.as_str()) {
+            anyhow::bail!("unknown world key {k:?}; race world accepts walls, obstacles, food, speed");
+        }
+    }
+    let pick = |key: &str, allowed: &[&str], default: &str| -> anyhow::Result<String> {
+        match map.get(key) {
+            None => Ok(default.to_string()),
+            Some(val) => {
+                let s = val.as_str().ok_or_else(|| anyhow::anyhow!("world.{key} must be a string"))?;
+                if !allowed.contains(&s) {
+                    anyhow::bail!("world.{key} = {s:?} not in {allowed:?}");
+                }
+                Ok(s.to_string())
+            }
+        }
+    };
+    let walls = pick("walls", &weights::WALLS[..], weights::WALLS[0])?;
+    let obstacles = pick("obstacles", &weights::OBSTACLES[..], weights::OBSTACLES[1])?;
+    let food = pick("food", &weights::FOODS[..], weights::FOODS[1])?;
+    let speed = pick("speed", &weights::SPEEDS[..], weights::SPEEDS[1])?;
+    let board = race::Board {
+        walls: match walls.as_str() { "WRAP" => race::Walls::Wrap, _ => race::Walls::Solid },
+        obstacles: match obstacles.as_str() { "CLEAR" => race::Obstacles::Clear, _ => race::Obstacles::Maze },
+        food: match food.as_str() { "SINGLE" => race::Food::Single, "FRENZY" => race::Food::Frenzy, _ => race::Food::Feast },
+        turbo: speed == "TURBO",
+    };
+    Ok((board, serde_json::json!({"walls": walls, "obstacles": obstacles, "food": food, "speed": speed})))
+}
 
 #[http_service]
 async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
@@ -70,6 +146,7 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
         }
         ("GET", "/api/meta") => {
             stats::bump(&stats::META);
+            let preset_names = merged_presets().map(|all| preset_names(&all)).unwrap_or_else(|e| format!("error: {e}"));
             Ok(json(200, serde_json::json!({
                 "app": "worm-lab-spin",
                 "kind": "spin http component (wasm32-wasip2)",
@@ -78,15 +155,26 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                     "director": {"in": 128, "hidden": 16, "logits": 14,
                         "heads": HEADS.iter().map(|(n, v)| serde_json::json!({"head": n, "values": v})).collect::<Vec<_>>()}
                 },
+                "presets": {
+                    "source": "presets/personalities.json",
+                    "names": preset_names,
+                    "schema": "warp {fear, hunger, bias{straight,left,right}} + world {speed,theme,walls,obstacles,food}",
+                    "editable": "JSON data, no code forks; runtime overrides via POST /api/presets"
+                },
                 "endpoints": [
                     "GET /            game UI (wasm runs in your browser)",
                     "GET /healthz     liveness",
                     "GET /api         this page",
                     "GET /api/meta    model card",
-                    "POST /api/step   {sensors:[8]} -> {action,label,probs}",
+                    "POST /api/step   {sensors:[8], preset?} -> {action,label,probs,preset}",
                     "POST /api/director {text} -> {speed,theme,walls,obstacles,food}",
                     "POST /api/director/compare {texts:[..]} -> [patches]",
-                    "GET /api/selftest  curated-prompt + sensor parity check",
+                    "GET /api/presets   personality preset data (reward warp + world)",
+                    "GET /api/presets/<name>   one preset",
+                    "POST /api/presets {preset} -> runtime override (no rebuild)",
+                    "DELETE /api/presets/<name>   drop a runtime override",
+                    "POST /api/race   {presets?,ticks?,seed?,world?} -> survival comparison",
+                    "GET /api/selftest  curated-prompt + sensor + warp parity check",
                     "GET /api/stats   in-component request counters",
                     "POST /api/prompt  {text} -> append to prompt board",
                     "GET /api/prompt   last 10 prompt-board entries"
@@ -99,9 +187,18 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
             let body = read_body(req).await?;
             let v: serde_json::Value = serde_json::from_slice(&body)?;
             let sensors = parse_sensors(&v)?;
-            let (action, probs) = brains::step(&sensors);
+            let preset_name = v.get("preset").and_then(|p| p.as_str());
+            let (action, probs) = match preset_name {
+                // Personality preset: sensors -> warp -> the one pilot MLP -> bias.
+                Some(name) => {
+                    let preset = preset_by_name(name)?;
+                    let d = warp::decide(&sensors, &preset.warp);
+                    (d.action, d.probs)
+                }
+                None => brains::step(&sensors),
+            };
             let label = ["straight", "left", "right"][action];
-            Ok(json(200, serde_json::json!({"action": action, "label": label, "probs": probs})))
+            Ok(json(200, serde_json::json!({"action": action, "label": label, "probs": probs, "preset": preset_name})))
         }
         ("POST", "/api/director") => {
             stats::bump(&stats::DIRECTOR);
@@ -124,6 +221,88 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 out.push(p);
             }
             Ok(json(200, serde_json::Value::Array(out)))
+        }
+        ("GET", "/api/presets") => {
+            stats::bump(&stats::PRESETS);
+            let all = merged_presets()?;
+            Ok(json(200, serde_json::json!({
+                "source": "presets/personalities.json (+ runtime overrides)",
+                "count": all.len(),
+                "overrides": OVERRIDES.lock().unwrap().len(),
+                "presets": all
+            })))
+        }
+        ("GET", p) if p.starts_with("/api/presets/") => {
+            stats::bump(&stats::PRESETS);
+            let name = &p["/api/presets/".len()..];
+            match preset_by_name(name) {
+                Ok(preset) => Ok(json(200, serde_json::to_value(preset)?)),
+                Err(e) => Ok(json(404, serde_json::json!({"error": e.to_string()}))),
+            }
+        }
+        ("POST", "/api/presets") => {
+            stats::bump(&stats::PRESETS);
+            let body = read_body(req).await?;
+            let preset: presets::Preset = serde_json::from_slice(&body)?;
+            presets::validate_preset(&preset)?;
+            let mut overrides = OVERRIDES.lock().unwrap();
+            match overrides.iter_mut().find(|p| p.name == preset.name) {
+                Some(slot) => *slot = preset.clone(),
+                None => overrides.push(preset.clone()),
+            }
+            let n = overrides.len();
+            drop(overrides);
+            Ok(json(201, serde_json::json!({
+                "saved": true,
+                "name": preset.name,
+                "overrides": n,
+                "note": "runtime override, live until the pod restarts; commit presets/personalities.json to ship it"
+            })))
+        }
+        ("DELETE", p) if p.starts_with("/api/presets/") => {
+            stats::bump(&stats::PRESETS);
+            let name = &p["/api/presets/".len()..];
+            let mut overrides = OVERRIDES.lock().unwrap();
+            let before = overrides.len();
+            overrides.retain(|o| o.name != name);
+            let removed = overrides.len() < before;
+            Ok(json(200, serde_json::json!({
+                "removed": removed,
+                "name": name,
+                "note": "drops a runtime override; shipped presets always remain"
+            })))
+        }
+        ("POST", "/api/race") => {
+            stats::bump(&stats::RACE);
+            let body = read_body(req).await?;
+            let v: serde_json::Value = serde_json::from_slice(&body)?;
+            let all = merged_presets()?;
+            let chosen: Vec<presets::Preset> = match v.get("presets").and_then(|x| x.as_array()) {
+                Some(names) => {
+                    if names.len() > 8 { anyhow::bail!("race accepts at most 8 presets"); }
+                    let mut out = Vec::new();
+                    for n in names {
+                        let name = n.as_str().ok_or_else(|| anyhow::anyhow!("preset names must be strings"))?;
+                        out.push(find_preset(&all, name)?);
+                    }
+                    if out.is_empty() { anyhow::bail!("race needs at least one preset"); }
+                    out
+                }
+                None => all,
+            };
+            let ticks = v.get("ticks").and_then(|t| t.as_u64()).unwrap_or(1000);
+            if !(1..=20_000).contains(&ticks) { anyhow::bail!("ticks must be in 1..=20000, got {ticks}"); }
+            let seed = v.get("seed").and_then(|s| s.as_u64()).unwrap_or(42);
+            let (board, world_json) = parse_race_world(v.get("world"))?;
+            let results = race::race(&chosen, board, ticks as u32, seed);
+            let ranking = race::rank(&results);
+            Ok(json(200, serde_json::json!({
+                "seed": seed,
+                "ticks": ticks,
+                "world": world_json,
+                "results": results,
+                "ranking": ranking
+            })))
         }
         ("POST", "/api/prompt") => {
             stats::bump(&stats::PROMPT_SAVE);
@@ -161,9 +340,42 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 sensors_ok += ok as usize;
                 sdetails.push(serde_json::json!({"sensors": s, "want": want, "got": got, "ok": ok}));
             }
+            // Warp parity: a neutral warp must reproduce the raw pilot exactly
+            // (the preset path is the same code path, not a fork).
+            let mut warp_ok = 0usize;
+            let mut wdetails = Vec::new();
+            for (s, _) in SELFTEST_SENSORS {
+                let raw = brains::step(&s);
+                let d = warp::decide(&s, &warp::Warp::default());
+                let ok = raw.0 == d.action && (0..3).all(|k| (raw.1[k] - d.probs[k]).abs() < 1e-6);
+                warp_ok += ok as usize;
+                wdetails.push(serde_json::json!({"sensors": s, "action": d.action, "ok": ok}));
+            }
+            // Preset data + race engine: shipped data loads, and the race is
+            // deterministic (same seed => identical outcomes).
+            let merged = merged_presets();
+            let names = merged.as_ref().map(|all| preset_names(all)).unwrap_or_else(|e| format!("error: {e}"));
+            let count = merged.as_ref().map(|all| all.len()).unwrap_or(0);
+            let race_sample = match &merged {
+                Ok(all) if !all.is_empty() => {
+                    let board = race::Board {
+                        walls: race::Walls::Solid,
+                        obstacles: race::Obstacles::Maze,
+                        food: race::Food::Feast,
+                        turbo: false,
+                    };
+                    let a = race::race(all, board, 400, 7);
+                    let b = race::race(all, board, 400, 7);
+                    Some(serde_json::json!({"deterministic": a == b, "results": a}))
+                }
+                _ => None,
+            };
             Ok(json(200, serde_json::json!({
                 "prompts": {"passed": prompts_ok, "total": CURATED.len()},
                 "sensors": {"passed": sensors_ok, "total": SELFTEST_SENSORS.len()},
+                "warp": {"passed": warp_ok, "total": SELFTEST_SENSORS.len(), "details": wdetails},
+                "presets": {"count": count, "names": names},
+                "race": race_sample,
                 "prompt_details": details,
                 "sensor_details": sdetails
             })))
@@ -181,6 +393,8 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 "meta": stats::META.load(Ordering::Relaxed),
                 "selftest": stats::SELFTEST.load(Ordering::Relaxed),
                 "stats": stats::STATS.load(Ordering::Relaxed),
+                "presets": stats::PRESETS.load(Ordering::Relaxed),
+                "race": stats::RACE.load(Ordering::Relaxed),
                 "other": stats::OTHER.load(Ordering::Relaxed),
                 "prompt_board": PROMPTS.lock().unwrap().len()
             })))
@@ -200,6 +414,9 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 <ul>
 <li><code>curl -X POST HOST/api/director -d '{"text":"volcano lava maze with solid walls and turbo speed"}'</code></li>
 <li><code>curl -X POST HOST/api/step -d '{"sensors":[1,0,0,1,0,0,0,0]}'</code></li>
+<li><code>curl -X POST HOST/api/step -d '{"sensors":[1,0,0,1,0,0,0,0],"preset":"greedy"}'</code> &middot; personalities: <code>GET HOST/api/presets</code></li>
+<li><code>curl -X POST HOST/api/race -d '{"ticks":1500,"seed":42,"world":{"walls":"SOLID","obstacles":"MAZE","food":"FEAST","speed":"NORMAL"}}'</code> &middot; survival comparison of all brains on one board</li>
+<li><code>curl -X POST HOST/api/presets -d @my-preset.json</code> &middot; runtime preset override (no rebuild) &middot; <code>curl -X DELETE HOST/api/presets/my-preset</code></li>
 <li><code>curl -X POST HOST/api/director/compare -d '{"texts":["slow zen garden","turbo cyberpunk feast"]}'</code></li>
 <li><code>curl HOST/api/selftest</code> &middot; <code>curl HOST/api/meta</code> &middot; <code>curl HOST/api/stats</code></li>
 <li><code>curl -X POST HOST/api/prompt -d '{"text":"matrix hacker terminal with food frenzy"}'</code> then <code>curl HOST/api/prompt</code></li>

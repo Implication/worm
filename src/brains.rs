@@ -26,8 +26,8 @@ pub fn featurize_env(text: &str) -> [f32; ENV_DIM] {
 
 fn relu(v: f32) -> f32 { if v > 0.0 { v } else { 0.0 } }
 
-/// Autopilot: 8 sensors -> 12 ReLU -> 3 actions. Returns (argmax, softmax probs).
-pub fn step(sensors: &[f32; 8]) -> (usize, [f32; 3]) {
+/// Autopilot raw logits: 8 sensors -> 12 ReLU -> 3 logits (straight/left/right).
+pub fn step_logits(sensors: &[f32; 8]) -> [f32; 3] {
     let mut h = [0.0f32; 12];
     for j in 0..12 {
         let mut z = weights::AUTO_B1[j];
@@ -40,6 +40,12 @@ pub fn step(sensors: &[f32; 8]) -> (usize, [f32; 3]) {
         for j in 0..12 { z += weights::AUTO_W2[k * 12 + j] * h[j]; }
         logits[k] = z;
     }
+    logits
+}
+
+/// Autopilot: 8 sensors -> 12 ReLU -> 3 actions. Returns (argmax, softmax probs).
+pub fn step(sensors: &[f32; 8]) -> (usize, [f32; 3]) {
+    let logits = step_logits(sensors);
     (argmax(&logits), softmax(&logits))
 }
 
@@ -64,13 +70,13 @@ pub fn director(text: &str) -> [usize; 5] {
     out
 }
 
-fn argmax(v: &[f32]) -> usize {
+pub(crate) fn argmax(v: &[f32]) -> usize {
     let mut best = 0;
     for (i, x) in v.iter().enumerate() { if *x > v[best] { best = i; } }
     best
 }
 
-fn softmax(v: &[f32]) -> [f32; 3] {
+pub(crate) fn softmax(v: &[f32]) -> [f32; 3] {
     let m = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let exps: Vec<f32> = v.iter().map(|x| (x - m).exp()).collect();
     let s: f32 = exps.iter().sum();

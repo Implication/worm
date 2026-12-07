@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "comment": "Personality presets as declarative data (worm#8). Each preset is a named reward-shaping warp (fear/hunger gains on the sensor vector + per-action logit bias) plus a preferred world (warp preset). Edit this file to retune or add brains — no Rust changes, no code forks. The warp path is shared with /api/step, the race engine and the UI; issue #7's sliders will drive the same knobs.",
+  "presets": [
+    {
+      "name": "brave",
+      "label": "Brave",
+      "color": "#22d3ee",
+      "summary": "Charges forward at food, shrugs off minor danger, keeps score high.",
+      "warp": {
+        "fear": 0.0,
+        "hunger": 1.0,
+        "bias": { "straight": 1.2, "left": -0.4, "right": -0.4 }
+      },
+      "world": { "speed": "TURBO", "theme": "CYBER", "walls": "SOLID", "obstacles": "MAZE", "food": "FEAST" }
+    },
+    {
+      "name": "cautious",
+      "label": "Cautious",
+      "color": "#4ade80",
+      "summary": "Amplifies every threat signal, sidesteps danger, survives the maze.",
+      "warp": {
+        "fear": 1.5,
+        "hunger": 0.5,
+        "bias": { "straight": 0.0, "left": 0.0, "right": 0.0 }
+      },
+      "world": { "speed": "SLOW", "theme": "GARDEN", "walls": "SOLID", "obstacles": "CLEAR", "food": "FEAST" }
+    },
+    {
+      "name": "greedy",
+      "label": "Greedy",
+      "color": "#f43f5e",
+      "summary": "Triple food pull, muted danger sense — charges straight into traps for apples.",
+      "warp": {
+        "fear": -0.5,
+        "hunger": 2.0,
+        "bias": { "straight": 0.8, "left": -0.3, "right": -0.3 }
+      },
+      "world": { "speed": "TURBO", "theme": "VOLCANO", "walls": "SOLID", "obstacles": "MAZE", "food": "FRENZY" }
+    },
+    {
+      "name": "paranoid",
+      "label": "Paranoid",
+      "color": "#a78bfa",
+      "summary": "Sees danger everywhere, avoids it absolutely — outlives everyone, eats little.",
+      "warp": {
+        "fear": 3.0,
+        "hunger": 0.0,
+        "bias": { "straight": -0.5, "left": 0.25, "right": 0.25 }
+      },
+      "world": { "speed": "NORMAL", "theme": "MATRIX", "walls": "SOLID", "obstacles": "CLEAR", "food": "SINGLE" }
+    }
+  ]
+}
