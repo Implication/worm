@@ -1,0 +1,90 @@
+# Build and publish an ephemeral PR preview image for every open PR so
+# Argo CD's worm-preview ApplicationSet in local-platform-control spins up a
+# live Tailscale preview at https://worm-pr-<N>.alligator-darter.ts.net/.
+#
+# The worm image is a scratch container holding spin.toml + the compiled
+# wasm32-wasip2 module, run by the wasmtime-spin-v2 runtime class. Preview
+# images are tagged pr-<N>-<headSha> and pulled anonymously (the GHCR package
+# is public), so the preview chart needs no pull secret.
+name: preview-worm-image
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  # Backfill / manual rebuild for PRs opened before this workflow existed.
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR number to (re)build a preview image for
+        required: true
+permissions:
+  contents: read
+  packages: write
+  pull-requests: write
+concurrency:
+  group: preview-worm-${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+  cancel-in-progress: true
+jobs:
+  build-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Resolve PR number and head SHA
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_PR_NUM: ${{ github.event.pull_request.number }}
+          INPUT_PR_NUM: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          NUM="${EVENT_PR_NUM:-$INPUT_PR_NUM}"
+          if [ -z "$NUM" ]; then
+            echo "::error::could not resolve a PR number from the event"
+            exit 1
+          fi
+          SHA="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUM}" --jq '.head.sha')"
+          if [ -z "$SHA" ] || [ "$SHA" = "null" ]; then
+            echo "::error::could not resolve head SHA for PR #${NUM}"
+            exit 1
+          fi
+          echo "number=${NUM}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "ref=refs/pull/${NUM}/head" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Build WASI module
+        run: cargo build --target wasm32-wasip2 --release
+
+      - name: Build and push preview image
+        env:
+          PR_NUM: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          set -euo pipefail
+          TAG="ghcr.io/implication/worm-lab-spin:pr-${PR_NUM}-${HEAD_SHA}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -t "$TAG" .
+          docker push "$TAG"
+          echo "pushed ${TAG}"
+
+      - name: Comment preview URL on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUM: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          set -euo pipefail
+          URL="https://worm-pr-${PR_NUM}.alligator-darter.ts.net/"
+          BODY="<!-- worm-preview-comment -->
+          ### Live Worm PR Preview
+          - **Preview URL (Tailscale):** ${URL}
+          - **Image:** \`ghcr.io/implication/worm-lab-spin:pr-${PR_NUM}-${HEAD_SHA}\`
+
+          *Provisioned automatically by Argo CD \`worm-preview\` ApplicationSet and pruned when this PR closes.*"
+          gh pr comment "$PR_NUM" --edit-last --body "$BODY" 2>/dev/null || gh pr comment "$PR_NUM" --body "$BODY"
