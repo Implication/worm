@@ -448,7 +448,7 @@
         audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
         weatherHint: "SNOW",
       },
-      HALLOWEEN: {
+      HALLOWEEN: { headStyle: "pumpkin",
         palette: { bg: "#130a16", grid: "#2c1733", head: "#fb923c", body: "#7c3aed", food: "#f97316", rock: "#413449", border: "#a855f7" },
         atmosphere: { fog: 0.026, sun: "#e3c7ff", sunI: 0.85, amb: "#241531", ambI: 0.58, fill: "#a855f7", fillI: 0.30, motes: "drift", glow: true },
         chrome: { bg: "#130a16", panel: "rgba(24,13,28,0.72)", inset: "rgba(10,5,12,0.55)", border: "rgba(168,85,247,0.18)", text: "#ead9f2", dim: "#a37fc0", strong: "#fdf4ff", accent: "#fb923c", accent2: "#a855f7", onAccent: "#1c0a02", overlay: "rgba(10,5,12,0.74)" },
@@ -1882,6 +1882,13 @@
       const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
       const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
       const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
+
+      // Pumpkin stem: rides the head, visible only for headStyle "pumpkin".
+      const pumpkinStem = new THREE.Mesh(box, matStem);
+      pumpkinStem.scale.set(0.13, 0.2, 0.13);
+      pumpkinStem.position.set(0, 0.52, 0);
+      pumpkinStem.visible = false;
+      head.add(pumpkinStem);
       const roleMeshes = {};
       for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold })) {
         let maxParts = 1;
@@ -1999,8 +2006,9 @@
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim;
-        matHead.emissive.set(pal.head);
-        matHead.emissiveIntensity = creatureGlow ? 1.3 : 0.1;
+        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
+        matHead.emissiveIntensity = pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : 0.1);
         matBody.emissive.set(pal.body);
         matBody.emissiveIntensity = creatureGlow ? 0.85 : 0.05;
         matApple.emissiveIntensity = creatureGlow ? 1.7 : 0.55;
@@ -2009,6 +2017,11 @@
         headLight.color.set(pal.head);
         headLight.intensity = creatureGlow ? 14 : 0;
         if (glowMat.fog !== !creatureGlow) { glowMat.fog = !creatureGlow; glowMat.needsUpdate = true; }
+        // Glowing worm + food punch through eerie fog (same trick as the halos)
+        // so they stay readable when the scene is dim.
+        for (const m of [matHead, matBody, matSclera, matPupil, matMouth, matApple, matAppleLite, matStem, matLeaf, matGold]) {
+          if (m.fog !== !creatureGlow) { m.fog = !creatureGlow; m.needsUpdate = true; }
+        }
       }
 
       function updateRain(dt, ts) {
@@ -2100,7 +2113,13 @@
         gridB.set(pal.grid).multiplyScalar(0.78);
         matHorizon.color.set(pal.grid).multiplyScalar(0.5);
         matWall.color.set(pal.border);
-        matHead.color.set(pal.head);
+        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        matHead.color.set(pumpkin ? "#f97316" : pal.head);
+        head.scale.set(pumpkin ? 1.05 : 0.95, pumpkin ? 0.88 : 0.95, pumpkin ? 1.05 : 0.95);
+        pumpkinStem.visible = pumpkin;
+        matSclera.color.set(pumpkin ? "#fde047" : "#f8fafc");
+        matPupil.color.set(pumpkin ? "#431407" : "#0f172a");
+        matMouth.color.set(pumpkin ? "#fde047" : "#0f172a");
         matApple.color.set(pal.food);
         matApple.emissive.set(pal.food);
         matAppleLite.color.set(pal.food).lerp(WHITE, 0.45);
@@ -2473,6 +2492,7 @@
         get rainAlive() { return rainCount; },
         get rainColorHex() { return matRain.color.getHexString(); },
         get headGlow() { return matHead.emissiveIntensity; },
+        get headColorHex() { return matHead.color.getHexString(); },
         get foodGlow() { return matApple.emissiveIntensity; },
         get headLightI() { return headLight.intensity; },
         get dustAlive() { let c = 0; for (const p of dustState) if (p.alive) c++; return c; },
@@ -2546,6 +2566,7 @@
       rainAlive: voxel3D ? voxel3D.rainAlive : 0,
       rainColor: voxel3D ? "#" + voxel3D.rainColorHex : null,
       headGlow: voxel3D ? voxel3D.headGlow : null,
+      headColor: voxel3D ? "#" + voxel3D.headColorHex : null,
       foodGlow: voxel3D ? voxel3D.foodGlow : null,
       headLight: voxel3D ? voxel3D.headLightI : null,
       fog: voxel3D ? "#" + voxel3D.scene.fog.color.getHexString() : null,
