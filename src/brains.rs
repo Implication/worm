@@ -1,5 +1,6 @@
 //! Port of the WASI Worm Lab brains: FNV word-hash featurizer + two MLPs.
 use crate::weights;
+use crate::weights_v2;
 
 pub const ENV_DIM: usize = 128;
 
@@ -38,6 +39,29 @@ pub fn step(sensors: &[f32; 8]) -> (usize, [f32; 3]) {
     for k in 0..3 {
         let mut z = weights::AUTO_B2[k];
         for j in 0..12 { z += weights::AUTO_W2[k * 12 + j] * h[j]; }
+        logits[k] = z;
+    }
+    (argmax(&logits), softmax(&logits))
+}
+
+/// Autopilot v2: 15 weather-aware sensors -> 12 ReLU -> 3 actions (issue #6).
+/// Same shape as [`step`]; dims 8..14 carry rain/fog/sight/puddle/patrol
+/// (see the sensor contract in /api/meta).
+pub fn step_v2(sensors: &[f32; 15]) -> (usize, [f32; 3]) {
+    let mut h = [0.0f32; 12];
+    for j in 0..12 {
+        let mut z = weights_v2::AUTO_V2_B1[j];
+        for i in 0..15 {
+            z += weights_v2::AUTO_V2_W1[j * 15 + i] * sensors[i];
+        }
+        h[j] = relu(z);
+    }
+    let mut logits = [0.0f32; 3];
+    for k in 0..3 {
+        let mut z = weights_v2::AUTO_V2_B2[k];
+        for j in 0..12 {
+            z += weights_v2::AUTO_V2_W2[k * 12 + j] * h[j];
+        }
         logits[k] = z;
     }
     (argmax(&logits), softmax(&logits))

@@ -31,7 +31,7 @@
         <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center text-slate-950 font-bold text-sm shadow">W</div>
         <div>
           <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">WASI Worm Lab</h1>
-          <p class="text-[11px] text-slate-400">Dual Micro-AI in 11.9 KB WebAssembly: Neural Pilot + Live World Editor</p>
+          <p class="text-[11px] text-slate-400">WASI Director + Generated v2 Pilot (15-dim, weather-aware)</p>
         </div>
       </div>
 
@@ -98,7 +98,7 @@
         <!-- Live Wasm Neural Pilot Brain Strip -->
         <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
           <div class="flex items-center justify-between text-xs mb-2">
-            <span class="font-semibold text-slate-200">Live Wasm Pilot Brain <code class="text-[11px] text-cyan-400 font-mono ml-1">step_worm()</code></span>
+            <span class="font-semibold text-slate-200">Live Pilot Brain <code class="text-[11px] text-cyan-400 font-mono ml-1">step_worm_v2()</code> <span class="text-[10px] text-slate-500 font-mono">15-dim sensor contract</span></span>
             <span id="pilot-action-pill" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">STRAIGHT</span>
           </div>
           <div class="grid grid-cols-3 gap-3 text-[11px]">
@@ -164,6 +164,8 @@
               <li><code class="text-cyan-400">hacker terminal rain, solid walls, dodge the hazards</code></li>
               <li><code class="text-cyan-400">volcano inferno with a bountiful banquet</code></li>
               <li><code class="text-cyan-400">calm medium pace, open field, plenty of apples</code></li>
+              <li><code class="text-cyan-400">stormy night with patrolling walls and heavy rain</code></li>
+              <li><code class="text-cyan-400">foggy morning, slow zen pace, no hazards</code></li>
             </ul>
           </details>
 
@@ -193,7 +195,11 @@
               <div class="text-[10px] uppercase text-slate-500">Obstacles</div>
               <div id="pill-obstacles" class="font-mono font-bold text-amber-300 mt-0.5">CLEAR</div>
             </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2 col-span-2 sm:col-span-2">
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Weather</div>
+              <div id="pill-weather" class="font-mono font-bold text-sky-300 mt-0.5">CLEAR</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
               <div class="text-[10px] uppercase text-slate-500">Food Mode</div>
               <div id="pill-food" class="font-mono font-bold text-rose-300 mt-0.5">FEAST</div>
             </div>
@@ -227,12 +233,20 @@
               <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Obstacles</span>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="CLEAR">CLEAR</button>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MAZE">MAZE</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="PATROL" title="moving block walls that close in">PATROL</button>
             </div>
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
               <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Food</span>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SINGLE">SINGLE</button>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FEAST">FEAST</button>
               <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FRENZY">FRENZY</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="weather">
+              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Weather</span>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="CLEAR">CLEAR</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="RAIN" title="rain slows the worm; puddles form">RAIN</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FOG" title="fog shrinks the pilot's sensor range">FOG</button>
+              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="STORM" title="full rain + fog">STORM</button>
             </div>
           </div>
         </div>
@@ -279,15 +293,20 @@
 
     const WASM_BYTES = decodeB64(WASM_BASE64);
     let compiledMod = null;
-    let pilotInstance = null;
     let wasmBlocked = false;
     let fallbackW = null;
 
     const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
     const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
     const WALLS = ["SOLID", "WRAP"];
-    const OBSTACLES = ["CLEAR", "MAZE"];
+    const OBSTACLES = ["CLEAR", "MAZE", "PATROL"];
     const FOODS = ["SINGLE", "FEAST", "FRENZY"];
+    const WEATHERS = ["CLEAR", "RAIN", "FOG", "STORM"];
+    // weather -> [rain intensity, fog density]; mirrors train/build_worm_brains.py
+    const WEATHER_PARAMS = { CLEAR: [0, 0], RAIN: [0.7, 0], FOG: [0, 0.7], STORM: [1, 0.5] };
+    const BASE_SIGHT = 8;        // food sensor range in cells when fog is 0
+    const CHASE_RADIUS = 5;      // lane alignment range at which patrol blocks close in
+    const BLOCKS_PER_PATROL = 2;
 
     const THEME_PALETTES = {
       CYBER:   { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
@@ -337,11 +356,6 @@
     async function initWasm() {
       try {
         compiledMod = await WebAssembly.compile(WASM_BYTES);
-        pilotInstance = await WebAssembly.instantiate(compiledMod, {
-          wasi_snapshot_preview1: {
-            fd_read: () => 0, fd_write: () => 0, clock_time_get: () => 0, proc_exit: () => {}
-          }
-        });
       } catch (e) {
         wasmBlocked = true;
         fallbackW = extractWeights(WASM_BYTES);
@@ -351,25 +365,27 @@
       }
     }
 
-    // Real-time Neural Pilot call (every game tick!)
+    // Real-time Neural Pilot call (every game tick!).
+    // v2 pilot: 15-dim weather-aware sensor contract (issue #6). Weights are
+    // generated by train/build_worm_brains.py — the legacy embedded wasm keeps
+    // serving the director (_start) path and the .wasm download button.
+    // __BEGIN_V2_PILOT_WEIGHTS__ (generated by train/build_worm_brains.py --train; do not edit)
+const V2_W1 = [0.40224931, 1.2940154, -1.1497889, -0.21538891, -0.73193079, 0.25151569, 1.1858833, 0.54821736, 0.36441693, 0.31442636, -0.105586, 0.2353877, -0.82823181, 0.47119015, 0.18725824, -0.055022426, -0.80957311, -1.1035779, -1.0940969, -0.89352375, 1.5217493, -0.11951128, -0.19996233, -0.27170497, -0.027343784, 0.21839729, -0.33002612, 1.0757558, -0.006611357, -0.53365159, -0.36959594, -0.33770454, -0.44439799, -0.50483292, 0.30323127, 0.32414833, -0.078797534, -0.52461636, 0.10115672, 0.84710443, -0.61451942, 0.16428253, 0.57316345, -0.89384586, 0.40831864, 1.923032, -3.1951377, -0.31702873, -0.78889048, 1.0295258, -1.0369608, 0.69153512, -0.092238605, 0.73858082, 0.1881358, 0.41854241, 1.5372108, -0.013796797, 0.021310588, -0.020280935, 0.97476941, 0.30041122, -1.495646, 0.30017105, -0.85646456, 0.42196137, 1.1751777, -0.72353876, -0.95288903, 0.57701874, 0.4798288, 0.68438929, -1.139966, -1.5522883, 0.169955, 0.88110691, -1.3966659, 0.44052485, -1.0266204, 1.1580472, -0.61378497, 0.220807, 0.32355723, -0.55347407, 0.0013994632, -0.0011017118, -1.0362682, 0.49613133, 0.90754437, 0.64417738, -0.75370353, -0.48138931, -0.36535227, -2.2372684, -0.10192965, 1.4391342, -0.5263164, 0.20482169, -0.36609322, -0.36703354, -0.25430658, 0.24446607, -0.079135962, 0.65059447, -0.67566854, 0.97401386, 0.88133353, -0.78080291, -0.65581906, 0.48119178, 1.7338018, -0.23182155, -0.091376327, 0.21319722, -0.39269114, -0.15780379, 0.7607187, -0.16236034, 0.833287, -1.6762171, -3.530293, 2.0033269, 0.50263751, 1.7221119, -1.2766908, -0.89264536, -1.0248995, -0.25888723, 0.77627158, 0.22476535, 0.41534135, -1.0717255, 0.5229184, 0.73493308, -1.5775913, 0.29385555, -1.1468579, 0.23182915, -0.27903467, 0.44342655, -0.13656764, 0.78046042, 1.2298466, -1.1215895, -0.59852904, -0.12122999, 0.40952674, 0.2558623, -0.37198311, 0.12296674, -0.20169702, -0.11644316, 2.7574532, -0.082265854, -0.56156421, 0.89947462, 0.24899887, 0.31169322, -0.97699142, 0.1055667, 0.70030713, -0.6141116, 0.014718407, 0.68116832, -0.2804496, 1.2694972, -1.543098, -0.25998491, -0.15601553, 0.45004141, 1.4545208, -1.6096977, 0.16408592, -0.7050156, -0.039208625, -0.64356834, 0.34786716, 0.74218738, -0.059571736, -0.37582839];
+const V2_B1 = [-0.023854306, -0.094645217, -0.10024966, 0.21117914, 0.14510624, -0.57109153, 0.23090301, -0.49499169, 0.36184621, -0.31027165, 0.34678158, 0.21408884];
+const V2_W2 = [-0.37010276, -0.71003479, -1.0714066, -1.3810118, -0.53334117, 1.1057304, -0.3313835, -1.1120943, 1.4819989, 0.31912339, 1.2017267, -1.5531958, -0.81150401, -0.63277966, 0.66751027, 1.419162, -0.1713635, 0.98186004, 0.019370699, -1.367195, -1.6508696, 0.89354652, 1.2299894, 0.57106805, 1.5553014, 1.287796, 0.84598094, -0.60228801, 1.22128, -0.83686996, 1.160183, 1.3821309, -0.70090067, 0.69038767, -1.5365156, 0.13230163];
+const V2_B2 = [0.94036597, -0.92223388, -0.35891607];
+// __END_V2_PILOT_WEIGHTS__
     function runPilotStep(sensors) {
-      if (!wasmBlocked && pilotInstance) {
-        const action = pilotInstance.exports.step_worm(...sensors);
-        const logits = Array.from(new Float32Array(pilotInstance.exports.memory.buffer, 0x00A0, 3));
-        return { action, probs: softmax(logits) };
-      }
-      // Fallback mirror using exact extracted weights
-      const { WW1, Wb1, WW2, Wb2 } = fallbackW;
-      const h = new Float32Array(12);
+      const h = new Float64Array(12);
       for (let j = 0; j < 12; j++) {
-        let a = Wb1[j];
-        for (let i = 0; i < 8; i++) a += WW1[j * 8 + i] * sensors[i];
+        let a = V2_B1[j];
+        for (let i = 0; i < 15; i++) a += V2_W1[j * 15 + i] * sensors[i];
         h[j] = a > 0 ? a : 0;
       }
       const y = [0, 0, 0];
       for (let k = 0; k < 3; k++) {
-        let a = Wb2[k];
-        for (let j = 0; j < 12; j++) a += WW2[k * 12 + j] * h[j];
+        let a = V2_B2[k];
+        for (let j = 0; j < 12; j++) a += V2_W2[k * 12 + j] * h[j];
         y[k] = a;
       }
       let best = 0;
@@ -523,13 +539,17 @@
       pendingDir: null,
       foods: [],
       rocks: [],
+      blocks: [],
+      puddles: [],
+      drops: [],
       particles: [],
+      slowHold: false,
       score: 0,
       best: 0,
       aiMode: true,
       paused: false,
       gameOver: false,
-      env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST" },
+      env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST", weather: "CLEAR" },
       envRuns: 0,
       allowIo: true,
       lastTick: 0,
@@ -552,6 +572,8 @@
     function isOccupied(x, y) {
       return game.worm.some(s => s.x === x && s.y === y)
         || game.rocks.some(r => r.x === x && r.y === y)
+        || game.blocks.some(b => b.x === x && b.y === y)
+        || game.puddles.some(p => p.x === x && p.y === y)
         || game.foods.some(f => f.x === x && f.y === y);
     }
 
@@ -568,6 +590,48 @@
         if (!game.worm.some(s => s.x === c.x && s.y === c.y)) {
           game.rocks.push(c);
         }
+      }
+    }
+
+    function spawnPuddles() {
+      game.puddles = [];
+      const rain = (WEATHER_PARAMS[game.env.weather] || [0, 0])[0];
+      const target = Math.round(8 * rain);
+      let tries = 0;
+      while (game.puddles.length < target && tries < 500) {
+        tries++;
+        const x = Math.floor(Math.random() * COLS);
+        const y = Math.floor(Math.random() * ROWS);
+        if (!isOccupied(x, y)) game.puddles.push({ x, y });
+      }
+    }
+
+    function spawnBlocks() {
+      game.blocks = [];
+      if (game.env.obstacles !== "PATROL") return;
+      let tries = 0;
+      while (game.blocks.length < BLOCKS_PER_PATROL && tries < 400) {
+        tries++;
+        const x = 1 + Math.floor(Math.random() * (COLS - 2));
+        const y = 1 + Math.floor(Math.random() * (ROWS - 2));
+        if (!isOccupied(x, y) && Math.abs(x - 10) + Math.abs(y - 8) > 5) {
+          game.blocks.push({ x, y, axis: game.blocks.length % 2, dir: Math.random() < 0.5 ? -1 : 1 });
+        }
+      }
+    }
+
+    function initDrops() {
+      const rain = (WEATHER_PARAMS[game.env.weather] || [0, 0])[0];
+      const target = Math.round(60 * rain);
+      game.drops = [];
+      for (let i = 0; i < target; i++) {
+        game.drops.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height,
+          vx: -1 - Math.random() * 1.5,
+          vy: 3.5 + Math.random() * 4.5,
+          len: 6 + Math.random() * 8,
+        });
       }
     }
 
@@ -595,11 +659,15 @@
       game.score = 0;
       game.gameOver = false;
       game.particles = [];
+      game.slowHold = false;
       document.getElementById("score-val").textContent = "0";
       document.getElementById("gameover-overlay").classList.add("hidden");
       spawnRocks();
+      spawnPuddles();
+      spawnBlocks();
       game.foods = [];
       syncFoodCount();
+      initDrops();
       drawGame();
     }
 
@@ -616,6 +684,7 @@
     function isDanger(pos) {
       if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
       if (game.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+      if (game.blocks.some(b => b.x === pos.x && b.y === pos.y)) return true;
       // Ignore tail tip since it moves away unless growing
       for (let i = 0; i < game.worm.length - 1; i++) {
         if (game.worm[i].x === pos.x && game.worm[i].y === pos.y) return true;
@@ -623,6 +692,58 @@
       return false;
     }
 
+    function blockOk(b, nx, ny) {
+      if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) return false;
+      if (game.rocks.some(r => r.x === nx && r.y === ny)) return false;
+      if (game.blocks.some(o => o !== b && o.x === nx && o.y === ny)) return false;
+      return true;
+    }
+
+    // Lane-based patrol: a block closes in along its axis while the worm head
+    // is aligned in that lane within CHASE_RADIUS; otherwise it patrols its
+    // lane, bouncing at the borders. Mirrors train/build_worm_brains.py.
+    function moveBlocks() {
+      const head = game.worm[0];
+      for (const b of game.blocks) {
+        let moved = false;
+        if (b.axis === 0) {
+          if (b.y === head.y && Math.abs(head.x - b.x) <= CHASE_RADIUS) {
+            const nx = b.x + (head.x > b.x ? 1 : -1);
+            if (blockOk(b, nx, b.y)) { b.x = nx; moved = true; }
+          }
+        } else {
+          if (b.x === head.x && Math.abs(head.y - b.y) <= CHASE_RADIUS) {
+            const ny = b.y + (head.y > b.y ? 1 : -1);
+            if (blockOk(b, b.x, ny)) { b.y = ny; moved = true; }
+          }
+        }
+        if (!moved) {
+          const nx = b.x + (b.axis === 0 ? b.dir : 0);
+          const ny = b.y + (b.axis === 1 ? b.dir : 0);
+          if (nx < 1 || nx > COLS - 2 || ny < 1 || ny > ROWS - 2 || !blockOk(b, nx, ny)) b.dir = -b.dir;
+          else { b.x = nx; b.y = ny; }
+        }
+      }
+    }
+
+    function sightRange() {
+      const fog = (WEATHER_PARAMS[game.env.weather] || [0, 0])[1];
+      return Math.max(3, BASE_SIGHT - Math.round(4 * fog));
+    }
+
+    function nearestFood(gated) {
+      const head = game.worm[0];
+      const limit = gated ? sightRange() : Infinity;
+      let best = Infinity, target = null;
+      for (const f of game.foods) {
+        const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
+        if (d <= limit && d < best) { best = d; target = f; }
+      }
+      return target;
+    }
+
+    // v2 sensor contract (15-dim, see /api/meta): the legacy 8 dims keep their
+    // meaning, plus 7 weather/hazard dims. Fog gates the food dims (blind => 0).
     function computeSensors() {
       const head = game.worm[0];
       const dS = game.dirIdx;
@@ -633,26 +754,35 @@
       const dangerL = isDanger(nextPos(head, dL)) ? 1 : 0;
       const dangerR = isDanger(nextPos(head, dR)) ? 1 : 0;
 
-      // Nearest food
-      let target = game.foods[0] || { x: 10, y: 8 };
-      let bestDist = 1e9;
-      for (const f of game.foods) {
-        const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
-        if (d < bestDist) { bestDist = d; target = f; }
+      const target = nearestFood(true);
+      let fwdDim = 0, leftDim = 0, rightDim = 0, behindDim = 0;
+      if (target) {
+        const dx = target.x - head.x;
+        const dy = target.y - head.y;
+        const fwd = dx * DIRS[dS].x + dy * DIRS[dS].y;
+        const right = dx * DIRS[dR].x + dy * DIRS[dR].y;
+        fwdDim = fwd > 0 ? 1 : 0;
+        leftDim = right < 0 ? 1 : 0;
+        rightDim = right > 0 ? 1 : 0;
+        behindDim = (fwd < 0 && right === 0) ? 1 : 0;
       }
-      const dx = target.x - head.x;
-      const dy = target.y - head.y;
-      // Project onto local heading frame (forward dot, right dot)
-      const fwd = dx * DIRS[dS].x + dy * DIRS[dS].y;
-      const right = dx * DIRS[dR].x + dy * DIRS[dR].y;
+
+      const [rain, fog] = WEATHER_PARAMS[game.env.weather] || [0, 0];
+      const aheadS = nextPos(head, dS), aheadL = nextPos(head, dL), aheadR = nextPos(head, dR);
+      const onPuddle = (p) => game.puddles.some(q => q.x === p.x && q.y === p.y);
+      const blockAt = (p) => game.blocks.some(b => b.x === p.x && b.y === p.y);
 
       return [
         dangerS, dangerL, dangerR,
-        fwd > 0 ? 1 : 0,
-        right < 0 ? 1 : 0,
-        right > 0 ? 1 : 0,
-        (fwd < 0 && right === 0) ? 1 : 0,
-        game.env.speed === "TURBO" ? 1.0 : 0.0
+        fwdDim, leftDim, rightDim, behindDim,
+        game.env.speed === "TURBO" ? 1.0 : 0.0,
+        rain,
+        fog,
+        sightRange() / BASE_SIGHT,
+        onPuddle(aheadS) ? 1 : 0,
+        (onPuddle(aheadL) || onPuddle(aheadR)) ? 1 : 0,
+        (blockAt(aheadS) || blockAt(aheadL) || blockAt(aheadR)) ? 1 : 0,
+        game.blocks.some(b => Math.abs(b.x - head.x) + Math.abs(b.y - head.y) <= 2) ? 1 : 0
       ];
     }
 
@@ -692,11 +822,49 @@
         game.pendingDir = null;
       }
 
-      const next = nextPos(game.worm[0], game.dirIdx);
-      if (isDanger(next)) {
+      // ---- weather: puddle tiles slow the worm (it skips its move every other tick)
+      if (game.slowHold) {
+        game.slowHold = false;
+      } else {
+        const next = nextPos(game.worm[0], game.dirIdx);
+        if (isDanger(next)) {
+          playTone(160, 0.22, "sawtooth", 0.08);
+          if (game.aiMode) {
+            // Auto-respawn smoothly in AI mode so the page always stays alive!
+            resetGame();
+            return;
+          }
+          game.gameOver = true;
+          document.getElementById("gameover-score").textContent = "Score: " + game.score;
+          document.getElementById("gameover-overlay").classList.remove("hidden");
+          return;
+        }
+
+        game.worm.unshift(next);
+        const fIdx = game.foods.findIndex(f => f.x === next.x && f.y === next.y);
+        if (fIdx !== -1) {
+          const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+          spawnBurst(next.x, next.y, pal.food);
+          game.foods.splice(fIdx, 1);
+          game.score += 10;
+          if (game.score > game.best) game.best = game.score;
+          document.getElementById("score-val").textContent = String(game.score);
+          document.getElementById("best-val").textContent = String(game.best);
+          playTone(580 + Math.min(game.score * 2, 400), 0.07, "triangle", 0.07);
+          syncFoodCount();
+        } else {
+          game.worm.pop();
+        }
+
+        if (game.puddles.some(p => p.x === next.x && p.y === next.y)) game.slowHold = true;
+      }
+
+      // ---- patrol blocks move every tick; one landing on the worm is fatal
+      moveBlocks();
+      if (game.blocks.some(b => game.worm.some(s => s.x === b.x && s.y === b.y))) {
         playTone(160, 0.22, "sawtooth", 0.08);
+        spawnBurst(game.worm[0].x, game.worm[0].y, "#f59e0b");
         if (game.aiMode) {
-          // Auto-respawn smoothly in AI mode so the page always stays alive!
           resetGame();
           return;
         }
@@ -704,22 +872,6 @@
         document.getElementById("gameover-score").textContent = "Score: " + game.score;
         document.getElementById("gameover-overlay").classList.remove("hidden");
         return;
-      }
-
-      game.worm.unshift(next);
-      const fIdx = game.foods.findIndex(f => f.x === next.x && f.y === next.y);
-      if (fIdx !== -1) {
-        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-        spawnBurst(next.x, next.y, pal.food);
-        game.foods.splice(fIdx, 1);
-        game.score += 10;
-        if (game.score > game.best) game.best = game.score;
-        document.getElementById("score-val").textContent = String(game.score);
-        document.getElementById("best-val").textContent = String(game.best);
-        playTone(580 + Math.min(game.score * 2, 400), 0.07, "triangle", 0.07);
-        syncFoodCount();
-      } else {
-        game.worm.pop();
       }
     }
 
@@ -742,6 +894,21 @@
         ctx.beginPath(); ctx.moveTo(0, y * cellSize); ctx.lineTo(canvas.width, y * cellSize); ctx.stroke();
       }
 
+      // Puddles (rain): shallow translucent tiles that slow the worm
+      for (const p of game.puddles) {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.ellipse((p.x + 0.5) * cellSize, (p.y + 0.62) * cellSize, cellSize * 0.4, cellSize * 0.26, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.75;
+        ctx.strokeStyle = "#7dd3fc";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Obstacles
       ctx.fillStyle = pal.rock;
       for (const r of game.rocks) {
@@ -749,6 +916,26 @@
         ctx.beginPath();
         ctx.roundRect(r.x * cellSize + pad, r.y * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
         ctx.fill();
+      }
+
+      // Patrol blocks: amber, pulsing — they close in along their lane
+      for (const b of game.blocks) {
+        const pulse = 1 + Math.sin(ts * 0.01 + b.x * 0.7 + b.y * 1.3) * 0.06;
+        const pad = 2;
+        const size = (cellSize - pad * 2) * pulse;
+        const off = (cellSize - size) / 2;
+        ctx.save();
+        ctx.shadowColor = "#f59e0b";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#b45309";
+        ctx.beginPath();
+        ctx.roundRect(b.x * cellSize + pad + off, b.y * cellSize + pad + off, size, size, 5);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Pulsing Foods
@@ -807,6 +994,41 @@
         ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
+
+      // Rain streaks (drawn above the world, below the fog veil)
+      if (game.drops.length) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (const d of game.drops) {
+          d.x += d.vx; d.y += d.vy;
+          if (d.y > canvas.height || d.x < -10) {
+            d.x = Math.random() * (canvas.width + 40);
+            d.y = -10 - Math.random() * 40;
+          }
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x + d.vx * (d.len / 4), d.y + d.vy * (d.len / 4));
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Fog: sensor-range vignette centered on the worm head — what the pilot
+      // cannot see, the player barely can either
+      const fogDensity = (WEATHER_PARAMS[game.env.weather] || [0, 0])[1];
+      if (fogDensity > 0 && game.worm.length) {
+        const head = game.worm[0];
+        const cx = (head.x + 0.5) * cellSize;
+        const cy = (head.y + 0.5) * cellSize;
+        const r = Math.max(cellSize * 2.5, sightRange() * cellSize);
+        const g = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 1.35);
+        g.addColorStop(0, "rgba(148, 163, 184, 0)");
+        g.addColorStop(0.55, `rgba(148, 163, 184, ${0.35 + 0.4 * fogDensity})`);
+        g.addColorStop(1, `rgba(100, 116, 139, ${0.6 + 0.35 * fogDensity})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
     }
 
     function gameLoop(ts) {
@@ -848,6 +1070,7 @@
       [/wrap|portal|edgeless|infinite|wraparound|ghost walls?|pass through|through the walls/i, "walls", "WRAP"],
       // obstacles — negations first so "no obstacles" reads CLEAR, not MAZE
       [/no (?:rocks|obstacles|hazards|traps)|without (?:rocks|obstacles|hazards|traps)|obstacle-free|free of/i, "obstacles", "CLEAR"],
+      [/patrol|moving (?:walls?|obstacles?|blocks?)|closing (?:walls?|blocks?)|roaming|animated obstacles?|dynamic obstacles?/i, "obstacles", "PATROL"],
       [/maze|labyrinth|rocky|pillars|hazards|traps|minefield|gauntlet|dodge|spikes|danger/i, "obstacles", "MAZE"],
       [/clear|open|empty|blank|clean|safe|unguarded/i, "obstacles", "CLEAR"],
       // food — negations first so "no apples" reads SINGLE
@@ -855,6 +1078,13 @@
       [/frenzy|swarm|lots? of|tons?|heaps?|butt-?load|multiplying|endless|countless/i, "food", "FRENZY"],
       [/feast|banquet|abundant|bountiful|plentiful|plenty|more apples|extra apples|rich/i, "food", "FEAST"],
       [/single|lone|one apple|only one|just one|scarce|rare|solitary/i, "food", "SINGLE"],
+      // weather — negations first; bare "rain" is deliberately excluded because
+      // "code rain"/"green rain" belong to the MATRIX theme cue above
+      [/no (?:rain|raining|storms?|fog|mist|haze)|without (?:rain|fog|storms?)|clear skies|dry weather/i, "weather", "CLEAR"],
+      [/\bstorms?\b|stormy|thunder|lightning|monsoon|tempest|hurricane|downpour|blizzard|hail/i, "weather", "STORM"],
+      [/\bdrizzl(?:e|es|ing)|showers?|raining|rainy|rainfall|wet|soaked|puddles?|damp/i, "weather", "RAIN"],
+      [/\bfogs?\b|foggy|mist(?:y)?|\bhaze\b|hazy|smog|overcast|cloudy|murky|gloomy/i, "weather", "FOG"],
+      [/\bclear\b|sunny|cloudless|fair\b/i, "weather", "CLEAR"],
     ];
     function heardCues(text) {
       const patch = {}, hits = [];
@@ -868,6 +1098,7 @@
       document.getElementById("pill-theme").textContent = game.env.theme;
       document.getElementById("pill-walls").textContent = game.env.walls;
       document.getElementById("pill-obstacles").textContent = game.env.obstacles;
+      document.getElementById("pill-weather").textContent = game.env.weather;
       document.getElementById("pill-food").textContent = game.env.food;
       document.querySelectorAll(".wc-row").forEach(row => {
         const attr = row.dataset.attr;
@@ -893,8 +1124,10 @@
     }
     function applyWorld(patch, showFeedback = true) {
       const prevObs = game.env.obstacles;
+      const prevWeather = game.env.weather;
       game.env = { ...game.env, ...patch };
-      if (prevObs !== game.env.obstacles) spawnRocks();
+      if (prevObs !== game.env.obstacles) { spawnRocks(); spawnBlocks(); }
+      if (prevWeather !== game.env.weather) { spawnPuddles(); initDrops(); }
       syncFoodCount();
       syncWorldUI();
       if (showFeedback) {
@@ -903,7 +1136,7 @@
         void pills.offsetWidth;
         pills.classList.add("pop-glow");
         playTone(440, 0.06, "sine", 0.06);
-        showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food}`);
+        showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.weather} · ${game.env.food}`);
       }
     }
 
