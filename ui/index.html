@@ -6,7 +6,7 @@
   <title>WASI Worm Lab — Live Micro-AI Game & Environment Editor</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Silkscreen:wght@400;700&display=swap');
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
     code, pre, textarea.editor-mono, .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
     .bar-smooth { transition: width 120ms linear; }
@@ -15,23 +15,87 @@
       100% { transform: scale(1); }
     }
     .pop-glow { animation: popGlow 260ms ease-out; }
+
+    /* ---- Theme chrome: applyChrome() rewrites these per THEME_REGISTRY entry ---- */
+    :root {
+      --w-bg: #090d1a;
+      --w-panel: rgba(13, 20, 40, 0.72);
+      --w-inset: rgba(4, 8, 18, 0.55);
+      --w-border: rgba(148, 163, 184, 0.18);
+      --w-text: #dbe4f5;
+      --w-dim: #8296b8;
+      --w-strong: #ffffff;
+      --w-accent: #22d3ee;
+      --w-accent-2: #ec4899;
+      --w-on-accent: #06121f;
+      --w-overlay: rgba(4, 8, 18, 0.74);
+    }
+    .w-body { background: var(--w-bg); color: var(--w-text); transition: background-color 0.5s ease, color 0.5s ease; }
+    .tx { color: var(--w-text); }
+    .tx-dim { color: var(--w-dim); }
+    .tx-strong { color: var(--w-strong); }
+    .tx-accent { color: var(--w-accent); }
+    .tx-accent2 { color: var(--w-accent-2); }
+    .w-head { font-family: 'Silkscreen', 'JetBrains Mono', monospace; letter-spacing: 0.02em; }
+
+    .w-header { background: color-mix(in srgb, var(--w-bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--w-border); transition: background-color 0.5s ease; }
+    .w-logo { background: linear-gradient(135deg, var(--w-accent), var(--w-accent-2)); color: var(--w-on-accent); }
+    .w-panel { background: var(--w-panel); border: 1px solid var(--w-border); border-radius: 16px; color: var(--w-text); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 34px -14px rgba(0, 0, 0, 0.5); transition: background-color 0.5s ease, border-color 0.5s ease; }
+    .w-inset { background: var(--w-inset); border: 1px solid var(--w-border); border-radius: 10px; transition: background-color 0.5s ease, border-color 0.5s ease; }
+    .w-overlay { background: var(--w-overlay); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+    .w-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-accent) 10%, transparent); font-size: 11px; }
+    .w-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-dim); font-weight: 600; }
+    .w-value { font-family: 'Silkscreen', monospace; font-size: 18px; }
+    .w-pill { font-family: 'Silkscreen', monospace; font-size: 12px; margin-top: 3px; }
+    .w-rowlabel { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--w-dim); width: 64px; flex-shrink: 0; }
+
+    .w-btn { padding: 6px 12px; border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-text) 9%, transparent); color: var(--w-text); cursor: pointer; transition: background-color 0.15s ease, transform 0.1s ease; }
+    .w-btn:hover { background: color-mix(in srgb, var(--w-text) 16%, transparent); }
+    .w-btn:active { transform: scale(0.97); }
+    .w-btn-primary { background: var(--w-accent); border-color: var(--w-accent); color: var(--w-on-accent); }
+    .w-btn-primary:hover { background: color-mix(in srgb, var(--w-accent) 80%, #ffffff); }
+    .w-btn-warn { background: #f59e0b; border-color: #f59e0b; color: #1c1207; }
+    .w-btn-warn:hover { background: #fbbf24; }
+
+    .wc-btn { padding: 2px 8px; border-radius: 6px; font-size: 11px; font-family: 'JetBrains Mono', monospace; border: 1px solid var(--w-border); color: var(--w-dim); background: transparent; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+    .wc-btn:hover { background: color-mix(in srgb, var(--w-text) 10%, transparent); color: var(--w-text); }
+    .wc-btn.wc-on { background: var(--w-accent); color: var(--w-on-accent); border-color: var(--w-accent); font-weight: 700; }
+
+    #env-editor:focus { outline: none; border-color: var(--w-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--w-accent) 35%, transparent); }
+    ::placeholder { color: var(--w-dim); opacity: 0.65; }
+    input[type="checkbox"] { accent-color: var(--w-accent); }
+
+    #weather-vignette { background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.9) 100%); opacity: 0; transition: opacity 0.8s ease; z-index: 5; }
+
+    /* ---- Open arena: full-bleed borderless world; HUD panels float over it ---- */
+    .arena-h { height: 62vh; min-height: 400px; background: var(--w-bg); transition: background-color 0.5s ease; }
+    @media (min-width: 1024px) { .arena-h { height: 80vh; min-height: 540px; } }
+    .hud { position: relative; z-index: 20; margin-bottom: 10px; }
+    @media (min-width: 1024px) {
+      .hud { position: absolute; margin-bottom: 0; }
+      .hud-tl { top: 14px; left: 14px; max-width: min(620px, calc(100% - 440px)); }
+      .hud-bl { bottom: 14px; left: 14px; width: 340px; }
+      .hud-bc { bottom: 14px; left: 50%; transform: translateX(-50%); }
+      #side-panel { position: absolute; top: 14px; right: 14px; width: 390px; max-height: calc(100% - 28px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--w-border) transparent; }
+    }
+    @media (max-width: 1023px) { #side-panel { margin-top: 12px; } }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+<body class="w-body min-h-screen antialiased">
 
   <!-- Toast -->
-  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden bg-slate-800 text-white text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-xl border border-slate-700">
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden w-panel tx text-xs sm:text-sm px-4 py-2.5">
     <span id="toast-msg">Updated</span>
   </div>
 
   <!-- Compact Header -->
-  <header class="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
-    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+  <header class="w-header sticky top-0 z-30">
+    <div class="mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center text-slate-950 font-bold text-sm shadow">W</div>
+        <div class="w-8 h-8 rounded-lg w-logo w-head flex items-center justify-center font-bold text-sm">W</div>
         <div>
-          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">WASI Worm Lab</h1>
-          <p class="text-[11px] text-slate-400">Dual Micro-AI in 11.9 KB WebAssembly: Neural Pilot + Live World Editor</p>
+          <h1 class="w-head text-sm sm:text-base tx-strong">WASI Worm Lab</h1>
+          <p class="text-[11px] tx-dim">Dual Micro-AI in 11.9 KB WebAssembly: Neural Pilot + Live World Editor</p>
         </div>
       </div>
 
@@ -40,229 +104,226 @@
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
           <span>Native Wasm VM</span>
         </span>
-        <button id="btn-download" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+        <button id="btn-download" type="button" class="w-btn">
           Download .wasm
         </button>
       </div>
     </div>
   </header>
 
-  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-5">
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+  <main class="w-full px-3 sm:px-5 lg:px-6 py-4">
+    <div id="arena-shell" class="relative">
 
-      <!-- ==================== LEFT 7 COLS: LIVE WORM ARENA ==================== -->
-      <section class="lg:col-span-7 space-y-3">
-        <!-- Top Game Bar -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-4">
-            <div>
-              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Score</div>
-              <div id="score-val" class="text-lg font-bold font-mono text-white leading-tight">0</div>
-            </div>
-            <div class="h-7 w-px bg-slate-800"></div>
-            <div>
-              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Best</div>
-              <div id="best-val" class="text-lg font-bold font-mono text-cyan-400 leading-tight">0</div>
-            </div>
+      <!-- Floating HUD: score + transport controls -->
+      <div id="hud-top" class="hud hud-tl w-panel px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div class="flex items-center gap-4">
+          <div>
+            <div class="w-label">Score</div>
+            <div id="score-val" class="w-value tx-accent leading-tight">0</div>
           </div>
+          <div class="h-7 w-px" style="background:var(--w-border)"></div>
+          <div>
+            <div class="w-label">Best</div>
+            <div id="best-val" class="w-value tx-accent2 leading-tight">0</div>
+          </div>
+          <div id="renderer-badge" class="w-chip tx-dim pointer-events-none select-none">&hellip;</div>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button id="btn-mode" type="button" class="w-btn w-btn-primary">Mode: WASI AI Pilot</button>
+          <button id="btn-pause" type="button" class="w-btn">Pause</button>
+          <button id="btn-reset" type="button" class="w-btn">Reset</button>
+          <button id="btn-sound" type="button" class="w-btn" title="Toggle synthesized sound">SFX: On</button>
+        </div>
+      </div>
 
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <button id="btn-mode" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
-              Mode: WASI AI Pilot
-            </button>
-            <button id="btn-pause" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
-              Pause
-            </button>
-            <button id="btn-reset" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
-              Reset
-            </button>
-            <button id="btn-sound" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="Toggle synthesized sound">
-              SFX: On
-            </button>
+      <!-- Open voxel arena: full-bleed, borderless; fog hides the world edge -->
+      <div id="arena-wrap" class="arena-h relative w-full overflow-hidden">
+        <canvas id="game-canvas" class="block w-full"></canvas>
+        <canvas id="voxel-canvas" class="block w-full" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
+        <div id="weather-vignette" class="absolute inset-0 pointer-events-none"></div>
+        <!-- Subtle Game Over Overlay -->
+        <div id="gameover-overlay" class="hidden absolute inset-0 z-10 w-overlay flex flex-col items-center justify-center gap-3 p-4 text-center">
+          <div class="w-head tx-strong text-xl">Worm Crashed!</div>
+          <div id="gameover-score" class="text-sm tx font-mono">Score: 0</div>
+          <button id="btn-restart-overlay" type="button" class="w-btn w-btn-primary px-4 py-2 text-sm">
+            Respawn Now
+          </button>
+        </div>
+      </div>
+
+      <!-- Floating HUD: live neural pilot brain -->
+      <div id="hud-brain" class="hud hud-bl w-panel px-4 py-3">
+        <div class="flex items-center justify-between text-xs mb-2 gap-2">
+          <span class="font-semibold tx">Live Wasm Pilot Brain <code class="text-[11px] tx-accent font-mono ml-1">step_worm()</code></span>
+          <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
+        </div>
+        <div class="grid grid-cols-3 gap-3 text-[11px]">
+          <div>
+            <div class="flex justify-between tx-dim mb-1"><span>Turn Left</span><span id="p-left" class="font-mono">0%</span></div>
+            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-left" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#e879f9"></div></div>
+          </div>
+          <div>
+            <div class="flex justify-between tx-dim mb-1"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
+            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-straight" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:var(--w-accent)"></div></div>
+          </div>
+          <div>
+            <div class="flex justify-between tx-dim mb-1"><span>Turn Right</span><span id="p-right" class="font-mono">0%</span></div>
+            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-right" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#34d399"></div></div>
           </div>
         </div>
+      </div>
 
-        <!-- Canvas Container -->
-        <div id="arena-wrap" class="relative rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-950 shadow-2xl">
-          <canvas id="game-canvas" class="block w-full"></canvas>
-          <canvas id="voxel-canvas" class="block w-full" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
-          <div id="renderer-badge" class="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950/70 border border-slate-700 text-slate-400 pointer-events-none select-none">&hellip;</div>
-          <!-- Subtle Game Over Overlay -->
-          <div id="gameover-overlay" class="hidden absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-4 text-center">
-            <div class="text-xl font-bold text-white">Worm Crashed!</div>
-            <div id="gameover-score" class="text-sm text-slate-300 font-mono">Score: 0</div>
-            <button id="btn-restart-overlay" type="button" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
-              Respawn Now
-            </button>
-          </div>
+      <!-- On-Screen Controls for Manual Mode -->
+      <div id="manual-controls" class="hud hud-bc w-panel p-3 hidden flex items-center justify-center gap-3">
+        <span class="text-xs tx-dim">Use Arrow Keys / WASD or tap:</span>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-dir="LEFT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&larr;</button>
+          <button type="button" data-dir="UP" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&uarr;</button>
+          <button type="button" data-dir="DOWN" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&darr;</button>
+          <button type="button" data-dir="RIGHT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&rarr;</button>
         </div>
+      </div>
 
-        <!-- Live Wasm Neural Pilot Brain Strip -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
-          <div class="flex items-center justify-between text-xs mb-2">
-            <span class="font-semibold text-slate-200">Live Wasm Pilot Brain <code class="text-[11px] text-cyan-400 font-mono ml-1">step_worm()</code></span>
-            <span id="pilot-action-pill" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">STRAIGHT</span>
-          </div>
-          <div class="grid grid-cols-3 gap-3 text-[11px]">
-            <div>
-              <div class="flex justify-between text-slate-400 mb-1"><span>Turn Left</span><span id="p-left" class="font-mono">0%</span></div>
-              <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-left" class="bar-smooth h-1.5 bg-fuchsia-500 rounded-full" style="width:0%"></div></div>
-            </div>
-            <div>
-              <div class="flex justify-between text-slate-400 mb-1"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
-              <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-straight" class="bar-smooth h-1.5 bg-cyan-400 rounded-full" style="width:0%"></div></div>
-            </div>
-            <div>
-              <div class="flex justify-between text-slate-400 mb-1"><span>Turn Right</span><span id="p-right" class="font-mono">0%</span></div>
-              <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="bar-right" class="bar-smooth h-1.5 bg-emerald-400 rounded-full" style="width:0%"></div></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- On-Screen Controls for Manual Mode -->
-        <div id="manual-controls" class="hidden bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
-          <span class="text-xs text-slate-400">Use Arrow Keys / WASD or tap:</span>
-          <div class="flex items-center gap-1.5">
-            <button type="button" data-dir="LEFT" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&larr;</button>
-            <button type="button" data-dir="UP" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&uarr;</button>
-            <button type="button" data-dir="DOWN" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&darr;</button>
-            <button type="button" data-dir="RIGHT" class="dpad-btn w-10 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">&rarr;</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== RIGHT 5 COLS: LIVE ENVIRONMENT EDITOR ==================== -->
-      <section class="lg:col-span-5 space-y-4">
-        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+      <!-- Floating world editor panel -->
+      <aside id="side-panel">
+        <div class="w-panel p-4 sm:p-5 space-y-4">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <h2 class="text-sm font-bold text-white">Live World Editor</h2>
-              <p class="text-xs text-slate-400">Type naturally — the WASI model reshapes the arena live.</p>
+              <h2 class="w-head text-sm tx-strong">Live World Editor</h2>
+              <p class="text-xs tx-dim">Type naturally — the WASI model reshapes the arena live.</p>
             </div>
-            <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
-              <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 accent-cyan-400 rounded" />
+            <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
+              <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
               <span>Live</span>
             </label>
           </div>
 
-          <textarea id="env-editor" rows="4" class="editor-mono w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-3 text-sm text-cyan-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
+          <textarea id="env-editor" rows="4" class="editor-mono w-full w-inset px-3.5 py-3 text-sm tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
 
           <div class="flex flex-wrap gap-1.5 text-xs">
-            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-fuchsia-300 border border-fuchsia-500/30 transition" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
-            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
-            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/30 transition" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
-            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-lime-500/15 hover:bg-lime-500/25 text-lime-300 border border-lime-500/30 transition" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
+            <button type="button" class="vibe-btn w-chip tx-accent" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#34d399" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#4ade80" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#38bdf8" data-prompt="arctic frozen tundra with snow drifts and a lone frost berry">Arctic Drift</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#e879f9" data-prompt="dusk sunset twilight with golden stars and a bountiful feast">Dusk Synth</button>
           </div>
 
-          <p class="text-[11px] text-slate-500 leading-relaxed">Type anything in plain words — synonyms, negations
-            ("no obstacles"), intensity ("blazing") and moods ("zen picnic") all resolve to world cues; the neural
+          <p class="text-[11px] tx-dim leading-relaxed">Type anything in plain words — synonyms, negations
+            ("no obstacles", "no rain"), intensity ("blazing") and moods ("zen picnic") all resolve to world cues; the neural
             pilot adds vibes on top. Matched cues show up as chips below.</p>
           <div id="heard-chips" class="flex flex-wrap gap-1.5 text-[11px] min-h-[18px]"></div>
-          <details class="mt-2 text-[11px] text-slate-400">
-            <summary class="cursor-pointer select-none text-cyan-400 hover:text-cyan-300">Try saying…</summary>
+          <details class="mt-2 text-[11px] tx-dim">
+            <summary class="cursor-pointer select-none tx-accent">Try saying…</summary>
             <ul class="mt-1.5 space-y-1 list-disc list-inside">
-              <li><code class="text-cyan-400">blazing synthwave city with tons of apples and ghost walls</code></li>
-              <li><code class="text-cyan-400">zen pastoral picnic, no rocks, just one apple</code></li>
-              <li><code class="text-cyan-400">hacker terminal rain, solid walls, dodge the hazards</code></li>
-              <li><code class="text-cyan-400">volcano inferno with a bountiful banquet</code></li>
-              <li><code class="text-cyan-400">calm medium pace, open field, plenty of apples</code></li>
+              <li><code class="tx-accent">blazing synthwave city with tons of apples and ghost walls</code></li>
+              <li><code class="tx-accent">zen pastoral picnic, no rocks, just one apple</code></li>
+              <li><code class="tx-accent">hacker terminal code rain, solid walls, dodge the hazards</code></li>
+              <li><code class="tx-accent">volcano inferno with a bountiful banquet</code></li>
+              <li><code class="tx-accent">arctic blizzard with golden stars and wrap walls</code></li>
+              <li><code class="tx-accent">calm medium pace, open field, plenty of apples</code></li>
             </ul>
           </details>
 
           <div class="flex items-center justify-between gap-3">
-            <button id="btn-apply-env" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition shadow-sm">
+            <button id="btn-apply-env" type="button" class="w-btn w-btn-primary inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm">
               <span>Apply via WASI</span>
-              <span id="env-run-count" class="text-[11px] font-mono bg-slate-950/20 px-1.5 py-0.5 rounded">#0</span>
+              <span id="env-run-count" class="text-[11px] font-mono px-1.5 py-0.5 rounded" style="background:var(--w-inset)">#0</span>
             </button>
-            <span id="env-latency" class="text-xs font-mono text-slate-400">--</span>
+            <span id="env-latency" class="text-xs font-mono tx-dim">--</span>
           </div>
 
           <!-- Active World State Pills -->
-          <div id="world-pills" class="pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
-              <div class="text-[10px] uppercase text-slate-500">Speed</div>
-              <div id="pill-speed" class="font-mono font-bold text-cyan-300 mt-0.5">NORMAL</div>
+          <div id="world-pills" class="pt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs" style="border-top:1px solid var(--w-border)">
+            <div class="w-inset p-2">
+              <div class="w-label">Speed</div>
+              <div id="pill-speed" class="w-pill tx-accent">NORMAL</div>
             </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
-              <div class="text-[10px] uppercase text-slate-500">Theme</div>
-              <div id="pill-theme" class="font-mono font-bold text-fuchsia-300 mt-0.5">CYBER</div>
+            <div class="w-inset p-2">
+              <div class="w-label">Theme</div>
+              <div id="pill-theme" class="w-pill tx-accent2">CYBER</div>
             </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
-              <div class="text-[10px] uppercase text-slate-500">Walls</div>
-              <div id="pill-walls" class="font-mono font-bold text-emerald-300 mt-0.5">WRAP</div>
+            <div class="w-inset p-2">
+              <div class="w-label">Walls</div>
+              <div id="pill-walls" class="w-pill tx-accent">WRAP</div>
             </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
-              <div class="text-[10px] uppercase text-slate-500">Obstacles</div>
-              <div id="pill-obstacles" class="font-mono font-bold text-amber-300 mt-0.5">CLEAR</div>
+            <div class="w-inset p-2">
+              <div class="w-label">Obstacles</div>
+              <div id="pill-obstacles" class="w-pill tx-accent2">CLEAR</div>
             </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2 col-span-2 sm:col-span-2">
-              <div class="text-[10px] uppercase text-slate-500">Food Mode</div>
-              <div id="pill-food" class="font-mono font-bold text-rose-300 mt-0.5">FEAST</div>
+            <div class="w-inset p-2">
+              <div class="w-label">Weather</div>
+              <div id="pill-weather" class="w-pill tx-accent">CLEAR</div>
+            </div>
+            <div class="w-inset p-2">
+              <div class="w-label">Food Mode</div>
+              <div id="pill-food" class="w-pill tx-accent2">FEAST</div>
             </div>
           </div>
 
           <!-- Direct World Controls -->
-          <div class="pt-3 border-t border-slate-800 space-y-2">
+          <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
             <div class="flex items-center justify-between">
-              <h3 class="text-xs font-bold text-white">World Controls</h3>
-              <span class="text-[10px] text-slate-500">click to set — no typing needed</span>
+              <h3 class="w-head text-xs tx-strong">World Controls</h3>
+              <span class="text-[10px] tx-dim">click to set — no typing needed</span>
             </div>
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Speed</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SLOW">SLOW</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="NORMAL">NORMAL</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="TURBO">TURBO</button>
+              <span class="w-rowlabel">Speed</span>
+              <button type="button" class="wc-btn" data-val="SLOW">SLOW</button>
+              <button type="button" class="wc-btn" data-val="NORMAL">NORMAL</button>
+              <button type="button" class="wc-btn" data-val="TURBO">TURBO</button>
             </div>
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="theme">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Theme</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="CYBER">CYBER</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MATRIX">MATRIX</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="GARDEN">GARDEN</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="VOLCANO">VOLCANO</button>
+              <span class="w-rowlabel">Theme</span>
+              <!-- theme buttons injected from THEME_REGISTRY -->
             </div>
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Walls</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SOLID">SOLID</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="WRAP">WRAP</button>
+              <span class="w-rowlabel">Walls</span>
+              <button type="button" class="wc-btn" data-val="SOLID">SOLID</button>
+              <button type="button" class="wc-btn" data-val="WRAP">WRAP</button>
             </div>
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Obstacles</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="CLEAR">CLEAR</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MAZE">MAZE</button>
+              <span class="w-rowlabel">Obstacles</span>
+              <button type="button" class="wc-btn" data-val="CLEAR">CLEAR</button>
+              <button type="button" class="wc-btn" data-val="MAZE">MAZE</button>
             </div>
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Food</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SINGLE">SINGLE</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FEAST">FEAST</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FRENZY">FRENZY</button>
+              <span class="w-rowlabel">Food</span>
+              <button type="button" class="wc-btn" data-val="SINGLE">SINGLE</button>
+              <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
+              <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="weather">
+              <span class="w-rowlabel">Weather</span>
+              <!-- weather buttons injected from WEATHER_REGISTRY -->
             </div>
           </div>
         </div>
 
         <!-- Collapsible WASI Sandbox Inspector (Clean & Out of the Way) -->
-        <details class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 text-xs">
-          <summary class="font-semibold text-slate-200 cursor-pointer select-none flex items-center justify-between">
+        <details class="w-panel p-4 text-xs mt-3">
+          <summary class="font-semibold tx cursor-pointer select-none flex items-center justify-between">
             <span>Peek Under the Hood (WASI Sandbox)</span>
-            <span class="font-mono text-[11px] text-slate-400">11,942 B .wasm</span>
+            <span class="font-mono text-[11px] tx-dim">11,942 B .wasm</span>
           </summary>
-          <div class="mt-3 pt-3 border-t border-slate-800 space-y-3">
-            <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+          <div class="mt-3 pt-3 space-y-3" style="border-top:1px solid var(--w-border)">
+            <label class="flex items-center justify-between p-2.5 w-inset cursor-pointer">
               <div>
-                <div class="font-mono font-semibold text-slate-200">Allow WASI stdin / stdout</div>
-                <div class="text-[11px] text-slate-500">Turn off to block editor commands with EACCES</div>
+                <div class="font-mono font-semibold tx">Allow WASI stdin / stdout</div>
+                <div class="text-[11px] tx-dim">Turn off to block editor commands with EACCES</div>
               </div>
-              <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4 accent-cyan-400" />
+              <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4" />
             </label>
 
             <div>
-              <div class="text-[11px] text-slate-400 mb-1">Last WASI <code class="font-mono text-cyan-300">stdout</code> JSON:</div>
-              <pre id="wasi-stdout" class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 whitespace-pre-wrap break-all">{}</pre>
+              <div class="text-[11px] tx-dim mb-1">Last WASI <code class="font-mono tx-accent">stdout</code> JSON:</div>
+              <pre id="wasi-stdout" class="w-inset p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all" style="color:#34d399">{}</pre>
             </div>
 
             <div id="wasi-syscalls" class="flex flex-wrap gap-1.5 font-mono text-[11px]"></div>
           </div>
         </details>
-      </section>
+      </aside>
     </div>
   </main>
 
@@ -286,16 +347,109 @@
     let fallbackW = null;
 
     const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
+    // The trained director model can only emit these four themes (fixed logit
+    // heads); the full playable vocabulary is everything in THEME_REGISTRY.
     const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
     const WALLS = ["SOLID", "WRAP"];
     const OBSTACLES = ["CLEAR", "MAZE"];
     const FOODS = ["SINGLE", "FEAST", "FRENZY"];
 
-    const THEME_PALETTES = {
-      CYBER:   { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
-      MATRIX:  { bg: "#040d07", grid: "#0b2413", head: "#4ade80", body: "#16a34a", food: "#bef264", rock: "#1e3a29", border: "#22c55e" },
-      GARDEN:  { bg: "#f4f7ee", grid: "#e2ebd5", head: "#15803d", body: "#4ade80", food: "#e11d48", rock: "#78716c", border: "#16a34a" },
-      VOLCANO: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
+    // ---------------------------------------------------------------------------
+    // World foundation registries. Adding a theme / fruit / weather = adding one
+    // entry here; the renderer, page chrome, world controls and cue system all
+    // read from these tables.
+    //   palette    — voxel world colors (grid/head/body/food/rock/border/bg)
+    //   atmosphere — fog + light rig + ambient mote style
+    //   chrome     — page-wide CSS vars written to :root by applyChrome()
+    //   fruits     — FRUIT_SHAPES pool spawned while this theme is active
+    //   weatherHint— weather applied on theme switch unless the user set one
+    // ---------------------------------------------------------------------------
+    const THEME_REGISTRY = {
+      CYBER: {
+        palette: { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
+        atmosphere: { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
+        chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
+        fruits: ["apple", "gem"],
+      },
+      MATRIX: {
+        palette: { bg: "#040d07", grid: "#0b2413", head: "#4ade80", body: "#16a34a", food: "#bef264", rock: "#1e3a29", border: "#22c55e" },
+        atmosphere: { fog: 0.030, sun: "#4ade80", sunI: 0.95, amb: "#0c2a16", ambI: 0.70, fill: "#16a34a", fillI: 0.22, motes: "rain" },
+        chrome: { bg: "#040d07", panel: "rgba(8,28,16,0.72)", inset: "rgba(2,8,4,0.55)", border: "rgba(74,222,128,0.16)", text: "#d3f2dd", dim: "#6fae86", strong: "#f0fff4", accent: "#4ade80", accent2: "#bef264", onAccent: "#04140a", overlay: "rgba(2,8,4,0.74)" },
+        fruits: ["berry", "gem"],
+      },
+      GARDEN: {
+        palette: { bg: "#f4f7ee", grid: "#e2ebd5", head: "#15803d", body: "#4ade80", food: "#e11d48", rock: "#78716c", border: "#16a34a" },
+        atmosphere: { fog: 0.008, sun: "#fff6dd", sunI: 1.35, amb: "#e9f1de", ambI: 0.85, fill: "#86efac", fillI: 0.25, motes: "pollen" },
+        chrome: { bg: "#f4f7ee", panel: "rgba(255,255,255,0.76)", inset: "rgba(22,101,52,0.07)", border: "rgba(22,101,52,0.18)", text: "#3d5240", dim: "#7d8f7e", strong: "#16281a", accent: "#16a34a", accent2: "#e11d48", onAccent: "#f2fff5", overlay: "rgba(244,247,238,0.78)" },
+        fruits: ["berry", "apple"],
+      },
+      VOLCANO: {
+        palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
+        atmosphere: { fog: 0.018, sun: "#fb923c", sunI: 1.05, amb: "#39100a", ambI: 0.60, fill: "#dc2626", fillI: 0.30, motes: "embers" },
+        chrome: { bg: "#140906", panel: "rgba(42,16,9,0.72)", inset: "rgba(12,4,2,0.55)", border: "rgba(251,146,60,0.16)", text: "#f3ddd2", dim: "#bd8a72", strong: "#fff7ed", accent: "#fb923c", accent2: "#facc15", onAccent: "#1c0a02", overlay: "rgba(12,4,2,0.74)" },
+        fruits: ["star", "cherry"],
+      },
+      ARCTIC: {
+        palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
+        atmosphere: { fog: 0.011, sun: "#f0f9ff", sunI: 1.30, amb: "#c4d9e8", ambI: 0.85, fill: "#38bdf8", fillI: 0.22, motes: "snow" },
+        chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
+        fruits: ["gem", "berry"],
+        weatherHint: "SNOW",
+      },
+      DUSK: {
+        palette: { bg: "#1a0b26", grid: "#2c1440", head: "#f0abfc", body: "#a855f7", food: "#fbbf24", rock: "#5b3a73", border: "#e879f9" },
+        atmosphere: { fog: 0.019, sun: "#fda4af", sunI: 1.00, amb: "#43205c", ambI: 0.62, fill: "#7c3aed", fillI: 0.35, motes: "drift" },
+        chrome: { bg: "#1a0b26", panel: "rgba(42,18,60,0.72)", inset: "rgba(12,4,20,0.55)", border: "rgba(232,121,249,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#e879f9", accent2: "#fb923c", onAccent: "#1d0729", overlay: "rgba(12,4,20,0.74)" },
+        fruits: ["star", "cherry"],
+      },
+    };
+    const ALL_THEMES = Object.keys(THEME_REGISTRY);
+
+    // Derived views — the 2D renderer, director mirror and voxel renderer keep
+    // reading these exactly as before.
+    const THEME_PALETTES = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.palette]));
+    const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.atmosphere]));
+
+    // Writes the active theme's chrome palette to :root — this is what makes a
+    // theme take over the whole page, not just the 3D world.
+    function applyChrome(themeId) {
+      const entry = THEME_REGISTRY[themeId] || THEME_REGISTRY.CYBER;
+      const c = entry.chrome, root = document.documentElement.style;
+      root.setProperty("--w-bg", c.bg);
+      root.setProperty("--w-panel", c.panel);
+      root.setProperty("--w-inset", c.inset);
+      root.setProperty("--w-border", c.border);
+      root.setProperty("--w-text", c.text);
+      root.setProperty("--w-dim", c.dim);
+      root.setProperty("--w-strong", c.strong);
+      root.setProperty("--w-accent", c.accent);
+      root.setProperty("--w-accent-2", c.accent2);
+      root.setProperty("--w-on-accent", c.onAccent);
+      root.setProperty("--w-overlay", c.overlay);
+    }
+
+    // Voxel fruit blueprints. Each part: [sx, sy, sz, offX, offY, offZ, role].
+    // Roles map to shared renderer materials (food/lite are palette-driven,
+    // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
+    const FRUIT_SHAPES = {
+      apple:  [[0.52, 0.48, 0.52, 0, 0.30, 0, "food"], [0.30, 0.22, 0.30, 0.06, 0.58, 0.02, "lite"], [0.08, 0.18, 0.08, -0.02, 0.70, 0, "stem"], [0.18, 0.06, 0.12, 0.14, 0.68, 0, "leaf"]],
+      cherry: [[0.30, 0.30, 0.30, -0.16, 0.24, 0.06, "food"], [0.28, 0.28, 0.28, 0.16, 0.26, -0.06, "lite"], [0.05, 0.26, 0.05, -0.10, 0.50, 0.02, "stem"], [0.05, 0.26, 0.05, 0.12, 0.52, -0.02, "stem"]],
+      star:   [[0.26, 0.26, 0.26, 0, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, -0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0, 0.34, 0.21, "gold"], [0.15, 0.15, 0.15, 0, 0.34, -0.21, "gold"]],
+      gem:    [[0.34, 0.46, 0.34, 0, 0.30, 0, "food"], [0.22, 0.20, 0.22, 0, 0.60, 0, "lite"]],
+      berry:  [[0.40, 0.38, 0.40, 0, 0.26, 0, "food"], [0.26, 0.24, 0.26, 0.04, 0.50, -0.03, "lite"], [0.10, 0.10, 0.10, -0.02, 0.66, 0.02, "leaf"]],
+    };
+
+    // Weather is a presentation-layer axis (client-side only; the WASI director
+    // contract is unchanged). rain = fraction of the instanced streak pool that
+    // is active; fogMul scales the theme fog; vignette darkens the arena edges;
+    // flash enables storm lightning; snow renders flakes instead of streaks.
+    // Adding weather = adding one entry here.
+    const WEATHER_REGISTRY = {
+      CLEAR: { rain: 0, fogMul: 1.0, vignette: 0 },
+      RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16 },
+      STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true },
+      FOG: { rain: 0, fogMul: 3.4, vignette: 0.48 },
+      SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true },
     };
 
     const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
@@ -531,7 +685,7 @@
       aiMode: true,
       paused: false,
       gameOver: false,
-      env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST" },
+      env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST", weather: "CLEAR" },
       envRuns: 0,
       allowIo: true,
       lastTick: 0,
@@ -574,6 +728,11 @@
       }
     }
 
+    function pickFruitShape() {
+      const pool = (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"];
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+
     function syncFoodCount() {
       const target = FOOD_COUNT[game.env.food] || 1;
       while (game.foods.length > target) game.foods.pop();
@@ -582,7 +741,7 @@
         tries++;
         const x = Math.floor(Math.random() * COLS);
         const y = Math.floor(Math.random() * ROWS);
-        if (!isOccupied(x, y)) game.foods.push({ x, y, phase: Math.random() * Math.PI * 2 });
+        if (!isOccupied(x, y)) game.foods.push({ x, y, phase: Math.random() * Math.PI * 2, shape: pickFruitShape() });
       }
     }
 
@@ -717,6 +876,7 @@
       if (fIdx !== -1) {
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         spawnBurst(next.x, next.y, pal.food);
+        if (rendererMode === "3d" && voxel3D) voxel3D.chew();
         game.foods.splice(fIdx, 1);
         game.score += 10;
         if (game.score > game.best) game.best = game.score;
@@ -731,10 +891,6 @@
 
     function drawGame(ts = 0) {
       const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-      const wrap = document.getElementById("arena-wrap");
-      wrap.style.borderColor = game.env.walls === "WRAP" ? pal.border : "#334155";
-      wrap.style.borderStyle = game.env.walls === "WRAP" ? "dashed" : "solid";
-
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -853,6 +1009,8 @@
       [/matrix|hacker|terminal|green (?:code|rain|screen)|code ?rain|mainframe|glitch|digits|binary/i, "theme", "MATRIX"],
       [/garden|floral|meadow|pastoral|bloom|spring|botanic|countryside|farm|picnic|pollen|blossom/i, "theme", "GARDEN"],
       [/volcano|lava|magma|inferno|fire|molten|ember|ash|hellscape|fiery|burning|blaze/i, "theme", "VOLCANO"],
+      [/arctic|frozen|\bice\b|icy|glacier|tundra|snowy|winter|frost|subzero|polar/i, "theme", "ARCTIC"],
+      [/dusk|sunset|twilight|nightfall|evening sky|purple sky/i, "theme", "DUSK"],
       // walls — negations first so "no portals" reads SOLID, not WRAP
       [/no portals?|no wrap|don'?t wrap|solid walls?|closed (?:walls|arena)|hard walls?|walled|fenced|bounded|crash/i, "walls", "SOLID"],
       [/wrap|portal|edgeless|infinite|wraparound|ghost walls?|pass through|through the walls/i, "walls", "WRAP"],
@@ -865,6 +1023,12 @@
       [/frenzy|swarm|lots? of|tons?|heaps?|butt-?load|multiplying|endless|countless/i, "food", "FRENZY"],
       [/feast|banquet|abundant|bountiful|plentiful|plenty|more apples|extra apples|rich/i, "food", "FEAST"],
       [/single|lone|one apple|only one|just one|scarce|rare|solitary/i, "food", "SINGLE"],
+      // weather — presentation layer only; negations first so they win
+      [/no rain|no storm|no snow|clear skies|sunshine|dry(?: out)?/i, "weather", "CLEAR"],
+      [/storm|thunder|lightning|tempest|downpour|monsoon/i, "weather", "STORM"],
+      [/blizzard|snow|snowy|frost|winter|glacier|arctic/i, "weather", "SNOW"],
+      [/fog|foggy|mist|haze|murk|overcast/i, "weather", "FOG"],
+      [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
     ];
     function heardCues(text) {
       const patch = {}, hits = [];
@@ -879,30 +1043,55 @@
       document.getElementById("pill-walls").textContent = game.env.walls;
       document.getElementById("pill-obstacles").textContent = game.env.obstacles;
       document.getElementById("pill-food").textContent = game.env.food;
+      document.getElementById("pill-weather").textContent = game.env.weather;
+      applyChrome(game.env.theme);
       document.querySelectorAll(".wc-row").forEach(row => {
         const attr = row.dataset.attr;
         row.querySelectorAll(".wc-btn").forEach(b => {
-          const on = b.dataset.val === game.env[attr];
-          b.className = "wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border transition " +
-            (on ? "bg-cyan-500 text-slate-950 border-cyan-400 font-bold"
-                : "border-slate-700 text-slate-300 hover:bg-slate-800");
+          b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
         });
       });
+    }
+
+    // Theme and weather buttons are generated from the registries, so a new
+    // entry in THEME_REGISTRY / WEATHER_REGISTRY automatically gets a control.
+    function buildWorldControls() {
+      const sources = { theme: ALL_THEMES, weather: Object.keys(WEATHER_REGISTRY) };
+      for (const [attr, values] of Object.entries(sources)) {
+        const row = document.querySelector(`.wc-row[data-attr="${attr}"]`);
+        if (!row) continue;
+        for (const val of values) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "wc-btn";
+          b.dataset.val = val;
+          b.textContent = val;
+          row.appendChild(b);
+        }
+      }
     }
     function renderHeard(hits, muted) {
       const el = document.getElementById("heard-chips");
       if (!hits.length) {
         el.innerHTML = muted
-          ? '<span class="px-2 py-0.5 rounded border bg-rose-500/15 text-rose-300 border-rose-500/30">no cues matched — neural pilot only</span>'
+          ? '<span class="w-chip" style="color:#e11d48">no cues matched — neural pilot only</span>'
           : "";
         return;
       }
       el.innerHTML = hits.map(h =>
-        `<span class="px-2 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">heard: ${h}</span>`
+        `<span class="w-chip" style="color:#059669">heard: ${h}</span>`
       ).join("");
     }
+    let weatherTouched = false;
     function applyWorld(patch, showFeedback = true) {
       const prevObs = game.env.obstacles;
+      if (patch.weather) weatherTouched = true;
+      // Themes may carry their own weather (e.g. ARCTIC -> SNOW) unless the
+      // user has explicitly picked one.
+      if (patch.theme && !patch.weather && !weatherTouched) {
+        const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
+        if (hint) patch = { ...patch, weather: hint };
+      }
       game.env = { ...game.env, ...patch };
       if (prevObs !== game.env.obstacles) spawnRocks();
       syncFoodCount();
@@ -913,7 +1102,7 @@
         void pills.offsetWidth;
         pills.classList.add("pop-glow");
         playTone(440, 0.06, "sine", 0.06);
-        showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food}`);
+        showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food} · ${game.env.weather}`);
       }
     }
 
@@ -927,8 +1116,8 @@
       document.getElementById("env-latency").textContent = (res.elapsedNs / 1000).toFixed(1) + " µs in WASI";
       document.getElementById("wasi-stdout").textContent = res.stdoutText || "(blocked — WASI I/O disabled, returned EACCES)";
       document.getElementById("wasi-syscalls").innerHTML = res.syscalls.map(s => {
-        const cls = s.ok ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" : "bg-rose-500/15 text-rose-300 border-rose-500/30";
-        return `<span class="px-2 py-0.5 rounded border ${cls}">${s.fn}:${s.ok ? "OK" : "EACCES"}</span>`;
+        const cls = s.ok ? "color:#059669" : "color:#e11d48";
+        return `<span class="w-chip" style="${cls}">${s.fn}:${s.ok ? "OK" : "EACCES"}</span>`;
       }).join("");
 
       const cues = heardCues(text);
@@ -957,21 +1146,19 @@
       });
     });
 
-    document.querySelectorAll(".wc-row").forEach(row => {
-      row.querySelectorAll(".wc-btn").forEach(btn => {
-        btn.addEventListener("click", () => {
-          applyWorld({ [row.dataset.attr]: btn.dataset.val }, true);
-        });
-      });
+    // Delegated: world-control buttons are partly registry-generated at boot.
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest(".wc-btn");
+      if (!btn) return;
+      const row = btn.closest(".wc-row");
+      if (row) applyWorld({ [row.dataset.attr]: btn.dataset.val }, true);
     });
 
     document.getElementById("btn-mode").addEventListener("click", () => {
       game.aiMode = !game.aiMode;
       const btn = document.getElementById("btn-mode");
       btn.textContent = game.aiMode ? "Mode: WASI AI Pilot" : "Mode: Manual Play";
-      btn.className = game.aiMode
-        ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition"
-        : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition";
+      btn.className = game.aiMode ? "w-btn w-btn-primary" : "w-btn w-btn-warn";
       document.getElementById("manual-controls").classList.toggle("hidden", game.aiMode);
       if (game.gameOver) resetGame();
     });
@@ -1047,13 +1234,8 @@
     let rendererMode = "2d";   // flips to "3d" once initVoxel3D() succeeds
     let voxel3D = null;
 
-    // Per-theme atmosphere layered on top of THEME_PALETTES (render-only).
-    const THEME_ATMOSPHERE = {
-      CYBER:   { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
-      MATRIX:  { fog: 0.030, sun: "#4ade80", sunI: 0.95, amb: "#0c2a16", ambI: 0.70, fill: "#16a34a", fillI: 0.22, motes: "rain" },
-      GARDEN:  { fog: 0.008, sun: "#fff6dd", sunI: 1.35, amb: "#e9f1de", ambI: 0.85, fill: "#86efac", fillI: 0.25, motes: "pollen" },
-      VOLCANO: { fog: 0.018, sun: "#fb923c", sunI: 1.05, amb: "#39100a", ambI: 0.60, fill: "#dc2626", fillI: 0.30, motes: "embers" },
-    };
+    // THEME_PALETTES / THEME_ATMOSPHERE are derived from THEME_REGISTRY (section
+    // 1), so this renderer picks up new themes automatically.
 
     function setRendererBadge(text) {
       const badge = document.getElementById("renderer-badge");
@@ -1092,7 +1274,7 @@
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(42, COLS / ROWS, 0.1, 160);
+      const camera = new THREE.PerspectiveCamera(45, COLS / ROWS, 0.1, 220);
       scene.fog = new THREE.FogExp2(0x090d1a, 0.016);
       const clearColor = new THREE.Color();
 
@@ -1147,6 +1329,16 @@
       ground.instanceMatrix.needsUpdate = true;
       scene.add(ground);
 
+      // Horizon: a vast dark plane under the tile field. FogExp2 swallows its
+      // edges, so the diorama reads as an island in an open world, not a
+      // boxed board.
+      const matHorizon = new THREE.MeshStandardMaterial({ color: 0x0b1020, roughness: 1, metalness: 0 });
+      const horizon = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), matHorizon);
+      horizon.rotation.x = -Math.PI / 2;
+      horizon.position.y = -0.52;
+      horizon.receiveShadow = true;
+      scene.add(horizon);
+
       // Boundary wall ring (SOLID walls only), half a cell outside the grid.
       const wallSlots = [];
       for (let i = 0; i < COLS; i++) {
@@ -1195,21 +1387,59 @@
       const head = new THREE.Mesh(box, matHead);
       head.castShadow = true;
       head.scale.set(0.95, 0.95, 0.95);
-      const eyeGeo = new THREE.BoxGeometry(0.16, 0.16, 0.1);
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-      const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-      const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-      eyeL.position.set(-0.22, 0.16, 0.46);
-      eyeR.position.set(0.22, 0.16, 0.46);
-      head.add(eyeL, eyeR);
+
+      // Expressive pixel face: sclera + pupils that track the nearest fruit,
+      // periodic blinks, a chew cycle while eating, and a dizzy dead face.
+      // Everything is boxes, so it stays chunky-pixel at any zoom.
+      const matSclera = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+      const matPupil = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+      const matMouth = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+      const scleraGeo = new THREE.BoxGeometry(0.21, 0.23, 0.08);
+      const pupilGeo = new THREE.BoxGeometry(0.09, 0.09, 0.06);
+      const mouthGeo = new THREE.BoxGeometry(0.2, 0.07, 0.07);
+      const face = new THREE.Group();
+      face.position.set(0, 0.1, 0.46);
+      head.add(face);
+      const eyes = [];
+      for (const side of [-1, 1]) {
+        const g = new THREE.Group();
+        g.position.set(0.22 * side, 0.06, 0);
+        const sclera = new THREE.Mesh(scleraGeo, matSclera);
+        const pupil = new THREE.Mesh(pupilGeo, matPupil);
+        pupil.position.set(0, 0, 0.05);
+        g.add(sclera, pupil);
+        face.add(g);
+        eyes.push({ g, pupil });
+      }
+      const mouth = new THREE.Mesh(mouthGeo, matMouth);
+      mouth.position.set(0, -0.18, 0.02);
+      face.add(mouth);
+      let blinkAt = 2500, blinkUntil = 0, chewUntil = 0, deadUntil = 0;
       scene.add(head);
 
       const APPLE_MAX = 16;
-      const apples = new THREE.InstancedMesh(box, matApple, APPLE_MAX);
-      apples.castShadow = true;
-      apples.frustumCulled = false;
-      apples.count = 0;
-      scene.add(apples);
+      // Fruit rendering: one InstancedMesh per color role, sized to the
+      // worst-case part count of any FRUIT_SHAPES entry times the food cap.
+      const matAppleLite = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.05, emissiveIntensity: 0.35 });
+      const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
+      const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
+      const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
+      const roleMeshes = {};
+      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold })) {
+        let maxParts = 1;
+        for (const shape of Object.values(FRUIT_SHAPES)) {
+          let n = 0;
+          for (const part of shape) if (part[6] === role) n++;
+          if (n > maxParts) maxParts = n;
+        }
+        const m = new THREE.InstancedMesh(box, mat, maxParts * APPLE_MAX);
+        m.castShadow = true;
+        m.frustumCulled = false;
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        m.count = 0;
+        scene.add(m);
+        roleMeshes[role] = m;
+      }
 
       // Additive glow sprites = bloom-style apple halo (cheap on an iGPU vs
       // full post-processing chains).
@@ -1263,6 +1493,70 @@
       }
       let moteMode = "drift";
 
+      // Weather presentation layer: instanced rain/snow streaks, fog scaling,
+      // storm flashes and an edge vignette. Driven by WEATHER_REGISTRY via
+      // game.env.weather (client-side only; the WASI director contract is
+      // unchanged).
+      const RAIN_MAX = 150;
+      const matRain = new THREE.MeshBasicMaterial({ color: 0xbcd7ff, transparent: true, opacity: 0.5 });
+      const rain = new THREE.InstancedMesh(box, matRain, RAIN_MAX);
+      rain.frustumCulled = false;
+      rain.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      rain.count = 0;
+      scene.add(rain);
+      const rainState = [];
+      for (let i = 0; i < RAIN_MAX; i++) {
+        rainState.push({
+          x: (Math.random() - 0.5) * (COLS + 10), y: Math.random() * 12, z: (Math.random() - 0.5) * (ROWS + 10),
+          v: 0.75 + Math.random() * 0.5, phase: Math.random() * Math.PI * 2,
+        });
+      }
+      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0;
+      let appliedWeather = "";
+      let baseFog = 0.016, curAtm = null;
+      const vignetteEl = document.getElementById("weather-vignette");
+
+      function applyWeatherLook() {
+        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        appliedWeather = game.env.weather;
+        rainCount = Math.round((w.rain || 0) * RAIN_MAX);
+        rain.count = rainCount;
+        rainSpeed = w.snow ? 1.15 : 6 + 5 * (w.rain || 0);
+        matRain.color.set(w.snow ? "#ffffff" : "#bcd7ff");
+        matRain.opacity = w.snow ? 0.95 : 0.5;
+        scene.fog.density = baseFog * (w.fogMul || 1);
+        flashChance = w.flash ? 1 : 0;
+        if (!flashChance) weatherFlash = 0;
+        if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
+      }
+
+      function updateRain(dt, ts) {
+        if (!rainCount) return;
+        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        const snow = !!w.snow;
+        const halfX = (COLS + 10) / 2, halfZ = (ROWS + 10) / 2;
+        for (let i = 0; i < rainCount; i++) {
+          const p = rainState[i];
+          p.y -= p.v * rainSpeed * dt;
+          if (snow) {
+            p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
+            p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
+          } else {
+            p.x += 0.6 * dt;
+          }
+          if (p.y < 0.06) { p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+          if (p.x > halfX) p.x = -halfX;
+          if (p.z > halfZ) p.z = -halfZ;
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, 0, 0);
+          if (snow) dummy.scale.set(0.085, 0.085, 0.085);
+          else dummy.scale.set(0.03, (0.5 + 0.35 * p.v) * (0.7 + 0.6 * (rainSpeed / 11)), 0.03);
+          dummy.updateMatrix();
+          rain.setMatrixAt(i, dummy.matrix);
+        }
+        rain.instanceMatrix.needsUpdate = true;
+      }
+
       // Isometric-style orbit camera: fixed azimuth/elevation, smooth follow on
       // the worm head, decaying shake on death, drag to orbit, dbl-click reset.
       const cam = {
@@ -1299,20 +1593,24 @@
         const atm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
         appliedTheme = game.env.theme;
         appliedWalls = game.env.walls;
+        curAtm = atm;
+        baseFog = atm.fog;
 
         renderer.setClearColor(clearColor.set(pal.bg), 1);
         scene.fog.color.set(pal.bg);
-        scene.fog.density = atm.fog;
         ambient.color.set(atm.amb); ambient.intensity = atm.ambI;
         sun.color.set(atm.sun); sun.intensity = atm.sunI;
         fillLight.color.set(atm.fill); fillLight.intensity = atm.fillI;
 
         gridA.set(pal.grid);
         gridB.set(pal.grid).multiplyScalar(0.78);
+        matHorizon.color.set(pal.grid).multiplyScalar(0.5);
         matWall.color.set(pal.border);
         matHead.color.set(pal.head);
         matApple.color.set(pal.food);
         matApple.emissive.set(pal.food);
+        matAppleLite.color.set(pal.food).lerp(WHITE, 0.45);
+        matAppleLite.emissive.set(pal.food);
         glowMat.color.set(pal.food);
         walls.visible = game.env.walls === "SOLID";
 
@@ -1321,14 +1619,13 @@
           if (moteMode === "rain") tmpColor.set("#4ade80");
           else if (moteMode === "pollen") tmpColor.set(i % 3 ? "#fef3c7" : "#ffffff");
           else if (moteMode === "embers") tmpColor.set(i % 2 ? "#fb923c" : "#ef4444");
+          else if (moteMode === "snow") tmpColor.set(i % 2 ? "#ffffff" : "#dbeafe");
           else tmpColor.set(i % 2 ? "#22d3ee" : "#ec4899");
           motes.setColorAt(i, tmpColor);
         }
         if (motes.instanceColor) motes.instanceColor.needsUpdate = true;
 
-        // Mirror the 2D arena border cue (dashed + palette color when WRAP).
-        wrap.style.borderColor = game.env.walls === "WRAP" ? pal.border : "#334155";
-        wrap.style.borderStyle = game.env.walls === "WRAP" ? "dashed" : "solid";
+        applyWeatherLook();
       }
 
       function burst(gx, gy, colorHex, n, power) {
@@ -1362,6 +1659,47 @@
         burst(seg.x, seg.y, pal.head, 16, 1.5);
         burst(seg.x, seg.y, pal.body, 12, 1.2);
         cam.shake = 0.9;
+        deadUntil = performance.now() + 1100;
+      }
+
+      function chew() { chewUntil = performance.now() + 380; }
+
+      // Face animation: blink timer, pupil tracking toward the nearest fruit
+      // (converted into head-local space), chew cycle, and a dizzy dead face.
+      function updateFace(ts, dt) {
+        if (ts > blinkAt) { blinkUntil = ts + 130; blinkAt = ts + 1800 + Math.random() * 3800; }
+        const dead = ts < deadUntil;
+        const ease = Math.min(1, dt * 14);
+        const eyeY = dead ? 0.08 : (ts < blinkUntil ? 0.12 : 1);
+        let lookX = Math.sin(ts * 0.0007) * 0.02, lookY = Math.cos(ts * 0.0005) * 0.012;
+        if (game.foods.length && game.worm.length) {
+          let best = null, bestD = 1e9;
+          const hd = game.worm[0];
+          for (const f of game.foods) {
+            const ddx = f.x - hd.x, ddy = f.y - hd.y;
+            const dd = ddx * ddx + ddy * ddy;
+            if (dd < bestD) { bestD = dd; best = f; }
+          }
+          if (best) {
+            const dx = (best.x - cx) - head.position.x, dz = (best.y - cz) - head.position.z;
+            const len = Math.hypot(dx, dz) || 1;
+            const fx = dx / len, fz = dz / len;
+            const fwdX = Math.sin(cam.headYaw), fwdZ = Math.cos(cam.headYaw);
+            const rgtX = Math.cos(cam.headYaw), rgtZ = -Math.sin(cam.headYaw);
+            lookX = Math.max(-1, Math.min(1, fx * rgtX + fz * rgtZ)) * 0.045;
+            lookY = Math.max(-1, Math.min(1, fx * fwdX + fz * fwdZ)) * 0.022;
+          }
+        }
+        for (const e of eyes) {
+          e.g.scale.y += (eyeY - e.g.scale.y) * Math.min(1, dt * 24);
+          e.pupil.position.x += ((dead ? 0 : lookX) - e.pupil.position.x) * ease;
+          e.pupil.position.y += ((dead ? 0 : lookY) - e.pupil.position.y) * ease;
+          const ps = dead ? 0.01 : 1;
+          e.pupil.scale.x += (ps - e.pupil.scale.x) * ease;
+          e.pupil.scale.y = e.pupil.scale.x;
+        }
+        const chewOpen = ts < chewUntil ? 1 + 2.2 * Math.abs(Math.sin((chewUntil - ts) * 0.05)) : 1;
+        mouth.scale.y += ((dead ? 2.6 : chewOpen) - mouth.scale.y) * Math.min(1, dt * 18);
       }
 
       function updateDust(dt) {
@@ -1401,6 +1739,11 @@
             m.y += (0.7 + m.vy) * dt;
             m.x += Math.sin(ts * 0.002 + m.phase) * 0.6 * dt;
             if (m.y > 4.5) { m.y = 0.15; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+          } else if (moteMode === "snow") {
+            m.y -= (0.5 + m.scale * 6) * dt;
+            m.x += Math.sin(ts * 0.0012 + m.phase) * 0.5 * dt;
+            m.z += Math.cos(ts * 0.0009 + m.phase * 1.3) * 0.35 * dt;
+            if (m.y < 0.1) { m.y = 6 + Math.random() * 3; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
           } else {
             m.x += m.vx * dt;
             m.y += Math.sin(ts * 0.001 + m.phase) * 0.25 * dt;
@@ -1422,7 +1765,7 @@
 
       function resize() {
         const w = Math.max(280, wrap.clientWidth);
-        const h = Math.round(w * ROWS / COLS);
+        const h = Math.max(240, wrap.clientHeight || Math.round(w * ROWS / COLS));
         renderer.setSize(w, h, false);
         canvas.style.height = h + "px";
         camera.aspect = w / h;
@@ -1432,6 +1775,7 @@
       function render(ts, dt) {
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
+        if (game.env.weather !== appliedWeather) applyWeatherLook();
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
 
         // Occupancy for per-block ambient occlusion: occupants darken their own
@@ -1459,6 +1803,10 @@
             const o = occ[i];
             if (o === 2) tmpColor.multiplyScalar(0.62);
             else if (o === 1) tmpColor.multiplyScalar(0.85);
+            // Melt the outermost tiles toward the horizon color so the field
+            // reads as an island in an open world rather than a boxed board.
+            const edge = Math.min(x, COLS - 1 - x, y, ROWS - 1 - y);
+            if (edge < 2) tmpColor.lerp(matHorizon.color, edge === 0 ? 0.55 : 0.25);
             ground.setColorAt(i, tmpColor);
           }
         }
@@ -1490,6 +1838,7 @@
             while (dyaw < -Math.PI) dyaw += Math.PI * 2;
             cam.headYaw += dyaw * (1 - Math.exp(-dt * 14));
             head.rotation.y = cam.headYaw;
+            updateFace(ts, dt);
           } else if (bodyCount < BODY_MAX) {
             const t = i / Math.max(1, n - 1);
             const s = 0.84 - 0.3 * t;
@@ -1524,31 +1873,60 @@
         rocks.instanceMatrix.needsUpdate = true;
         if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
 
-        // Apples: glossy pulsing voxel fruit + additive halo sprites.
-        let appleCount = 0;
+        // Fruit: registry-shaped voxel clusters (bob + spin + halo) rendered
+        // through the per-role InstancedMeshes.
+        const roleCount = {};
+        let fruitCount = 0;
         for (const f of game.foods) {
-          if (appleCount >= APPLE_MAX) break;
+          if (fruitCount >= APPLE_MAX) break;
+          const parts = FRUIT_SHAPES[f.shape] || FRUIT_SHAPES.apple;
           const pulse = 1 + Math.sin(ts * 0.006 + f.phase) * 0.12;
-          const s = 0.62 * pulse;
-          dummy.position.set(f.x - cx, 0.34 + Math.sin(ts * 0.004 + f.phase) * 0.05, f.y - cz);
-          dummy.rotation.set(0, ts * 0.0012 + f.phase, 0);
-          dummy.scale.set(s, s, s);
-          dummy.updateMatrix();
-          apples.setMatrixAt(appleCount, dummy.matrix);
-          const g = glows[appleCount];
-          g.position.copy(dummy.position);
+          const spin = ts * 0.0012 + f.phase;
+          const cosS = Math.cos(spin), sinS = Math.sin(spin);
+          const fx = f.x - cx, fz = f.y - cz;
+          const fy = Math.sin(ts * 0.004 + f.phase) * 0.05;
+          for (const [sx, sy, sz, ox, oy, oz, role] of parts) {
+            const m = roleMeshes[role];
+            const slot = roleCount[role] || 0;
+            roleCount[role] = slot + 1;
+            // Spin each part's offset around the fruit center, then pulse.
+            const rx = (ox * cosS - oz * sinS) * pulse;
+            const rz = (ox * sinS + oz * cosS) * pulse;
+            dummy.position.set(fx + rx, fy + oy * pulse, fz + rz);
+            dummy.rotation.set(0, spin, 0);
+            dummy.scale.set(sx * pulse, sy * pulse, sz * pulse);
+            dummy.updateMatrix();
+            m.setMatrixAt(slot, dummy.matrix);
+          }
+          const g = glows[fruitCount];
+          g.position.set(fx, fy + 0.35, fz);
           g.visible = true;
           const gs = 1.55 + Math.sin(ts * 0.006 + f.phase) * 0.25;
           g.scale.set(gs, gs, 1);
-          appleCount++;
+          fruitCount++;
         }
-        apples.count = appleCount;
-        apples.instanceMatrix.needsUpdate = true;
-        for (let i = appleCount; i < APPLE_MAX; i++) glows[i].visible = false;
+        for (const [role, m] of Object.entries(roleMeshes)) {
+          m.count = roleCount[role] || 0;
+          m.instanceMatrix.needsUpdate = true;
+        }
+        for (let i = fruitCount; i < APPLE_MAX; i++) glows[i].visible = false;
         glowMat.opacity = 0.42 + Math.sin(ts * 0.005) * 0.12;
 
         updateDust(dt);
         updateMotes(dt, ts);
+        updateRain(dt, ts);
+
+        // Storm lightning: brief global intensity spike on a random timer.
+        if (flashChance && ts > nextFlashAt) {
+          weatherFlash = 1;
+          nextFlashAt = ts + 2200 + Math.random() * 4800;
+        }
+        weatherFlash *= Math.exp(-dt * 8);
+        if (curAtm) {
+          const f = weatherFlash > 0.01 ? weatherFlash : 0;
+          ambient.intensity = curAtm.ambI * (1 + 2.8 * f);
+          sun.intensity = curAtm.sunI * (1 + 1.2 * f);
+        }
 
         // Camera: smooth follow on the head + decaying death shake. The follow
         // target is clamped near the board so edge cells never pan the view
@@ -1578,21 +1956,26 @@
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matDust, matMote, glowMat]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat]) m.dispose();
         box.dispose();
-        eyeGeo.dispose();
+        scleraGeo.dispose();
+        pupilGeo.dispose();
+        mouthGeo.dispose();
+        horizon.geometry.dispose();
         glowTex.dispose();
       }
 
       applyWorldLook();
       return {
         ready: true, renderer, scene, camera,
-        render, resize, burst, death, dispose,
+        render, resize, burst, death, chew, dispose,
         snapSegments: () => { segPos.length = 0; },
         get fps() { return fps; },
         get shake() { return cam.shake; },
         get clearColorHex() { return "#" + clearColor.getHexString(); },
         get wallsVisible() { return walls.visible; },
+        get weather() { return game.env.weather; },
+        get rainAlive() { return rainCount; },
         get dustAlive() { let c = 0; for (const p of dustState) if (p.alive) c++; return c; },
       };
     }
@@ -1660,6 +2043,8 @@
       shake: voxel3D ? voxel3D.shake : 0,
       theme: game.env.theme,
       walls: game.env.walls,
+      weather: game.env.weather,
+      rainAlive: voxel3D ? voxel3D.rainAlive : 0,
       fog: voxel3D ? "#" + voxel3D.scene.fog.color.getHexString() : null,
       clearColor: voxel3D ? voxel3D.clearColorHex : null,
       wallsVisible: voxel3D ? voxel3D.wallsVisible : null,
@@ -1673,6 +2058,7 @@
     window.onload = async () => {
       await initWasm();
       document.getElementById("env-editor").value = "cyberpunk neon turbo with a feast of apples and wrap walls";
+      buildWorldControls();
       await pickRenderer();
       resizeCanvas();
       syncWorldUI();
