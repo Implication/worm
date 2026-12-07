@@ -16,6 +16,13 @@ component = "worm-lab-spin"
 source = "target/wasm32-wasip2/release/worm_lab_spin.wasm"
 allowed_outbound_hosts = []
 
+# A/B canary traffic split (worm#9): percent of un-hinted traffic routed to
+# the challenger brain. 0 = champion only (rollback), 100 = challenger only
+# (promoted). A runtime override via POST /api/config takes precedence and
+# resets to this value on pod restart.
+[component.worm-lab-spin.variables]
+worm_challenger_share = "10"
+
 [component.worm-lab-spin.build]
 command = "cargo build --target wasm32-wasip2 --release"
 watch = ["src/**/*.rs", "Cargo.toml", "ui/index.html"]

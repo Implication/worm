@@ -1,0 +1,41 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'deploy/**'
+      - '*.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Unit tests (arena parity, split accounting, brains, metrics)
+        run: cargo test --quiet
+
+      - name: WASM build
+        run: cargo build --target wasm32-wasip2 --release
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The trainer emits challenger weights only when its Python arena port
+      # reproduces the Rust arena bit-for-bit; this gate keeps the two sides
+      # from drifting apart silently.
+      - name: Trainer parity gate
+        run: |
+          python -m pip install --quiet numpy
+          python scripts/train_challenger.py --check

@@ -1,1 +1,4 @@
 /target
+
+# spin CLI local dev artifacts
+.spin/
