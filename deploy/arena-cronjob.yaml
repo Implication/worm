@@ -1,0 +1,136 @@
+# Periodic arena driver for the A/B brain canary (#9).
+#
+# POSTs an unhinted batch to the worm Service every 10 minutes so the
+# per-brain-version counters (worm_arena_*_total) keep flowing even when no
+# human is playing — that is what feeds the Grafana apples/sec comparison in
+# the control repo. The batch is deliberately unhinted: it respects the live
+# challenger_share config, so a rollback (share=0) stops feeding the
+# challenger series instead of fabricating traffic for a brain that is not
+# serving.
+#
+# Runs as nobody (65534, same posture as the argocd-watchdog CronJob), no
+# ServiceAccount token (plain HTTP to the in-cluster Service), read-only root
+# filesystem. Image digest is the platform-standard python pin.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worm-arena-runner
+  namespace: app-local-platform-worm-lab
+  labels:
+    app.kubernetes.io/name: worm-lab-spin
+    app.kubernetes.io/part-of: local-ai-platform
+    app.kubernetes.io/component: worm-arena-runner
+data:
+  arena_runner.py: |
+    #!/usr/bin/env python3
+    """Run one arena batch against the worm Service and log the split summary.
+
+    The batch is unhinted, so it obeys the live challenger_share config:
+    this driver measures what production traffic actually sees.
+    """
+    import json
+    import os
+    import sys
+    import urllib.request
+
+    URL = os.environ.get(
+        "ARENA_URL",
+        "http://worm-lab-spin.app-local-platform-worm-lab.svc.cluster.local/api/arena",
+    )
+    GAMES = os.environ.get("ARENA_GAMES", "20")
+
+
+    def main() -> int:
+        req = urllib.request.Request(
+            URL,
+            data=json.dumps({"games": int(GAMES)}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read())
+        except Exception as exc:
+            # Loud failure is the signal: a red Job means the canary lane is
+            # down or the endpoint moved; failedJobsHistoryLimit keeps them.
+            print(f"arena batch failed: {exc}", file=sys.stderr)
+            return 1
+        parts = []
+        for name, s in sorted(data.get("versions", {}).items()):
+            parts.append(
+                f"{name}: {s.get('games', 0)}g {s.get('apples', 0)}a {s.get('score', 0)}p"
+            )
+        print(
+            f"share={data.get('challenger_share')}% "
+            f"games={data.get('games')} :: " + " | ".join(parts)
+        )
+        return 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: worm-arena-runner
+  namespace: app-local-platform-worm-lab
+  labels:
+    app.kubernetes.io/name: worm-lab-spin
+    app.kubernetes.io/part-of: local-ai-platform
+    app.kubernetes.io/component: worm-arena-runner
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 240
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: worm-lab-spin
+            app.kubernetes.io/component: worm-arena-runner
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: arena-runner
+              image: python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "/scripts/arena_runner.py"]
+              env:
+                - name: ARENA_URL
+                  value: "http://worm-lab-spin.app-local-platform-worm-lab.svc.cluster.local/api/arena"
+                - name: ARENA_GAMES
+                  value: "20"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                limits:
+                  cpu: 250m
+                  memory: 96Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: worm-arena-runner
+                defaultMode: 0755
