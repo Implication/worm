@@ -1,0 +1,359 @@
+//! DOM layer: element handles + pure rendering helpers.
+//!
+//! All event *wiring* lives in `app.rs` (it needs the shared app state); this
+//! module only owns "find elements by id" and "push state into the DOM".
+
+use wasm_bindgen::JsCast;
+use web_sys::{Document, HtmlElement, HtmlInputElement, HtmlTextAreaElement};
+
+macro_rules! need {
+    ($doc:expr, $id:expr, $ty:ty) => {{
+        let el = $doc
+            .get_element_by_id($id)
+            .ok_or_else(|| format!("missing #{}", $id))?;
+        el.dyn_into::<$ty>()
+            .map_err(|_| format!("#{} is not a {}", $id, stringify!($ty)))?
+    }};
+}
+
+/// Every DOM node the renderer drives. Ids mirror the classic client so the
+/// two pages stay visually and structurally comparable.
+pub struct Ui {
+    pub score: HtmlElement,
+    pub best: HtmlElement,
+    pub mode_btn: HtmlElement,
+    pub pause_btn: HtmlElement,
+    pub reset_btn: HtmlElement,
+    pub sound_btn: HtmlElement,
+    pub overlay: HtmlElement,
+    pub overlay_score: HtmlElement,
+    pub restart_btn: HtmlElement,
+    pub manual_controls: HtmlElement,
+    pub pilot_pill: HtmlElement,
+    pub bar_left: HtmlElement,
+    pub bar_straight: HtmlElement,
+    pub bar_right: HtmlElement,
+    pub env_editor: HtmlTextAreaElement,
+    pub auto_apply: HtmlInputElement,
+    pub apply_btn: HtmlElement,
+    pub run_count: HtmlElement,
+    pub latency: HtmlElement,
+    pub heard_chips: HtmlElement,
+    pub pill_speed: HtmlElement,
+    pub pill_theme: HtmlElement,
+    pub pill_walls: HtmlElement,
+    pub pill_obstacles: HtmlElement,
+    pub pill_food: HtmlElement,
+    pub toast: HtmlElement,
+    pub toast_msg: HtmlElement,
+    pub engine_pill: HtmlElement,
+    pub canvas: HtmlElement,
+    pub api_out: HtmlElement,
+    /// Hidden fatal-error banner; `show_error` reveals it with a message.
+    pub fatal: HtmlElement,
+    /// (button, attribute name, value) triples for the world-control buttons.
+    pub wc_buttons: Vec<(HtmlElement, &'static str, &'static str)>,
+    /// (button, direction index) for the d-pad.
+    pub dpad_buttons: Vec<(HtmlElement, usize)>,
+    /// (button, prompt text) for the vibe presets.
+    pub vibe_buttons: Vec<(HtmlElement, String)>,
+}
+
+impl Ui {
+    pub fn new(document: &Document) -> Result<Ui, String> {
+        let ui = Ui {
+            score: need!(document, "score-val", HtmlElement),
+            best: need!(document, "best-val", HtmlElement),
+            mode_btn: need!(document, "btn-mode", HtmlElement),
+            pause_btn: need!(document, "btn-pause", HtmlElement),
+            reset_btn: need!(document, "btn-reset", HtmlElement),
+            sound_btn: need!(document, "btn-sound", HtmlElement),
+            overlay: need!(document, "gameover-overlay", HtmlElement),
+            overlay_score: need!(document, "gameover-score", HtmlElement),
+            restart_btn: need!(document, "btn-restart-overlay", HtmlElement),
+            manual_controls: need!(document, "manual-controls", HtmlElement),
+            pilot_pill: need!(document, "pilot-action-pill", HtmlElement),
+            bar_left: need!(document, "bar-left", HtmlElement),
+            bar_straight: need!(document, "bar-straight", HtmlElement),
+            bar_right: need!(document, "bar-right", HtmlElement),
+            env_editor: need!(document, "env-editor", HtmlTextAreaElement),
+            auto_apply: need!(document, "auto-apply", HtmlInputElement),
+            apply_btn: need!(document, "btn-apply-env", HtmlElement),
+            run_count: need!(document, "env-run-count", HtmlElement),
+            latency: need!(document, "env-latency", HtmlElement),
+            heard_chips: need!(document, "heard-chips", HtmlElement),
+            pill_speed: need!(document, "pill-speed", HtmlElement),
+            pill_theme: need!(document, "pill-theme", HtmlElement),
+            pill_walls: need!(document, "pill-walls", HtmlElement),
+            pill_obstacles: need!(document, "pill-obstacles", HtmlElement),
+            pill_food: need!(document, "pill-food", HtmlElement),
+            toast: need!(document, "toast", HtmlElement),
+            toast_msg: need!(document, "toast-msg", HtmlElement),
+            engine_pill: need!(document, "engine-pill", HtmlElement),
+            canvas: need!(document, "game-canvas", HtmlElement),
+            api_out: need!(document, "api-response", HtmlElement),
+            fatal: need!(document, "fatal-error", HtmlElement),
+            wc_buttons: Vec::new(),
+            dpad_buttons: Vec::new(),
+            vibe_buttons: Vec::new(),
+        };
+
+        let mut ui = ui;
+        ui.wc_buttons = collect_wc_buttons(document);
+        ui.dpad_buttons = collect_dpad_buttons(document);
+        ui.vibe_buttons = collect_vibe_buttons(document);
+        Ok(ui)
+    }
+
+    pub fn set_text(el: &HtmlElement, text: &str) {
+        let _ = el.set_text_content(Some(text));
+    }
+
+    pub fn set_engine_pill(&self, label: &str) {
+        Ui::set_text(&self.engine_pill, label);
+    }
+
+    /// Push the five world pills + active states of the world-control buttons.
+    pub fn sync_world_pills(&self, env: &crate::game::Env) {
+        Ui::set_text(&self.pill_speed, env.speed.as_str());
+        Ui::set_text(&self.pill_theme, env.theme.as_str());
+        Ui::set_text(&self.pill_walls, env.walls.as_str());
+        Ui::set_text(&self.pill_obstacles, env.obstacles.as_str());
+        Ui::set_text(&self.pill_food, env.food.as_str());
+
+        let current = [
+            env.speed.as_str(),
+            env.theme.as_str(),
+            env.walls.as_str(),
+            env.obstacles.as_str(),
+            env.food.as_str(),
+        ];
+        let attrs = ["speed", "theme", "walls", "obstacles", "food"];
+        for (btn, attr, val) in &self.wc_buttons {
+            let attr_idx = attrs.iter().position(|a| *a == *attr).unwrap_or(0);
+            let on = *val == current[attr_idx];
+            if on {
+                swap_classes(
+                    btn,
+                    &["bg-cyan-500", "text-slate-950", "border-cyan-400", "font-bold"],
+                    &["border-slate-700", "text-slate-300"],
+                );
+            } else {
+                swap_classes(
+                    btn,
+                    &["border-slate-700", "text-slate-300"],
+                    &["bg-cyan-500", "text-slate-950", "border-cyan-400", "font-bold"],
+                );
+            }
+        }
+    }
+
+    /// "heard: turbo" chips under the editor (same markup as the classic page).
+    pub fn render_heard_chips(&self, hits: &[String], muted: bool) {
+        let mut html = String::new();
+        if hits.is_empty() {
+            if muted {
+                html.push_str(
+                    "<span class=\"px-2 py-0.5 rounded border bg-rose-500/15 text-rose-300 border-rose-500/30\">no cues matched — neural pilot only</span>",
+                );
+            }
+        } else {
+            for h in hits {
+                html.push_str("<span class=\"px-2 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-300 border-emerald-500/30\">heard: ");
+                html.push_str(h);
+                html.push_str("</span>");
+            }
+        }
+        let _ = self.heard_chips.set_inner_html(&html);
+    }
+
+    pub fn show_overlay(&self, score: u32) {
+        Ui::set_text(&self.overlay_score, &format!("Score: {score}"));
+        swap_classes(&self.overlay, &[], &["hidden"]);
+    }
+
+    pub fn hide_overlay(&self) {
+        swap_classes(&self.overlay, &["hidden"], &[]);
+    }
+
+    pub fn show_toast(&self, msg: &str) {
+        Ui::set_text(&self.toast_msg, msg);
+        swap_classes(&self.toast, &[], &["hidden"]);
+    }
+
+    pub fn hide_toast(&self) {
+        swap_classes(&self.toast, &["hidden"], &[]);
+    }
+
+    pub fn set_mode_button(&self, ai_mode: bool) {
+        Ui::set_text(
+            &self.mode_btn,
+            if ai_mode {
+                "Mode: Server AI Pilot"
+            } else {
+                "Mode: Manual Play"
+            },
+        );
+        if ai_mode {
+            swap_classes(
+                &self.mode_btn,
+                &["bg-indigo-600", "hover:bg-indigo-500", "text-white"],
+                &["bg-amber-500", "hover:bg-amber-400", "text-slate-950"],
+            );
+        } else {
+            swap_classes(
+                &self.mode_btn,
+                &["bg-amber-500", "hover:bg-amber-400", "text-slate-950"],
+                &["bg-indigo-600", "hover:bg-indigo-500", "text-white"],
+            );
+        }
+        // Manual controls show only in manual mode.
+        if self.manual_controls.class_list().contains("hidden") != ai_mode {
+            let _ = self.manual_controls.class_list().toggle("hidden");
+        }
+    }
+
+    pub fn sync_score(&self, score: u32, best: u32) {
+        Ui::set_text(&self.score, &score.to_string());
+        Ui::set_text(&self.best, &best.to_string());
+    }
+
+    pub fn set_pause_label(&self, paused: bool) {
+        Ui::set_text(&self.pause_btn, if paused { "Resume" } else { "Pause" });
+    }
+
+    pub fn set_sound_label(&self, on: bool) {
+        Ui::set_text(&self.sound_btn, if on { "Sound: on" } else { "Sound: off" });
+    }
+
+    /// Pilot bar: label + the three probability bars. Server probs order is
+    /// [straight, left, right].
+    pub fn set_pilot(&self, label: &str, probs: [f32; 3]) {
+        Ui::set_text(&self.pilot_pill, label);
+        let bars = [
+            (&self.bar_straight, probs[0]),
+            (&self.bar_left, probs[1]),
+            (&self.bar_right, probs[2]),
+        ];
+        for (bar, p) in bars {
+            let pct = (p.clamp(0.0, 1.0) * 100.0).round() as u32;
+            let _ = bar.style().set_property("width", &format!("{pct}%"));
+        }
+    }
+
+    /// Reveal the fatal-error banner (renderer could not start).
+    pub fn show_error(&self, msg: &str) {
+        Ui::set_text(&self.fatal, msg);
+        swap_classes(&self.fatal, &[], &["hidden"]);
+    }
+}
+
+/// Swap CSS classes on an element. web-sys' `DomTokenList::add`/`remove`
+/// take a `js_sys::Array` (not a single string), so build one here.
+fn swap_classes(el: &HtmlElement, add: &[&str], remove: &[&str]) {
+    let class_list = el.class_list();
+    if !remove.is_empty() {
+        let arr = js_sys::Array::new();
+        for t in remove {
+            arr.push(&wasm_bindgen::JsValue::from_str(t));
+        }
+        let _ = class_list.remove(&arr);
+    }
+    if !add.is_empty() {
+        let arr = js_sys::Array::new();
+        for t in add {
+            arr.push(&wasm_bindgen::JsValue::from_str(t));
+        }
+        let _ = class_list.add(&arr);
+    }
+}
+
+fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'static str)> {
+    let mut out = Vec::new();
+    let rows = document.query_selector_all(".wc-row");
+    let Ok(rows) = rows else {
+        return out;
+    };
+    for i in 0..rows.length() {
+        let Some(row) = rows.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+            continue;
+        };
+        let attr = row.get_attribute("data-attr").unwrap_or_default();
+        // data-attr comes from a fixed set in the page; map to 'static strs
+        // without leaking (unknown attrs are skipped).
+        let attr: &'static str = match attr.as_str() {
+            "speed" => "speed",
+            "theme" => "theme",
+            "walls" => "walls",
+            "obstacles" => "obstacles",
+            "food" => "food",
+            _ => continue,
+        };
+        let btns = row.query_selector_all(".wc-btn");
+        let Ok(btns) = btns else { continue };
+        for j in 0..btns.length() {
+            let Some(btn) = btns.item(j).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+                continue;
+            };
+            let val = btn.get_attribute("data-val").unwrap_or_default();
+            let val: &'static str = match val.as_str() {
+                "SLOW" => "SLOW",
+                "NORMAL" => "NORMAL",
+                "TURBO" => "TURBO",
+                "CYBER" => "CYBER",
+                "MATRIX" => "MATRIX",
+                "GARDEN" => "GARDEN",
+                "VOLCANO" => "VOLCANO",
+                "SOLID" => "SOLID",
+                "WRAP" => "WRAP",
+                "CLEAR" => "CLEAR",
+                "MAZE" => "MAZE",
+                "SINGLE" => "SINGLE",
+                "FEAST" => "FEAST",
+                "FRENZY" => "FRENZY",
+                _ => continue,
+            };
+            out.push((btn, attr, val));
+        }
+    }
+    out
+}
+
+fn collect_dpad_buttons(document: &Document) -> Vec<(HtmlElement, usize)> {
+    let mut out = Vec::new();
+    let nodes = match document.query_selector_all(".dpad-btn") {
+        Ok(n) => n,
+        Err(_) => return out,
+    };
+    for i in 0..nodes.length() {
+        let Some(el) = nodes.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+            continue;
+        };
+        let dir = el.get_attribute("data-dir").unwrap_or_default();
+        let idx = match dir.as_str() {
+            "RIGHT" => 0,
+            "DOWN" => 1,
+            "LEFT" => 2,
+            "UP" => 3,
+            _ => continue,
+        };
+        out.push((el, idx));
+    }
+    out
+}
+
+fn collect_vibe_buttons(document: &Document) -> Vec<(HtmlElement, String)> {
+    let mut out = Vec::new();
+    let nodes = match document.query_selector_all(".vibe-btn") {
+        Ok(n) => n,
+        Err(_) => return out,
+    };
+    for i in 0..nodes.length() {
+        let Some(el) = nodes.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+            continue;
+        };
+        let prompt = el.get_attribute("data-prompt").unwrap_or_default();
+        out.push((el, prompt));
+    }
+    out
+}
