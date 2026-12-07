@@ -85,6 +85,8 @@
         <!-- Canvas Container -->
         <div id="arena-wrap" class="relative rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-950 shadow-2xl">
           <canvas id="game-canvas" class="block w-full"></canvas>
+          <canvas id="voxel-canvas" class="block w-full" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
+          <div id="renderer-badge" class="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950/70 border border-slate-700 text-slate-400 pointer-events-none select-none">&hellip;</div>
           <!-- Subtle Game Over Overlay -->
           <div id="gameover-overlay" class="hidden absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-4 text-center">
             <div class="text-xl font-bold text-white">Worm Crashed!</div>
@@ -541,6 +543,7 @@
     let cellSize = 24;
 
     function resizeCanvas() {
+      if (rendererMode === "3d" && voxel3D) { voxel3D.resize(); return; }
       const wrap = document.getElementById("arena-wrap");
       const w = Math.max(280, wrap.clientWidth);
       cellSize = Math.floor(w / COLS);
@@ -600,7 +603,8 @@
       spawnRocks();
       game.foods = [];
       syncFoodCount();
-      drawGame();
+      if (voxel3D) voxel3D.snapSegments();
+      if (rendererMode === "2d") drawGame();
     }
 
     function nextPos(head, dIdx) {
@@ -657,6 +661,7 @@
     }
 
     function spawnBurst(gx, gy, color) {
+      if (rendererMode === "3d" && voxel3D) { voxel3D.burst(gx, gy, color, 14, 1.0); return; }
       const cx = (gx + 0.5) * cellSize, cy = (gy + 0.5) * cellSize;
       for (let i = 0; i < 10; i++) {
         const ang = (Math.PI * 2 * i) / 10 + Math.random() * 0.3;
@@ -695,6 +700,7 @@
       const next = nextPos(game.worm[0], game.dirIdx);
       if (isDanger(next)) {
         playTone(160, 0.22, "sawtooth", 0.08);
+        if (rendererMode === "3d" && voxel3D) voxel3D.death(game.worm[0]);
         if (game.aiMode) {
           // Auto-respawn smoothly in AI mode so the page always stays alive!
           resetGame();
@@ -809,13 +815,17 @@
       }
     }
 
+    let lastFrameTs = 0;
     function gameLoop(ts) {
       const interval = SPEED_MS[game.env.speed] || 95;
       if (ts - game.lastTick >= interval) {
         game.lastTick = ts;
         stepGame();
       }
-      drawGame(ts);
+      const dt = Math.min(0.1, lastFrameTs ? (ts - lastFrameTs) / 1000 : 1 / 60);
+      lastFrameTs = ts;
+      if (rendererMode === "3d" && voxel3D) voxel3D.render(ts, dt);
+      else drawGame(ts);
       game.rafId = requestAnimationFrame(gameLoop);
     }
 
@@ -1021,10 +1031,649 @@
 
     window.addEventListener("resize", resizeCanvas);
 
+    // =========================================================================
+    // 5. Voxel 3D Diorama Renderer (three.js · InstancedMesh · lighting + juice)
+    //    Default presentation layer: the 2D grid board becomes a field of cubes,
+    //    the worm a segmented blocky creature, apples glossy voxel fruit.
+    //    Game logic is untouched — this module only draws game state. Opt out
+    //    with ?renderer=2d; falls back to the 2D canvas automatically when
+    //    three.js cannot load or WebGL is unavailable.
+    // =========================================================================
+    const VOXEL_CDN_SOURCES = [
+      "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "https://unpkg.com/three@0.169.0/build/three.module.js",
+    ];
+    const RENDERER_QUERY = (new URLSearchParams(location.search).get("renderer") || "").toLowerCase();
+    let rendererMode = "2d";   // flips to "3d" once initVoxel3D() succeeds
+    let voxel3D = null;
+
+    // Per-theme atmosphere layered on top of THEME_PALETTES (render-only).
+    const THEME_ATMOSPHERE = {
+      CYBER:   { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
+      MATRIX:  { fog: 0.030, sun: "#4ade80", sunI: 0.95, amb: "#0c2a16", ambI: 0.70, fill: "#16a34a", fillI: 0.22, motes: "rain" },
+      GARDEN:  { fog: 0.008, sun: "#fff6dd", sunI: 1.35, amb: "#e9f1de", ambI: 0.85, fill: "#86efac", fillI: 0.25, motes: "pollen" },
+      VOLCANO: { fog: 0.018, sun: "#fb923c", sunI: 1.05, amb: "#39100a", ambI: 0.60, fill: "#dc2626", fillI: 0.30, motes: "embers" },
+    };
+
+    function setRendererBadge(text) {
+      const badge = document.getElementById("renderer-badge");
+      if (badge) badge.textContent = text;
+    }
+
+    async function loadThree() {
+      let lastErr = null;
+      for (const url of VOXEL_CDN_SOURCES) {
+        try { return await import(url); } catch (e) { lastErr = e; }
+      }
+      throw lastErr || new Error("three.js unavailable");
+    }
+
+    function makeGlowTexture(THREE) {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d");
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, "rgba(255,255,255,0.85)");
+      grad.addColorStop(0.4, "rgba(255,255,255,0.3)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    }
+
+    function createVoxelRenderer(THREE) {
+      const canvas = document.getElementById("voxel-canvas");
+      const wrap = document.getElementById("arena-wrap");
+      const cx = (COLS - 1) / 2, cz = (ROWS - 1) / 2;   // grid -> world centering
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(42, COLS / ROWS, 0.1, 160);
+      scene.fog = new THREE.FogExp2(0x090d1a, 0.016);
+      const clearColor = new THREE.Color();
+
+      // Light rig: ambient + shadow-casting key + cool fill, swapped per theme.
+      const ambient = new THREE.AmbientLight(0x26314f, 0.62);
+      const sun = new THREE.DirectionalLight(0x9be7ff, 1.15);
+      sun.position.set(11, 19, 8);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.camera.left = -17; sun.shadow.camera.right = 17;
+      sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
+      sun.shadow.camera.near = 2; sun.shadow.camera.far = 55;
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.02;
+      const fillLight = new THREE.DirectionalLight(0xec4899, 0.3);
+      fillLight.position.set(-9, 7, -10);
+      scene.add(ambient, sun, fillLight, sun.target);
+
+      // One InstancedMesh per block class (one draw call each). Materials stay
+      // white where per-instance colors carry the palette (ground/rocks/body/
+      // dust/motes); uniform materials carry it elsewhere (walls/head/apples).
+      const box = new THREE.BoxGeometry(1, 1, 1);
+      const matGround = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
+      const matWall   = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.05 });
+      const matRock   = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.03 });
+      const matBody   = new THREE.MeshStandardMaterial({ roughness: 0.5,  metalness: 0.08 });
+      const matHead   = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.1 });
+      const matApple  = new THREE.MeshStandardMaterial({ roughness: 0.15, metalness: 0.05, emissiveIntensity: 0.55 });
+      const matDust   = new THREE.MeshStandardMaterial({ roughness: 0.6,  metalness: 0.0 });
+      const matMote   = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85 });
+
+      const dummy = new THREE.Object3D();
+      const tmpColor = new THREE.Color();
+      const tmpVec = new THREE.Vector3();
+      const WHITE = new THREE.Color("#ffffff");
+
+      // Ground: static tile field (matrices once; colors re-shaded per frame).
+      const GROUND_N = COLS * ROWS;
+      const ground = new THREE.InstancedMesh(box, matGround, GROUND_N);
+      ground.receiveShadow = true;
+      ground.frustumCulled = false;
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          dummy.position.set(x - cx, -0.25, y - cz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(0.96, 0.5, 0.96);
+          dummy.updateMatrix();
+          ground.setMatrixAt(y * COLS + x, dummy.matrix);
+          ground.setColorAt(y * COLS + x, tmpColor.set("#161e38"));
+        }
+      }
+      ground.instanceMatrix.needsUpdate = true;
+      scene.add(ground);
+
+      // Boundary wall ring (SOLID walls only), half a cell outside the grid.
+      const wallSlots = [];
+      for (let i = 0; i < COLS; i++) {
+        const wx = i - cx;
+        wallSlots.push([wx, -ROWS / 2 - 0.5], [wx, ROWS / 2 + 0.5]);
+      }
+      for (let j = 0; j < ROWS; j++) {
+        const wz = j - cz;
+        wallSlots.push([-COLS / 2 - 0.5, wz], [COLS / 2 + 0.5, wz]);
+      }
+      wallSlots.push(
+        [-COLS / 2 - 0.5, -ROWS / 2 - 0.5], [COLS / 2 + 0.5, -ROWS / 2 - 0.5],
+        [-COLS / 2 - 0.5,  ROWS / 2 + 0.5], [COLS / 2 + 0.5,  ROWS / 2 + 0.5]);
+      const walls = new THREE.InstancedMesh(box, matWall, wallSlots.length);
+      walls.castShadow = true;
+      walls.receiveShadow = true;
+      walls.frustumCulled = false;
+      wallSlots.forEach(([wx, wz], i) => {
+        dummy.position.set(wx, 0.55, wz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.98, 1.1, 0.98);
+        dummy.updateMatrix();
+        walls.setMatrixAt(i, dummy.matrix);
+      });
+      walls.instanceMatrix.needsUpdate = true;
+      scene.add(walls);
+
+      const ROCK_MAX = 16;
+      const rocks = new THREE.InstancedMesh(box, matRock, ROCK_MAX);
+      rocks.castShadow = true;
+      rocks.receiveShadow = true;
+      rocks.frustumCulled = false;
+      rocks.count = 0;
+      scene.add(rocks);
+
+      // Worm: instanced body segments + separate head mesh (eyes are children,
+      // so the head yaws as one piece). BODY_MAX covers any reachable score.
+      const BODY_MAX = 512;
+      const body = new THREE.InstancedMesh(box, matBody, BODY_MAX);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      body.frustumCulled = false;
+      body.count = 0;
+      scene.add(body);
+
+      const head = new THREE.Mesh(box, matHead);
+      head.castShadow = true;
+      head.scale.set(0.95, 0.95, 0.95);
+      const eyeGeo = new THREE.BoxGeometry(0.16, 0.16, 0.1);
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+      const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+      const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+      eyeL.position.set(-0.22, 0.16, 0.46);
+      eyeR.position.set(0.22, 0.16, 0.46);
+      head.add(eyeL, eyeR);
+      scene.add(head);
+
+      const APPLE_MAX = 16;
+      const apples = new THREE.InstancedMesh(box, matApple, APPLE_MAX);
+      apples.castShadow = true;
+      apples.frustumCulled = false;
+      apples.count = 0;
+      scene.add(apples);
+
+      // Additive glow sprites = bloom-style apple halo (cheap on an iGPU vs
+      // full post-processing chains).
+      const glowTex = makeGlowTexture(THREE);
+      const glowMat = new THREE.SpriteMaterial({
+        map: glowTex, color: 0xf43f5e, blending: THREE.AdditiveBlending,
+        depthWrite: false, transparent: true, opacity: 0.5,
+      });
+      const glows = [];
+      for (let i = 0; i < APPLE_MAX; i++) {
+        const s = new THREE.Sprite(glowMat);
+        s.visible = false;
+        s.scale.set(1.7, 1.7, 1);
+        scene.add(s);
+        glows.push(s);
+      }
+
+      // Voxel-dust particle pool (eat + death bursts). Dead slots render at
+      // scale 0 so the instance count stays constant.
+      const DUST_MAX = 240;
+      const dust = new THREE.InstancedMesh(box, matDust, DUST_MAX);
+      dust.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      dust.frustumCulled = false;
+      scene.add(dust);
+      const dustState = [];
+      for (let i = 0; i < DUST_MAX; i++) {
+        dustState.push({ alive: false, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 0.12 });
+        dummy.position.set(0, -10, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        dust.setMatrixAt(i, dummy.matrix);
+        dust.setColorAt(i, tmpColor.set("#ffffff"));
+      }
+      dust.instanceMatrix.needsUpdate = true;
+      let dustCursor = 0;
+      let dustDirty = false;
+
+      // Ambient atmosphere motes; behavior + color depend on the theme.
+      const MOTE_MAX = 48;
+      const motes = new THREE.InstancedMesh(box, matMote, MOTE_MAX);
+      motes.frustumCulled = false;
+      scene.add(motes);
+      const moteState = [];
+      for (let i = 0; i < MOTE_MAX; i++) {
+        moteState.push({
+          x: (Math.random() - 0.5) * COLS, y: 0.3 + Math.random() * 5, z: (Math.random() - 0.5) * ROWS,
+          vx: (Math.random() - 0.5) * 0.4, vy: 0.2 + Math.random() * 0.3, vz: (Math.random() - 0.5) * 0.4,
+          phase: Math.random() * Math.PI * 2, scale: 0.05 + Math.random() * 0.06,
+        });
+      }
+      let moteMode = "drift";
+
+      // Isometric-style orbit camera: fixed azimuth/elevation, smooth follow on
+      // the worm head, decaying shake on death, drag to orbit, dbl-click reset.
+      const cam = {
+        az: THREE.MathUtils.degToRad(38), el: THREE.MathUtils.degToRad(41),
+        dist: 23, target: new THREE.Vector3(0, 0.4, 0), shake: 0, headYaw: Math.PI / 2,
+      };
+      const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el;
+
+      let dragging = false, lastX = 0, lastY = 0;
+      canvas.addEventListener("pointerdown", (e) => {
+        dragging = true; lastX = e.clientX; lastY = e.clientY;
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        cam.az -= (e.clientX - lastX) * 0.006;
+        cam.el = Math.max(0.32, Math.min(1.25, cam.el + (e.clientY - lastY) * 0.004));
+        lastX = e.clientX; lastY = e.clientY;
+      });
+      const endDrag = () => { dragging = false; canvas.style.cursor = "grab"; };
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+      canvas.addEventListener("dblclick", () => { cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; });
+
+      const segPos = [];   // render-smoothed segment positions (Vector3 per index)
+      const occ = new Uint8Array(GROUND_N);
+      let appliedTheme = "", appliedWalls = "";
+      const gridA = new THREE.Color(), gridB = new THREE.Color();
+      let fps = 60;
+
+      function applyWorldLook() {
+        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const atm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
+        appliedTheme = game.env.theme;
+        appliedWalls = game.env.walls;
+
+        renderer.setClearColor(clearColor.set(pal.bg), 1);
+        scene.fog.color.set(pal.bg);
+        scene.fog.density = atm.fog;
+        ambient.color.set(atm.amb); ambient.intensity = atm.ambI;
+        sun.color.set(atm.sun); sun.intensity = atm.sunI;
+        fillLight.color.set(atm.fill); fillLight.intensity = atm.fillI;
+
+        gridA.set(pal.grid);
+        gridB.set(pal.grid).multiplyScalar(0.78);
+        matWall.color.set(pal.border);
+        matHead.color.set(pal.head);
+        matApple.color.set(pal.food);
+        matApple.emissive.set(pal.food);
+        glowMat.color.set(pal.food);
+        walls.visible = game.env.walls === "SOLID";
+
+        moteMode = atm.motes;
+        for (let i = 0; i < MOTE_MAX; i++) {
+          if (moteMode === "rain") tmpColor.set("#4ade80");
+          else if (moteMode === "pollen") tmpColor.set(i % 3 ? "#fef3c7" : "#ffffff");
+          else if (moteMode === "embers") tmpColor.set(i % 2 ? "#fb923c" : "#ef4444");
+          else tmpColor.set(i % 2 ? "#22d3ee" : "#ec4899");
+          motes.setColorAt(i, tmpColor);
+        }
+        if (motes.instanceColor) motes.instanceColor.needsUpdate = true;
+
+        // Mirror the 2D arena border cue (dashed + palette color when WRAP).
+        wrap.style.borderColor = game.env.walls === "WRAP" ? pal.border : "#334155";
+        wrap.style.borderStyle = game.env.walls === "WRAP" ? "dashed" : "solid";
+      }
+
+      function burst(gx, gy, colorHex, n, power) {
+        const wx = gx - cx, wz = gy - cz;
+        for (let k = 0; k < n; k++) {
+          const idx = dustCursor;
+          dustCursor = (dustCursor + 1) % DUST_MAX;
+          const p = dustState[idx];
+          const ang = Math.random() * Math.PI * 2;
+          const sp = (1.2 + Math.random() * 2.4) * power;
+          p.alive = true;
+          p.x = wx + (Math.random() - 0.5) * 0.4;
+          p.y = 0.35 + Math.random() * 0.3;
+          p.z = wz + (Math.random() - 0.5) * 0.4;
+          p.vx = Math.cos(ang) * sp;
+          p.vz = Math.sin(ang) * sp;
+          p.vy = (1.8 + Math.random() * 2.6) * power;
+          p.maxLife = p.life = 0.55 + Math.random() * 0.5;
+          p.size = 0.09 + Math.random() * 0.1;
+          const roll = Math.random();
+          if (roll < 0.55) tmpColor.set(colorHex);
+          else if (roll < 0.8) tmpColor.set(colorHex).lerp(WHITE, 0.55);
+          else tmpColor.set("#ffffff");
+          dust.setColorAt(idx, tmpColor);
+        }
+        dustDirty = true;
+      }
+
+      function death(seg) {
+        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        burst(seg.x, seg.y, pal.head, 16, 1.5);
+        burst(seg.x, seg.y, pal.body, 12, 1.2);
+        cam.shake = 0.9;
+      }
+
+      function updateDust(dt) {
+        for (let i = 0; i < DUST_MAX; i++) {
+          const p = dustState[i];
+          if (!p.alive) continue;
+          p.vy -= 7.5 * dt;
+          p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+          const floor = p.size * 0.5;
+          if (p.y < floor) { p.y = floor; p.vy *= -0.38; p.vx *= 0.82; p.vz *= 0.82; }
+          p.life -= dt;
+          if (p.life <= 0) { p.alive = false; }
+          const s = p.alive ? p.size * Math.min(1, p.life / p.maxLife + 0.25) : 0;
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(p.life * 5 + i, p.life * 7, 0);
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          dust.setMatrixAt(i, dummy.matrix);
+        }
+        dust.instanceMatrix.needsUpdate = true;
+        if (dustDirty) { dust.instanceColor.needsUpdate = true; dustDirty = false; }
+      }
+
+      function updateMotes(dt, ts) {
+        for (let i = 0; i < MOTE_MAX; i++) {
+          const m = moteState[i];
+          if (moteMode === "rain") {
+            m.y -= (3.2 + m.scale * 12) * dt;
+            m.x += Math.sin(ts * 0.001 + m.phase) * 0.15 * dt;
+            if (m.y < 0.1) { m.y = 7 + Math.random() * 3; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+          } else if (moteMode === "pollen") {
+            m.y += m.vy * 0.5 * dt;
+            m.x += Math.sin(ts * 0.0008 + m.phase) * 0.4 * dt;
+            m.z += Math.cos(ts * 0.0007 + m.phase * 1.3) * 0.4 * dt;
+            if (m.y > 5.5) { m.y = 0.2; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+          } else if (moteMode === "embers") {
+            m.y += (0.7 + m.vy) * dt;
+            m.x += Math.sin(ts * 0.002 + m.phase) * 0.6 * dt;
+            if (m.y > 4.5) { m.y = 0.15; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+          } else {
+            m.x += m.vx * dt;
+            m.y += Math.sin(ts * 0.001 + m.phase) * 0.25 * dt;
+            m.z += m.vz * dt;
+            if (Math.abs(m.x) > COLS / 2) m.vx *= -1;
+            if (Math.abs(m.z) > ROWS / 2) m.vz *= -1;
+            m.y = Math.max(0.25, Math.min(5, m.y));
+          }
+          const flick = moteMode === "embers" ? 0.7 + 0.3 * Math.sin(ts * 0.02 + m.phase * 7) : 1;
+          const sy = moteMode === "rain" ? m.scale * 6 : m.scale;
+          dummy.position.set(m.x, m.y, m.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(m.scale * flick, sy * flick, m.scale * flick);
+          dummy.updateMatrix();
+          motes.setMatrixAt(i, dummy.matrix);
+        }
+        motes.instanceMatrix.needsUpdate = true;
+      }
+
+      function resize() {
+        const w = Math.max(280, wrap.clientWidth);
+        const h = Math.round(w * ROWS / COLS);
+        renderer.setSize(w, h, false);
+        canvas.style.height = h + "px";
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
+
+      function render(ts, dt) {
+        fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
+        if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
+        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+
+        // Occupancy for per-block ambient occlusion: occupants darken their own
+        // tile plus the four neighbors (Minecraft-style smooth contact shading).
+        occ.fill(0);
+        const mark = (x, y, v) => {
+          if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return;
+          const i = y * COLS + x;
+          if (v > occ[i]) occ[i] = v;
+        };
+        const markAll = (list) => {
+          for (const o of list) {
+            mark(o.x, o.y, 2);
+            mark(o.x + 1, o.y, 1); mark(o.x - 1, o.y, 1);
+            mark(o.x, o.y + 1, 1); mark(o.x, o.y - 1, 1);
+          }
+        };
+        markAll(game.rocks);
+        markAll(game.foods);
+        markAll(game.worm);
+        for (let y = 0; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const i = y * COLS + x;
+            tmpColor.copy(((x + y) & 1) ? gridB : gridA);
+            const o = occ[i];
+            if (o === 2) tmpColor.multiplyScalar(0.62);
+            else if (o === 1) tmpColor.multiplyScalar(0.85);
+            ground.setColorAt(i, tmpColor);
+          }
+        }
+        ground.instanceColor.needsUpdate = true;
+
+        // Worm: smooth-glide segments (snap on wrap teleport / reset).
+        const n = game.worm.length;
+        const glide = 1 - Math.exp(-dt * 16);
+        let bodyCount = 0;
+        for (let i = 0; i < n; i++) {
+          const seg = game.worm[i];
+          const tx = seg.x - cx, tz = seg.y - cz;
+          let sp = segPos[i];
+          if (!sp) {
+            sp = segPos[i] = new THREE.Vector3(tx, 0, tz);
+          } else if (Math.abs(sp.x - tx) > 2.2 || Math.abs(sp.z - tz) > 2.2) {
+            sp.set(tx, 0, tz);
+          } else {
+            sp.x += (tx - sp.x) * glide;
+            sp.z += (tz - sp.z) * glide;
+          }
+
+          if (i === 0) {
+            head.position.set(sp.x, 0.475 + Math.sin(ts * 0.006) * 0.045, sp.z);
+            const d = DIRS[game.dirIdx];
+            const targetYaw = Math.atan2(d.x, d.y);
+            let dyaw = targetYaw - cam.headYaw;
+            while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+            while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+            cam.headYaw += dyaw * (1 - Math.exp(-dt * 14));
+            head.rotation.y = cam.headYaw;
+          } else if (bodyCount < BODY_MAX) {
+            const t = i / Math.max(1, n - 1);
+            const s = 0.84 - 0.3 * t;
+            dummy.position.set(sp.x, s * 0.5, sp.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(s, s, s);
+            dummy.updateMatrix();
+            body.setMatrixAt(bodyCount, dummy.matrix);
+            tmpColor.set(pal.body).multiplyScalar(1 - 0.45 * t);
+            body.setColorAt(bodyCount, tmpColor);
+            bodyCount++;
+          }
+        }
+        body.count = bodyCount;
+        body.instanceMatrix.needsUpdate = true;
+        if (body.instanceColor) body.instanceColor.needsUpdate = true;
+
+        // Rocks: deterministic per-cell jitter so pillars never shimmer.
+        let rockCount = 0;
+        for (const r of game.rocks) {
+          if (rockCount >= ROCK_MAX) break;
+          const j = ((r.x * 31 + r.y * 17) % 7) / 7;
+          dummy.position.set(r.x - cx, 0.55, r.y - cz);
+          dummy.rotation.set(0, j * 0.8, 0);
+          dummy.scale.set(0.82 + j * 0.12, 1.05 + j * 0.15, 0.82 + j * 0.12);
+          dummy.updateMatrix();
+          rocks.setMatrixAt(rockCount, dummy.matrix);
+          rocks.setColorAt(rockCount, tmpColor.set(pal.rock).multiplyScalar(0.85 + j * 0.3));
+          rockCount++;
+        }
+        rocks.count = rockCount;
+        rocks.instanceMatrix.needsUpdate = true;
+        if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+
+        // Apples: glossy pulsing voxel fruit + additive halo sprites.
+        let appleCount = 0;
+        for (const f of game.foods) {
+          if (appleCount >= APPLE_MAX) break;
+          const pulse = 1 + Math.sin(ts * 0.006 + f.phase) * 0.12;
+          const s = 0.62 * pulse;
+          dummy.position.set(f.x - cx, 0.34 + Math.sin(ts * 0.004 + f.phase) * 0.05, f.y - cz);
+          dummy.rotation.set(0, ts * 0.0012 + f.phase, 0);
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          apples.setMatrixAt(appleCount, dummy.matrix);
+          const g = glows[appleCount];
+          g.position.copy(dummy.position);
+          g.visible = true;
+          const gs = 1.55 + Math.sin(ts * 0.006 + f.phase) * 0.25;
+          g.scale.set(gs, gs, 1);
+          appleCount++;
+        }
+        apples.count = appleCount;
+        apples.instanceMatrix.needsUpdate = true;
+        for (let i = appleCount; i < APPLE_MAX; i++) glows[i].visible = false;
+        glowMat.opacity = 0.42 + Math.sin(ts * 0.005) * 0.12;
+
+        updateDust(dt);
+        updateMotes(dt, ts);
+
+        // Camera: smooth follow on the head + decaying death shake. The follow
+        // target is clamped near the board so edge cells never pan the view
+        // into empty space; distance widens on narrow viewports to keep the
+        // whole diorama framed.
+        if (n > 0 && segPos[0]) {
+          const clampX = COLS / 2 - 5, clampZ = ROWS / 2 - 3.5;
+          tmpVec.set(
+            Math.max(-clampX, Math.min(clampX, segPos[0].x)),
+            0.4,
+            Math.max(-clampZ, Math.min(clampZ, segPos[0].z)));
+          cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 3.2));
+        }
+        cam.shake *= Math.exp(-dt * 5.0);
+        const shX = (Math.random() - 0.5) * cam.shake * 0.9;
+        const shY = (Math.random() - 0.5) * cam.shake * 0.6;
+        const shZ = (Math.random() - 0.5) * cam.shake * 0.9;
+        const dist = cam.dist * Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
+        camera.position.set(
+          cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + shX,
+          cam.target.y + Math.sin(cam.el) * dist + shY,
+          cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + shZ);
+        camera.lookAt(cam.target.x + shX * 0.5, cam.target.y + shY * 0.5, cam.target.z + shZ * 0.5);
+
+        renderer.render(scene, camera);
+      }
+
+      function dispose() {
+        renderer.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matDust, matMote, glowMat]) m.dispose();
+        box.dispose();
+        eyeGeo.dispose();
+        glowTex.dispose();
+      }
+
+      applyWorldLook();
+      return {
+        ready: true, renderer, scene, camera,
+        render, resize, burst, death, dispose,
+        snapSegments: () => { segPos.length = 0; },
+        get fps() { return fps; },
+        get shake() { return cam.shake; },
+        get clearColorHex() { return "#" + clearColor.getHexString(); },
+        get wallsVisible() { return walls.visible; },
+        get dustAlive() { let c = 0; for (const p of dustState) if (p.alive) c++; return c; },
+      };
+    }
+
+    async function initVoxel3D() {
+      let THREE;
+      try {
+        THREE = await loadThree();
+      } catch (e) {
+        return { ok: false, reason: "3D lib unreachable" };
+      }
+      try {
+        voxel3D = createVoxelRenderer(THREE);
+      } catch (e) {
+        voxel3D = null;
+        return { ok: false, reason: "WebGL unavailable" };
+      }
+      return { ok: true };
+    }
+
+    function fallbackTo2D(reason) {
+      rendererMode = "2d";
+      if (voxel3D) {
+        try { voxel3D.dispose(); } catch (e) {}
+        voxel3D = null;
+      }
+      document.getElementById("game-canvas").style.display = "block";
+      document.getElementById("voxel-canvas").style.display = "none";
+      setRendererBadge("2D · " + reason);
+      resizeCanvas();
+      resetGame();
+      showToast("3D renderer unavailable (" + reason + ") — using 2D canvas");
+    }
+
+    async function pickRenderer() {
+      if (RENDERER_QUERY === "2d") {
+        rendererMode = "2d";
+        setRendererBadge("2D");
+        return;
+      }
+      const res = await initVoxel3D();
+      if (res.ok) {
+        rendererMode = "3d";
+        document.getElementById("game-canvas").style.display = "none";
+        const vc = document.getElementById("voxel-canvas");
+        vc.style.display = "block";
+        vc.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          fallbackTo2D("context lost");
+        });
+        setRendererBadge("VOXEL 3D");
+      } else {
+        rendererMode = "2d";
+        setRendererBadge("2D · " + res.reason);
+      }
+    }
+
+    // Small test/observability hook (headless verification, no game impact).
+    window.__voxelDebug = () => ({
+      mode: rendererMode,
+      ready: !!(voxel3D && voxel3D.ready),
+      drawCalls: voxel3D ? voxel3D.renderer.info.render.calls : 0,
+      triangles: voxel3D ? voxel3D.renderer.info.render.triangles : 0,
+      fps: voxel3D ? Math.round(voxel3D.fps) : 0,
+      shake: voxel3D ? voxel3D.shake : 0,
+      theme: game.env.theme,
+      walls: game.env.walls,
+      fog: voxel3D ? "#" + voxel3D.scene.fog.color.getHexString() : null,
+      clearColor: voxel3D ? voxel3D.clearColorHex : null,
+      wallsVisible: voxel3D ? voxel3D.wallsVisible : null,
+      dustAlive: voxel3D ? voxel3D.dustAlive : 0,
+      wormLen: game.worm.length,
+      foods: game.foods.length,
+      score: game.score,
+    });
+
     // Boot
     window.onload = async () => {
       await initWasm();
       document.getElementById("env-editor").value = "cyberpunk neon turbo with a feast of apples and wrap walls";
+      await pickRenderer();
       resizeCanvas();
       syncWorldUI();
       resetGame();

@@ -7,7 +7,9 @@ the `containerd-shim-spin` runtime class.
 ## Layout
 
 - `src/lib.rs` — Spin HTTP component: game state, both MLPs, embedded weights, inference endpoints
-- `ui/index.html` — browser UI: canvas game, world controls, plain-language cue overlay
+- `ui/index.html` — browser UI: 3D voxel diorama renderer (three.js instanced cubes,
+  lighting + particles; `?renderer=2d` keeps the legacy canvas game), world controls,
+  plain-language cue overlay
 - `spin.toml` — Spin manifest (component source + build command)
 - `Dockerfile` — scratch image carrying `spin.toml` + the compiled wasm
 - `deploy/` — kustomize manifests consumed by Argo CD (app `local-platform-worm-lab`
