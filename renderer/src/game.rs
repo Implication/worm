@@ -54,34 +54,48 @@ impl Speed {
     }
 }
 
-/// Visual theme; drives the palette + atmosphere (see `palette.rs`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Theme {
-    Cyber,
-    Matrix,
-    Garden,
-    Volcano,
+/// Generates the `as_str`/`parse` pair for a catalog-driven world axis.
+macro_rules! world_axis {
+    ($name:ident { $($variant:ident => $value:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum $name {
+            $($variant),+
+        }
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $value),+
+                }
+            }
+            pub fn parse(s: &str) -> Option<Self> {
+                match s {
+                    $($value => Some($name::$variant)),+,
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
-impl Theme {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Theme::Cyber => "CYBER",
-            Theme::Matrix => "MATRIX",
-            Theme::Garden => "GARDEN",
-            Theme::Volcano => "VOLCANO",
-        }
-    }
-    pub fn parse(s: &str) -> Option<Theme> {
-        match s {
-            "CYBER" => Some(Theme::Cyber),
-            "MATRIX" => Some(Theme::Matrix),
-            "GARDEN" => Some(Theme::Garden),
-            "VOLCANO" => Some(Theme::Volcano),
-            _ => None,
-        }
-    }
-}
+// Visual theme; drives palette + audio + aura (see `catalog.rs`).
+world_axis!(Theme {
+    Cyber => "CYBER",
+    Matrix => "MATRIX",
+    Garden => "GARDEN",
+    Volcano => "VOLCANO",
+    Arctic => "ARCTIC",
+    Dusk => "DUSK",
+    Christmas => "CHRISTMAS",
+    Halloween => "HALLOWEEN",
+    Thanksgiving => "THANKSGIVING",
+    NewYear => "NEWYEAR",
+    Valentine => "VALENTINE",
+    StPatricks => "STPATRICK",
+    Easter => "EASTER",
+    July4 => "JULY4",
+    Lunar => "LUNAR",
+    Diwali => "DIWALI",
+});
 
 /// Edge behaviour: solid walls kill, wrap portals around.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,7 +176,67 @@ impl FoodMode {
     }
 }
 
-/// The five world attributes the director / world controls can change.
+// Cosmetic weather/mood overlay — particles, fog and sound modulation.
+world_axis!(Atmosphere {
+    Clear => "CLEAR",
+    Rain => "RAIN",
+    Storm => "STORM",
+    Hurricane => "HURRICANE",
+    Fog => "FOG",
+    WetFog => "WETFOG",
+    Eerie => "EERIE",
+    Snow => "SNOW",
+    Snowstorm => "SNOWSTORM",
+    LavaRain => "LAVARAIN",
+    Emberfall => "EMBERFALL",
+    Petals => "PETALS",
+    Fireflies => "FIREFLIES",
+    Aurora => "AURORA",
+    Meteors => "METEORS",
+    Ashfall => "ASHFALL",
+});
+
+// Background scene dressing around the board.
+world_axis!(Scene {
+    Plaza => "PLAZA",
+    City => "CITY",
+    Canyon => "CANYON",
+    Desert => "DESERT",
+    Ocean => "OCEAN",
+    Space => "SPACE",
+    Forest => "FOREST",
+    Mountain => "MOUNTAIN",
+});
+
+// Cloud genus in the sky (the ten WMO families + a clear-sky entry).
+world_axis!(CloudKind {
+    ClearSky => "NONE",
+    Cirrus => "CIRRUS",
+    Cirrocumulus => "CIRROCUMULUS",
+    Cirrostratus => "CIRROSTRATUS",
+    Altocumulus => "ALTOCUMULUS",
+    Altostratus => "ALTOSTRATUS",
+    Nimbostratus => "NIMBOSTRATUS",
+    Cumulus => "CUMULUS",
+    Stratus => "STRATUS",
+    Stratocumulus => "STRATOCUMULUS",
+    Cumulonimbus => "CUMULONIMBUS",
+});
+
+// Time of day: sky color, light rig, stars.
+world_axis!(TimeOfDay {
+    Dawn => "DAWN",
+    Day => "DAY",
+    Golden => "GOLDEN",
+    Twilight => "TWILIGHT",
+    Night => "NIGHT",
+    Midnight => "MIDNIGHT",
+    Blue => "BLUE",
+});
+
+/// The world attributes the director / world controls can change. The first
+/// five are simulation axes; the rest are cosmetic catalog axes (see
+/// `catalog.rs`) that never affect gameplay.
 #[derive(Clone, Copy, Debug)]
 pub struct Env {
     pub speed: Speed,
@@ -170,6 +244,10 @@ pub struct Env {
     pub walls: Walls,
     pub obstacles: Obstacles,
     pub food: FoodMode,
+    pub atmosphere: Atmosphere,
+    pub scene: Scene,
+    pub clouds: CloudKind,
+    pub time: TimeOfDay,
 }
 
 impl Default for Env {
@@ -181,6 +259,10 @@ impl Default for Env {
             walls: Walls::Wrap,
             obstacles: Obstacles::Clear,
             food: FoodMode::Feast,
+            atmosphere: Atmosphere::Clear,
+            scene: Scene::Plaza,
+            clouds: CloudKind::Cumulus,
+            time: TimeOfDay::Day,
         }
     }
 }

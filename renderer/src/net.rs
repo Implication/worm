@@ -37,6 +37,11 @@ pub struct DirectorPatch {
     pub walls: Option<String>,
     pub obstacles: Option<String>,
     pub food: Option<String>,
+    /// Cosmetic catalog axes (older servers simply omit them).
+    pub atmosphere: Option<String>,
+    pub scene: Option<String>,
+    pub clouds: Option<String>,
+    pub time: Option<String>,
 }
 
 /// POST /api/step with the 8-float sensor vector.
@@ -91,6 +96,10 @@ pub async fn post_director(text: &str) -> Result<DirectorPatch, String> {
         walls: opt_str(&v, "walls"),
         obstacles: opt_str(&v, "obstacles"),
         food: opt_str(&v, "food"),
+        atmosphere: opt_str(&v, "atmosphere"),
+        scene: opt_str(&v, "scene"),
+        clouds: opt_str(&v, "clouds"),
+        time: opt_str(&v, "time"),
     })
 }
 

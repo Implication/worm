@@ -19,7 +19,9 @@ use web_sys::{Document, Event, HtmlCanvasElement, KeyboardEvent, TouchEvent, Win
 
 use crate::audio::{Audio, Tone};
 use crate::cues::{heard_cues, CueAttr};
-use crate::game::{FoodMode, Game, Obstacles, Speed, StepOutcome, Theme, Walls};
+use crate::game::{
+    Atmosphere, CloudKind, FoodMode, Game, Obstacles, Scene, Speed, StepOutcome, Theme, TimeOfDay, Walls,
+};
 use crate::net::{post_director, post_step, DirectorPatch};
 use crate::palette::Palette;
 use crate::render::{build_frame, Gpu};
@@ -177,13 +179,13 @@ impl App {
         let outcome = self.game.step(action);
         match outcome {
             StepOutcome::Ate { pos } => {
-                self.audio.tone(660.0, 0.08, Tone::Sine, 0.22);
+                self.audio.eat(self.game.env.theme.as_str(), self.game.score as usize);
                 let color = self.pal.food;
                 self.game.spawn_burst(pos, 0.55, color);
                 self.hud_dirty = true;
             }
             StepOutcome::Crashed { respawned } => {
-                self.audio.tone(110.0, 0.35, Tone::Sawtooth, 0.3);
+                self.audio.death(self.game.env.theme.as_str());
                 if let Some(&head) = self.game.worm.first() {
                     let color = self.pal.head;
                     self.game.spawn_burst(head, 0.55, color);
@@ -320,6 +322,7 @@ impl App {
     }
 
     fn do_reset(&mut self) {
+        self.audio.reset();
         self.game.reset();
         self.ui.hide_overlay();
         self.tick_acc_ms = 0.0;
@@ -342,6 +345,8 @@ impl App {
 
     fn wc_click(&mut self, attr: &str, val: &str) {
         let mut changed = false;
+        let mut theme_changed = false;
+        let mut atmos_changed = false;
         match attr {
             "speed" => {
                 if let Some(s) = Speed::parse(val) {
@@ -355,7 +360,40 @@ impl App {
                 if let Some(t) = Theme::parse(val) {
                     if self.game.env.theme != t {
                         self.game.env.theme = t;
-                        self.pal = Palette::for_theme(t.as_str());
+                        changed = true;
+                        theme_changed = true;
+                    }
+                }
+            }
+            "atmosphere" => {
+                if let Some(a) = Atmosphere::parse(val) {
+                    if self.game.env.atmosphere != a {
+                        self.game.env.atmosphere = a;
+                        changed = true;
+                        atmos_changed = true;
+                    }
+                }
+            }
+            "scene" => {
+                if let Some(s) = Scene::parse(val) {
+                    if self.game.env.scene != s {
+                        self.game.env.scene = s;
+                        changed = true;
+                    }
+                }
+            }
+            "clouds" => {
+                if let Some(c) = CloudKind::parse(val) {
+                    if self.game.env.clouds != c {
+                        self.game.env.clouds = c;
+                        changed = true;
+                    }
+                }
+            }
+            "time" => {
+                if let Some(t) = TimeOfDay::parse(val) {
+                    if self.game.env.time != t {
+                        self.game.env.time = t;
                         changed = true;
                     }
                 }
@@ -389,8 +427,17 @@ impl App {
             _ => {}
         }
         if changed {
+            self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
-            self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            if theme_changed {
+                self.audio.theme_sting(self.game.env.theme.as_str());
+            }
+            if atmos_changed {
+                self.audio.weather(self.game.env.atmosphere.as_str());
+            }
+            if !theme_changed && !atmos_changed {
+                self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            }
         }
     }
 
@@ -421,6 +468,8 @@ impl App {
     /// Apply locally-matched cue hits (first match wins per attribute).
     fn apply_hits(&mut self, hits: &[(CueAttr, &'static str)]) {
         let mut changed = false;
+        let mut theme_changed = false;
+        let mut atmos_changed = false;
         for (attr, value) in hits {
             match attr {
                 CueAttr::Speed => {
@@ -435,8 +484,8 @@ impl App {
                     if let Some(t) = Theme::parse(value) {
                         if self.game.env.theme != t {
                             self.game.env.theme = t;
-                            self.pal = Palette::for_theme(t.as_str());
                             changed = true;
+                            theme_changed = true;
                         }
                     }
                 }
@@ -466,11 +515,53 @@ impl App {
                         }
                     }
                 }
+                CueAttr::Atmosphere => {
+                    if let Some(a) = Atmosphere::parse(value) {
+                        if self.game.env.atmosphere != a {
+                            self.game.env.atmosphere = a;
+                            changed = true;
+                            atmos_changed = true;
+                        }
+                    }
+                }
+                CueAttr::Scene => {
+                    if let Some(s) = Scene::parse(value) {
+                        if self.game.env.scene != s {
+                            self.game.env.scene = s;
+                            changed = true;
+                        }
+                    }
+                }
+                CueAttr::Clouds => {
+                    if let Some(c) = CloudKind::parse(value) {
+                        if self.game.env.clouds != c {
+                            self.game.env.clouds = c;
+                            changed = true;
+                        }
+                    }
+                }
+                CueAttr::TimeOfDay => {
+                    if let Some(t) = TimeOfDay::parse(value) {
+                        if self.game.env.time != t {
+                            self.game.env.time = t;
+                            changed = true;
+                        }
+                    }
+                }
             }
         }
         if changed {
+            self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
-            self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            if theme_changed {
+                self.audio.theme_sting(self.game.env.theme.as_str());
+            }
+            if atmos_changed {
+                self.audio.weather(self.game.env.atmosphere.as_str());
+            }
+            if !theme_changed && !atmos_changed {
+                self.audio.tone(520.0, 0.09, Tone::Triangle, 0.16);
+            }
         }
     }
 
@@ -478,6 +569,8 @@ impl App {
     /// "TURBO"/"CYBER"). Counts as one director run for the UI.
     fn apply_patch(&mut self, patch: &DirectorPatch) {
         let mut changed = false;
+        let mut theme_changed = false;
+        let mut atmos_changed = false;
         if let Some(s) = patch.speed.as_deref().and_then(Speed::parse) {
             if self.game.env.speed != s {
                 self.game.env.speed = s;
@@ -487,8 +580,8 @@ impl App {
         if let Some(t) = patch.theme.as_deref().and_then(Theme::parse) {
             if self.game.env.theme != t {
                 self.game.env.theme = t;
-                self.pal = Palette::for_theme(t.as_str());
                 changed = true;
+                theme_changed = true;
             }
         }
         if let Some(w) = patch.walls.as_deref().and_then(Walls::parse) {
@@ -511,11 +604,47 @@ impl App {
                 changed = true;
             }
         }
+        if let Some(a) = patch.atmosphere.as_deref().and_then(Atmosphere::parse) {
+            if self.game.env.atmosphere != a {
+                self.game.env.atmosphere = a;
+                changed = true;
+                atmos_changed = true;
+            }
+        }
+        if let Some(s) = patch.scene.as_deref().and_then(Scene::parse) {
+            if self.game.env.scene != s {
+                self.game.env.scene = s;
+                changed = true;
+            }
+        }
+        if let Some(c) = patch.clouds.as_deref().and_then(CloudKind::parse) {
+            if self.game.env.clouds != c {
+                self.game.env.clouds = c;
+                changed = true;
+            }
+        }
+        if let Some(t) = patch.time.as_deref().and_then(TimeOfDay::parse) {
+            if self.game.env.time != t {
+                self.game.env.time = t;
+                changed = true;
+            }
+        }
         self.env_runs += 1;
         Ui::set_text(&self.ui.run_count, &self.env_runs.to_string());
         if changed {
+            self.pal = Palette::for_env(&self.game.env);
             self.ui.sync_world_pills(&self.game.env);
-            self.audio.tone(520.0, 0.1, Tone::Triangle, 0.18);
+            // Theme changes get the soft chord, atmosphere changes swap the
+            // ambient bed; anything else keeps the neutral confirm blip.
+            if theme_changed {
+                self.audio.theme_sting(self.game.env.theme.as_str());
+            }
+            if atmos_changed {
+                self.audio.weather(self.game.env.atmosphere.as_str());
+            }
+            if !theme_changed && !atmos_changed {
+                self.audio.tone(520.0, 0.1, Tone::Triangle, 0.18);
+            }
         }
     }
 
@@ -704,6 +833,19 @@ fn wire_events(app: &Rc<RefCell<App>>) {
         });
         listen(&el, "click", &f);
     }
+
+    // Generic minimize utility: min button + restore chip per panel.
+    for panel in app.borrow().ui.collapse_panels.clone() {
+        let key = panel.key.clone();
+        let a = Rc::clone(app);
+        let f = ev_fn(move |_ev: Event| a.borrow_mut().ui.toggle_collapse(&key));
+        listen(&panel.min_btn, "click", &f);
+
+        let key = panel.key.clone();
+        let a = Rc::clone(app);
+        let f = ev_fn(move |_ev: Event| a.borrow_mut().ui.toggle_collapse(&key));
+        listen(&panel.chip, "click", &f);
+    }
 }
 
 // ----------------------------------------------------------------------
@@ -723,12 +865,14 @@ pub async fn start() -> Result<(), String> {
         .map_err(|_| "#game-canvas is not a <canvas>".to_string())?;
 
     let now = js_sys::Date::now();
+    let game = Game::new(now as u64);
+    let pal = Palette::for_env(&game.env);
     let app = App {
-        game: Game::new(now as u64),
+        game,
         gpu: None,
         ui,
         audio: Audio::new(),
-        pal: Palette::for_theme("CYBER"),
+        pal,
         doc,
         win: win.clone(),
         canvas: canvas.clone(),

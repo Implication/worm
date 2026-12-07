@@ -1,5 +1,5 @@
 //! Port of the WASI Worm Lab brains: FNV word-hash featurizer + two MLPs.
-use crate::weights;
+use crate::{weights, weights_director};
 
 pub const ENV_DIM: usize = 128;
 
@@ -43,24 +43,36 @@ pub fn step(sensors: &[f32; 8]) -> (usize, [f32; 3]) {
     (argmax(&logits), softmax(&logits))
 }
 
-/// Director: 128 featurized -> 16 ReLU -> 14 logits -> argmax over 5 heads.
-pub fn director(text: &str) -> [usize; 5] {
+/// Logit slice per director head — the /api/director wire contract. These must
+/// stay in lockstep with `HEADS` in lib.rs and the renderer's `world_axis!`
+/// enums (train/baselines.md documents the derivation).
+pub const ENV_SLICES: [(usize, usize); 9] = [
+    (0, 3), (3, 19), (19, 21), (21, 23), (23, 26), (26, 42), (42, 50), (50, 61), (61, 68),
+];
+
+/// Director: 128 featurized -> 32 ReLU -> 68 logits.
+pub fn director_logits(text: &str) -> [f32; 68] {
     let x = featurize_env(text);
-    let mut h = [0.0f32; 16];
-    for j in 0..16 {
-        let mut z = weights::ENV_B1[j];
-        for i in 0..ENV_DIM { z += weights::ENV_W1[j * ENV_DIM + i] * x[i]; }
+    let mut h = [0.0f32; 32];
+    for j in 0..32 {
+        let mut z = weights_director::ENV_B1[j];
+        for i in 0..ENV_DIM { z += weights_director::ENV_W1[j * ENV_DIM + i] * x[i]; }
         h[j] = relu(z);
     }
-    let mut logits = [0.0f32; 14];
-    for k in 0..14 {
-        let mut z = weights::ENV_B2[k];
-        for j in 0..16 { z += weights::ENV_W2[k * 16 + j] * h[j]; }
+    let mut logits = [0.0f32; 68];
+    for k in 0..68 {
+        let mut z = weights_director::ENV_B2[k];
+        for j in 0..32 { z += weights_director::ENV_W2[k * 32 + j] * h[j]; }
         logits[k] = z;
     }
-    let slices = [(0usize, 3usize), (3, 7), (7, 9), (9, 11), (11, 14)];
-    let mut out = [0usize; 5];
-    for (i, (a, b)) in slices.iter().enumerate() { out[i] = argmax(&logits[*a..*b]); }
+    logits
+}
+
+/// Argmax per head slice — one index per world axis, in HEADS order.
+pub fn director(text: &str) -> [usize; 9] {
+    let logits = director_logits(text);
+    let mut out = [0usize; 9];
+    for (i, (a, b)) in ENV_SLICES.iter().enumerate() { out[i] = argmax(&logits[*a..*b]); }
     out
 }
 

@@ -44,6 +44,10 @@ pub struct Ui {
     pub pill_walls: HtmlElement,
     pub pill_obstacles: HtmlElement,
     pub pill_food: HtmlElement,
+    pub pill_atmos: HtmlElement,
+    pub pill_scene: HtmlElement,
+    pub pill_clouds: HtmlElement,
+    pub pill_time: HtmlElement,
     pub toast: HtmlElement,
     pub toast_msg: HtmlElement,
     pub engine_pill: HtmlElement,
@@ -52,11 +56,15 @@ pub struct Ui {
     /// Hidden fatal-error banner; `show_error` reveals it with a message.
     pub fatal: HtmlElement,
     /// (button, attribute name, value) triples for the world-control buttons.
-    pub wc_buttons: Vec<(HtmlElement, &'static str, &'static str)>,
+    /// Rows are generated from the world catalog at boot, so attr/val are
+    /// owned Strings rather than 'static literals.
+    pub wc_buttons: Vec<(HtmlElement, String, String)>,
     /// (button, direction index) for the d-pad.
     pub dpad_buttons: Vec<(HtmlElement, usize)>,
     /// (button, prompt text) for the vibe presets.
     pub vibe_buttons: Vec<(HtmlElement, String)>,
+    /// Panels wired into the generic minimize utility (see `build_collapse`).
+    pub collapse_panels: Vec<CollapsePanel>,
 }
 
 impl Ui {
@@ -87,6 +95,10 @@ impl Ui {
             pill_walls: need!(document, "pill-walls", HtmlElement),
             pill_obstacles: need!(document, "pill-obstacles", HtmlElement),
             pill_food: need!(document, "pill-food", HtmlElement),
+            pill_atmos: need!(document, "pill-atmos", HtmlElement),
+            pill_scene: need!(document, "pill-scene", HtmlElement),
+            pill_clouds: need!(document, "pill-clouds", HtmlElement),
+            pill_time: need!(document, "pill-time", HtmlElement),
             toast: need!(document, "toast", HtmlElement),
             toast_msg: need!(document, "toast-msg", HtmlElement),
             engine_pill: need!(document, "engine-pill", HtmlElement),
@@ -96,12 +108,15 @@ impl Ui {
             wc_buttons: Vec::new(),
             dpad_buttons: Vec::new(),
             vibe_buttons: Vec::new(),
+            collapse_panels: Vec::new(),
         };
 
         let mut ui = ui;
+        build_wc_rows(document);
         ui.wc_buttons = collect_wc_buttons(document);
         ui.dpad_buttons = collect_dpad_buttons(document);
         ui.vibe_buttons = collect_vibe_buttons(document);
+        ui.collapse_panels = build_collapse(document);
         Ok(ui)
     }
 
@@ -113,25 +128,37 @@ impl Ui {
         Ui::set_text(&self.engine_pill, label);
     }
 
-    /// Push the five world pills + active states of the world-control buttons.
+    /// Push the world pills + active states of the world-control buttons.
     pub fn sync_world_pills(&self, env: &crate::game::Env) {
         Ui::set_text(&self.pill_speed, env.speed.as_str());
         Ui::set_text(&self.pill_theme, env.theme.as_str());
         Ui::set_text(&self.pill_walls, env.walls.as_str());
         Ui::set_text(&self.pill_obstacles, env.obstacles.as_str());
         Ui::set_text(&self.pill_food, env.food.as_str());
+        Ui::set_text(&self.pill_atmos, env.atmosphere.as_str());
+        Ui::set_text(&self.pill_scene, env.scene.as_str());
+        Ui::set_text(&self.pill_clouds, env.clouds.as_str());
+        Ui::set_text(&self.pill_time, env.time.as_str());
 
+        // (row attribute, current value) for every world-control axis.
         let current = [
-            env.speed.as_str(),
-            env.theme.as_str(),
-            env.walls.as_str(),
-            env.obstacles.as_str(),
-            env.food.as_str(),
+            ("speed", env.speed.as_str()),
+            ("theme", env.theme.as_str()),
+            ("walls", env.walls.as_str()),
+            ("obstacles", env.obstacles.as_str()),
+            ("food", env.food.as_str()),
+            ("atmosphere", env.atmosphere.as_str()),
+            ("scene", env.scene.as_str()),
+            ("clouds", env.clouds.as_str()),
+            ("time", env.time.as_str()),
         ];
-        let attrs = ["speed", "theme", "walls", "obstacles", "food"];
         for (btn, attr, val) in &self.wc_buttons {
-            let attr_idx = attrs.iter().position(|a| *a == *attr).unwrap_or(0);
-            let on = *val == current[attr_idx];
+            let now = current
+                .iter()
+                .find(|(a, _)| *a == attr.as_str())
+                .map(|(_, v)| *v)
+                .unwrap_or("");
+            let on = val.as_str() == now;
             if on {
                 swap_classes(
                     btn,
@@ -226,6 +253,13 @@ impl Ui {
         Ui::set_text(&self.sound_btn, if on { "Sound: on" } else { "Sound: off" });
     }
 
+    /// Flip a collapsible panel (min-button or restore-chip click).
+    pub fn toggle_collapse(&self, key: &str) {
+        if let Some(p) = self.collapse_panels.iter().find(|p| p.key == key) {
+            p.set_collapsed(!p.is_collapsed());
+        }
+    }
+
     /// Pilot bar: label + the three probability bars. Server probs order is
     /// [straight, left, right].
     pub fn set_pilot(&self, label: &str, probs: [f32; 3]) {
@@ -248,6 +282,149 @@ impl Ui {
     }
 }
 
+/// One panel wired into the generic minimize utility.
+#[derive(Clone)]
+pub struct CollapsePanel {
+    pub key: String,
+    pub panel: HtmlElement,
+    pub min_btn: HtmlElement,
+    pub chip: HtmlElement,
+    /// Optional companion swap while collapsed: (selector, class-when-open,
+    /// class-when-collapsed) — e.g. the arena widening when the side panel
+    /// collapses. Parsed from `data-collapsible-expand="#sel|from>to"`.
+    expand: Option<(String, String, String)>,
+}
+
+impl CollapsePanel {
+    pub fn is_collapsed(&self) -> bool {
+        self.panel.class_list().contains("w-collapsed")
+    }
+
+    /// Collapse or expand: toggles the panel + restore chip, applies the
+    /// companion class swap, and persists to localStorage.
+    pub fn set_collapsed(&self, collapsed: bool) {
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        if collapsed {
+            swap_classes(&self.panel, &[], &["w-collapsed"]);
+            swap_classes(&self.chip, &["hidden"], &[]);
+            if let Some((sel, from, to)) = &self.expand {
+                if let Some(el) = doc.query_selector(sel).ok().flatten() {
+                    let cl = el.class_list();
+                    let _ = cl.remove(&class_arr(&[from.as_str()]));
+                    let _ = cl.add(&class_arr(&[to.as_str()]));
+                }
+            }
+        } else {
+            swap_classes(&self.panel, &["w-collapsed"], &[]);
+            swap_classes(&self.chip, &[], &["hidden"]);
+            if let Some((sel, from, to)) = &self.expand {
+                if let Some(el) = doc.query_selector(sel).ok().flatten() {
+                    let cl = el.class_list();
+                    let _ = cl.remove(&class_arr(&[to.as_str()]));
+                    let _ = cl.add(&class_arr(&[from.as_str()]));
+                }
+            }
+        }
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = storage.set_item(
+                &format!("worm-collapsed-{}", self.key),
+                if collapsed { "1" } else { "0" },
+            );
+        }
+    }
+}
+
+/// Wire the generic minimize utility: every `[data-collapsible]` panel gets
+/// a min button (top-right) and a restore chip (in `#collapse-chips`); the
+/// collapsed state persists in localStorage under `worm-collapsed-<key>`.
+/// Panels may also swap a class on a companion element while collapsed via
+/// `data-collapsible-expand="#selector|class-when-open>class-when-collapsed"`.
+fn build_collapse(document: &Document) -> Vec<CollapsePanel> {
+    let mut out = Vec::new();
+    let nodes = match document.query_selector_all("[data-collapsible]") {
+        Ok(n) => n,
+        Err(_) => return out,
+    };
+    let chip_host = document.get_element_by_id("collapse-chips");
+    for i in 0..nodes.length() {
+        let Some(panel) = nodes.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+            continue;
+        };
+        let Some(key) = panel.get_attribute("data-collapsible") else {
+            continue;
+        };
+        let label = panel
+            .get_attribute("data-collapsible-label")
+            .unwrap_or_else(|| key.clone());
+        let expand = panel
+            .get_attribute("data-collapsible-expand")
+            .and_then(|spec| {
+                let mut parts = spec.split('|');
+                let sel = parts.next()?.to_string();
+                let mut swap = parts.next()?.split('>');
+                let from = swap.next()?.to_string();
+                let to = swap.next()?.to_string();
+                Some((sel, from, to))
+            });
+
+        let _ = panel.class_list().add(&class_arr(&["w-host"]));
+
+        let Ok(min_raw) = document.create_element("button") else {
+            continue;
+        };
+        let Ok(min_btn) = min_raw.dyn_into::<HtmlElement>() else {
+            continue;
+        };
+        let _ = min_btn.set_class_name("w-min-btn");
+        let _ = min_btn.set_attribute("type", "button");
+        let _ = min_btn.set_attribute("title", &format!("Minimize {label}"));
+        let _ = min_btn.set_text_content(Some("\u{2013}"));
+        let _ = panel.append_child(&min_btn);
+
+        let Ok(chip_raw) = document.create_element("button") else {
+            continue;
+        };
+        let Ok(chip) = chip_raw.dyn_into::<HtmlElement>() else {
+            continue;
+        };
+        let _ = chip.set_class_name("w-restore-chip hidden");
+        let _ = chip.set_attribute("type", "button");
+        let _ = chip.set_attribute("data-for", &key);
+        let _ = chip.set_text_content(Some(&format!("\u{25b8} {label}")));
+        if let Some(host) = &chip_host {
+            let _ = host.append_child(&chip);
+        }
+
+        let p = CollapsePanel {
+            key: key.clone(),
+            panel,
+            min_btn,
+            chip,
+            expand,
+        };
+        let persisted = web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item(&format!("worm-collapsed-{key}")).ok().flatten())
+            .map(|v| v == "1")
+            .unwrap_or(false);
+        if persisted {
+            p.set_collapsed(true);
+        }
+        out.push(p);
+    }
+    out
+}
+
+fn class_arr(items: &[&str]) -> js_sys::Array {
+    let arr = js_sys::Array::new();
+    for t in items {
+        arr.push(&wasm_bindgen::JsValue::from_str(t));
+    }
+    arr
+}
+
 /// Swap CSS classes on an element. web-sys' `DomTokenList::add`/`remove`
 /// take a `js_sys::Array` (not a single string), so build one here.
 fn swap_classes(el: &HtmlElement, add: &[&str], remove: &[&str]) {
@@ -268,7 +445,98 @@ fn swap_classes(el: &HtmlElement, add: &[&str], remove: &[&str]) {
     }
 }
 
-fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'static str)> {
+/// Generate the World Controls rows from the world catalog (`catalog.rs`):
+/// one row per axis, one button per catalog entry. Called once at boot,
+/// before `collect_wc_buttons`. Adding a catalog entry adds a button here
+/// with no further UI work.
+fn build_wc_rows(document: &Document) {
+    use crate::catalog;
+
+    let Some(container) = document
+        .get_element_by_id("wc-rows")
+        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+    else {
+        return;
+    };
+
+    // (data-attr, row label, [(value, button label)])
+    let mut rows: Vec<(&str, &str, Vec<(&str, &str)>)> = Vec::new();
+    rows.push((
+        "speed",
+        "Speed",
+        vec![("SLOW", "Slow"), ("NORMAL", "Normal"), ("TURBO", "Turbo")],
+    ));
+    rows.push((
+        "theme",
+        "Theme",
+        catalog::THEMES.iter().map(|t| (t.name, t.label)).collect(),
+    ));
+    rows.push((
+        "walls",
+        "Walls",
+        vec![("SOLID", "Solid"), ("WRAP", "Wrap")],
+    ));
+    rows.push((
+        "obstacles",
+        "Obstacles",
+        vec![("CLEAR", "Clear"), ("MAZE", "Maze")],
+    ));
+    rows.push((
+        "food",
+        "Food",
+        vec![("SINGLE", "Single"), ("FEAST", "Feast"), ("FRENZY", "Frenzy")],
+    ));
+    rows.push((
+        "atmosphere",
+        "Atmos",
+        catalog::ATMOSPHERES.iter().map(|a| (a.name, a.label)).collect(),
+    ));
+    rows.push((
+        "scene",
+        "Scene",
+        catalog::SCENES.iter().map(|s| (s.name, s.label)).collect(),
+    ));
+    rows.push((
+        "clouds",
+        "Clouds",
+        catalog::CLOUDS.iter().map(|c| (c.name, c.label)).collect(),
+    ));
+    rows.push((
+        "time",
+        "Time",
+        catalog::TIMES.iter().map(|t| (t.name, t.label)).collect(),
+    ));
+
+    for (attr, label, values) in rows {
+        let Ok(row) = document.create_element("div") else {
+            continue;
+        };
+        let _ = row.set_class_name("wc-row flex items-center gap-1.5 flex-wrap");
+        let _ = row.set_attribute("data-attr", attr);
+
+        let Ok(span) = document.create_element("span") else {
+            continue;
+        };
+        let _ = span.set_class_name("text-[10px] uppercase text-slate-500 w-16 shrink-0");
+        let _ = span.set_text_content(Some(label));
+        let _ = row.append_child(&span);
+
+        for (val, vlabel) in values {
+            let Ok(btn) = document.create_element("button") else {
+                continue;
+            };
+            let _ = btn.set_class_name(
+                "wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition",
+            );
+            let _ = btn.set_attribute("data-val", val);
+            let _ = btn.set_text_content(Some(vlabel));
+            let _ = row.append_child(&btn);
+        }
+        let _ = container.append_child(&row);
+    }
+}
+
+fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, String, String)> {
     let mut out = Vec::new();
     let rows = document.query_selector_all(".wc-row");
     let Ok(rows) = rows else {
@@ -278,16 +546,10 @@ fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'
         let Some(row) = rows.item(i).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
             continue;
         };
-        let attr = row.get_attribute("data-attr").unwrap_or_default();
-        // data-attr comes from a fixed set in the page; map to 'static strs
-        // without leaking (unknown attrs are skipped).
-        let attr: &'static str = match attr.as_str() {
-            "speed" => "speed",
-            "theme" => "theme",
-            "walls" => "walls",
-            "obstacles" => "obstacles",
-            "food" => "food",
-            _ => continue,
+        // Rows come from `build_wc_rows`, so data-attr is always present;
+        // skip anything malformed defensively.
+        let Some(attr) = row.get_attribute("data-attr") else {
+            continue;
         };
         let btns = row.query_selector_all(".wc-btn");
         let Ok(btns) = btns else { continue };
@@ -295,25 +557,10 @@ fn collect_wc_buttons(document: &Document) -> Vec<(HtmlElement, &'static str, &'
             let Some(btn) = btns.item(j).and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
                 continue;
             };
-            let val = btn.get_attribute("data-val").unwrap_or_default();
-            let val: &'static str = match val.as_str() {
-                "SLOW" => "SLOW",
-                "NORMAL" => "NORMAL",
-                "TURBO" => "TURBO",
-                "CYBER" => "CYBER",
-                "MATRIX" => "MATRIX",
-                "GARDEN" => "GARDEN",
-                "VOLCANO" => "VOLCANO",
-                "SOLID" => "SOLID",
-                "WRAP" => "WRAP",
-                "CLEAR" => "CLEAR",
-                "MAZE" => "MAZE",
-                "SINGLE" => "SINGLE",
-                "FEAST" => "FEAST",
-                "FRENZY" => "FRENZY",
-                _ => continue,
+            let Some(val) = btn.get_attribute("data-val") else {
+                continue;
             };
-            out.push((btn, attr, val));
+            out.push((btn, attr.clone(), val));
         }
     }
     out

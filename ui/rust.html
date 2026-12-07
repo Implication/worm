@@ -10,6 +10,27 @@
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
     code, pre, textarea.editor-mono, .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
     .bar-smooth { transition: width 120ms linear; }
+    /* Generic minimize utility (see build_collapse in the Rust client) */
+    .w-host { position: relative; }
+    .w-min-btn {
+      position: absolute; top: 0.4rem; right: 0.4rem; z-index: 25;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 1.5rem; height: 1.5rem; border-radius: 0.45rem;
+      font-size: 12px; line-height: 1; cursor: pointer;
+      color: rgb(148 163 184); background: rgb(30 41 59 / 0.85);
+      border: 1px solid rgb(51 65 85);
+      transition: color 120ms, background 120ms;
+    }
+    .w-min-btn:hover { color: white; background: rgb(51 65 85); }
+    .w-collapsed { display: none !important; }
+    .w-restore-chip {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 0.35rem;
+      padding: 0.25rem 0.6rem; border-radius: 9999px;
+      font-size: 10px; font-weight: 600; cursor: pointer;
+      color: rgb(103 232 249); background: rgb(8 51 68 / 0.85);
+      border: 1px solid rgb(14 116 144 / 0.6); backdrop-filter: blur(4px);
+    }
+    .w-restore-chip:hover { background: rgb(21 94 117 / 0.9); color: white; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
@@ -45,9 +66,9 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
       <!-- ==================== LEFT 7 COLS: VOXEL ARENA ==================== -->
-      <section class="lg:col-span-7 space-y-3">
+      <section id="arena-section" class="lg:col-span-7 space-y-3">
         <!-- Top Game Bar -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl pl-4 pr-10 py-3 flex flex-wrap items-center justify-between gap-2" data-collapsible="top" data-collapsible-label="Game bar">
           <div class="flex items-center gap-4">
             <div>
               <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Score</div>
@@ -77,8 +98,9 @@
         </div>
 
         <!-- Canvas Container -->
-        <div class="relative rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-950 shadow-2xl">
+        <div id="arena-shell" class="relative rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-950 shadow-2xl">
           <canvas id="game-canvas" width="1100" height="800" class="block w-full touch-none"></canvas>
+          <div id="collapse-chips" class="absolute top-2 left-2 z-30 flex flex-col items-start gap-1.5 pointer-events-none"></div>
           <!-- Game Over Overlay -->
           <div id="gameover-overlay" class="hidden absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-4 text-center">
             <div class="text-xl font-bold text-white">Worm Crashed!</div>
@@ -90,8 +112,8 @@
         </div>
 
         <!-- Server Neural Pilot Strip -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
-          <div class="flex items-center justify-between text-xs mb-2">
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3" data-collapsible="brain" data-collapsible-label="Neural pilot">
+          <div class="flex items-center justify-between text-xs mb-2 pr-8">
             <span class="font-semibold text-slate-200">Server Neural Pilot <code class="text-[11px] text-cyan-400 font-mono ml-1">POST /api/step</code></span>
             <span id="pilot-action-pill" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">connecting…</span>
           </div>
@@ -125,9 +147,9 @@
       </section>
 
       <!-- ==================== RIGHT 5 COLS: LIVE WORLD EDITOR ==================== -->
-      <section class="lg:col-span-5 space-y-4">
+      <section class="lg:col-span-5 space-y-4" data-collapsible="side" data-collapsible-label="World editor" data-collapsible-expand="#arena-section|lg:col-span-7>lg:col-span-12">
         <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center justify-between gap-2 pr-8">
             <div>
               <h2 class="text-sm font-bold text-white">Live World Editor</h2>
               <p class="text-xs text-slate-400">Type naturally — the server director reshapes the arena live.</p>
@@ -145,6 +167,8 @@
             <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
             <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/30 transition" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
             <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-lime-500/15 hover:bg-lime-500/25 text-lime-300 border border-lime-500/30 transition" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
+            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 transition" data-prompt="cozy christmas village at dusk with falling snow and a feast of golden apples">Holiday Spirit</button>
+            <button type="button" class="vibe-btn px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 transition" data-prompt="deep space galaxy at midnight with a meteor shower and cloudless sky">Space Storm</button>
           </div>
 
           <p class="text-[11px] text-slate-500 leading-relaxed">Type anything in plain words — synonyms, negations
@@ -159,6 +183,8 @@
               <li><code class="text-cyan-400">hacker terminal rain, solid walls, dodge the hazards</code></li>
               <li><code class="text-cyan-400">volcano inferno with a bountiful banquet</code></li>
               <li><code class="text-cyan-400">calm medium pace, open field, plenty of apples</code></li>
+              <li><code class="text-cyan-400">spooky halloween pumpkin patch under a full moon</code></li>
+              <li><code class="text-cyan-400">arctic midnight snowstorm beneath the northern lights</code></li>
             </ul>
           </details>
 
@@ -188,9 +214,25 @@
               <div class="text-[10px] uppercase text-slate-500">Obstacles</div>
               <div id="pill-obstacles" class="font-mono font-bold text-amber-300 mt-0.5">CLEAR</div>
             </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2 col-span-2 sm:col-span-2">
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
               <div class="text-[10px] uppercase text-slate-500">Food Mode</div>
               <div id="pill-food" class="font-mono font-bold text-rose-300 mt-0.5">FEAST</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Atmosphere</div>
+              <div id="pill-atmos" class="font-mono font-bold text-sky-300 mt-0.5">CLEAR</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Scene</div>
+              <div id="pill-scene" class="font-mono font-bold text-teal-300 mt-0.5">PLAZA</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Clouds</div>
+              <div id="pill-clouds" class="font-mono font-bold text-indigo-300 mt-0.5">CUMULUS</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <div class="text-[10px] uppercase text-slate-500">Time</div>
+              <div id="pill-time" class="font-mono font-bold text-violet-300 mt-0.5">DAY</div>
             </div>
           </div>
 
@@ -198,37 +240,9 @@
           <div class="pt-3 border-t border-slate-800 space-y-2">
             <div class="flex items-center justify-between">
               <h3 class="text-xs font-bold text-white">World Controls</h3>
-              <span class="text-[10px] text-slate-500">click to set — no typing needed</span>
+              <span class="text-[10px] text-slate-500">click to set — rows generated from the world catalog</span>
             </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Speed</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SLOW">SLOW</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="NORMAL">NORMAL</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono bg-cyan-500 text-slate-950 border-cyan-400 font-bold hover:bg-cyan-400 transition" data-val="TURBO">TURBO</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="theme">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Theme</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono bg-cyan-500 text-slate-950 border-cyan-400 font-bold hover:bg-cyan-400 transition" data-val="CYBER">CYBER</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MATRIX">MATRIX</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="GARDEN">GARDEN</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="VOLCANO">VOLCANO</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Walls</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SOLID">SOLID</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono bg-cyan-500 text-slate-950 border-cyan-400 font-bold hover:bg-cyan-400 transition" data-val="WRAP">WRAP</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Obstacles</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono bg-cyan-500 text-slate-950 border-cyan-400 font-bold hover:bg-cyan-400 transition" data-val="CLEAR">CLEAR</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="MAZE">MAZE</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
-              <span class="text-[10px] uppercase text-slate-500 w-16 shrink-0">Food</span>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="SINGLE">SINGLE</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono bg-cyan-500 text-slate-950 border-cyan-400 font-bold hover:bg-cyan-400 transition" data-val="FEAST">FEAST</button>
-              <button type="button" class="wc-btn px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-700 text-slate-300 hover:bg-slate-800 transition" data-val="FRENZY">FRENZY</button>
-            </div>
+            <div id="wc-rows" class="space-y-2"></div>
           </div>
         </div>
 

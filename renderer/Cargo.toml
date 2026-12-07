@@ -49,11 +49,19 @@ features = [
   "OscillatorType",
   "GainNode",
   "AudioParam",
+  "AudioBuffer",
+  "AudioBufferSourceNode",
+  "BiquadFilterNode",
+  "BiquadFilterType",
+  "ConvolverNode",
+  "DelayNode",
+  "DynamicsCompressorNode",
   "Request",
   "RequestInit",
   "Headers",
   "Response",
   "console",
+  "Storage",
 ]
 
 # Size-optimized profile: the issue's acceptance criterion is a <2 MB wasm

@@ -14,6 +14,10 @@ pub enum CueAttr {
     Walls,
     Obstacles,
     Food,
+    Atmosphere,
+    Scene,
+    Clouds,
+    TimeOfDay,
 }
 
 struct CueRule {
@@ -177,6 +181,68 @@ const CUES: &[CueRule] = &[
             "blaze",
         ],
     },
+    // ---- extended + holiday themes (LUNAR before NEWYEAR: "lunar new
+    // year" contains "new year"; DUSK last so specific holidays win) ----
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "LUNAR",
+        phrases: &["lunar new year", "chinese new year", "lunar", "red envelope", "lantern festival"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "JULY4",
+        phrases: &["fourth of july", "july fourth", "july 4", "independence day", "fireworks"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "STPATRICK",
+        phrases: &["st patrick", "st. patrick", "stpats", "shamrock", "leprechaun", "irish"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "THANKSGIVING",
+        phrases: &["thanksgiving", "turkey day", "turkey", "harvest feast", "pilgrim"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "CHRISTMAS",
+        phrases: &["christmas", "xmas", "santa", "noel", "yule", "winter holiday", "holiday"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "HALLOWEEN",
+        phrases: &["halloween", "spooky", "horror", "pumpkin", "jack o lantern", "haunted house"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "VALENTINE",
+        phrases: &["valentine", "valentines", "cupid", "love", "hearts"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "EASTER",
+        phrases: &["easter", "bunny", "easter egg", "pastel"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "NEWYEAR",
+        phrases: &["new year", "new years", "nye", "countdown", "champagne"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "DIWALI",
+        phrases: &["diwali", "deepavali", "festival of lights", "diya"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "ARCTIC",
+        phrases: &["arctic", "frozen", "glacier", "polar", "ice world", "snowland"],
+    },
+    CueRule {
+        attr: CueAttr::Theme,
+        value: "DUSK",
+        phrases: &["dusk", "twilight"],
+    },
     // ---- walls (negations first so "no portals" reads SOLID, not WRAP) ----
     CueRule {
         attr: CueAttr::Walls,
@@ -310,6 +376,225 @@ const CUES: &[CueRule] = &[
             "solitary",
         ],
     },
+    // ---- atmosphere (cosmetic weather/mood; negations + specific compounds
+    // first: "snowstorm" before "storm", "lava rain" before "rain",
+    // "wet fog"/"eerie" before "fog") ----
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "CLEAR",
+        phrases: &["clear skies", "clear sky", "no weather", "no fog", "no rain", "no snow", "calm skies"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "HURRICANE",
+        phrases: &["hurricane", "cyclone", "typhoon"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "SNOWSTORM",
+        phrases: &["snowstorm", "snow storm", "blizzard"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "LAVARAIN",
+        phrases: &["lava rain", "lava rocks", "rock rain", "rocks from the sky", "falling rocks"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "METEORS",
+        phrases: &["meteor shower", "meteor", "shooting star"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "EMBERFALL",
+        phrases: &["calm volcano", "ember fall", "floating embers", "drifting embers", "embers"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "WETFOG",
+        phrases: &["wet fog", "damp fog", "misty rain"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "EERIE",
+        phrases: &["silent hill", "silent-hill", "eerie", "creepy", "haunted"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "FOG",
+        phrases: &["fog", "mist", "haze"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "STORM",
+        phrases: &["storm", "thunder", "lightning"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "RAIN",
+        phrases: &["rain", "drizzle", "shower", "downpour", "monsoon"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "SNOW",
+        phrases: &["snow", "snowing", "snowfall", "first snow"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "PETALS",
+        phrases: &["petals", "flowery", "flower field", "flower", "blossom"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "FIREFLIES",
+        phrases: &["fireflies", "firefly", "fire fly"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "AURORA",
+        phrases: &["aurora", "northern lights", "southern lights"],
+    },
+    CueRule {
+        attr: CueAttr::Atmosphere,
+        value: "ASHFALL",
+        phrases: &["ashfall", "ash fall", "falling ash", "ash cloud", "volcanic ash"],
+    },
+    // ---- scene (background dressing around the board) ----
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "SPACE",
+        phrases: &["deep space", "galaxy", "cosmic", "interstellar", "starship", "spaceship", "space"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "OCEAN",
+        phrases: &["ocean", "underwater", "beach", "reef", "lagoon", "open sea", "seaside", "island"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "CANYON",
+        phrases: &["grand canyon", "canyon", "mesa", "badlands"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "DESERT",
+        phrases: &["desert", "sahara", "dunes"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "CITY",
+        phrases: &["downtown", "skyscraper", "city", "urban", "metro"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "FOREST",
+        phrases: &["forest", "jungle", "woods", "grove"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "MOUNTAIN",
+        phrases: &["mountain", "alps", "peaks", "summit", "highlands"],
+    },
+    CueRule {
+        attr: CueAttr::Scene,
+        value: "PLAZA",
+        phrases: &["plaza", "town square", "courtyard"],
+    },
+    // ---- clouds (WMO genera; compound names must precede their parts:
+    // "altocumulus" contains "cumulus", "altostratus" contains "stratus",
+    // "cumulonimbus" contains "nimbus") ----
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "NONE",
+        phrases: &["no clouds", "cloudless", "clear sky"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "CUMULONIMBUS",
+        phrases: &["cumulonimbus", "thunderhead", "thunder cloud", "storm cloud"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "NIMBOSTRATUS",
+        phrases: &["nimbostratus", "nimbus"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "CIRROCUMULUS",
+        phrases: &["cirrocumulus", "mackerel sky"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "CIRROSTRATUS",
+        phrases: &["cirrostratus", "halo clouds"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "ALTOCUMULUS",
+        phrases: &["altocumulus"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "ALTOSTRATUS",
+        phrases: &["altostratus"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "STRATOCUMULUS",
+        phrases: &["stratocumulus"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "STRATUS",
+        phrases: &["stratus", "overcast"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "CIRRUS",
+        phrases: &["cirrus", "mare's tails", "mares tails"],
+    },
+    CueRule {
+        attr: CueAttr::Clouds,
+        value: "CUMULUS",
+        phrases: &["cumulus", "clouds", "cloudy", "puffy clouds"],
+    },
+    // ---- time of day (specific compounds first: "midnight" before "night";
+    // "golden hour" only — never bare "golden" so "golden apples" stays food) ----
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "MIDNIGHT",
+        phrases: &["midnight", "middle of the night"],
+    },
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "DAWN",
+        phrases: &["sunrise", "daybreak", "dawn", "early morning", "morning"],
+    },
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "GOLDEN",
+        phrases: &["golden hour", "magic hour"],
+    },
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "TWILIGHT",
+        phrases: &["twilight", "sunset", "dusk", "evening"],
+    },
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "BLUE",
+        phrases: &["blue hour"],
+    },
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "NIGHT",
+        phrases: &["nighttime", "after dark", "night"],
+    },
+    CueRule {
+        attr: CueAttr::TimeOfDay,
+        value: "DAY",
+        phrases: &["daytime", "noon", "bright day", "sunny day", "sunny"],
+    },
 ];
 
 /// Scan plain-language text for world cues.
@@ -387,5 +672,63 @@ mod tests {
         let (patch, hits) = heard_cues("the quick brown fox jumps over the lazy dog");
         assert!(patch.is_empty());
         assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn holiday_theme_beats_generic_words() {
+        let (p, _) = heard_cues("cozy christmas village at dusk with falling snow and a feast of golden apples");
+        assert!(p.contains(&(CueAttr::Theme, "CHRISTMAS")));
+        assert!(p.contains(&(CueAttr::Atmosphere, "SNOW")));
+        assert!(p.contains(&(CueAttr::Food, "FEAST")));
+        // exactly one time: "dusk" -> TWILIGHT; "golden apples" must NOT be golden hour
+        let times: Vec<&str> = p.iter().filter(|(a, _)| *a == CueAttr::TimeOfDay).map(|(_, v)| *v).collect();
+        assert_eq!(times, vec!["TWILIGHT"]);
+    }
+
+    #[test]
+    fn atmosphere_specificity() {
+        let (p, _) = heard_cues("arctic midnight snowstorm under a silent-hill fog");
+        assert!(p.contains(&(CueAttr::Theme, "ARCTIC")));
+        assert!(p.contains(&(CueAttr::Atmosphere, "SNOWSTORM")));
+        assert!(p.contains(&(CueAttr::TimeOfDay, "MIDNIGHT")));
+
+        let (p2, _) = heard_cues("eerie fog rolling over the board");
+        assert!(p2.contains(&(CueAttr::Atmosphere, "EERIE")));
+
+        let (p3, _) = heard_cues("wet fog and drizzle");
+        assert!(p3.contains(&(CueAttr::Atmosphere, "WETFOG")));
+    }
+
+    #[test]
+    fn cloud_compounds_resolve_before_parts() {
+        for (text, want) in [
+            ("altocumulus sheep", "ALTOCUMULUS"),
+            ("cirrostratus halo", "CIRROSTRATUS"),
+            ("stratocumulus casting", "STRATOCUMULUS"),
+            ("nimbostratus drizzle", "NIMBOSTRATUS"),
+            ("a cumulonimbus tower", "CUMULONIMBUS"),
+            ("wispy cirrus", "CIRRUS"),
+            ("puffy cumulus", "CUMULUS"),
+            ("no clouds today", "NONE"),
+        ] {
+            let (p, _) = heard_cues(text);
+            let got: Vec<&str> = p.iter().filter(|(a, _)| *a == CueAttr::Clouds).map(|(_, v)| *v).collect();
+            assert_eq!(got, vec![want], "for {text:?}");
+        }
+    }
+
+    #[test]
+    fn scenes_and_times() {
+        let (p, _) = heard_cues("deep space galaxy with a midnight sky");
+        assert!(p.contains(&(CueAttr::Scene, "SPACE")));
+        assert!(p.contains(&(CueAttr::TimeOfDay, "MIDNIGHT")));
+
+        let (p2, _) = heard_cues("golden hour over the grand canyon");
+        assert!(p2.contains(&(CueAttr::Scene, "CANYON")));
+        assert!(p2.contains(&(CueAttr::TimeOfDay, "GOLDEN")));
+
+        let (p3, _) = heard_cues("sunny day at the beach");
+        assert!(p3.contains(&(CueAttr::Scene, "OCEAN")));
+        assert!(p3.contains(&(CueAttr::TimeOfDay, "DAY")));
     }
 }

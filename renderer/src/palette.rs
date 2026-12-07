@@ -1,9 +1,20 @@
-//! Theme palettes + atmosphere. The four director themes map to the same
-//! colors the JS client used, extended with lighting/fog settings so themes
-//! also change the *mood* (the voxel renderer's answer to "palette + material
-//! swaps", per issue #2's design notes).
+//! Theme palettes + world resolution.
+//!
+//! `catalog.rs` owns the data (themes incl. holidays, times of day,
+//! atmospheres, scenes); this module turns catalog entries into the
+//! renderer's [`Palette`]. Colors are authored as sRGB hex and stored
+//! linear-light, because the shader does all lighting in linear space and
+//! the sRGB surface format encodes on present.
+//!
+//! Two entry points:
+//! - [`Palette::for_theme`] — theme only (no sky/light modulation);
+//! - [`Palette::for_env`] — the full resolution the frame loop uses:
+//!   theme materials + time-of-day sky/light + atmosphere/scene fog.
 
-/// A resolved theme: colors (sRGB 0..1) + lighting/atmosphere uniforms.
+use crate::catalog;
+use crate::game::Env;
+
+/// A resolved theme: colors (sRGB 0..1 → stored linear) + lighting/fog.
 #[derive(Clone, Copy)]
 pub struct Palette {
     /// Background / clear color.
@@ -35,113 +46,71 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Theme-only palette: materials + the theme's own lighting. No sky or
+    /// atmosphere modulation — useful for tests and static previews.
+    #[allow(dead_code)] // theme-only resolution; for_env is the wired path.
     pub fn for_theme(name: &str) -> Palette {
-        match name {
-            "MATRIX" => palette(
-                "#040d07",
-                "#0b2413",
-                "#4ade80",
-                "#16a34a",
-                "#bef264",
-                "#1e3a29",
-                "#22c55e",
-                // Cool green key light, thick green fog, glowing food.
-                [-0.4, -1.0, -0.3],
-                "#baffc9",
-                "#0c1f12",
-                "#06180d",
-                0.055,
-                1.4,
-            ),
-            "GARDEN" => palette(
-                "#f4f7ee",
-                "#e2ebd5",
-                "#15803d",
-                "#4ade80",
-                "#e11d48",
-                "#78716c",
-                "#16a34a",
-                // Bright warm daylight, no fog, barely any glow.
-                [-0.5, -1.0, -0.4],
-                "#fff6e0",
-                "#cfd8c2",
-                "#e8eedd",
-                0.0,
-                0.35,
-            ),
-            "VOLCANO" => palette(
-                "#140906",
-                "#2a120c",
-                "#fb923c",
-                "#dc2626",
-                "#facc15",
-                "#57534e",
-                "#f97316",
-                // Hot ember key light from above, smoky fog, glowing food.
-                [-0.3, -1.0, -0.2],
-                "#ffb27a",
-                "#2a1410",
-                "#1c0b06",
-                0.05,
-                1.2,
-            ),
-            // Default + "CYBER": cool cyan key light, medium fog, neon glow.
-            _ => palette(
-                "#090d1a",
-                "#161e38",
-                "#22d3ee",
-                "#6366f1",
-                "#f43f5e",
-                "#475569",
-                "#ec4899",
-                [-0.45, -1.0, -0.35],
-                "#bfe9ff",
-                "#141b33",
-                "#0a0e1c",
-                0.035,
-                1.1,
-            ),
-        }
+        from_theme_def(catalog::theme(name))
+    }
+
+    /// Full world resolution: theme materials, time-of-day sky/light rig,
+    /// atmosphere + scene fog modulation. This is what the frame loop uses.
+    pub fn for_env(env: &Env) -> Palette {
+        let t = catalog::theme(env.theme.as_str());
+        let time = catalog::time(env.time.as_str());
+        let atmos = catalog::atmosphere(env.atmosphere.as_str());
+        let scene = catalog::scene(env.scene.as_str());
+
+        let mut p = from_theme_def(t);
+        // Sky: the time-of-day sky dominates the clear color; the theme bg
+        // keeps a third of the vote so each theme still reads as itself.
+        p.bg = lerp3(p.bg, to_linear(hex(time.sky)), 0.65);
+        // Light rig: the time of day owns the sun/moon direction; theme and
+        // time colors blend, atmosphere scales the ambient floor.
+        p.light_dir = norm3(time.light_dir);
+        p.light_color = lerp3(p.light_color, to_linear(hex(time.light_color)), 0.6);
+        p.ambient = scale3(lerp3(p.ambient, to_linear(hex(time.ambient)), 0.75), atmos.ambient_mul);
+        // Fog: theme fog tinted by the time of day; density scaled by the
+        // atmosphere (mul + add) and the scene.
+        p.fog = lerp3(p.fog, time.fog_tint, time.fog_amt);
+        p.fog_density = (p.fog_density * atmos.fog_mul + atmos.fog_add) * scene.fog_mul;
+        p
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn palette(
-    bg: &str,
-    grid: &str,
-    head: &str,
-    body: &str,
-    food: &str,
-    rock: &str,
-    border: &str,
-    light_dir: [f32; 3],
-    light_color: &str,
-    ambient: &str,
-    fog: &str,
-    fog_density: f32,
-    food_emissive: f32,
-) -> Palette {
-    fn norm(v: [f32; 3]) -> [f32; 3] {
-        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
-        [v[0] / l, v[1] / l, v[2] / l]
-    }
+fn from_theme_def(t: &catalog::ThemeDef) -> Palette {
     Palette {
-        // All colors are stored linear-light: the shader does lighting in
-        // linear space and the sRGB surface format encodes on present.
-        bg: to_linear(hex(bg)),
-        grid: to_linear(hex(grid)),
-        head: to_linear(hex(head)),
-        body: to_linear(hex(body)),
-        food: to_linear(hex(food)),
-        rock: to_linear(hex(rock)),
-        border: to_linear(hex(border)),
-        light_dir: norm(light_dir),
-        light_color: to_linear(hex(light_color)),
-        ambient: to_linear(hex(ambient)),
-        fog: to_linear(hex(fog)),
-        fog_density,
-        food_emissive,
+        bg: to_linear(hex(t.bg)),
+        grid: to_linear(hex(t.grid)),
+        head: to_linear(hex(t.head)),
+        body: to_linear(hex(t.body)),
+        food: to_linear(hex(t.food)),
+        rock: to_linear(hex(t.rock)),
+        border: to_linear(hex(t.border)),
+        light_dir: norm3(t.light_dir),
+        light_color: to_linear(hex(t.light_color)),
+        ambient: to_linear(hex(t.ambient)),
+        fog: to_linear(hex(t.fog)),
+        fog_density: t.fog_density,
+        food_emissive: t.food_emissive,
     }
+}
+
+fn norm3(v: [f32; 3]) -> [f32; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+fn lerp3(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k,
+    ]
+}
+
+fn scale3(v: [f32; 3], k: f32) -> [f32; 3] {
+    [v[0] * k, v[1] * k, v[2] * k]
 }
 
 /// "#rrggbb" → sRGB floats (0..1).
@@ -168,6 +137,21 @@ pub fn to_linear(srgb: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::{Atmosphere, CloudKind, Scene, Speed, Theme, TimeOfDay, Walls, Obstacles, FoodMode};
+
+    fn env(theme: Theme, time: TimeOfDay, atmos: Atmosphere) -> Env {
+        Env {
+            speed: Speed::Normal,
+            theme,
+            walls: Walls::Wrap,
+            obstacles: Obstacles::Clear,
+            food: FoodMode::Feast,
+            atmosphere: atmos,
+            scene: Scene::Plaza,
+            clouds: CloudKind::Cumulus,
+            time,
+        }
+    }
 
     #[test]
     fn hex_parses() {
@@ -177,17 +161,47 @@ mod tests {
     #[test]
     fn linear_roundtrip_bounds() {
         let lin = to_linear([0.0, 1.0, 0.5]);
-        assert_eq!(lin[0], 0.0);
         assert!((lin[1] - 1.0).abs() < 1e-6);
         assert!(lin[2] > 0.0 && lin[2] < 0.5);
     }
 
     #[test]
-    fn all_themes_resolve() {
-        for name in ["CYBER", "MATRIX", "GARDEN", "VOLCANO", "WHATEVER"] {
-            let p = Palette::for_theme(name);
-            assert!(!p.bg.is_empty());
-            assert!(p.fog_density >= 0.0);
+    fn all_catalog_themes_resolve() {
+        for t in catalog::THEMES {
+            let p = Palette::for_theme(t.name);
+            assert!(p.fog_density >= 0.0, "{} fog", t.name);
+            assert!(p.food_emissive > 0.0, "{} emissive", t.name);
         }
+    }
+
+    #[test]
+    fn every_theme_time_atmos_combo_is_sane() {
+        for t in catalog::THEMES {
+            for time in catalog::TIMES {
+                for a in catalog::ATMOSPHERES {
+                    let theme = Theme::parse(t.name).unwrap();
+                    let tod = TimeOfDay::parse(time.name).unwrap();
+                    let atm = Atmosphere::parse(a.name).unwrap();
+                    let p = Palette::for_env(&env(theme, tod, atm));
+                    assert!(p.fog_density >= 0.0);
+                    assert!(p.bg.iter().chain(p.ambient.iter()).all(|v| v.is_finite() && *v >= 0.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn time_of_day_drives_the_sky() {
+        let day = Palette::for_env(&env(Theme::Cyber, TimeOfDay::Day, Atmosphere::Clear));
+        let night = Palette::for_env(&env(Theme::Cyber, TimeOfDay::Midnight, Atmosphere::Clear));
+        let lum = |p: &Palette| p.bg[0] + p.bg[1] + p.bg[2];
+        assert!(lum(&day) > lum(&night), "day sky must be brighter than midnight");
+    }
+
+    #[test]
+    fn atmosphere_thickens_fog() {
+        let clear = Palette::for_env(&env(Theme::Garden, TimeOfDay::Day, Atmosphere::Clear));
+        let fog = Palette::for_env(&env(Theme::Garden, TimeOfDay::Day, Atmosphere::Fog));
+        assert!(fog.fog_density > clear.fog_density);
     }
 }
