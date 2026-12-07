@@ -117,6 +117,61 @@
           </div>
         </div>
 
+        <!-- Neuroevolution Arena: live leaderboard + learning curve + ghost replay -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 class="text-sm font-bold text-white">Neuroevolution Arena</h2>
+              <p class="text-[11px] text-slate-400">50-brain GA evolving live in WASI — each champion swaps into the server's <code class="font-mono text-cyan-400">/api/step</code> weights.</p>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span id="evo-gen-pill" class="font-mono text-[11px] px-2 py-1 rounded bg-slate-800 text-cyan-300 border border-slate-700">GEN — · POP —</span>
+              <button id="btn-evo-live" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">Live: On</button>
+              <button id="btn-evo-ghost" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Ghost: Off</button>
+              <button id="btn-evo-reset" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Reset Epoch</button>
+              <button id="btn-evo-export" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Export Best</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Live leaderboard -->
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">Leaderboard — current generation</div>
+              <table class="w-full text-[11px]">
+                <thead>
+                  <tr class="text-slate-500 text-left">
+                    <th class="pb-1 pr-2 font-mono font-normal">#</th>
+                    <th class="pb-1 pr-2 font-mono font-normal">FIT</th>
+                    <th class="pb-1 pr-2 font-mono font-normal">APPLES</th>
+                    <th class="pb-1 pr-2 font-mono font-normal">TICKS</th>
+                    <th class="pb-1 font-mono font-normal">STATUS</th>
+                  </tr>
+                </thead>
+                <tbody id="evo-leaderboard">
+                  <tr><td colspan="5" class="py-3 text-center text-slate-500">warming up…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <!-- Learning curve -->
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Fitness over generations</span>
+                <span id="evo-learning" class="text-[10px] font-mono text-emerald-300"></span>
+              </div>
+              <div id="evo-chart"><div class="h-28 flex items-center justify-center text-[11px] text-slate-500">fitness chart appears after generation 1</div></div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-x-4 gap-y-1 text-[10px] font-mono text-slate-500 border-t border-slate-800 pt-2">
+            <span id="evo-formula">fitness = 25 * apples_eaten + survival_ticks</span>
+            <span id="evo-arena">arena: WRAP · CLEAR · 6 apples · turbo</span>
+            <span id="evo-seed">epoch seed: —</span>
+            <span id="evo-atb">all-time best: —</span>
+            <span id="evo-livegen">live weights: embedded (gen 0)</span>
+            <span id="evo-ghost-info" class="text-violet-300"></span>
+          </div>
+        </div>
+
         <!-- On-Screen Controls for Manual Mode -->
         <div id="manual-controls" class="hidden bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
           <span class="text-xs text-slate-400">Use Arrow Keys / WASD or tap:</span>
@@ -765,6 +820,10 @@
         ctx.restore();
       }
 
+      // Ghost replay of an evolved champion (translucent violet trail, drawn
+      // under the live worm so the real run stays readable on top)
+      drawGhost();
+
       // Worm
       for (let i = game.worm.length - 1; i >= 0; i--) {
         const seg = game.worm[i];
@@ -813,6 +872,7 @@
       const interval = SPEED_MS[game.env.speed] || 95;
       if (ts - game.lastTick >= interval) {
         game.lastTick = ts;
+        if (!game.paused) stepGhost();
         stepGame();
       }
       drawGame(ts);
@@ -1021,6 +1081,218 @@
 
     window.addEventListener("resize", resizeCanvas);
 
+    // =========================================================================
+    // 5. Neuroevolution Arena — server-driven GA over 50 tiny autopilot brains
+    //    The loop is request-paced (no background scheduler inside wasm): every
+    //    GET /api/evolve/status evaluates exactly one generation, so this poll
+    //    IS the unattended evolution driver while the tab is open. Each polled
+    //    generation's champion swaps into the server's live /api/step weights.
+    // =========================================================================
+    const evo = {
+      live: true,
+      last: null,
+      ghost: { on: false, path: null, idx: 0, gen: 0, fitness: 0, apples: 0, ticks: 0 },
+    };
+
+    function fmtFit(n) {
+      return Number.isInteger(n) ? String(n) : Number(n).toFixed(1);
+    }
+
+    async function pollEvolve() {
+      if (!evo.live) return;
+      try {
+        const res = await fetch("/api/evolve/status");
+        if (!res.ok) return;
+        evo.last = await res.json();
+        renderEvoPanel();
+      } catch (e) {
+        // server briefly unreachable — skip this tick, keep the interval alive
+      }
+    }
+
+    function renderEvoPanel() {
+      const d = evo.last;
+      if (!d) return;
+      document.getElementById("evo-gen-pill").textContent = `GEN ${d.generation} · POP ${d.population}`;
+
+      const lb = document.getElementById("evo-leaderboard");
+      if (!d.leaderboard || d.leaderboard.length === 0) {
+        lb.innerHTML = `<tr><td colspan="5" class="py-3 text-center text-slate-500">no scored brains yet — generation ${d.generation + 1} running…</td></tr>`;
+      } else {
+        lb.innerHTML = d.leaderboard.map(r => `
+          <tr class="${r.rank === 1 ? "bg-cyan-500/10" : ""}">
+            <td class="py-1 pr-2 font-mono ${r.rank === 1 ? "text-cyan-300 font-bold" : "text-slate-400"}">${r.rank}</td>
+            <td class="py-1 pr-2 font-mono text-white">${fmtFit(r.fitness)}</td>
+            <td class="py-1 pr-2 font-mono text-rose-300">${r.apples}</td>
+            <td class="py-1 pr-2 font-mono text-slate-300">${r.ticks}</td>
+            <td class="py-1 font-mono">${r.elite
+              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px]">ELITE</span>'
+              : '<span class="text-slate-600 text-[10px]">—</span>'}</td>
+          </tr>`).join("");
+      }
+
+      renderChart(d.history || []);
+
+      document.getElementById("evo-formula").textContent = d.formula;
+      document.getElementById("evo-arena").textContent =
+        `arena: ${d.arena.walls} · ${d.arena.obstacles} · ${d.arena.food} apples · ${d.arena.turbo ? "turbo" : "normal"}`;
+      document.getElementById("evo-seed").textContent = `epoch seed: ${d.epoch_seed}`;
+      const atb = d.all_time_best;
+      document.getElementById("evo-atb").textContent = atb
+        ? `all-time best: ${fmtFit(atb.fitness)} (gen ${atb.generation}, ${atb.apples} apples)`
+        : "all-time best: —";
+      document.getElementById("evo-livegen").textContent = d.live_weights_generation > 0
+        ? `live weights: evolved gen ${d.live_weights_generation}`
+        : "live weights: embedded (gen 0)";
+
+      const h = d.history || [];
+      const learnEl = document.getElementById("evo-learning");
+      learnEl.textContent = (h.length >= 2 && h[0].best > 0)
+        ? `×${(h[h.length - 1].best / h[0].best).toFixed(2)} best vs gen 1`
+        : "";
+    }
+
+    function renderChart(history) {
+      const el = document.getElementById("evo-chart");
+      if (history.length === 0) {
+        el.innerHTML = '<div class="h-28 flex items-center justify-center text-[11px] text-slate-500">fitness chart appears after generation 1</div>';
+        return;
+      }
+      const W = 320, H = 112, PL = 28, PR = 6, PT = 12, PB = 14;
+      const maxF = Math.max(...history.map(h => h.best), 1) * 1.08;
+      const x = i => PL + (i / Math.max(history.length - 1, 1)) * (W - PL - PR);
+      const y = v => (H - PB) - (v / maxF) * (H - PB - PT);
+      const bestPts = history.map((h, i) => `${x(i).toFixed(1)},${y(h.best).toFixed(1)}`).join(" ");
+      const avgPts = history.map((h, i) => `${x(i).toFixed(1)},${y(h.avg).toFixed(1)}`).join(" ");
+      const area = `${PL.toFixed(1)},${H - PB} ${bestPts} ${x(history.length - 1).toFixed(1)},${H - PB}`;
+      const lastGen = history[history.length - 1].gen;
+      el.innerHTML =
+        `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">` +
+        `<polygon points="${area}" fill="#22d3ee" opacity="0.08"></polygon>` +
+        `<polyline points="${avgPts}" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3"></polyline>` +
+        `<polyline points="${bestPts}" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round"></polyline>` +
+        `<text x="${PL}" y="${PT - 2}" fill="#67e8f9" font-size="8" font-family="monospace">${Math.round(maxF / 1.08)}</text>` +
+        `<text x="4" y="${H - PB - 2}" fill="#475569" font-size="8" font-family="monospace">0</text>` +
+        `<text x="${PL - 3}" y="${H - 4}" fill="#475569" font-size="8" font-family="monospace" text-anchor="end">1</text>` +
+        `<text x="${W - PR}" y="${H - 4}" fill="#475569" font-size="8" font-family="monospace" text-anchor="end">gen ${lastGen}</text>` +
+        `</svg>` +
+        `<div class="flex gap-3 text-[10px] font-mono text-slate-500 mt-1">` +
+        `<span><span class="inline-block w-3 h-0.5 bg-cyan-400 align-middle mr-1"></span>best</span>` +
+        `<span><span class="inline-block w-3 border-t border-dashed border-slate-500 align-middle mr-1"></span>pop avg</span>` +
+        `</div>`;
+    }
+
+    // --- ghost replay: champion path overlaid on the live arena -------------
+    function stepGhost() {
+      const g = evo.ghost;
+      if (!g.on || !g.path || g.path.length === 0) return;
+      g.idx = (g.idx + 1) % g.path.length;
+    }
+
+    function drawGhost() {
+      const g = evo.ghost;
+      if (!g.on || !g.path || g.path.length === 0) return;
+      const n = g.path.length;
+      const TRAIL = Math.min(8, n);
+      for (let k = TRAIL - 1; k >= 0; k--) {
+        const seg = g.path[(((g.idx - k) % n) + n) % n];
+        const isHead = k === 0;
+        const pad = isHead ? 2 : 3;
+        ctx.save();
+        ctx.globalAlpha = isHead ? 0.5 : 0.34 * (1 - k / TRAIL) + 0.05;
+        ctx.fillStyle = "#a78bfa";
+        if (isHead) { ctx.shadowColor = "#a78bfa"; ctx.shadowBlur = 12; }
+        ctx.beginPath();
+        ctx.roundRect(seg[0] * cellSize + pad, seg[1] * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, isHead ? 7 : 5);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    async function refreshGhost() {
+      try {
+        const res = await fetch("/api/evolve/ghost");
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!d.path || d.path.length === 0) {
+          showToast("No champion run recorded yet");
+          setGhost(false);
+          return;
+        }
+        evo.ghost = { on: true, path: d.path, idx: 0, gen: d.generation, fitness: d.fitness, apples: d.apples, ticks: d.ticks };
+        syncGhostUI();
+      } catch (e) {
+        showToast("Ghost fetch failed");
+      }
+    }
+
+    function setGhost(on) {
+      evo.ghost.on = on;
+      if (!on) evo.ghost.path = null;
+      syncGhostUI();
+    }
+
+    function syncGhostUI() {
+      const btn = document.getElementById("btn-evo-ghost");
+      btn.textContent = evo.ghost.on ? "Ghost: On" : "Ghost: Off";
+      btn.className = evo.ghost.on
+        ? "px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white transition"
+        : "px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition";
+      document.getElementById("evo-ghost-info").textContent = (evo.ghost.on && evo.ghost.path)
+        ? `ghost: gen ${evo.ghost.gen} · ${evo.ghost.apples} apples · ${fmtFit(evo.ghost.fitness)} pts · ${evo.ghost.ticks}-step replay (canonical arena)`
+        : "";
+    }
+
+    async function resetEpoch() {
+      try {
+        const res = await fetch("/api/evolve/reset", { method: "POST" });
+        if (!res.ok) { showToast("Reset failed"); return; }
+        evo.last = await res.json();
+        setGhost(false);
+        renderEvoPanel();
+        showToast("Evolution reset — fresh 50-brain population, new epoch seed");
+      } catch (e) {
+        showToast("Reset failed");
+      }
+    }
+
+    async function exportBest() {
+      try {
+        const res = await fetch("/api/evolve/best");
+        if (res.status === 404) { showToast("No champion yet — let it evolve first"); return; }
+        if (!res.ok) { showToast("Export failed"); return; }
+        const cd = res.headers.get("content-disposition") || "";
+        const m = cd.match(/filename="?([^";]+)"?/);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = m ? m[1] : "worm-brain.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("Champion brain exported");
+      } catch (e) {
+        showToast("Export failed");
+      }
+    }
+
+    document.getElementById("btn-evo-live").addEventListener("click", () => {
+      evo.live = !evo.live;
+      const btn = document.getElementById("btn-evo-live");
+      btn.textContent = evo.live ? "Live: On" : "Live: Off";
+      btn.className = evo.live
+        ? "px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition"
+        : "px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition";
+    });
+    document.getElementById("btn-evo-ghost").addEventListener("click", () => {
+      if (evo.ghost.on) setGhost(false);
+      else refreshGhost();
+    });
+    document.getElementById("btn-evo-reset").addEventListener("click", resetEpoch);
+    document.getElementById("btn-evo-export").addEventListener("click", exportBest);
+
     // Boot
     window.onload = async () => {
       await initWasm();
@@ -1031,6 +1303,13 @@
       await applyEnvironmentPrompt(false);
       if (game.rafId) cancelAnimationFrame(game.rafId);
       game.rafId = requestAnimationFrame(gameLoop);
+      syncGhostUI();
+      pollEvolve();
+      // 600 ms pace: each poll evaluates one generation, and the short gap also
+      // keeps the component instance hot under `spin up` (its dev trigger drops
+      // idle instances after ~1 s; the production containerd shim holds one
+      // long-lived instance per pod, so this only matters for local demos).
+      setInterval(pollEvolve, 600);
     };
   </script>
 </body>

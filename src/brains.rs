@@ -26,21 +26,49 @@ pub fn featurize_env(text: &str) -> [f32; ENV_DIM] {
 
 fn relu(v: f32) -> f32 { if v > 0.0 { v } else { 0.0 } }
 
-/// Autopilot: 8 sensors -> 12 ReLU -> 3 actions. Returns (argmax, softmax probs).
+/// Swappable autopilot weights (worm #4 neuroevolution). The embedded trained
+/// weights are the default; the evolution arena swaps evolved brains in place —
+/// same 8 -> 12 ReLU -> 3 inference math, different numbers, so the existing
+/// inference path is unchanged.
+#[derive(Clone, Copy)]
+pub struct AutoWeights {
+    pub w1: [f32; 96], // 12x8, row-major
+    pub b1: [f32; 12],
+    pub w2: [f32; 36], // 3x12, row-major
+    pub b2: [f32; 3],
+}
+
+/// The trained weights shipped in `weights.rs` (build-script seeds 7 / 123).
+pub const EMBEDDED_AUTO: AutoWeights = AutoWeights {
+    w1: weights::AUTO_W1,
+    b1: weights::AUTO_B1,
+    w2: weights::AUTO_W2,
+    b2: weights::AUTO_B2,
+};
+
+impl AutoWeights {
+    /// Autopilot: 8 sensors -> 12 ReLU -> 3 actions. Returns (argmax, softmax probs).
+    pub fn step(&self, sensors: &[f32; 8]) -> (usize, [f32; 3]) {
+        let mut h = [0.0f32; 12];
+        for j in 0..12 {
+            let mut z = self.b1[j];
+            for i in 0..8 { z += self.w1[j * 8 + i] * sensors[i]; }
+            h[j] = relu(z);
+        }
+        let mut logits = [0.0f32; 3];
+        for k in 0..3 {
+            let mut z = self.b2[k];
+            for j in 0..12 { z += self.w2[k * 12 + j] * h[j]; }
+            logits[k] = z;
+        }
+        (argmax(&logits), softmax(&logits))
+    }
+}
+
+/// Autopilot on the embedded trained weights — the self-test parity anchor.
+/// `/api/step` uses the live (evolution-swapped) weights via `evolve::live_step`.
 pub fn step(sensors: &[f32; 8]) -> (usize, [f32; 3]) {
-    let mut h = [0.0f32; 12];
-    for j in 0..12 {
-        let mut z = weights::AUTO_B1[j];
-        for i in 0..8 { z += weights::AUTO_W1[j * 8 + i] * sensors[i]; }
-        h[j] = relu(z);
-    }
-    let mut logits = [0.0f32; 3];
-    for k in 0..3 {
-        let mut z = weights::AUTO_B2[k];
-        for j in 0..12 { z += weights::AUTO_W2[k * 12 + j] * h[j]; }
-        logits[k] = z;
-    }
-    (argmax(&logits), softmax(&logits))
+    EMBEDDED_AUTO.step(sensors)
 }
 
 /// Director: 128 featurized -> 16 ReLU -> 14 logits -> argmax over 5 heads.

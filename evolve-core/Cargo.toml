@@ -1,0 +1,10 @@
+[package]
+name = "evolve-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+description = "Deterministic neuroevolution core for the worm lab: arena sim, GA, generation state"
+
+[dependencies]
+# Intentionally dependency-free: pure std so the crate links and tests natively
+# (the Spin crate cannot link wasi:http imports outside wasm32 targets).

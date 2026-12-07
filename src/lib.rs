@@ -1,7 +1,9 @@
 //! Worm Lab brains as a Spin HTTP component.
 //! The two trained MLPs (autopilot + environment director) behind a JSON API,
 //! plus the original game UI, a batch compare endpoint, a self-test, request
-//! stats, and a rolling prompt board.
+//! stats, a rolling prompt board, and the neuroevolution arena (worm #4):
+//! a 50-brain population evolves live and swaps its champions into the
+//! autopilot weights served by `/api/step`.
 use http_body_util::BodyExt;
 use spin_sdk::http::{IntoResponse, Request, Response, StatusCode};
 use spin_sdk::http_service;
@@ -9,6 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 mod brains;
+mod evolve;
 mod weights;
 
 const UI: &str = include_str!("../ui/index.html");
@@ -47,6 +50,7 @@ mod stats {
     pub static META: AtomicUsize = AtomicUsize::new(0);
     pub static SELFTEST: AtomicUsize = AtomicUsize::new(0);
     pub static STATS: AtomicUsize = AtomicUsize::new(0);
+    pub static EVOLVE: AtomicUsize = AtomicUsize::new(0);
     pub static HTML: AtomicUsize = AtomicUsize::new(0);
     pub static OTHER: AtomicUsize = AtomicUsize::new(0);
     pub fn bump(c: &AtomicUsize) { c.fetch_add(1, Ordering::Relaxed); }
@@ -83,14 +87,27 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                     "GET /healthz     liveness",
                     "GET /api         this page",
                     "GET /api/meta    model card",
-                    "POST /api/step   {sensors:[8]} -> {action,label,probs}",
+                    "POST /api/step   {sensors:[8]} -> {action,label,probs} (live evolved weights)",
                     "POST /api/director {text} -> {speed,theme,walls,obstacles,food}",
                     "POST /api/director/compare {texts:[..]} -> [patches]",
                     "GET /api/selftest  curated-prompt + sensor parity check",
                     "GET /api/stats   in-component request counters",
                     "POST /api/prompt  {text} -> append to prompt board",
-                    "GET /api/prompt   last 10 prompt-board entries"
+                    "GET /api/prompt   last 10 prompt-board entries",
+                    "GET /api/evolve/status  generation, best fitness, chart history, leaderboard (polling advances one generation)",
+                    "POST /api/evolve/advance  run one generation now",
+                    "POST /api/evolve/reset  {seed?} -> fresh 50-brain population",
+                    "GET /api/evolve/ghost   best brain of latest generation (replay path)",
+                    "GET /api/evolve/live    currently-live autopilot weights",
+                    "GET /api/evolve/best    all-time best brain export (JSON download)"
                 ],
+                "evolution": {
+                    "population": 50,
+                    "formula": "fitness = 25 * apples_eaten + survival_ticks (episode capped at 300 ticks)",
+                    "arena": "WRAP walls, CLEAR obstacles, 6 apples, turbo sensor",
+                    "loop": "request-driven: each /api/evolve/status poll evaluates + breeds one generation; the UI polls every 0.6 s",
+                    "live_swap": "each completed generation swaps its champion brain into the /api/step autopilot weights; embedded trained weights remain the generation-0 default"
+                },
                 "provenance": "weights ported from build_worm_wasm.py (seeds 7 and 123)"
             })))
         }
@@ -99,7 +116,10 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
             let body = read_body(req).await?;
             let v: serde_json::Value = serde_json::from_slice(&body)?;
             let sensors = parse_sensors(&v)?;
-            let (action, probs) = brains::step(&sensors);
+            // Live weights: evolution swaps the champion brain in each
+            // generation; before any evolution runs these are the embedded
+            // trained weights, so the inference path is unchanged.
+            let (action, probs) = evolve::live_step(&sensors);
             let label = ["straight", "left", "right"][action];
             Ok(json(200, serde_json::json!({"action": action, "label": label, "probs": probs})))
         }
@@ -181,10 +201,20 @@ async fn handle(req: Request) -> anyhow::Result<impl IntoResponse> {
                 "meta": stats::META.load(Ordering::Relaxed),
                 "selftest": stats::SELFTEST.load(Ordering::Relaxed),
                 "stats": stats::STATS.load(Ordering::Relaxed),
+                "evolve": stats::EVOLVE.load(Ordering::Relaxed),
                 "other": stats::OTHER.load(Ordering::Relaxed),
                 "prompt_board": PROMPTS.lock().unwrap().len()
             })))
         }
+        ("GET", "/api/evolve/status") => Ok(evolve::status()),
+        ("POST", "/api/evolve/advance") => Ok(evolve::advance()),
+        ("POST", "/api/evolve/reset") => {
+            let body = read_body(req).await?;
+            Ok(evolve::reset(&body))
+        }
+        ("GET", "/api/evolve/ghost") => Ok(evolve::ghost()),
+        ("GET", "/api/evolve/live") => Ok(evolve::live()),
+        ("GET", "/api/evolve/best") => Ok(evolve::best_export()),
         _ => {
             stats::bump(&stats::OTHER);
             Ok(json(404, serde_json::json!({"error": "not found", "path": path})))
@@ -203,6 +233,7 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 <li><code>curl -X POST HOST/api/director/compare -d '{"texts":["slow zen garden","turbo cyberpunk feast"]}'</code></li>
 <li><code>curl HOST/api/selftest</code> &middot; <code>curl HOST/api/meta</code> &middot; <code>curl HOST/api/stats</code></li>
 <li><code>curl -X POST HOST/api/prompt -d '{"text":"matrix hacker terminal with food frenzy"}'</code> then <code>curl HOST/api/prompt</code></li>
+<li><code>curl HOST/api/evolve/status</code> &middot; <code>curl HOST/api/evolve/ghost</code> &middot; <code>curl HOST/api/evolve/best</code> &middot; <code>curl -X POST HOST/api/evolve/reset</code> &mdash; the 50-brain neuroevolution arena</li>
 </ul>
 <p><a href="/">back to the game</a></p>
 "#;
@@ -247,7 +278,7 @@ fn resp(status: u16, ctype: &str, body: String) -> Response<String> {
 
 fn html(body: &str) -> Response<String> { resp(200, "text/html; charset=utf-8", body.to_string()) }
 
-fn json(status: u16, value: serde_json::Value) -> Response<String> {
+pub(crate) fn json(status: u16, value: serde_json::Value) -> Response<String> {
     resp(status, "application/json", serde_json::to_string(&value).unwrap())
 }
 

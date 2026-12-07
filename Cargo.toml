@@ -12,5 +12,7 @@ anyhow = "1"
 spin-sdk = "8.0.0"
 serde_json = "1"
 http-body-util = "0.1"
+evolve-core = { path = "evolve-core" }
 
 [workspace]
+members = ["evolve-core"]
