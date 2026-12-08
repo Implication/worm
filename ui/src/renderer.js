@@ -400,25 +400,69 @@ import { createSkyClouds } from './rigs/skyclouds.js';
       const cam = {
         az: THREE.MathUtils.degToRad(38), el: THREE.MathUtils.degToRad(41),
         dist: 23, target: new THREE.Vector3(0, 0.4, 0), shake: 0, headYaw: Math.PI / 2,
+        free: false, // free-roam: camera detaches from the worm while it plays
       };
-      const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el;
+      const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
 
-      let dragging = false, lastX = 0, lastY = 0;
+      // Pointer state: one pointer orbits (right-button or shift-drag pans),
+      // two pointers pinch-zoom. Pan deltas queue up and are applied in the
+      // render loop, where the camera basis is known.
+      const pointers = new Map();
+      let panMode = false, pinchDist = 0, pinchCamDist = 0;
+      let panDX = 0, panDY = 0;
+      const panRight = new THREE.Vector3(), panUp = new THREE.Vector3();
+      const clampTarget = () => {
+        const lx = COLS / 2 + 14, lz = ROWS / 2 + 14;
+        cam.target.x = Math.max(-lx, Math.min(lx, cam.target.x));
+        cam.target.z = Math.max(-lz, Math.min(lz, cam.target.z));
+        cam.target.y = Math.max(0.4, Math.min(10, cam.target.y));
+      };
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       canvas.addEventListener("pointerdown", (e) => {
-        dragging = true; lastX = e.clientX; lastY = e.clientY;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         canvas.style.cursor = "grabbing";
-        canvas.setPointerCapture(e.pointerId);
+        if (pointers.size === 2) {
+          const [a, b] = [...pointers.values()];
+          pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+          pinchCamDist = cam.dist;
+        } else {
+          panMode = e.button === 2 || e.shiftKey;
+        }
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
       });
       canvas.addEventListener("pointermove", (e) => {
-        if (!dragging) return;
-        cam.az -= (e.clientX - lastX) * 0.006;
-        cam.el = Math.max(0.32, Math.min(1.25, cam.el + (e.clientY - lastY) * 0.004));
-        lastX = e.clientX; lastY = e.clientY;
+        const p = pointers.get(e.pointerId);
+        if (!p) return;
+        const dx = e.clientX - p.x, dy = e.clientY - p.y;
+        p.x = e.clientX; p.y = e.clientY;
+        if (pointers.size === 2) {
+          const [a, b] = [...pointers.values()];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d > 10 && pinchDist > 10) {
+            cam.dist = Math.max(9, Math.min(60, pinchCamDist * pinchDist / d));
+          }
+          return;
+        }
+        if (panMode) { panDX += dx; panDY += dy; }
+        else {
+          cam.az -= dx * 0.006;
+          cam.el = Math.max(0.32, Math.min(1.25, cam.el + dy * 0.004));
+        }
       });
-      const endDrag = () => { dragging = false; canvas.style.cursor = "grab"; };
-      canvas.addEventListener("pointerup", endDrag);
-      canvas.addEventListener("pointercancel", endDrag);
-      canvas.addEventListener("dblclick", () => { cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; });
+      const endPointer = (e) => {
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2) pinchDist = 0;
+        if (pointers.size === 0) { panMode = false; canvas.style.cursor = "grab"; }
+      };
+      canvas.addEventListener("pointerup", endPointer);
+      canvas.addEventListener("pointercancel", endPointer);
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        cam.dist = Math.max(9, Math.min(60, cam.dist * Math.exp(e.deltaY * 0.0012)));
+      }, { passive: false });
+      canvas.addEventListener("dblclick", () => {
+        cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
+      });
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
       const occ = new Uint8Array(GROUND_N);
@@ -913,14 +957,24 @@ import { createSkyClouds } from './rigs/skyclouds.js';
         // Camera: smooth follow on the head + decaying death shake. The follow
         // target is clamped near the board so edge cells never pan the view
         // into empty space; distance widens on narrow viewports to keep the
-        // whole diorama framed.
-        if (n > 0 && segPos[0]) {
+        // whole diorama framed. Free-roam detaches the camera from the worm.
+        if (n > 0 && segPos[0] && !cam.free) {
           const clampX = COLS / 2 - 5, clampZ = ROWS / 2 - 3.5;
           tmpVec.set(
             Math.max(-clampX, Math.min(clampX, segPos[0].x)),
             0.4,
             Math.max(-clampZ, Math.min(clampZ, segPos[0].z)));
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 3.2));
+        }
+        // Free-roam pan: shift the target along the camera's screen plane.
+        if (panDX || panDY) {
+          const k = cam.dist * 0.0016;
+          panRight.setFromMatrixColumn(camera.matrixWorld, 0);
+          panUp.setFromMatrixColumn(camera.matrixWorld, 1);
+          cam.target.addScaledVector(panRight, -panDX * k);
+          cam.target.addScaledVector(panUp, panDY * k);
+          clampTarget();
+          panDX = 0; panDY = 0;
         }
         cam.shake *= Math.exp(-dt * 5.0);
         const shX = (Math.random() - 0.5) * cam.shake * 0.9;
@@ -954,6 +1008,10 @@ import { createSkyClouds } from './rigs/skyclouds.js';
         snapSegments: () => { segPos.length = 0; },
         get fps() { return fps; },
         get shake() { return cam.shake; },
+        get freeCam() { return cam.free; },
+        toggleFreeCam() { cam.free = !cam.free; return cam.free; },
+        get camDist() { return cam.dist; },
+        get headPos() { return segPos[0] ? [+segPos[0].x.toFixed(2), +segPos[0].z.toFixed(2)] : null; },
         get clearColorHex() { return "#" + clearColor.getHexString(); },
         get wallsVisible() { return walls.visible; },
         get weather() { return game.env.weather; },
