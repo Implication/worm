@@ -399,7 +399,7 @@
         palette: { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
         atmosphere: { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
         chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
-        fruits: ["apple", "gem"],
+        fruits: ["datacore", "gem"],
         audio: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.3, del: 0.2 }, death: "sub" },
       },
       MATRIX: {
@@ -555,6 +555,22 @@
       cherry: [[0.30, 0.30, 0.30, -0.16, 0.24, 0.06, "food"], [0.28, 0.28, 0.28, 0.16, 0.26, -0.06, "lite"], [0.05, 0.26, 0.05, -0.10, 0.50, 0.02, "stem"], [0.05, 0.26, 0.05, 0.12, 0.52, -0.02, "stem"]],
       star:   [[0.26, 0.26, 0.26, 0, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, -0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0, 0.34, 0.21, "gold"], [0.15, 0.15, 0.15, 0, 0.34, -0.21, "gold"]],
       gem:    [[0.34, 0.46, 0.34, 0, 0.30, 0, "food"], [0.22, 0.20, 0.22, 0, 0.60, 0, "lite"]],
+      // Cyber Data Core: gunmetal corner brackets around a glowing core with
+      // three orbiting micro-voxels (the fruit spin carries the orbit).
+      datacore: [
+        [0.36, 0.36, 0.36, 0, 0.36, 0, "food"],
+        [0.13, 0.13, 0.13, 0.28, 0.62, 0.28, "chrome"],
+        [0.13, 0.13, 0.13, -0.28, 0.62, 0.28, "chrome"],
+        [0.13, 0.13, 0.13, 0.28, 0.62, -0.28, "chrome"],
+        [0.13, 0.13, 0.13, -0.28, 0.62, -0.28, "chrome"],
+        [0.13, 0.13, 0.13, 0.28, 0.14, 0.28, "chrome"],
+        [0.13, 0.13, 0.13, -0.28, 0.14, 0.28, "chrome"],
+        [0.13, 0.13, 0.13, 0.28, 0.14, -0.28, "chrome"],
+        [0.13, 0.13, 0.13, -0.28, 0.14, -0.28, "chrome"],
+        [0.09, 0.09, 0.09, 0.46, 0.38, 0, "lite"],
+        [0.09, 0.09, 0.09, -0.23, 0.38, 0.4, "lite"],
+        [0.09, 0.09, 0.09, -0.23, 0.38, -0.4, "lite"],
+      ],
       berry:  [[0.40, 0.38, 0.40, 0, 0.26, 0, "food"], [0.26, 0.24, 0.26, 0.04, 0.50, -0.03, "lite"], [0.10, 0.10, 0.10, -0.02, 0.66, 0.02, "leaf"]],
       // Holiday shapes — roles are palette-driven (food/lite) or fixed
       // (stem/leaf/gold), so each theme's food color tints its own treats.
@@ -1889,6 +1905,7 @@
       const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
       const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
       const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
+      const matChrome = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.28, metalness: 0.7 });
 
       // Pumpkin stem: rides the head, visible only for headStyle "pumpkin".
       const pumpkinStem = new THREE.Mesh(box, matStem);
@@ -1897,7 +1914,7 @@
       pumpkinStem.visible = false;
       head.add(pumpkinStem);
       const roleMeshes = {};
-      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold })) {
+      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold, chrome: matChrome })) {
         let maxParts = 1;
         for (const shape of Object.values(FRUIT_SHAPES)) {
           let n = 0;
@@ -2098,6 +2115,10 @@
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
       const occ = new Uint8Array(GROUND_N);
+      const trailEnergy = new Float32Array(GROUND_N); // CYBER reactive-floor decay field
+      const ripples = [];  // expanding square shockwaves (eat / death)
+      const cyberTrail = new THREE.Color("#22d3ee");
+      const cyberTrace = new THREE.Color("#155e75");
       let appliedTheme = "", appliedWalls = "";
       const gridA = new THREE.Color(), gridB = new THREE.Color();
       let fps = 60;
@@ -2132,14 +2153,349 @@
         return m;
       }
 
+      // ---- CYBER rig: persistent animated night-city elements -------------
+      // Everything that ticks per-frame lives here (never in the rebuilt decor
+      // group) so handles survive theme swaps; the whole rig is theme-gated.
+      const CYBER_TOWERS = [
+        { x: -24, z: -17, w: 4.5, d: 4.5, h: 11 }, { x: -17, z: -20, w: 3.5, d: 4.0, h: 15 },
+        { x: -10, z: -19, w: 4.0, d: 3.5, h: 8 },  { x: -3, z: -21, w: 5.0, d: 4.0, h: 13 },
+        { x: 5, z: -19, w: 3.5, d: 3.5, h: 9 },    { x: 12, z: -20, w: 4.0, d: 4.0, h: 16 },
+        { x: 21, z: -17, w: 4.5, d: 4.0, h: 10 },  { x: 24, z: -8, w: 4.0, d: 5.0, h: 12 },
+        { x: 23, z: 1, w: 3.5, d: 4.5, h: 8 },     { x: 24, z: 9, w: 4.5, d: 5.0, h: 14 },
+        { x: 16, z: 18, w: 4.0, d: 4.0, h: 9 },    { x: 8, z: 20, w: 5.0, d: 4.0, h: 12 },
+        { x: -1, z: 19, w: 4.0, d: 3.5, h: 7 },    { x: -10, z: 20, w: 4.5, d: 4.0, h: 14 },
+        { x: -19, z: 18, w: 4.0, d: 4.5, h: 10 },  { x: -25, z: -5, w: 4.0, d: 5.0, h: 9 },
+        { x: -25, z: 4, w: 3.5, d: 5.0, h: 13 },
+      ];
+
+      const cyber = { group: new THREE.Group(), mats: [] };
+      scene.add(cyber.group);
+      cyber.group.visible = false;
+
+      cyber.beaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444, fog: false, transparent: true });
+      cyber.mats.push(cyber.beaconMat);
+
+      // Animated neon billboard: scrolling pixel canvas, nearest-filtered.
+      const bbCanvas = document.createElement("canvas");
+      bbCanvas.width = 96; bbCanvas.height = 64;
+      const bbCtx = bbCanvas.getContext("2d");
+      const bbTex = new THREE.CanvasTexture(bbCanvas);
+      bbTex.magFilter = THREE.NearestFilter;
+      bbTex.minFilter = THREE.NearestFilter;
+      const bbMat = new THREE.MeshBasicMaterial({ map: bbTex, fog: false, toneMapped: false });
+      cyber.mats.push(bbMat);
+      for (const [bx, by, bz, ry] of [[-17, 12.4, -17.6, 0.35], [12, 13.4, -17.6, -0.35]]) {
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.2), bbMat);
+        pl.position.set(bx, by, bz);
+        pl.rotation.y = ry;
+        cyber.group.add(pl);
+      }
+      function drawBillboard(ts) {
+        bbCtx.fillStyle = "#05080e";
+        bbCtx.fillRect(0, 0, 96, 64);
+        const t = (ts * 0.02) | 0;
+        for (let col = 0; col < 12; col++) {
+          const h = 8 + ((col * 37 + t) % 40);
+          bbCtx.fillStyle = col % 3 === 0 ? "#22d3ee" : col % 3 === 1 ? "#ec4899" : "#facc15";
+          bbCtx.fillRect(col * 8 + 1, 64 - h, 6, h);
+          bbCtx.fillStyle = "#0b1220";
+          bbCtx.fillRect(col * 8 + 2, 64 - h + 2, 2, 2);
+        }
+        // scanline sweep
+        const sy = 64 - ((ts * 0.05) % 64);
+        bbCtx.fillStyle = "rgba(255,255,255,0.35)";
+        bbCtx.fillRect(0, sy, 96, 2);
+        bbTex.needsUpdate = true;
+      }
+
+      // Hover-traffic: instanced cars looping rectangular lanes over the city.
+      const TRAFFIC_MAX = 24;
+      const trafficMat = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+      const traffic = new THREE.InstancedMesh(box, trafficMat, TRAFFIC_MAX);
+      traffic.frustumCulled = false;
+      traffic.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      cyber.group.add(traffic);
+      const LANES = [
+        { hw: 19.5, hz: 15.5, y: 2.6, dir: 1, color: 0x22d3ee },
+        { hw: 23.0, hz: 18.5, y: 4.2, dir: -1, color: 0xf472b6 },
+        { hw: 26.5, hz: 21.5, y: 5.6, dir: 1, color: 0x22d3ee },
+      ];
+      const trafficState = Array.from({ length: TRAFFIC_MAX }, (_, i) => {
+        const lane = LANES[i % LANES.length];
+        const perim = 4 * (lane.hw + lane.hz);
+        return { lane, s: ((i / TRAFFIC_MAX) * perim + Math.random() * 6) % perim, speed: 5.5 + Math.random() * 3.5 };
+      });
+      function updateTraffic(dt) {
+        for (let i = 0; i < TRAFFIC_MAX; i++) {
+          const c = trafficState[i];
+          const { hw, hz } = c.lane;
+          const perim = 4 * (hw + hz);
+          c.s = (c.s + c.speed * dt * c.lane.dir + perim) % perim;
+          let t = c.s, x = 0, z = 0, alongX = true;
+          if (t < 2 * hw) { x = -hw + t; z = -hz; alongX = true; }
+          else if ((t -= 2 * hw) < 2 * hz) { x = hw; z = -hz + t; alongX = false; }
+          else if ((t -= 2 * hz) < 2 * hw) { x = hw - t; z = hz; alongX = true; }
+          else { t -= 2 * hw; x = -hw; z = hz - t; alongX = false; }
+          dummy.position.set(x, c.lane.y + Math.sin(c.s * 0.35) * 0.12, z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(alongX ? 0.62 : 0.24, 0.16, alongX ? 0.24 : 0.62);
+          dummy.updateMatrix();
+          traffic.setMatrixAt(i, dummy.matrix);
+          tmpColor.setHex(c.lane.color);
+          traffic.setColorAt(i, tmpColor);
+        }
+        traffic.instanceMatrix.needsUpdate = true;
+        if (traffic.instanceColor) traffic.instanceColor.needsUpdate = true;
+      }
+
+      // Steam vents: rising, expanding, fading voxel plumes at street corners.
+      const STEAM_MAX = 24;
+      const steamMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, fog: false, transparent: true, opacity: 0.16 });
+      const steam = new THREE.InstancedMesh(box, steamMat, STEAM_MAX);
+      steam.frustumCulled = false;
+      steam.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      cyber.group.add(steam);
+      const STEAM_VENTS = [[17.5, 13], [-17.5, -13], [-16, 13.5], [18, -12.5]];
+      const steamState = Array.from({ length: STEAM_MAX }, (_, i) => ({
+        vent: STEAM_VENTS[i % STEAM_VENTS.length], t: Math.random(), rate: 0.28 + Math.random() * 0.2,
+      }));
+      function updateSteam(dt) {
+        for (let i = 0; i < STEAM_MAX; i++) {
+          const p = steamState[i];
+          p.t += dt * p.rate;
+          if (p.t > 1) p.t -= 1;
+          const k = p.t;
+          dummy.position.set(p.vent[0] + Math.sin(k * 7 + i) * 0.35 * k, 0.15 + k * 3.4, p.vent[1] + Math.cos(k * 5 + i) * 0.3 * k);
+          dummy.rotation.set(0, k * 2, 0);
+          const s = 0.18 + k * 0.5;
+          dummy.scale.set(s, s * 0.8, s);
+          dummy.updateMatrix();
+          steam.setMatrixAt(i, dummy.matrix);
+        }
+        steam.instanceMatrix.needsUpdate = true;
+      }
+
+      // Searchlight cones sweeping from two corner pylons.
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee, fog: false, transparent: true, opacity: 0.055,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      });
+      cyber.mats.push(beamMat);
+      const beams = [];
+      for (const [px, pz, phase] of [[-16.5, -12.5, 0], [16.5, 12.5, Math.PI]]) {
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(2.6, 15, 4, 1, true), beamMat);
+        beam.position.set(px, 3.2 + 7.5, pz);
+        beam.rotation.x = Math.PI;
+        beam.rotation.y = phase;
+        cyber.group.add(beam);
+        beams.push(beam);
+      }
+
+      // WRAP portals: translucent edge emitters + sliding scanline pulses.
+      const portalMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee, fog: false, transparent: true, opacity: 0.16,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      const scanMat = new THREE.MeshBasicMaterial({
+        color: 0x9beffb, fog: false, transparent: true, opacity: 0.55,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      cyber.mats.push(portalMat, scanMat);
+      const portalGroup = new THREE.Group();
+      cyber.group.add(portalGroup);
+      const halfW = COLS / 2 + 0.35, halfH = ROWS / 2 + 0.35;
+      const scans = [];
+      for (const horiz of [true, false]) {
+        for (const side of [-1, 1]) {
+          const strip = new THREE.Mesh(box, portalMat);
+          if (horiz) { strip.scale.set(COLS + 0.7, 1.1, 0.1); strip.position.set(0, 0.55, side * halfH); }
+          else { strip.scale.set(0.1, 1.1, ROWS + 0.7); strip.position.set(side * halfW, 0.55, 0); }
+          portalGroup.add(strip);
+          const scan = new THREE.Mesh(box, scanMat);
+          if (horiz) { scan.scale.set(0.7, 1.15, 0.14); }
+          else { scan.scale.set(0.14, 1.15, 0.7); }
+          portalGroup.add(scan);
+          scans.push({ mesh: scan, horiz, side, phase: Math.random() * Math.PI * 2 });
+        }
+      }
+
+      // Targeting reticles under every data-core pickup.
+      const RET_MAX = 64;
+      const reticleMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee, fog: false, transparent: true, opacity: 0.45,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      cyber.mats.push(reticleMat);
+      const reticles = new THREE.InstancedMesh(box, reticleMat, RET_MAX);
+      reticles.frustumCulled = false;
+      reticles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      cyber.group.add(reticles);
+
+      // Neural-link spine: pulsing energy strip along the worm's back.
+      const spineMat = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+      const spine = new THREE.InstancedMesh(box, spineMat, BODY_MAX);
+      spine.frustumCulled = false;
+      spine.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      spine.count = 0;
+      cyber.group.add(spine);
+      let cyberSurgeUntil = 0;
+      let sparkTimer = 0;
+
+      // Cybernetic head rig: chassis plating, visor with scanner glint,
+      // side vents, antennae. Parented to the head so it rides all face anim.
+      const cyberHead = new THREE.Group();
+      cyberHead.visible = false;
+      head.add(cyberHead);
+      const matGun = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.32 });
+      const matVisor = new THREE.MeshBasicMaterial({ color: 0x22d3ee, fog: false, toneMapped: false });
+      const matGlint = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false });
+      const matTip = new THREE.MeshBasicMaterial({ color: 0xec4899, fog: false, toneMapped: false });
+      cyber.mats.push(matGun, matVisor, matGlint, matTip);
+      const chassis = new THREE.Mesh(box, matGun);
+      chassis.scale.set(0.99, 0.66, 0.72);
+      chassis.position.set(0, 0.02, -0.12);
+      cyberHead.add(chassis);
+      const crown = new THREE.Mesh(box, matGun);
+      crown.scale.set(0.7, 0.1, 0.62);
+      crown.position.set(0, 0.36, -0.1);
+      cyberHead.add(crown);
+      const visor = new THREE.Mesh(box, matVisor);
+      visor.scale.set(0.78, 0.09, 0.06);
+      visor.position.set(0, 0.33, 0.5);
+      cyberHead.add(visor);
+      const glint = new THREE.Mesh(box, matGlint);
+      glint.scale.set(0.1, 0.11, 0.07);
+      glint.position.set(0, 0.33, 0.53);
+      cyberHead.add(glint);
+      const jaw = new THREE.Mesh(box, matGun);
+      jaw.scale.set(0.56, 0.14, 0.12);
+      jaw.position.set(0, -0.3, 0.46);
+      cyberHead.add(jaw);
+      const vents = [];
+      for (const side of [-1, 1]) {
+        const vent = new THREE.Mesh(box, matGun);
+        vent.scale.set(0.08, 0.34, 0.42);
+        vent.position.set(0.5 * side, 0.02, -0.05);
+        cyberHead.add(vent);
+        const slit = new THREE.Mesh(box, matVisor);
+        slit.scale.set(0.02, 0.22, 0.05);
+        slit.position.set(0.55 * side, 0.02, -0.05);
+        cyberHead.add(slit);
+        const ant = new THREE.Mesh(box, matGun);
+        ant.scale.set(0.035, 0.3, 0.035);
+        ant.position.set(0.3 * side, 0.52, -0.22);
+        cyberHead.add(ant);
+        const tip = new THREE.Mesh(box, matTip);
+        tip.scale.set(0.06, 0.06, 0.06);
+        tip.position.set(0.3 * side, 0.7, -0.22);
+        cyberHead.add(tip);
+        vents.push({ slit, tip });
+      }
+
+      function updateCyberRig(dt, ts) {
+        if (!cyber.group.visible) return;
+        const isCyber = game.env.theme === "CYBER";
+        drawBillboard(ts);
+        updateTraffic(dt);
+        updateSteam(dt);
+        for (let i = 0; i < beams.length; i++) beams[i].rotation.y += (i ? -0.25 : 0.25) * dt;
+        cyber.beaconMat.opacity = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(ts * 0.006));
+        portalGroup.visible = isCyber && game.env.walls === "WRAP";
+        if (portalGroup.visible) {
+          for (const s of scans) {
+            const k = Math.sin(ts * 0.0009 + s.phase);
+            s.mesh.position.x = s.horiz ? k * (COLS / 2) : s.side * halfW;
+            s.mesh.position.z = s.horiz ? s.side * halfH : k * (ROWS / 2);
+          }
+        }
+        // Reticles under data-core pickups: pulsing square outlines on the floor.
+        let ri = 0;
+        for (const f of game.foods) {
+          if (f.shape !== "datacore" || ri + 4 > RET_MAX) continue;
+          const w = 0.85 + 0.14 * Math.sin(ts * 0.005 + f.phase);
+          const wx = f.x - cx, wz = f.y - cz;
+          const bars = [[0, -w, w * 2, 0.09], [0, w, w * 2, 0.09], [-w, 0, 0.09, w * 2], [w, 0, 0.09, w * 2]];
+          for (const [dx, dz, sx, sz] of bars) {
+            dummy.position.set(wx + dx, 0.03, wz + dz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sx, 0.02, sz);
+            dummy.updateMatrix();
+            reticles.setMatrixAt(ri++, dummy.matrix);
+          }
+        }
+        reticles.count = ri;
+        reticles.instanceMatrix.needsUpdate = true;
+        // Head rig scanner + vent pulse.
+        if (cyberHead.visible) {
+          glint.position.x = 0.33 * Math.sin(ts * 0.004);
+          const pulse = 0.6 + 0.4 * Math.sin(ts * 0.008);
+          matVisor.color.setRGB(0.13 * pulse + 0.05, 0.83 * pulse, 0.93 * pulse);
+          for (const v of vents) v.tip.scale.setScalar(0.05 + 0.02 * pulse);
+        }
+      }
+
       const DECOR_BUILDERS = {
         CYBER() {
-          const towers = [[-16, -14, 2.4, 9], [-20.5, -9.5, 2, 6], [-13.5, -19, 2.8, 12], [-22, -17, 2.2, 8], [14.5, -16, 2, 7], [-17, 11.5, 2.4, 5], [16, 11.5, 2, 4.5]];
-          for (const [x, z, w, h] of towers) {
-            db(x, -0.5, z, w, h, w, "#151d36");
-            db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, "#22d3ee", "#22d3ee", 1.5);
-            db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, "#ec4899", "#ec4899", 1.5);
-            db(x, -0.5 + h + 0.3, z, 0.3, 0.6, 0.3, "#ec4899", "#ec4899", 2.2);
+          const body = ["#151d36", "#10182c", "#1a2340"];
+          const beacons = [];
+          CYBER_TOWERS.forEach((t, ti) => {
+            db(t.x, -0.5, t.z, t.w, t.h, t.d, body[ti % body.length]);
+            const uh = t.h * 0.34;
+            db(t.x, -0.5 + t.h, t.z, t.w * 0.62, uh, t.d * 0.62, body[(ti + 1) % body.length]);
+            db(t.x, -0.5 + t.h * 0.38, t.z, t.w + 0.08, 0.12, t.d + 0.08, "#22d3ee", "#22d3ee", 1.5);
+            db(t.x, -0.5 + t.h * 0.68, t.z, t.w + 0.08, 0.12, t.d + 0.08, "#ec4899", "#ec4899", 1.5);
+            // Rooftop greebles: AC units, and a water tank on the taller blocks.
+            db(t.x - t.w * 0.25, -0.5 + t.h, t.z + t.d * 0.2, 0.55, 0.34, 0.55, "#334155");
+            db(t.x + t.w * 0.22, -0.5 + t.h, t.z - t.d * 0.24, 0.45, 0.26, 0.45, "#293548");
+            if (t.h > 10) {
+              for (const [lx, lz] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]])
+                db(t.x + lx * t.w * 0.5, -0.5 + t.h, t.z + lz * t.d * 0.5, 0.08, 0.5, 0.08, "#1f2937");
+              db(t.x, -0.5 + t.h + 0.5, t.z, t.w * 0.42, 0.8, t.d * 0.42, "#3b4a63");
+              db(t.x, -0.5 + t.h + 1.3, t.z, t.w * 0.46, 0.14, t.d * 0.46, "#22d3ee", "#22d3ee", 1.2);
+            }
+            if (t.h >= 12) {
+              db(t.x, -0.5 + t.h + uh, t.z, 0.09, 1.5, 0.09, "#334155");
+              beacons.push([t.x, -0.5 + t.h + uh + 1.6, t.z]);
+            }
+            // Fire escapes on the arena-facing wall of every third tower.
+            if (ti % 3 === 0) {
+              const fz = t.z + (t.z < 0 ? t.d / 2 + 0.12 : -(t.d / 2 + 0.12));
+              for (let f = 0; f < 3; f++)
+                db(t.x, -0.5 + t.h * (0.25 + f * 0.22), fz, t.w * 0.55, 0.07, 0.16, "#2b3852");
+            }
+          });
+          // Blinking aviation beacons: one instanced draw, shared blink material.
+          const bm = new THREE.InstancedMesh(box, cyber.beaconMat, beacons.length);
+          bm.frustumCulled = false;
+          beacons.forEach(([x, y, z], i) => {
+            dummy.position.set(x, y, z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.setScalar(0.16);
+            dummy.updateMatrix();
+            bm.setMatrixAt(i, dummy.matrix);
+          });
+          bm.instanceMatrix.needsUpdate = true;
+          decorGroup.add(bm);
+          // Sidewalk: two-step curb ringing the arena.
+          db(0, -0.5, -(ROWS / 2 + 0.5), COLS + 2, 0.18, 1, "#2b3852");
+          db(0, -0.5, ROWS / 2 + 0.5, COLS + 2, 0.18, 1, "#2b3852");
+          db(-(COLS / 2 + 0.5), -0.5, 0, 1, 0.18, ROWS, "#2b3852");
+          db(COLS / 2 + 0.5, -0.5, 0, 1, 0.18, ROWS, "#2b3852");
+          db(0, -0.5, -(ROWS / 2 + 1.5), COLS + 4, 0.1, 1, "#1f2a40");
+          db(0, -0.5, ROWS / 2 + 1.5, COLS + 4, 0.1, 1, "#1f2a40");
+          db(-(COLS / 2 + 1.5), -0.5, 0, 1, 0.1, ROWS + 2, "#1f2a40");
+          db(COLS / 2 + 1.5, -0.5, 0, 1, 0.1, ROWS + 2, "#1f2a40");
+          // Corner pylons (searchlights sweep from these).
+          for (const [px, pz] of [[-16.5, -12.5], [16.5, 12.5], [-16.5, 12.5], [16.5, -12.5]]) {
+            db(px, -0.5, pz, 0.7, 3.2, 0.7, "#1e293b");
+            db(px, 2.7, pz, 0.8, 0.35, 0.8, "#22d3ee", "#22d3ee", 1.8);
+          }
+          // Street lamps ringing the sidewalk.
+          for (let i = 0; i < 12; i++) {
+            const ang = (i / 12) * Math.PI * 2;
+            const lx = Math.cos(ang) * 18.5, lz = Math.sin(ang) * 14.5;
+            db(lx, -0.5, lz, 0.12, 1.7, 0.12, "#334155");
+            db(lx, 1.2, lz, 0.34, 0.14, 0.34, "#7dd3fc", "#7dd3fc", 2.2);
           }
         },
         MATRIX() {
@@ -2453,6 +2809,9 @@
         matAppleLite.emissive.set(pal.food);
         glowMat.color.set(pal.food);
         walls.visible = game.env.walls === "SOLID";
+        const isCyber = game.env.theme === "CYBER";
+        cyber.group.visible = isCyber;
+        cyberHead.visible = isCyber;
 
         moteMode = atm.motes;
         for (let i = 0; i < MOTE_MAX; i++) {
@@ -2493,6 +2852,8 @@
           dust.setColorAt(idx, tmpColor);
         }
         dustDirty = true;
+        // Big bursts (eat / death) kick off a floor ripple; sparks don't.
+        if (power >= 0.9) ripples.push({ x: gx, y: gy, t: performance.now() });
       }
 
       function death(seg) {
@@ -2503,7 +2864,10 @@
         deadUntil = performance.now() + 1100;
       }
 
-      function chew() { chewUntil = performance.now() + 380; }
+      function chew() {
+        chewUntil = performance.now() + 380;
+        cyberSurgeUntil = performance.now() + 520;
+      }
 
       // Face animation: blink timer, pupil tracking toward the nearest fruit
       // (converted into head-local space), chew cycle, and a dizzy dead face.
@@ -2637,6 +3001,34 @@
         markAll(game.rocks);
         markAll(game.foods);
         markAll(game.worm);
+
+        // CYBER reactive floor: decay the trail field, deposit under the head,
+        // expand eat/death ripples as square wavefronts.
+        const isCyber = game.env.theme === "CYBER";
+        if (isCyber) {
+          const decay = Math.exp(-dt / 0.22);
+          for (let i = 0; i < GROUND_N; i++) trailEnergy[i] = trailEnergy[i] > 0.004 ? trailEnergy[i] * decay : 0;
+          if (game.worm.length) {
+            const h0 = game.worm[0];
+            if (h0.x >= 0 && h0.x < COLS && h0.y >= 0 && h0.y < ROWS) trailEnergy[h0.y * COLS + h0.x] = 1;
+          }
+          for (let r = ripples.length - 1; r >= 0; r--) {
+            const rp = ripples[r];
+            const rad = (ts - rp.t) / 90;
+            if (rad > 5) { ripples.splice(r, 1); continue; }
+            const ring = Math.max(1, Math.floor(rad));
+            for (let dy = -ring; dy <= ring; dy++) {
+              for (let dx = -ring; dx <= ring; dx++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+                const gx = rp.x + dx, gy = rp.y + dy;
+                if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+                const e = 1 - rad / 5;
+                if (e > trailEnergy[gy * COLS + gx]) trailEnergy[gy * COLS + gx] = e;
+              }
+            }
+          }
+        }
+
         for (let y = 0; y < ROWS; y++) {
           for (let x = 0; x < COLS; x++) {
             const i = y * COLS + x;
@@ -2644,6 +3036,15 @@
             const o = occ[i];
             if (o === 2) tmpColor.multiplyScalar(0.62);
             else if (o === 1) tmpColor.multiplyScalar(0.85);
+            if (isCyber) {
+              // Circuit traces + grates baked into the tile hash, plus the
+              // worm's fading neon trail (hot near the head, cool as it dies).
+              const hsh = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+              if ((hsh & 15) === 0) tmpColor.lerp(cyberTrace, 0.3);
+              else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
+              const te = trailEnergy[i];
+              if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
+            }
             // Melt the outermost tiles toward the horizon color so the field
             // reads as an island in an open world rather than a boxed board.
             const edge = Math.min(x, COLS - 1 - x, y, ROWS - 1 - y);
@@ -2697,6 +3098,39 @@
         body.count = bodyCount;
         body.instanceMatrix.needsUpdate = true;
         if (body.instanceColor) body.instanceColor.needsUpdate = true;
+
+        // Neural-link spine: pulsing energy strip along the worm's back.
+        if (isCyber && bodyCount > 0) {
+          const surge = ts < cyberSurgeUntil ? 0.8 : 0;
+          let si = 0;
+          for (let i = 1; i < n && si < BODY_MAX; i++) {
+            const sp = segPos[i];
+            if (!sp) continue;
+            const t = i / Math.max(1, n - 1);
+            const s = 0.84 - 0.3 * t;
+            dummy.position.set(sp.x, s + 0.03, sp.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.14, 0.05, s * 0.62);
+            dummy.updateMatrix();
+            spine.setMatrixAt(si, dummy.matrix);
+            const wave = 0.3 + 0.7 * Math.max(0, Math.sin(ts * 0.006 - i * 0.55)) + surge;
+            tmpColor.setRGB(0.13 * wave, 0.83 * wave, 0.93 * wave);
+            spine.setColorAt(si, tmpColor);
+            si++;
+          }
+          spine.count = si;
+          spine.instanceMatrix.needsUpdate = true;
+          if (spine.instanceColor) spine.instanceColor.needsUpdate = true;
+          // TURBO: the tail drags pink sparks.
+          if (game.env.speed === "TURBO" && n > 2) {
+            sparkTimer -= dt;
+            if (sparkTimer <= 0) {
+              sparkTimer = 0.07;
+              const tail = game.worm[n - 1];
+              burst(tail.x, tail.y, "#f472b6", 2, 0.6);
+            }
+          } else sparkTimer = 0;
+        } else spine.count = 0;
 
         // Rocks: deterministic per-cell jitter so pillars never shimmer.
         let rockCount = 0;
@@ -2758,6 +3192,7 @@
         updateMotes(dt, ts);
         updateRain(dt, ts);
         updateFireworks(dt);
+        updateCyberRig(dt, ts);
 
         // Storm lightning: brief global intensity spike on a random timer.
         if (flashChance && ts > nextFlashAt) {
@@ -2799,7 +3234,8 @@
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, fwMat, ...decorMats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, fwMat, ...decorMats, ...cyber.mats]) m.dispose();
+        bbTex.dispose();
         box.dispose();
         scleraGeo.dispose();
         pupilGeo.dispose();
@@ -2825,6 +3261,13 @@
         get foodGlow() { return matApple.emissiveIntensity; },
         get headLightI() { return headLight.intensity; },
         get dustAlive() { let c = 0; for (const p of dustState) if (p.alive) c++; return c; },
+        get cyberVisible() { return cyber.group.visible; },
+        get cyberHeadVisible() { return cyberHead.visible; },
+        get trafficCount() { return traffic.count; },
+        get spineCount() { return spine.count; },
+        get reticleCount() { return reticles.count; },
+        get portalsVisible() { return portalGroup.visible; },
+        get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
       };
     }
 
@@ -2902,6 +3345,13 @@
       clearColor: voxel3D ? voxel3D.clearColorHex : null,
       wallsVisible: voxel3D ? voxel3D.wallsVisible : null,
       dustAlive: voxel3D ? voxel3D.dustAlive : 0,
+      cyberVisible: voxel3D ? voxel3D.cyberVisible : null,
+      cyberHeadVisible: voxel3D ? voxel3D.cyberHeadVisible : null,
+      trafficCount: voxel3D ? voxel3D.trafficCount : 0,
+      spineCount: voxel3D ? voxel3D.spineCount : 0,
+      reticleCount: voxel3D ? voxel3D.reticleCount : 0,
+      portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
+      trailAlive: voxel3D ? voxel3D.trailAlive : 0,
       wormLen: game.worm.length,
       foods: game.foods.length,
       score: game.score,
