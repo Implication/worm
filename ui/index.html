@@ -2160,7 +2160,8 @@
             const r = 25 + ((i * 37) % 8);
             const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
             const w = 2 + ((i * 13) % 5) * 0.55;
-            const h = 5.5 + ((i * 29) % 9);
+            let h = 5.5 + ((i * 29) % 9);
+            if (z < -10 && h < 10) h = 10 + ((i * 23) % 6);  // north-arc boost fills the top band
             db(x, -0.5, z, w, h, w, i % 2 ? DARKER : "#111a38");
             if (h > 11) {  // mast + beacon on the tallest
               db(x, -0.5 + h, z, 0.16, 1.1, 0.16, DARKER);
@@ -2212,7 +2213,7 @@
             const r = 33 + ((i * 29) % 8);
             const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
             const w = 2.6 + ((i * 17) % 5) * 0.5;
-            const h = 7 + ((i * 31) % 10);
+            const h = z < -10 ? 9 + ((i * 31) % 8) : 6 + ((i * 31) % 7);
             ring2.push([x, z, w, h, i % 2 ? "#0c142e" : "#0f1838"]);
             if (i % 6 === 2) db(x, -0.5 + h, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
             const len = Math.hypot(x, z) || 1;
@@ -2277,6 +2278,17 @@
           for (const [rx, rz, rh, c, ei, flick] of [[-16.6, -0.8, 3.0, CY, 1.75, true], [8.8, -14.5, 2.6, PK, 1.9, false], [7.5, 10.4, 2.2, IN, 1.7, false]]) {
             const panel = db(rx, -0.5 + rh, rz, 0.9, 0.5, 0.12, c, c, ei);
             if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0052, ph: 2.9 });
+          }
+
+          // Far-district ad screens: mid-height emissive panels standing in the
+          // far-ring gaps so the upper band of the frame reads as city, not open
+          // gradient. Tops may clip at extreme pan states — skyline class, fine.
+          for (const [ax, az, c, ei, flick] of [[-8, -19, CY, 2.05, true], [2.5, -23.5, PK, 1.85, false], [12, -21, IN, 1.95, false]]) {
+            db(ax - 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
+            db(ax + 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
+            const panel = db(ax, 1.0, az, 2.6, 1.4, 0.14, c, c, ei);
+            if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0046, ph: 4.2 });
+            db(ax, 1.35, az + 0.09, 1.7, 0.34, 0.06, "#f8fafc", "#f8fafc", 1.9);
           }
 
           // Mid ring: the original seven towers plus three new blocks closing
