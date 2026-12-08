@@ -23,7 +23,7 @@ const game = {
   rafId: null,
 };
 
-const canvas = document.getElementById("game-canvas");
+const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
 const ctx = canvas.getContext("2d");
 let cellSize = 24;
 
