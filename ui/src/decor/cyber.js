@@ -6,11 +6,13 @@ export const CITY = {
   trackB: { y: 3.5, x: -19.2, z0: -21, z1: 21 },   // side monorail, runs z
 };
 export const cityFlicker = [];          // {m, base, sp, ph} billboard materials
+export const cityHazards = [];          // {m, base, sp, ph} amber hazard strobes
 export const cityState = { beaconMat: null };  // pulsing antenna-tip material
 
 export function build(ctx) {
   const { db, THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
   cityFlicker.length = 0;
+  cityHazards.length = 0;
   cityState.beaconMat = null;
   const CY = "#22d3ee", PK = "#ec4899", IN = "#6366f1";
   const DARK = "#151d36", DARKER = "#0e1530", ROAD = "#0d142c";
@@ -23,7 +25,7 @@ export function build(ctx) {
   // from {almost-dark, sparse, half, mostly-lit, all-nighter} so the
   // skyline reads as midnight — some rooms awake, most not.
   const fracOf = (seed) => [0.1, 0.2, 0.35, 0.55, 0.8][(seed * 7 + 3) % 5];
-  const winGrid = (x, z, w, h, nx, nz, seed, pal, fracMul = 1) => {
+  const winGrid = (x, z, w, h, nx, nz, seed, pal, fracMul = 1, out = wins) => {
     const cols = Math.max(1, Math.floor((w - 0.3) / 0.45));
     const rows = Math.max(1, Math.floor((h - 0.4) / 0.6));
     const wide = Math.abs(nx) >= Math.abs(nz);
@@ -32,7 +34,7 @@ export function build(ctx) {
       const lat = (c - (cols - 1) / 2) * 0.42;
       const wy = -0.1 + r * 0.6;
       const col = pal[(c + r + seed) % pal.length];
-      wins.push(wide
+      out.push(wide
         ? [x + nx * (w / 2 + 0.05), wy, z + lat, col]
         : [x + lat, wy, z + nz * (w / 2 + 0.05), col]);
     }
@@ -244,7 +246,7 @@ export function build(ctx) {
     db(lx, -0.5, lz, 0.09, 1.75, 0.09, "#2a3352");
     db(lx, 1.25, lz, 0.24, 0.12, 0.24, CY, CY, 2.0);
   }
-  for (const [lx2, lz2] of [[-2.5, 11.45], [9.5, 11.45], [2.5, 13.75], [-13.2, -2.5]]) {
+  for (const [lx2, lz2] of [[-2.5, 11.45], [9.5, 11.45], [1.2, 13.75], [-13.2, -2.5]]) {
     db(lx2, -0.5, lz2, 0.09, 1.75, 0.09, "#2a3352");
     db(lx2, 1.25, lz2, 0.24, 0.12, 0.24, CY, CY, 2.0);
   }
@@ -544,6 +546,22 @@ export function build(ctx) {
   PKC(11.55, 2.98, -13.15, PCARS[2]);
   PKC(12.45, 0.88, -13.15, PCARS[2]);
   PKC(12.45, 2.98, -13.15, PCARS[3]);
+  // Flats district + broken garage: shoulders of the new streets, the
+  // derelict lots, and cars racked inside the open-deck garage.
+  PKC(-4.6, -0.4, 14.15, PCARS[2], 0.08);
+  PKC(-7.4, -0.4, 13.4, PCARS[0], -0.12, "x");
+  PKC(-7.35, -0.4, 19.9, PCARS[4], 0.06, "x");
+  PKC(-2.2, -0.4, 19.7, PCARS[1], -0.05, "x");
+  PKC(4.3, -0.4, 17.2, PCARS[3], 0.1, "x");
+  PKC(1.4, -0.4, 13.2, PCARS[5], -0.08, "x");
+  PKC(9.2, -0.4, 15.9, PCARS[0], 0.14);
+  PKC(-9.6, -0.4, 19.8, PCARS[2], -0.1, "x");
+  PKC(0.6, -0.4, 20.2, PCARS[1], 0.05);
+  PKC(2.6, -0.4, 21.4, PCARS[4], -0.13);
+  PKC(4.0, -0.4, 20.0, PCARS[3], 0.09);
+  PKC(0.9, 1.51, 21.0, PCARS[2], -0.06);
+  PKC(2.8, 1.51, 20.2, PCARS[0], 0.12);
+  PKC(0.8, 3.09, 21.0, PCARS[5], 0.04);
   const pkMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.8, metalness: 0.1, fog: false });
   decorMats.push(pkMat);
   const pkMesh = new THREE.InstancedMesh(box, pkMat, parked.length);
@@ -622,5 +640,378 @@ export function build(ctx) {
   }
   db(-10.8, -0.5, 10.1, 0.09, 1.6, 0.09, "#2a3352");
   db(-10.8, 1.1, 10.1, 0.22, 0.12, 0.22, CY, CY, 2.0);
+
+  // ---- The Flats: the broken side of the city (south of the board). ----
+  // Same neon vocabulary as the north district, run down: patched streets,
+  // skeletal frames, collapsed wings, hazard strobes where the power
+  // half-works. Two new streets + a spur complete the grid so the district
+  // reads as connected instead of cut off.
+  db(-6.0, -0.5, 17.2, 1.7, 0.05, 10.8, ROAD);   // S1 runs z from the cross street
+  db(-3.0, -0.5, 18.5, 22, 0.05, 1.7, ROAD);     // S2 runs x
+  db(2.5, -0.5, 15.1, 1.4, 0.05, 5.1, ROAD);     // S3 spur: cross street -> S2
+  const fdashes = [];
+  for (let z2 = 12.4; z2 <= 22.0; z2 += 1.5) fdashes.push([-6.0, z2, 0.16, 0.75]);
+  for (let x2 = -13.4; x2 <= 7.4; x2 += 1.7) fdashes.push([x2, 18.5, 0.8, 0.16]);
+  for (let z2 = 13.2; z2 <= 17.0; z2 += 1.5) fdashes.push([2.5, z2, 0.16, 0.75]);
+  const fdashMesh = new THREE.InstancedMesh(box, dashMat, fdashes.length);
+  fdashMesh.frustumCulled = false;
+  fdashes.forEach(([dx, dz, sx, sz], i) => {
+    dummy.position.set(dx, -0.42, dz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sx, 0.05, sz);
+    dummy.updateMatrix();
+    fdashMesh.setMatrixAt(i, dummy.matrix);
+  });
+  decorGroup.add(fdashMesh);
+
+  // Ruin bodies: stepped blocks, a skeleton frame, a collapsed warehouse,
+  // derelict sheds, the broken garage. One instanced draw.
+  const ruins = [];  // [x, yBase, z, sx, sy, sz, color]
+  const RU = (x, y, z, sx, sy, sz, c) => ruins.push([x, y, z, sx, sy, sz, c]);
+  const SCORCH = "#0a0f1e";
+  // R1 stepped block
+  RU(-10.8, -0.5, 14.7, 3.0, 2.6, 2.6, DARK);
+  RU(-10.5, 2.1, 14.5, 2.2, 1.7, 2.0, DARKER);
+  RU(-10.2, 3.8, 14.3, 1.3, 1.1, 1.2, DARK);
+  // R2 skeleton frame — posts, floor slabs, one surviving wall
+  for (const [px2, pz2] of [[-14.3, 15.6], [-12.3, 15.6], [-14.3, 17.4], [-12.3, 17.4]])
+    RU(px2, -0.5, pz2, 0.16, 4.2, 0.16, "#232c4e");
+  RU(-13.3, 1.3, 16.5, 2.3, 0.12, 2.1, DARKER);
+  RU(-13.3, 2.5, 16.5, 2.3, 0.12, 2.1, DARKER);
+  RU(-13.3, 3.7, 16.5, 2.3, 0.12, 2.1, DARK);
+  RU(-14.32, -0.5, 16.5, 0.1, 4.2, 2.1, DARK);
+  // R3 collapsed warehouse — main block, crumpled wing, scorch face
+  RU(-8.6, -0.5, 16.9, 2.6, 2.3, 2.2, DARKER);
+  RU(-7.5, -0.5, 17.8, 1.3, 0.85, 1.4, DARK);
+  RU(-8.6, 0.2, 15.77, 1.4, 1.2, 0.06, SCORCH);
+  // R4/R5 derelict sheds (kept low south of S2)
+  RU(-11.5, -0.5, 21.2, 2.2, 1.6, 1.8, DARK);
+  RU(-12.2, 1.1, 21.6, 0.8, 0.5, 0.7, DARKER);
+  for (const [px2, pz2] of [[-9.5, 20.8], [-7.7, 20.8], [-9.5, 22.4], [-7.7, 22.4]])
+    RU(px2, -0.5, pz2, 0.14, 1.5, 0.14, "#232c4e");
+  RU(-8.6, 1.0, 21.6, 2.1, 0.14, 1.9, DARKER);
+  RU(-8.6, -0.5, 22.45, 2.1, 0.9, 0.1, DARK);
+  // R6 damaged mid-rise + R7 L-warehouse
+  RU(-2.7, -0.5, 14.5, 2.0, 3.6, 1.9, DARKER);
+  RU(-2.7, 1.1, 13.52, 1.2, 1.0, 0.06, SCORCH);
+  RU(-0.4, -0.5, 16.4, 2.2, 2.6, 1.6, DARK);
+  RU(0.9, -0.5, 17.1, 1.2, 1.9, 1.3, DARKER);
+  // R8 stepped block + R9 tenement
+  RU(7.7, -0.5, 16.5, 2.4, 2.8, 2.2, DARK);
+  RU(8.0, 2.3, 16.2, 1.5, 1.4, 1.3, DARKER);
+  RU(9.9, -0.5, 13.8, 1.7, 3.0, 1.6, DARKER);
+  // R10 broken open-deck garage — snapped deck, sheared post
+  RU(2.2, 1.25, 20.8, 4.8, 0.16, 3.4, DARK);
+  RU(0.9, 2.85, 20.8, 2.2, 0.14, 3.4, DARKER);
+  RU(4.0, 2.85, 21.4, 1.8, 0.14, 2.2, DARKER);
+  RU(-0.1, -0.5, 19.3, 0.2, 3.35, 0.2, "#232c4e");
+  RU(2.2, -0.5, 19.3, 0.2, 3.35, 0.2, "#232c4e");
+  RU(4.5, -0.5, 19.3, 0.2, 1.75, 0.2, "#232c4e");
+  RU(-0.1, -0.5, 22.3, 0.2, 3.35, 0.2, "#232c4e");
+  RU(2.2, -0.5, 22.3, 0.2, 3.35, 0.2, "#232c4e");
+  RU(4.5, -0.5, 22.3, 0.2, 0.9, 0.2, "#232c4e");
+  // R11 ruined shed
+  RU(5.8, -0.5, 21.5, 1.6, 1.4, 1.6, DARK);
+  RU(6.4, 0.9, 21.9, 0.7, 0.4, 0.6, DARKER);
+  const ruinMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, metalness: 0.03, fog: false });
+  decorMats.push(ruinMat);
+  const ruinMesh = new THREE.InstancedMesh(box, ruinMat, ruins.length);
+  ruinMesh.frustumCulled = false;
+  ruins.forEach(([rx, ry, rz, sx, sy, sz, c], i) => {
+    dummy.position.set(rx, ry + sy / 2, rz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    ruinMesh.setMatrixAt(i, dummy.matrix);
+    ruinMesh.setColorAt(i, tmpColor.set(c));
+  });
+  decorGroup.add(ruinMesh);
+
+  // Worn-street clutter: rubble, barricades, potholes, patch plates,
+  // manholes. One instanced draw (ground-based like the props draw).
+  const wear = [];  // [x, z, sx, sy, sz, color, rotY]
+  const W = (x, z, sx, sy, sz, c, rot = 0) => wear.push([x, z, sx, sy, sz, c, rot]);
+  const RUB = ["#2a3352", "#39415f", "#232c4e"];
+  for (const [rx2, rz2, rs] of [
+    [-7.2, 17.2, 0.4], [-6.9, 17.9, 0.3], [-7.6, 18.2, 0.34], [-6.8, 16.9, 0.26], [-7.9, 17.6, 0.3],
+    [-13.9, 15.9, 0.3], [-12.7, 17.1, 0.26], [-13.1, 15.4, 0.34],
+    [4.9, 22.0, 0.3], [5.3, 22.4, 0.26], [-11.9, 20.6, 0.34], [-11.2, 21.9, 0.26],
+  ]) W(rx2, rz2, rs, rs * 0.6, rs * 0.85, RUB[Math.abs(Math.round(rx2 * 7 + rz2 * 3)) % 3], (rx2 + rz2) % 1);
+  W(-6.95, 18.05, 1.0, 0.42, 0.12, "#f59e0b", 0.5);
+  W(-6.95, 18.05, 0.9, 0.12, 0.15, "#f8fafc", 0.5);
+  W(-8.1, 15.55, 1.0, 0.42, 0.12, "#f59e0b", -0.2);
+  W(0.9, 19.35, 1.0, 0.42, 0.12, "#f59e0b", 0.1);
+  W(3.5, 12.85, 1.0, 0.42, 0.12, "#f59e0b", 0.35);
+  W(-6.2, 14.2, 0.5, 0.02, 0.4, "#070c1c");
+  W(-5.7, 16.8, 0.42, 0.02, 0.5, "#070c1c", 0.4);
+  W(-6.3, 20.4, 0.55, 0.02, 0.4, "#070c1c", -0.3);
+  W(-10.2, 18.3, 0.45, 0.02, 0.5, "#070c1c", 0.2);
+  W(1.8, 18.7, 0.5, 0.02, 0.42, "#070c1c");
+  W(-1.4, 12.9, 0.4, 0.02, 0.45, "#070c1c", 0.5);
+  W(-9.4, 18.8, 0.8, 0.015, 0.55, "#141d3c", 0.15);
+  W(-3.2, 18.2, 0.7, 0.015, 0.5, "#141d3c");
+  W(2.5, 14.6, 0.6, 0.015, 0.7, "#141d3c", 0.3);
+  W(-6.0, 12.4, 0.9, 0.015, 0.5, "#141d3c", -0.2);
+  W(5.6, 18.8, 0.7, 0.015, 0.5, "#141d3c", 0.4);
+  W(-6.0, 15.6, 0.3, 0.02, 0.3, "#1c2542");
+  W(-2.0, 18.5, 0.3, 0.02, 0.3, "#1c2542");
+  W(2.5, 16.2, 0.28, 0.02, 0.28, "#1c2542");
+  W(-12.0, 12.9, 0.3, 0.02, 0.3, "#1c2542");
+  const wearMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, metalness: 0.03, fog: false });
+  decorMats.push(wearMat);
+  const wearMesh = new THREE.InstancedMesh(box, wearMat, wear.length);
+  wearMesh.frustumCulled = false;
+  wear.forEach(([wx, wz, sx, sy, sz, c, rot], i) => {
+    dummy.position.set(wx, -0.5 + sy / 2, wz);
+    dummy.rotation.set(0, rot, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    wearMesh.setMatrixAt(i, dummy.matrix);
+    wearMesh.setColorAt(i, tmpColor.set(c));
+  });
+  decorGroup.add(wearMesh);
+
+  // Dead street lamps (power half-out) + one amber lamp still on the
+  // hazard circuit.
+  db(-7.25, -0.5, 14.9, 0.09, 1.75, 0.09, "#2a3352");
+  db(-7.25, 1.25, 14.9, 0.24, 0.12, 0.24, "#141d3c");
+  db(0.7, -0.5, 19.9, 0.09, 1.75, 0.09, "#2a3352");
+  db(0.7, 1.25, 19.9, 0.24, 0.12, 0.24, "#141d3c");
+  db(-4.85, -0.5, 20.7, 0.09, 1.75, 0.09, "#2a3352");
+  const lampH = db(-4.85, 1.25, 20.7, 0.24, 0.12, 0.24, "#f59e0b", "#f59e0b", 1.8);
+  cityHazards.push({ m: lampH.material, base: 1.8, sp: 0.0031, ph: 2.6 });
+
+  // Hazard strobes: double-flash amber where the district's power
+  // half-works. Unique emissive intensities keep each light on its own
+  // material so the phases never sync.
+  for (const [hx, hz, hei] of [[-7.15, 13.2, 1.9], [-4.85, 17.0, 2.0], [-11.8, 17.45, 2.1], [6.8, 19.65, 1.95]]) {
+    db(hx, -0.5, hz, 0.09, 1.6, 0.09, "#2a3352");
+    const head = db(hx, 1.1, hz, 0.2, 0.16, 0.2, "#f59e0b", "#f59e0b", hei);
+    cityHazards.push({ m: head.material, base: hei, sp: 0.004 + hei * 0.0004, ph: Math.abs(hx + hz) });
+  }
+  for (const [cx2, cy2, cz2, cei] of [[-13.3, 3.85, 16.5, 2.0], [8.0, 3.75, 16.2, 2.1], [-10.2, 4.95, 14.3, 1.95]]) {
+    const tip = db(cx2, cy2, cz2, 0.16, 0.16, 0.16, "#f59e0b", "#f59e0b", cei);
+    cityHazards.push({ m: tip.material, base: cei, sp: 0.0036, ph: Math.abs(cx2 * 2 + cz2) });
+  }
+
+  // Half-dead shop signs: R6's amber panel + the garage's, one segment
+  // each still stuttering on the flicker circuit.
+  db(-2.7, 2.3, 13.5, 1.1, 0.34, 0.1, "#f59e0b", "#f59e0b", 1.4);
+  const r6seg = db(-2.7, 2.36, 13.44, 0.5, 0.2, 0.06, "#fbbf24", "#fbbf24", 1.8);
+  cityFlicker.push({ m: r6seg.material, base: 1.8, sp: 0.006, ph: 1.1 });
+  db(2.2, 3.05, 19.05, 1.7, 0.5, 0.1, "#141d3c");
+  const gseg = db(2.2, 3.12, 18.99, 0.8, 0.28, 0.06, "#f59e0b", "#f59e0b", 1.7);
+  cityFlicker.push({ m: gseg.material, base: 1.7, sp: 0.005, ph: 2.8 });
+
+  // ---- Rooftop life: water towers, AC boxes, dishes, masts, roof
+  // gardens, crates, and a few people up there. One instanced draw. ----
+  const gear = [];  // [x, yBase, z, sx, sy, sz, color]
+  const GR = (x, y, z, sx, sy, sz, c) => gear.push([x, y, z, sx, sy, sz, c]);
+  const TANK = "#2a3352", ACU = "#39415f", GARDEN = "#3f7a52", PLANT = "#4ade80", FIG = "#c9b394";
+  // R1 top (y 4.9): water tower + AC + amber-jacket figure
+  GR(-10.65, 4.9, 14.25, 0.08, 0.3, 0.08, "#232c4e");
+  GR(-10.35, 4.9, 14.55, 0.08, 0.3, 0.08, "#232c4e");
+  GR(-10.5, 5.2, 14.4, 0.52, 0.44, 0.52, TANK);
+  GR(-9.9, 4.9, 14.6, 0.3, 0.24, 0.28, ACU);
+  GR(-10.6, 4.9, 14.7, 0.11, 0.24, 0.11, "#f59e0b");
+  GR(-10.6, 5.14, 14.7, 0.09, 0.09, 0.09, FIG);
+  // R2 skeleton top: masts
+  GR(-13.6, 3.82, 16.2, 0.06, 1.1, 0.06, "#232c4e");
+  GR(-13.0, 3.82, 16.8, 0.06, 0.8, 0.06, "#232c4e");
+  // R3 roof (y 1.8): crates, vent, pink-jacket figure
+  GR(-8.9, 1.8, 16.6, 0.3, 0.26, 0.3, "#7c5a1e");
+  GR(-8.4, 1.8, 17.1, 0.26, 0.22, 0.26, "#2a3352");
+  GR(-8.6, 1.8, 17.4, 0.24, 0.14, 0.24, ACU);
+  GR(-8.2, 1.8, 16.4, 0.11, 0.24, 0.11, "#ec4899");
+  GR(-8.2, 2.04, 16.4, 0.09, 0.09, 0.09, FIG);
+  // R6 roof (y 3.1): garden, dish, cyan-jacket figure, AC
+  GR(-2.9, 3.1, 14.3, 0.9, 0.07, 0.7, GARDEN);
+  GR(-3.1, 3.17, 14.2, 0.16, 0.2, 0.16, PLANT);
+  GR(-2.7, 3.17, 14.5, 0.14, 0.16, 0.14, PLANT);
+  GR(-2.3, 3.1, 14.7, 0.06, 0.3, 0.06, "#232c4e");
+  GR(-2.3, 3.4, 14.7, 0.34, 0.22, 0.05, "#2a3352");
+  GR(-3.3, 3.1, 14.8, 0.11, 0.24, 0.11, "#22d3ee");
+  GR(-3.3, 3.34, 14.8, 0.09, 0.09, 0.09, FIG);
+  GR(-2.2, 3.1, 14.1, 0.28, 0.22, 0.26, ACU);
+  // R7 roof (y 2.1): AC + antenna
+  GR(-0.7, 2.1, 16.2, 0.3, 0.24, 0.28, ACU);
+  GR(-0.1, 2.1, 16.6, 0.06, 0.9, 0.06, "#232c4e");
+  // R8 top tier (y 3.7): tank, crate, white-jacket figure
+  GR(8.2, 3.7, 16.0, 0.44, 0.38, 0.44, TANK);
+  GR(7.6, 3.7, 16.4, 0.28, 0.24, 0.28, "#7c5a1e");
+  GR(8.3, 3.7, 16.5, 0.11, 0.24, 0.11, "#e2e8f0");
+  GR(8.3, 3.94, 16.5, 0.09, 0.09, 0.09, FIG);
+  // R9 roof (y 3.0): garden strip + mast
+  GR(9.9, 3.0, 13.6, 0.8, 0.07, 0.5, GARDEN);
+  GR(10.1, 3.07, 13.5, 0.14, 0.18, 0.14, PLANT);
+  GR(9.5, 3.0, 14.0, 0.06, 0.85, 0.06, "#232c4e");
+  // R10 garage roof (y 2.99): wrecked AC + white-jacket keeper
+  GR(0.6, 2.99, 20.4, 0.3, 0.24, 0.28, ACU);
+  GR(1.2, 2.99, 21.6, 0.11, 0.24, 0.11, "#e2e8f0");
+  GR(1.2, 3.23, 21.6, 0.09, 0.09, 0.09, FIG);
+  // Pre-existing south low-rises, west tower, kiosks get gear too.
+  GR(2.8, 1.3, 10.2, 0.28, 0.22, 0.26, ACU);
+  GR(7.5, 1.7, 10.4, 0.06, 0.7, 0.06, "#232c4e");
+  GR(11.2, 1.4, 10.8, 0.26, 0.2, 0.26, ACU);
+  GR(5.2, 1.9, 14.6, 0.3, 0.24, 0.28, ACU);
+  GR(12.4, 1.5, 14.6, 0.5, 0.4, 0.5, TANK);
+  GR(-17, 4.5, 11.5, 0.46, 0.4, 0.46, TANK);
+  GR(-16.6, 4.5, 11.9, 0.06, 1.0, 0.06, "#232c4e");
+  GR(-17.4, 4.5, 11.1, 0.28, 0.22, 0.26, ACU);
+  GR(-10.6, 0.35, 9.6, 0.24, 0.18, 0.22, ACU);
+  // West + east mid-rise gear so those streets feel inhabited too.
+  GR(-16, 8.5, -14, 0.5, 0.42, 0.5, TANK);
+  GR(-15.4, 8.5, -14.5, 0.28, 0.22, 0.26, ACU);
+  GR(-16.5, 8.5, -13.4, 0.06, 0.9, 0.06, "#232c4e");
+  GR(-20.5, 5.5, -9.5, 0.44, 0.38, 0.44, TANK);
+  GR(-20.0, 5.5, -9.0, 0.26, 0.2, 0.26, ACU);
+  GR(14.5, 6.5, -16, 0.5, 0.42, 0.5, TANK);
+  GR(15.0, 6.5, -16.5, 0.28, 0.22, 0.26, ACU);
+  GR(14.0, 6.5, -15.4, 0.06, 0.8, 0.06, "#232c4e");
+  GR(13.4, 1.8, -5.2, 0.26, 0.2, 0.26, ACU);
+  GR(13.8, 2.4, 2.2, 0.3, 0.24, 0.28, ACU);
+  GR(18.9, 1.5, -4.2, 0.44, 0.38, 0.44, TANK);
+  GR(18.9, 1.5, 2.8, 0.26, 0.2, 0.26, ACU);
+  const gearMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0.05, fog: false });
+  decorMats.push(gearMat);
+  const gearMesh = new THREE.InstancedMesh(box, gearMat, gear.length);
+  gearMesh.frustumCulled = false;
+  gear.forEach(([gx2, gy2, gz2, sx, sy, sz, c], i) => {
+    dummy.position.set(gx2, gy2 + sy / 2, gz2);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    gearMesh.setMatrixAt(i, dummy.matrix);
+    gearMesh.setColorAt(i, tmpColor.set(c));
+  });
+  decorGroup.add(gearMesh);
+
+  // ---- Landmarks: every azimuth gets somewhere to look. The far ring
+  // beyond keeps the box feeling deep no matter which way you orbit. ----
+  const lands = [];  // [x, yBase, z, sx, sy, sz, color, rotY]
+  const LN = (x, y, z, sx, sy, sz, c, rot = 0) => lands.push([x, y, z, sx, sy, sz, c, rot]);
+  // L1 megatower, north-northeast: tiers + crown rings + beacon.
+  LN(20, -0.5, -42, 2.8, 8, 2.8, "#0c142e");
+  LN(20, 7.5, -42, 2.0, 4.5, 2.0, "#0e1734");
+  LN(20, 12, -42, 1.2, 1.6, 1.2, "#0c142e");
+  // L2 arcology pyramid, southwest: stepped ziggurat.
+  LN(-38, -0.5, 26, 6.0, 2.0, 6.0, "#0b1228");
+  LN(-38, 1.5, 26, 4.6, 2.0, 4.6, "#0d1530");
+  LN(-38, 3.5, 26, 3.2, 1.9, 3.2, "#0b1228");
+  LN(-38, 5.4, 26, 1.8, 1.8, 1.8, "#0d1530");
+  // L3 needle spire, east.
+  LN(46, -0.5, 6, 0.8, 10.5, 0.8, "#0c142e");
+  LN(46, 6.0, 6, 1.7, 0.12, 0.12, "#131c3a");
+  LN(46, 7.6, 6, 1.4, 0.12, 0.12, "#131c3a");
+  LN(46, 9.1, 6, 1.1, 0.12, 0.12, "#131c3a");
+  // L4 orbital anchor, west: massive base + shaft.
+  LN(-46, -0.5, -8, 3.6, 2.6, 3.6, "#0b1228");
+  LN(-46, 2.1, -8, 0.55, 8.5, 0.55, "#0e1734");
+  // L5 holo-ring platform, north.
+  LN(-6, -0.5, -44, 1.8, 0.6, 1.8, "#0d1530");
+  // L6 skyway ribbon, southeast arc, on three pylons.
+  LN(33, 2.0, 29, 15, 0.35, 0.7, "#0c142e", -0.62);
+  LN(29.3, -0.5, 26.4, 0.45, 2.5, 0.45, "#101a3a");
+  LN(33, -0.5, 29, 0.45, 2.5, 0.45, "#101a3a");
+  LN(36.7, -0.5, 31.6, 0.45, 2.5, 0.45, "#101a3a");
+  // Ring 3: the haze layer — darkest, bluest, sparsest. South blocks stay
+  // low (behind the default camera); skip anything that would collide
+  // with a landmark.
+  const rwin = [];  // ruin + landmark + haze windows, own mesh
+  const COLDWIN = [CY, "#9be7ff", IN];
+  const AMBERWIN = ["#f59e0b", "#fbbf24"];
+  const LAND_MARKS = [[20, -42], [-38, 26], [46, 6], [-46, -8], [-6, -44], [33, 29]];
+  const HAZE = ["#1e3a5f", "#27507a", "#16324f"];
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2 + 0.47;
+    const r = 44 + ((i * 31) % 12);
+    const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
+    if (LAND_MARKS.some(([lx, lz]) => Math.hypot(x - lx, z - lz) < 6)) continue;
+    const w = 2.8 + ((i * 19) % 5) * 0.45;
+    const h = z > 10 ? 3 + ((i * 23) % 4) : 4.5 + ((i * 23) % 6);
+    LN(x, -0.5, z, w, h, w, i % 2 ? "#0a102a" : "#0c1330");
+    winGrid(x, z, w, h, -x / (Math.hypot(x, z) || 1), -z / (Math.hypot(x, z) || 1), i + 500, HAZE, 0.55, rwin);
+  }
+  const landMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, metalness: 0.02, fog: false });
+  decorMats.push(landMat);
+  const landMesh = new THREE.InstancedMesh(box, landMat, lands.length);
+  landMesh.frustumCulled = false;
+  lands.forEach(([lx, ly, lz, sx, sy, sz, c, rot], i) => {
+    dummy.position.set(lx, ly + sy / 2, lz);
+    dummy.rotation.set(0, rot, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    landMesh.setMatrixAt(i, dummy.matrix);
+    landMesh.setColorAt(i, tmpColor.set(c));
+  });
+  decorGroup.add(landMesh);
+
+  // Landmark windows: lit rows on the near faces only.
+  winGrid(-10.8, 14.7, 3.0, 2.6, 0, -1, 301, COLDWIN, 0.5, rwin);
+  winGrid(-10.8, 14.7, 3.0, 2.6, 1, 0, 311, COLDWIN, 0.4, rwin);
+  winGrid(-8.6, 16.9, 2.6, 2.3, 0, -1, 302, AMBERWIN, 0.4, rwin);
+  winGrid(-2.7, 14.5, 2.0, 3.6, 0, -1, 303, COLDWIN, 0.45, rwin);
+  winGrid(-0.4, 16.4, 2.2, 2.6, 0, -1, 304, COLDWIN, 0.4, rwin);
+  winGrid(7.7, 16.5, 2.4, 2.8, 0, -1, 305, AMBERWIN, 0.35, rwin);
+  winGrid(9.9, 13.8, 1.7, 3.0, 0, -1, 306, COLDWIN, 0.4, rwin);
+  winGrid(5.8, 21.5, 1.6, 1.4, 0, -1, 307, AMBERWIN, 0.3, rwin);
+  winGrid(-11.5, 21.2, 2.2, 1.6, 0, -1, 308, COLDWIN, 0.3, rwin);
+  winGrid(5.2, 14.6, 2.0, 2.4, 0, -1, 309, COLDWIN, 0.35, rwin);
+  winGrid(12.4, 14.6, 1.8, 2.0, 0, -1, 310, AMBERWIN, 0.3, rwin);
+  winGrid(20, -42, 2.8, 8, 0, 1, 401, [CY, "#9be7ff", IN], 0.5, rwin);
+  winGrid(-38, 26, 6.0, 2.0, 0, 1, 402, ["#f59e0b", "#fbbf24"], 0.4, rwin);
+  winGrid(-46, -8, 3.6, 2.6, 0, 1, 403, [CY, IN], 0.45, rwin);
+  winGrid(46, 6, 0.8, 10.5, 0, 1, 404, [PK, "#9be7ff"], 0.3, rwin);
+  const rwinMat = new THREE.MeshBasicMaterial({ fog: false });
+  decorMats.push(rwinMat);
+  const rwinMesh = new THREE.InstancedMesh(box, rwinMat, rwin.length);
+  rwinMesh.frustumCulled = false;
+  rwin.forEach(([wx, wy, wz, c], i) => {
+    dummy.position.set(wx, wy, wz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(0.16);
+    dummy.updateMatrix();
+    rwinMesh.setMatrixAt(i, dummy.matrix);
+    rwinMesh.setColorAt(i, tmpColor.set(c));
+  });
+  decorGroup.add(rwinMesh);
+
+  // Landmark accents: crown rings, mast tips, the holo-ring platform's
+  // light column + hovering cube ring, skyway running lights.
+  db(20, 12.05, -42, 2.15, 0.1, 2.15, CY, CY, 1.5);
+  db(20, 12.45, -42, 1.9, 0.1, 1.9, CY, CY, 1.5);
+  db(20, 12.85, -42, 1.6, 0.1, 1.6, PK, PK, 1.6);
+  db(20, 13.6, -42, 0.1, 1.6, 0.1, "#1a2340");
+  const l1tip = db(20, 15.2, -42, 0.26, 0.26, 0.26, PK, PK, 2.3);
+  cityFlicker.push({ m: l1tip.material, base: 2.3, sp: 0.0021, ph: 0.7 });
+  db(-38, 7.2, 26, 0.12, 1.5, 0.12, "#1a2340");
+  const l2tip = db(-38, 8.7, 26, 0.22, 0.22, 0.22, "#f59e0b", "#f59e0b", 2.0);
+  cityFlicker.push({ m: l2tip.material, base: 2.0, sp: 0.0017, ph: 2.2 });
+  db(46, 10.0, 6, 0.14, 1.3, 0.14, "#1a2340");
+  const l3tip = db(46, 11.3, 6, 0.2, 0.2, 0.2, PK, PK, 2.2);
+  cityFlicker.push({ m: l3tip.material, base: 2.2, sp: 0.0025, ph: 4.1 });
+  db(46, 4.5, 6, 0.95, 0.1, 0.95, CY, CY, 1.3);
+  db(-46, 10.6, -8, 1.0, 0.12, 1.0, CY, CY, 1.6);
+  const l4tip = db(-46, 10.9, -8, 0.2, 0.3, 0.2, IN, IN, 2.1);
+  cityFlicker.push({ m: l4tip.material, base: 2.1, sp: 0.0019, ph: 5.3 });
+  db(-6, -0.5, -44, 0.3, 7.0, 0.3, CY, CY, 1.05);
+  const holoMat = new THREE.MeshStandardMaterial({ color: CY, roughness: 0.4, metalness: 0.1, emissive: CY, emissiveIntensity: 1.7, fog: false });
+  decorMats.push(holoMat);
+  const holoMesh = new THREE.InstancedMesh(box, holoMat, 22);
+  holoMesh.frustumCulled = false;
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2;
+    dummy.position.set(-6 + Math.cos(a) * 2.8, 7.4 + Math.sin(a * 3) * 0.18, -44 + Math.sin(a) * 2.8);
+    dummy.rotation.set(0, a, 0);
+    dummy.scale.setScalar(0.34);
+    dummy.updateMatrix();
+    holoMesh.setMatrixAt(i, dummy.matrix);
+  }
+  decorGroup.add(holoMesh);
+  cityFlicker.push({ m: holoMat, base: 1.7, sp: 0.0016, ph: 3.3 });
+  for (let t = -6; t <= 6.01; t += 2) {
+    const px2 = 33 + t * 0.814, pz2 = 29 + t * 0.581;
+    db(px2, 2.35, pz2, 0.14, 0.14, 0.14, t % 4 === 0 ? "#f59e0b" : CY, t % 4 === 0 ? "#f59e0b" : CY, 1.7);
+  }
 }
 

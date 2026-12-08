@@ -1,6 +1,6 @@
 // CYBER city life: monorail trains, sky + ground traffic, hover drones,
 // beacon pulse and billboard flicker. Layout from decor/cyber.js.
-import { CITY, cityFlicker, cityState } from '../decor/cyber.js';
+import { CITY, cityFlicker, cityHazards, cityState } from '../decor/cyber.js';
 
 export function createCityLife(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor } = ctx;
@@ -74,12 +74,58 @@ export function createCityLife(THREE, ctx) {
       return m;
     });
 
+    // ---- Pedestrians: the sidewalks get life. Small voxel figures patrol
+    // the street shoulders and duck through doors — walk, shrink into the
+    // building, reappear at the far end. Covers the Flats plus the west
+    // and east streets so every side of the board has foot traffic. ----
+    const PED_N = 30;
+    const PED_SEGS = [
+      { axis: "z", off: -7.05, lo: 12.2, hi: 22.2, doors: [14.7, 16.9] },   // S1 west shoulder
+      { axis: "z", off: -4.95, lo: 12.2, hi: 22.2, doors: [14.5] },         // S1 east shoulder
+      { axis: "x", off: 17.55, lo: -13.5, hi: 7.5, doors: [-0.4, 7.7] },    // S2 north shoulder
+      { axis: "x", off: 19.45, lo: -13.5, hi: 7.5, doors: [-11.5, -8.6, 2.2] }, // S2 south shoulder
+      { axis: "x", off: 11.75, lo: -13, hi: 13, doors: [-10.2] },           // cross street, north walk
+      { axis: "x", off: 13.5, lo: -13, hi: 13, doors: [-2.7] },             // cross street, south walk
+      { axis: "z", off: 1.65, lo: 13.0, hi: 17.4, doors: [17.1] },          // S3 spur, west shoulder
+      { axis: "z", off: -13.9, lo: -9.5, hi: 11.5, doors: [-4.8, 4.4, 7.6] }, // west street
+      { axis: "z", off: 17.6, lo: -11.5, hi: 11.5, doors: [-4.2, 2.8] },    // east street
+    ];
+    const PED_JACKETS = ["#22d3ee", "#ec4899", "#f59e0b", "#6366f1", "#4ade80", "#e2e8f0", "#f97316"];
+    const PED_HEADS = ["#c9b394", "#8d6e56", "#d9c6a8"];
+    const pedMat = new THREE.MeshBasicMaterial({ fog: false });
+    const pedHeadMat = new THREE.MeshBasicMaterial({ fog: false });
+    const pedBodies = new THREE.InstancedMesh(box, pedMat, PED_N);
+    const pedHeads = new THREE.InstancedMesh(box, pedHeadMat, PED_N);
+    pedBodies.frustumCulled = false;
+    pedHeads.frustumCulled = false;
+    pedBodies.count = 0;
+    pedHeads.count = 0;
+    scene.add(pedBodies, pedHeads);
+    const pedState = Array.from({ length: PED_N }, (_, i) => {
+      const seg = PED_SEGS[i % PED_SEGS.length];
+      const door = seg.doors.length ? seg.doors[(i * 3 + 1) % seg.doors.length] : null;
+      return {
+        seg, door,
+        s: seg.lo + ((i * 6.13) % (seg.hi - seg.lo)),
+        speed: 0.55 + ((i * 17) % 10) * 0.06,
+        dir: i % 2 ? 1 : -1,
+        state: 0, t: 0, cool: 1.5, pause: 1.5 + ((i * 7) % 10) * 0.25,
+        phase: i * 1.7,
+      };
+    });
+    for (let i = 0; i < PED_N; i++) {
+      pedBodies.setColorAt(i, tmpColor.set(PED_JACKETS[i % PED_JACKETS.length]));
+      pedHeads.setColorAt(i, tmpColor.set(PED_HEADS[i % PED_HEADS.length]));
+    }
+
 
     function updateCityLife(dt, ts) {
       const on = game.env.theme === "CYBER";
       trainA.visible = trailA.visible = trainB.visible = trailB.visible = on;
       cars.count = on ? CAR_N : 0;
       gcars.count = on ? GCAR_N : 0;
+      pedBodies.count = on ? PED_N : 0;
+      pedHeads.count = on ? PED_N : 0;
       for (const d of drones) d.visible = on;
       if (!on) return;
 
@@ -144,10 +190,65 @@ export function createCityLife(THREE, ctx) {
         if (Math.sin(ts * 0.0009 + f.ph * 5.1) > 0.985) v *= 0.25;
         f.m.emissiveIntensity = v;
       }
+
+      // Hazard strobes: double-flash amber, with the occasional dead
+      // stretch when the district's power sags.
+      for (const h of cityHazards) {
+        const k = ((ts * h.sp + h.ph) % 1 + 1) % 1;
+        let v = h.base * ((k < 0.1 || (k > 0.18 && k < 0.28)) ? 1 : 0.07);
+        if (Math.sin(ts * 0.0006 + h.ph * 9.1) > 0.992) v *= 0.15;
+        h.m.emissiveIntensity = v;
+      }
+
+      // Pedestrians: patrol, duck through doors, reappear at the far end.
+      for (let i = 0; i < PED_N; i++) {
+        const st = pedState[i], seg = st.seg;
+        let sc = 1;
+        if (st.state === 0) {
+          st.s += st.speed * st.dir * dt;
+          if (st.s > seg.hi) { st.s = seg.hi; st.dir = -1; }
+          if (st.s < seg.lo) { st.s = seg.lo; st.dir = 1; }
+          st.cool -= dt;
+          if (st.door != null && st.cool <= 0 &&
+              ((st.dir > 0 && st.s >= st.door) || (st.dir < 0 && st.s <= st.door))) {
+            st.state = 1; st.t = 0;
+          }
+        } else if (st.state === 1) {          // stepping inside
+          st.t += dt / 0.4;
+          sc = Math.max(0, 1 - st.t);
+          if (st.t >= 1) {
+            st.state = 2; st.t = 0;
+            st.s = st.dir > 0 ? seg.lo : seg.hi;
+            st.dir *= -1;
+          }
+        } else if (st.state === 2) {          // inside, off-screen
+          st.t += dt;
+          sc = 0;
+          if (st.t >= st.pause) { st.state = 3; st.t = 0; }
+        } else {                               // coming back out
+          st.t += dt / 0.4;
+          sc = Math.min(1, st.t);
+          if (st.t >= 1) { st.state = 0; st.cool = 2.5; }
+        }
+        const bob = st.state === 0 ? Math.abs(Math.sin(st.s * 5 + st.phase)) * 0.045 : 0;
+        const y = -0.5 + 0.13 * sc + bob;
+        if (seg.axis === "z") dummy.position.set(seg.off, y, st.s);
+        else dummy.position.set(st.s, y, seg.off);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.13 * sc, 0.26 * sc, 0.13 * sc);
+        dummy.updateMatrix();
+        pedBodies.setMatrixAt(i, dummy.matrix);
+        dummy.position.y += 0.178 * sc;
+        dummy.scale.setScalar(0.095 * sc);
+        dummy.updateMatrix();
+        pedHeads.setMatrixAt(i, dummy.matrix);
+      }
+      pedBodies.instanceMatrix.needsUpdate = true;
+      pedHeads.instanceMatrix.needsUpdate = true;
     }
 
   return {
     update: updateCityLife,
-    mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, carMat, gcarMat, ...droneMats],
+    mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, carMat, gcarMat, pedMat, pedHeadMat, ...droneMats],
   };
 }
