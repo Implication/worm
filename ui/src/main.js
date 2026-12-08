@@ -47,9 +47,9 @@ function syncWorldUI() {
   document.getElementById("pill-weather").textContent = game.env.weather;
   applyChrome(game.env.theme);
   sfx.setTheme(game.env.theme);
-  document.querySelectorAll(".wc-row").forEach(row => {
+  document.querySelectorAll(".wc-row").forEach((/** @type {HTMLElement} */ row) => {
     const attr = row.dataset.attr;
-    row.querySelectorAll(".wc-btn").forEach(b => {
+    row.querySelectorAll(".wc-btn").forEach((/** @type {HTMLElement} */ b) => {
       b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
     });
   });
@@ -85,7 +85,7 @@ function setCollapsed(key, collapsed) {
   sfx.play("ui");
 }
 function initCollapsibles() {
-  document.querySelectorAll("[data-collapsible]").forEach(el => {
+  document.querySelectorAll("[data-collapsible]").forEach((/** @type {HTMLElement} */ el) => {
     const key = el.dataset.collapsible;
     const label = el.dataset.collapsibleLabel || key;
     const btn = document.getElementById("collapse-" + key);
@@ -142,7 +142,7 @@ function applyWorld(patch, showFeedback = true) {
 }
 
 async function applyEnvironmentPrompt(showFeedback = true) {
-  const text = document.getElementById("env-editor").value.trim();
+  const text = /** @type {HTMLTextAreaElement} */ (document.getElementById("env-editor")).value.trim();
   if (!text) return;
 
   const res = await runWasiDirector(text, game.allowIo);
@@ -169,23 +169,24 @@ document.getElementById("btn-apply-env").addEventListener("click", () => applyEn
 
 let debounceTimer = null;
 document.getElementById("env-editor").addEventListener("input", () => {
-  if (!document.getElementById("auto-apply").checked) return;
+  if (!/** @type {HTMLInputElement} */ (document.getElementById("auto-apply")).checked) return;
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => applyEnvironmentPrompt(false), 320);
 });
 
-document.querySelectorAll(".vibe-btn").forEach(btn => {
+document.querySelectorAll(".vibe-btn").forEach((/** @type {HTMLElement} */ btn) => {
   btn.addEventListener("click", () => {
-    document.getElementById("env-editor").value = btn.dataset.prompt;
+    /** @type {HTMLTextAreaElement} */ (document.getElementById("env-editor")).value = btn.dataset.prompt;
     applyEnvironmentPrompt(true);
   });
 });
 
 // Delegated: world-control buttons are partly registry-generated at boot.
 document.addEventListener("click", (e) => {
-  const btn = e.target.closest(".wc-btn");
+  const target = /** @type {HTMLElement} */ (e.target);
+  const btn = /** @type {HTMLElement} */ (target.closest(".wc-btn"));
   if (!btn) return;
-  const row = btn.closest(".wc-row");
+  const row = /** @type {HTMLElement} */ (btn.closest(".wc-row"));
   if (row) applyWorld({ [row.dataset.attr]: btn.dataset.val }, true);
 });
 
@@ -227,11 +228,11 @@ document.getElementById("btn-freecam").addEventListener("click", () => {
 });
 
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
-  game.allowIo = e.target.checked;
+  game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
   applyEnvironmentPrompt(true);
 });
 
-document.querySelectorAll(".dpad-btn").forEach(btn => {
+document.querySelectorAll(".dpad-btn").forEach((/** @type {HTMLElement} */ btn) => {
   btn.addEventListener("click", () => {
     const map = { RIGHT: 0, DOWN: 1, LEFT: 2, UP: 3 };
     game.pendingDir = map[btn.dataset.dir];
@@ -312,7 +313,7 @@ window.__voxelDebug = () => ({
 // Boot
 window.onload = async () => {
   await initWasm();
-  document.getElementById("env-editor").value = "cyberpunk neon turbo with a feast of apples and wrap walls";
+  /** @type {HTMLTextAreaElement} */ (document.getElementById("env-editor")).value = "cyberpunk neon turbo with a feast of apples and wrap walls";
   buildWorldControls();
   initCollapsibles();
   sfx.init();

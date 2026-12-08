@@ -228,6 +228,7 @@ const DIRS = [
   { x: -1, y: 0 }, // 2: LEFT
   { x: 0, y: -1 }, // 3: UP
 ];
+/** @type {[RegExp, string, string][]} */
 const WORLD_CUES = [
   // speed — negations first so "not so fast" reads SLOW, not TURBO
   [/no turbo|not (?:so )?fast|don'?t (?:go )?turbo|ease off|slow(?:er|ing)? it down|cut the speed/i, "speed", "SLOW"],

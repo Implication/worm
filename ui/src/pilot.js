@@ -140,8 +140,12 @@ async function runWasiDirector(text, allowIo) {
         proc_exit() { syscalls.push({ fn: "proc_exit", ok: true }); throw new WasiExit(); }
       }
     });
-    memRef = inst.exports.memory;
-    try { inst.exports._start(); } catch (e) { if (!(e instanceof WasiExit)) throw e; }
+    // instantiate() resolves to {module, instance} per spec; accept a
+    // runtime that hands back the instance directly.
+    const wasmInstance = /** @type {WebAssembly.Instance} */ (inst.instance ?? inst);
+    const wasmExports = /** @type {{ memory: WebAssembly.Memory, _start: () => void }} */ (wasmInstance.exports);
+    memRef = wasmExports.memory;
+    try { wasmExports._start(); } catch (e) { if (!(e instanceof WasiExit)) throw e; }
 
     const dv = new DataView(memRef.buffer);
     const elapsedNs = Number(dv.getBigUint64(0x0038, true));

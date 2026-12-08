@@ -74,6 +74,7 @@ export function build(ctx) {
     const len = Math.hypot(x, z) || 1;
     winGrid(x, z, w, h, -x / len, -z / len, i + 50, [CY, PK, IN, "#9be7ff"]);
   }
+  /** @type {[number, number, number, number, string][]} */
   const ring2 = [];
   for (let i = 0; i < 18; i++) {
     const ang = (i / 18) * Math.PI * 2 + 0.31;
@@ -142,7 +143,9 @@ export function build(ctx) {
 
   // Holo-signs on three low-rise roofs. The flickering one carries a
   // unique dmat intensity so it never shares a material with a band.
-  for (const [rx, rz, rh, c, ei, flick] of [[-16.6, -0.8, 3.0, CY, 1.75, true], [8.8, -14.5, 2.6, PK, 1.9, false], [7.5, 10.4, 2.2, IN, 1.7, false]]) {
+  /** @type {[number, number, number, string, number, boolean][]} */
+  const holoSigns = [[-16.6, -0.8, 3.0, CY, 1.75, true], [8.8, -14.5, 2.6, PK, 1.9, false], [7.5, 10.4, 2.2, IN, 1.7, false]];
+  for (const [rx, rz, rh, c, ei, flick] of holoSigns) {
     const panel = db(rx, -0.5 + rh, rz, 0.9, 0.5, 0.12, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0052, ph: 2.9 });
   }
@@ -150,7 +153,9 @@ export function build(ctx) {
   // Far-district ad screens: mid-height emissive panels standing in the
   // far-ring gaps so the upper band of the frame reads as city, not open
   // gradient. Tops may clip at extreme pan states — skyline class, fine.
-  for (const [ax, az, c, ei, flick] of [[-8, -19, CY, 2.05, true], [2.5, -23.5, PK, 1.85, false], [12, -21, IN, 1.95, false]]) {
+  /** @type {[number, number, string, number, boolean][]} */
+  const adScreens = [[-8, -19, CY, 2.05, true], [2.5, -23.5, PK, 1.85, false], [12, -21, IN, 1.95, false]];
+  for (const [ax, az, c, ei, flick] of adScreens) {
     db(ax - 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
     db(ax + 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
     const panel = db(ax, 1.0, az, 2.6, 1.4, 0.14, c, c, ei);
@@ -173,6 +178,7 @@ export function build(ctx) {
   // two flicker (rare cut-outs included) via the city-life loop. The
   // flickering panels carry unique emissive intensities so their
   // dmat cache keys never share a material with the tower bands.
+  /** @type {[number, number, number, string, number, boolean][]} */
   const signs = [[0, 2.2, 5.4, CY, 1.55, true], [1, 1.6, 3.9, PK, 1.6, true], [2, 3.0, 6.5, IN, 1.3, false], [4, 1.8, 4.2, CY, 1.35, false], [9, 1.4, 3.6, PK, 1.4, false]];
   for (const [ti, yb, ph, c, ei, flick] of signs) {
     const [x, z, w] = towers[ti];
@@ -238,7 +244,9 @@ export function build(ctx) {
   decorGroup.add(dashMesh);
 
   // Vending machines and lamps lining the avenue (faces toward x=5.5).
-  for (const [vx, vz, c] of [[3.8, -12.3, CY], [7.2, -14.6, PK], [3.8, -17.2, PK], [7.2, -19.6, CY]]) {
+  /** @type {[number, number, string][]} */
+  const vendMachines = [[3.8, -12.3, CY], [7.2, -14.6, PK], [3.8, -17.2, PK], [7.2, -19.6, CY]];
+  for (const [vx, vz, c] of vendMachines) {
     db(vx, -0.5, vz, 0.62, 0.95, 0.5, "#1a2340");
     db(vx + (vx < 5.5 ? 0.32 : -0.32), -0.36, vz, 0.05, 0.62, 0.36, c, c, 1.7);
   }
@@ -387,13 +395,15 @@ export function build(ctx) {
   // tower's stack is offset along the wall to clear its billboard.
   const bladePanels = [], bladeGlyphs = [], bladeArms = [];
   const BLADE_C = [CY, PK, IN];
-  for (const [bx, bz, bw, wide, n, seed, lat] of [
+  /** @type {[number, number, number, boolean, number, number, number][]} */
+  const bladeRigs = [
     [-14.8, 4.4, 1.8, true, 3, 0, 0],
     [-15.3, -4.8, 2.0, true, 3, 1, 0],
     [13.4, -5.2, 1.9, true, 2, 2, 0],
     [-20.5, -9.5, 2, true, 5, 3, 0.95],
     [8.8, -14.5, 1.9, false, 3, 4, 0],
-  ]) {
+  ];
+  for (const [bx, bz, bw, wide, n, seed, lat] of bladeRigs) {
     const len = Math.hypot(bx, bz) || 1;
     const nx = -bx / len, nz = -bz / len;
     const fx = bx + nx * (bw / 2 + 0.32) + (wide ? 0 : lat);
@@ -634,7 +644,9 @@ export function build(ctx) {
   // light beams and the holo-ring were cut: the default camera looks
   // down, so sky-high geometry projects off-frame — dead draws. The
   // row sits just north of the near-side cross street (shops facing it).
-  for (const [kx, kz, c] of [[-10.6, 9.6, CY], [-11.4, 10.7, PK], [-9.8, 11.1, CY]]) {
+  /** @type {[number, number, string][]} */
+  const kiosks = [[-10.6, 9.6, CY], [-11.4, 10.7, PK], [-9.8, 11.1, CY]];
+  for (const [kx, kz, c] of kiosks) {
     db(kx, -0.5, kz, 0.7, 0.85, 0.55, DARK);
     db(kx + 0.36, -0.34, kz, 0.05, 0.55, 0.4, c, c, 1.7);
   }
