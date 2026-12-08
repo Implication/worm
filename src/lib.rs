@@ -32,7 +32,7 @@ const LEGACY_UI: &str = include_str!("../ui/legacy.html");
 const RUST_UI: &str = include_str!("../ui/rust.html");
 /// ES modules of the split client (PR #29), served under /src/. Kept embedded
 /// like the other UI assets so the scratch image needs no static file layer.
-const UI_MODULES: [(&str, &str); 29] = [
+const UI_MODULES: [(&str, &str); 30] = [
     ("/src/audio.js", include_str!("../ui/src/audio.js")),
     ("/src/data.js", include_str!("../ui/src/data.js")),
     ("/src/decor/arctic.js", include_str!("../ui/src/decor/arctic.js")),
@@ -60,6 +60,7 @@ const UI_MODULES: [(&str, &str); 29] = [
     ("/src/rigs/citylife.js", include_str!("../ui/src/rigs/citylife.js")),
     ("/src/rigs/cyber.js", include_str!("../ui/src/rigs/cyber.js")),
     ("/src/rigs/fireworks.js", include_str!("../ui/src/rigs/fireworks.js")),
+    ("/src/rigs/skyclouds.js", include_str!("../ui/src/rigs/skyclouds.js")),
     ("/src/toast.js", include_str!("../ui/src/toast.js")),
     ("/src/wasm-binary.js", include_str!("../ui/src/wasm-binary.js")),
 ];
