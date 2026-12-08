@@ -214,6 +214,18 @@ document.getElementById("btn-sound").addEventListener("click", () => {
   if (sfxOn) sfx.play("ui");
 });
 
+function syncFreeCamBtn() {
+  const b = document.getElementById("btn-freecam");
+  const on = !!(voxel3D && voxel3D.freeCam);
+  b.textContent = on ? "Free Cam: On" : "Free Cam: Off";
+  b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+document.getElementById("btn-freecam").addEventListener("click", () => {
+  sfx.play("ui");
+  if (voxel3D) voxel3D.toggleFreeCam();
+  syncFreeCamBtn();
+});
+
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
   game.allowIo = e.target.checked;
   applyEnvironmentPrompt(true);
@@ -232,6 +244,10 @@ window.addEventListener("keydown", (e) => {
       e.preventDefault();
       applyEnvironmentPrompt(true);
     }
+    return;
+  }
+  if ((e.key === "c" || e.key === "C") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (voxel3D) { voxel3D.toggleFreeCam(); syncFreeCamBtn(); }
     return;
   }
   const map = { ArrowRight: 0, d: 0, D: 0, ArrowDown: 1, s: 1, S: 1, ArrowLeft: 2, a: 2, A: 2, ArrowUp: 3, w: 3, W: 3 };
@@ -266,6 +282,9 @@ window.__voxelDebug = () => ({
   triangles: voxel3D ? voxel3D.renderer.info.render.triangles : 0,
   fps: voxel3D ? Math.round(voxel3D.fps) : 0,
   shake: voxel3D ? voxel3D.shake : 0,
+  freeCam: voxel3D ? voxel3D.freeCam : null,
+  camDist: voxel3D ? +voxel3D.camDist.toFixed(2) : null,
+  headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
   walls: game.env.walls,
   weather: game.env.weather,
