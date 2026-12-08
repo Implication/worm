@@ -1,0 +1,307 @@
+// App shell: chrome, world controls, environment prompt, boot, debug hook.
+import { WASM_BYTES } from './wasm-binary.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES } from './data.js';
+import { initWasm, runWasiDirector } from './pilot.js';
+import { sfx, toggleSfx } from './audio.js';
+import { showToast } from './toast.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount } from './game.js';
+import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
+
+// Writes the active theme's chrome palette to :root — this is what makes a
+// theme take over the whole page, not just the 3D world.
+function applyChrome(themeId) {
+  const entry = THEME_REGISTRY[themeId] || THEME_REGISTRY.CYBER;
+  const c = entry.chrome, root = document.documentElement.style;
+  root.setProperty("--w-bg", c.bg);
+  root.setProperty("--w-panel", c.panel);
+  root.setProperty("--w-inset", c.inset);
+  root.setProperty("--w-border", c.border);
+  root.setProperty("--w-text", c.text);
+  root.setProperty("--w-dim", c.dim);
+  root.setProperty("--w-strong", c.strong);
+  root.setProperty("--w-accent", c.accent);
+  root.setProperty("--w-accent-2", c.accent2);
+  root.setProperty("--w-on-accent", c.onAccent);
+  root.setProperty("--w-overlay", c.overlay);
+}
+
+// Voxel fruit blueprints. Each part: [sx, sy, sz, offX, offY, offZ, role].
+
+// =========================================================================
+// 4. Environment Editor <-> WASI Wiring
+// =========================================================================
+
+function heardCues(text) {
+  const patch = {}, hits = [];
+  for (const [re, attr, val] of WORLD_CUES) {
+    if (re.test(text) && !(attr in patch)) { patch[attr] = val; hits.push(val.toLowerCase()); }
+  }
+  return { patch, hits };
+}
+function syncWorldUI() {
+  document.getElementById("pill-speed").textContent = game.env.speed;
+  document.getElementById("pill-theme").textContent = game.env.theme;
+  document.getElementById("pill-walls").textContent = game.env.walls;
+  document.getElementById("pill-obstacles").textContent = game.env.obstacles;
+  document.getElementById("pill-food").textContent = game.env.food;
+  document.getElementById("pill-weather").textContent = game.env.weather;
+  applyChrome(game.env.theme);
+  sfx.setTheme(game.env.theme);
+  document.querySelectorAll(".wc-row").forEach(row => {
+    const attr = row.dataset.attr;
+    row.querySelectorAll(".wc-btn").forEach(b => {
+      b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
+    });
+  });
+}
+
+// Theme and weather buttons are generated from the registries, so a new
+// entry in THEME_REGISTRY / WEATHER_REGISTRY automatically gets a control.
+function buildWorldControls() {
+  const sources = { theme: ALL_THEMES, weather: Object.keys(WEATHER_REGISTRY) };
+  for (const [attr, values] of Object.entries(sources)) {
+    const row = document.querySelector(`.wc-row[data-attr="${attr}"]`);
+    if (!row) continue;
+    for (const val of values) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "wc-btn";
+      b.dataset.val = val;
+      b.textContent = val;
+      row.appendChild(b);
+    }
+  }
+}
+
+// Generic HUD collapse: any [data-collapsible] element gets a floating
+// restore chip; state persists per panel. New panels opt in by adding the
+// attribute + a button with id collapse-<key>.
+const collapseState = {};
+function setCollapsed(key, collapsed) {
+  const apply = collapseState[key];
+  if (!apply) return;
+  apply(collapsed);
+  try { localStorage.setItem("worm-collapsed-" + key, collapsed ? "1" : "0"); } catch (e) {}
+  sfx.play("ui");
+}
+function initCollapsibles() {
+  document.querySelectorAll("[data-collapsible]").forEach(el => {
+    const key = el.dataset.collapsible;
+    const label = el.dataset.collapsibleLabel || key;
+    const btn = document.getElementById("collapse-" + key);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "w-restore-chip w-chip";
+    chip.dataset.for = key;
+    chip.textContent = "▸ " + label;
+    chip.hidden = true;
+    document.getElementById("arena-shell").appendChild(chip);
+    collapseState[key] = (c) => { el.classList.toggle("w-collapsed", c); chip.hidden = !c; };
+    if (btn) btn.addEventListener("click", () => setCollapsed(key, true));
+    chip.addEventListener("click", () => setCollapsed(key, false));
+    let stored = null;
+    try { stored = localStorage.getItem("worm-collapsed-" + key); } catch (e) {}
+    collapseState[key](stored === "1");
+  });
+}
+function renderHeard(hits, muted) {
+  const el = document.getElementById("heard-chips");
+  if (!hits.length) {
+    el.innerHTML = muted
+      ? '<span class="w-chip" style="color:#e11d48">no cues matched — neural pilot only</span>'
+      : "";
+    return;
+  }
+  el.innerHTML = hits.map(h =>
+    `<span class="w-chip" style="color:#059669">heard: ${h}</span>`
+  ).join("");
+}
+let weatherTouched = false;
+function applyWorld(patch, showFeedback = true) {
+  const prevObs = game.env.obstacles;
+  const prevTheme = game.env.theme, prevWeather = game.env.weather;
+  if (patch.weather) weatherTouched = true;
+  // Themes may carry their own weather (e.g. ARCTIC -> SNOW) unless the
+  // user has explicitly picked one.
+  if (patch.theme && !patch.weather && !weatherTouched) {
+    const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
+    if (hint) patch = { ...patch, weather: hint };
+  }
+  game.env = { ...game.env, ...patch };
+  if (prevObs !== game.env.obstacles) spawnRocks();
+  syncFoodCount();
+  syncWorldUI();
+  if (showFeedback) {
+    const pills = document.getElementById("world-pills");
+    pills.classList.remove("pop-glow");
+    void pills.offsetWidth;
+    pills.classList.add("pop-glow");
+    sfx.play(prevTheme !== game.env.theme ? "theme" : prevWeather !== game.env.weather ? "weather" : "ui");
+    showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food} · ${game.env.weather}`);
+  }
+}
+
+async function applyEnvironmentPrompt(showFeedback = true) {
+  const text = document.getElementById("env-editor").value.trim();
+  if (!text) return;
+
+  const res = await runWasiDirector(text, game.allowIo);
+  game.envRuns++;
+  document.getElementById("env-run-count").textContent = "#" + game.envRuns;
+  document.getElementById("env-latency").textContent = (res.elapsedNs / 1000).toFixed(1) + " µs in WASI";
+  document.getElementById("wasi-stdout").textContent = res.stdoutText || "(blocked — WASI I/O disabled, returned EACCES)";
+  document.getElementById("wasi-syscalls").innerHTML = res.syscalls.map(s => {
+    const cls = s.ok ? "color:#059669" : "color:#e11d48";
+    return `<span class="w-chip" style="${cls}">${s.fn}:${s.ok ? "OK" : "EACCES"}</span>`;
+  }).join("");
+
+  const cues = heardCues(text);
+  renderHeard(cues.hits, !res.parsed && cues.hits.length === 0);
+  if (res.parsed || cues.hits.length) {
+    applyWorld({ ...(res.parsed || {}), ...cues.patch }, showFeedback);
+  } else if (showFeedback) {
+    showToast("Blocked by WASI sandbox (EACCES)");
+  }
+}
+
+// Event Listeners
+document.getElementById("btn-apply-env").addEventListener("click", () => applyEnvironmentPrompt(true));
+
+let debounceTimer = null;
+document.getElementById("env-editor").addEventListener("input", () => {
+  if (!document.getElementById("auto-apply").checked) return;
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => applyEnvironmentPrompt(false), 320);
+});
+
+document.querySelectorAll(".vibe-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.getElementById("env-editor").value = btn.dataset.prompt;
+    applyEnvironmentPrompt(true);
+  });
+});
+
+// Delegated: world-control buttons are partly registry-generated at boot.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".wc-btn");
+  if (!btn) return;
+  const row = btn.closest(".wc-row");
+  if (row) applyWorld({ [row.dataset.attr]: btn.dataset.val }, true);
+});
+
+document.getElementById("btn-mode").addEventListener("click", () => {
+  sfx.play("ui");
+  game.aiMode = !game.aiMode;
+  const btn = document.getElementById("btn-mode");
+  btn.textContent = game.aiMode ? "Mode: WASI AI Pilot" : "Mode: Manual Play";
+  btn.className = game.aiMode ? "w-btn w-btn-primary" : "w-btn w-btn-warn";
+  document.getElementById("manual-controls").classList.toggle("hidden", game.aiMode);
+  if (game.gameOver) resetGame();
+});
+
+document.getElementById("btn-pause").addEventListener("click", () => {
+  sfx.play("ui");
+  game.paused = !game.paused;
+  document.getElementById("btn-pause").textContent = game.paused ? "Resume" : "Pause";
+});
+
+document.getElementById("btn-reset").addEventListener("click", () => { sfx.play("reset"); resetGame(); });
+document.getElementById("btn-restart-overlay").addEventListener("click", () => { sfx.play("reset"); resetGame(); });
+
+document.getElementById("btn-sound").addEventListener("click", () => {
+  const sfxOn = toggleSfx();
+  document.getElementById("btn-sound").textContent = sfxOn ? "SFX: On" : "SFX: Off";
+  if (sfxOn) sfx.play("ui");
+});
+
+document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
+  game.allowIo = e.target.checked;
+  applyEnvironmentPrompt(true);
+});
+
+document.querySelectorAll(".dpad-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const map = { RIGHT: 0, DOWN: 1, LEFT: 2, UP: 3 };
+    game.pendingDir = map[btn.dataset.dir];
+  });
+});
+
+window.addEventListener("keydown", (e) => {
+  if (document.activeElement && document.activeElement.tagName === "TEXTAREA") {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      applyEnvironmentPrompt(true);
+    }
+    return;
+  }
+  const map = { ArrowRight: 0, d: 0, D: 0, ArrowDown: 1, s: 1, S: 1, ArrowLeft: 2, a: 2, A: 2, ArrowUp: 3, w: 3, W: 3 };
+  if (e.key in map && !game.aiMode) {
+    e.preventDefault();
+    game.pendingDir = map[e.key];
+  }
+});
+
+document.getElementById("btn-download").addEventListener("click", () => {
+  const blob = new Blob([WASM_BYTES], { type: "application/wasm" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "wasi_worm_brain.wasm";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast("Downloaded wasi_worm_brain.wasm (11.9 KB)");
+});
+
+window.addEventListener("resize", resizeCanvas);
+
+
+
+
+window.__voxelDebug = () => ({
+  mode: rendererMode,
+  ready: !!(voxel3D && voxel3D.ready),
+  drawCalls: voxel3D ? voxel3D.renderer.info.render.calls : 0,
+  triangles: voxel3D ? voxel3D.renderer.info.render.triangles : 0,
+  fps: voxel3D ? Math.round(voxel3D.fps) : 0,
+  shake: voxel3D ? voxel3D.shake : 0,
+  theme: game.env.theme,
+  walls: game.env.walls,
+  weather: game.env.weather,
+  rainAlive: voxel3D ? voxel3D.rainAlive : 0,
+  rainColor: voxel3D ? "#" + voxel3D.rainColorHex : null,
+  headGlow: voxel3D ? voxel3D.headGlow : null,
+  headColor: voxel3D ? "#" + voxel3D.headColorHex : null,
+  foodGlow: voxel3D ? voxel3D.foodGlow : null,
+  headLight: voxel3D ? voxel3D.headLightI : null,
+  fog: voxel3D ? "#" + voxel3D.scene.fog.color.getHexString() : null,
+  clearColor: voxel3D ? voxel3D.clearColorHex : null,
+  wallsVisible: voxel3D ? voxel3D.wallsVisible : null,
+  dustAlive: voxel3D ? voxel3D.dustAlive : 0,
+  cyberVisible: voxel3D ? voxel3D.cyberVisible : null,
+  cyberHeadVisible: voxel3D ? voxel3D.cyberHeadVisible : null,
+  spineCount: voxel3D ? voxel3D.spineCount : 0,
+  reticleCount: voxel3D ? voxel3D.reticleCount : 0,
+  portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
+  trailAlive: voxel3D ? voxel3D.trailAlive : 0,
+  wormLen: game.worm.length,
+  foods: game.foods.length,
+  score: game.score,
+});
+
+// Boot
+window.onload = async () => {
+  await initWasm();
+  document.getElementById("env-editor").value = "cyberpunk neon turbo with a feast of apples and wrap walls";
+  buildWorldControls();
+  initCollapsibles();
+  sfx.init();
+  await pickRenderer();
+  resizeCanvas();
+  syncWorldUI();
+  resetGame();
+  await applyEnvironmentPrompt(false);
+  if (game.rafId) cancelAnimationFrame(game.rafId);
+  game.rafId = requestAnimationFrame(gameLoop);
+};

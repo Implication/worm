@@ -30,6 +30,39 @@ const LEGACY_UI: &str = include_str!("../ui/legacy.html");
 /// Rust/wgpu voxel renderer host page (WIP) — served at /rust while the
 /// catalogue port lands on this engine.
 const RUST_UI: &str = include_str!("../ui/rust.html");
+/// ES modules of the split client (PR #29), served under /src/. Kept embedded
+/// like the other UI assets so the scratch image needs no static file layer.
+const UI_MODULES: [(&str, &str); 29] = [
+    ("/src/audio.js", include_str!("../ui/src/audio.js")),
+    ("/src/data.js", include_str!("../ui/src/data.js")),
+    ("/src/decor/arctic.js", include_str!("../ui/src/decor/arctic.js")),
+    ("/src/decor/christmas.js", include_str!("../ui/src/decor/christmas.js")),
+    ("/src/decor/cyber.js", include_str!("../ui/src/decor/cyber.js")),
+    ("/src/decor/desert.js", include_str!("../ui/src/decor/desert.js")),
+    ("/src/decor/diwali.js", include_str!("../ui/src/decor/diwali.js")),
+    ("/src/decor/dusk.js", include_str!("../ui/src/decor/dusk.js")),
+    ("/src/decor/easter.js", include_str!("../ui/src/decor/easter.js")),
+    ("/src/decor/garden.js", include_str!("../ui/src/decor/garden.js")),
+    ("/src/decor/halloween.js", include_str!("../ui/src/decor/halloween.js")),
+    ("/src/decor/index.js", include_str!("../ui/src/decor/index.js")),
+    ("/src/decor/july4.js", include_str!("../ui/src/decor/july4.js")),
+    ("/src/decor/lunar.js", include_str!("../ui/src/decor/lunar.js")),
+    ("/src/decor/matrix.js", include_str!("../ui/src/decor/matrix.js")),
+    ("/src/decor/newyear.js", include_str!("../ui/src/decor/newyear.js")),
+    ("/src/decor/stpatrick.js", include_str!("../ui/src/decor/stpatrick.js")),
+    ("/src/decor/thanksgiving.js", include_str!("../ui/src/decor/thanksgiving.js")),
+    ("/src/decor/valentine.js", include_str!("../ui/src/decor/valentine.js")),
+    ("/src/decor/volcano.js", include_str!("../ui/src/decor/volcano.js")),
+    ("/src/game.js", include_str!("../ui/src/game.js")),
+    ("/src/main.js", include_str!("../ui/src/main.js")),
+    ("/src/pilot.js", include_str!("../ui/src/pilot.js")),
+    ("/src/renderer.js", include_str!("../ui/src/renderer.js")),
+    ("/src/rigs/citylife.js", include_str!("../ui/src/rigs/citylife.js")),
+    ("/src/rigs/cyber.js", include_str!("../ui/src/rigs/cyber.js")),
+    ("/src/rigs/fireworks.js", include_str!("../ui/src/rigs/fireworks.js")),
+    ("/src/toast.js", include_str!("../ui/src/toast.js")),
+    ("/src/wasm-binary.js", include_str!("../ui/src/wasm-binary.js")),
+];
 /// Director head names + value strings — the /api/director and /api/meta wire
 /// contract; must match the renderer's world_axis! enums exactly.
 const HEADS: [(&str, &[&str]); 9] = [
@@ -243,6 +276,15 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "other": stats::OTHER.load(Ordering::Relaxed),
                 "prompt_board": PROMPTS.lock().unwrap().len()
             }))
+        }
+        // ES modules of the split client. Embedded at compile time (UI_MODULES)
+        // so the scratch image needs no static file layer.
+        ("GET", p) if p.starts_with("/src/") && p.ends_with(".js") => {
+            stats::bump(&stats::OTHER);
+            match UI_MODULES.iter().find(|(mpath, _)| *mpath == p) {
+                Some((_, body)) => resp(200, "text/javascript; charset=utf-8", body.to_string()),
+                None => json(404, serde_json::json!({"error": "not found", "path": path})),
+            }
         }
         _ => {
             stats::bump(&stats::OTHER);
