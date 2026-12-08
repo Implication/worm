@@ -468,6 +468,7 @@ import { createSkyClouds } from './rigs/skyclouds.js';
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       window.__cloudDebug = () => skyClouds.debug();
+      window.__forceBolt = () => skyClouds.forceBolt();
 
       function buildDecor(themeId) {
         if (themeId === builtDecor) return;
