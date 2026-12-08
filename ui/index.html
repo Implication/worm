@@ -226,6 +226,12 @@
             <button type="button" class="vibe-btn w-chip" style="color:#4ade80" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
             <button type="button" class="vibe-btn w-chip" style="color:#38bdf8" data-prompt="arctic frozen tundra with snow drifts and a lone frost berry">Arctic Drift</button>
             <button type="button" class="vibe-btn w-chip" style="color:#e879f9" data-prompt="dusk sunset twilight with golden stars and a bountiful feast">Dusk Synth</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#22c55e" data-prompt="christmas snowstorm with wrapped gifts and a bountiful feast">Christmas Eve</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="spooky halloween night with eerie fog and a pumpkin feast">Spooky Season</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#f472b6" data-prompt="valentine hearts drift with a gentle music box pace">Sweetheart Stroll</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#fcd34d" data-prompt="lunar new year lantern glow with a bountiful banquet">Lunar Lanterns</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#ef4444" data-prompt="fourth of july fireworks with a frenzy of stars">Fireworks Night</button>
+            <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="diwali festival of lights with floating diyas and calm pace">Festival of Lights</button>
           </div>
 
           <p class="text-[11px] tx-dim leading-relaxed">Type anything in plain words — synonyms, negations
@@ -241,6 +247,9 @@
               <li><code class="tx-accent">volcano inferno with a bountiful banquet</code></li>
               <li><code class="tx-accent">arctic blizzard with golden stars and wrap walls</code></li>
               <li><code class="tx-accent">calm medium pace, open field, plenty of apples</code></li>
+              <li><code class="tx-accent">spooky halloween fog with a pumpkin feast</code></li>
+              <li><code class="tx-accent">aurora over the arctic with fireflies and a calm pace</code></li>
+              <li><code class="tx-accent">lunar new year lantern glow, bountiful banquet</code></li>
             </ul>
           </details>
 
@@ -366,8 +375,9 @@
     let fallbackW = null;
 
     const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
-    // The trained director model can only emit these four themes (fixed logit
-    // heads); the full playable vocabulary is everything in THEME_REGISTRY.
+    // The embedded wasm director is a legacy 4-theme mirror (old logit contract);
+    // the playable vocabulary is everything in THEME_REGISTRY, and typed prompts
+    // resolve the full catalog through WORLD_CUES on top of the wasm's guess.
     const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
     const WALLS = ["SOLID", "WRAP"];
     const OBSTACLES = ["CLEAR", "MAZE"];
@@ -405,6 +415,7 @@
         chrome: { bg: "#f4f7ee", panel: "rgba(255,255,255,0.76)", inset: "rgba(22,101,52,0.07)", border: "rgba(22,101,52,0.18)", text: "#3d5240", dim: "#7d8f7e", strong: "#16281a", accent: "#16a34a", accent2: "#e11d48", onAccent: "#f2fff5", overlay: "rgba(244,247,238,0.78)" },
         fruits: ["berry", "apple"],
         audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.4, del: 0.05 }, death: "pluckDown" },
+        weatherHint: "PETALS",
       },
       VOLCANO: {
         palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
@@ -412,6 +423,7 @@
         chrome: { bg: "#140906", panel: "rgba(42,16,9,0.72)", inset: "rgba(12,4,2,0.55)", border: "rgba(251,146,60,0.16)", text: "#f3ddd2", dim: "#bd8a72", strong: "#fff7ed", accent: "#fb923c", accent2: "#facc15", onAccent: "#1c0a02", overlay: "rgba(12,4,2,0.74)" },
         fruits: ["star", "cherry"],
         audio: { synth: "membrane", scale: [0, 3, 5, 7, 10], base: "C2", fx: { rev: 0.2, del: 0.1 }, death: "rumble" },
+        weatherHint: "EMBERFALL",
       },
       ARCTIC: {
         palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
@@ -421,12 +433,93 @@
         audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
         weatherHint: "SNOW",
       },
+      DESERT: {
+        palette: { bg: "#f2e3c2", grid: "#e3cfa3", head: "#0d9488", body: "#0f766e", food: "#ef4444", rock: "#92400e", border: "#b45309" },
+        atmosphere: { fog: 0.010, sun: "#fff7e0", sunI: 1.32, amb: "#e6d3a8", ambI: 0.82, fill: "#fb923c", fillI: 0.24, motes: "drift" },
+        chrome: { bg: "#f2e3c2", panel: "rgba(255,248,230,0.76)", inset: "rgba(146,64,14,0.07)", border: "rgba(180,83,9,0.18)", text: "#4a3826", dim: "#8a7458", strong: "#2b1d0e", accent: "#b45309", accent2: "#0d9488", onAccent: "#fff7ed", overlay: "rgba(242,227,194,0.78)" },
+        fruits: ["gem", "cherry"],
+        audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.35, del: 0.2 }, death: "warmDown" },
+      },
       DUSK: {
         palette: { bg: "#1a0b26", grid: "#2c1440", head: "#f0abfc", body: "#a855f7", food: "#fbbf24", rock: "#5b3a73", border: "#e879f9" },
         atmosphere: { fog: 0.019, sun: "#fda4af", sunI: 1.00, amb: "#43205c", ambI: 0.62, fill: "#7c3aed", fillI: 0.35, motes: "drift" },
         chrome: { bg: "#1a0b26", panel: "rgba(42,18,60,0.72)", inset: "rgba(12,4,20,0.55)", border: "rgba(232,121,249,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#e879f9", accent2: "#fb923c", onAccent: "#1d0729", overlay: "rgba(12,4,20,0.74)" },
         fruits: ["star", "cherry"],
         audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.35, del: 0.25 }, death: "warmDown" },
+      },
+      CHRISTMAS: {
+        palette: { bg: "#0d1511", grid: "#20372a", head: "#f8fafc", body: "#dc2626", food: "#fbbf24", rock: "#3d4a52", border: "#22c55e" },
+        atmosphere: { fog: 0.014, sun: "#ffeed2", sunI: 1.10, amb: "#1d2f24", ambI: 0.68, fill: "#22c55e", fillI: 0.25, motes: "snow" },
+        chrome: { bg: "#0d1511", panel: "rgba(17,27,22,0.72)", inset: "rgba(7,13,10,0.55)", border: "rgba(34,197,94,0.18)", text: "#dcebe2", dim: "#7fa38c", strong: "#f6fffa", accent: "#22c55e", accent2: "#fbbf24", onAccent: "#04140a", overlay: "rgba(7,13,10,0.74)" },
+        fruits: ["gift", "candyCane", "star"],
+        audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
+        weatherHint: "SNOW",
+      },
+      HALLOWEEN: { headStyle: "pumpkin",
+        palette: { bg: "#130a16", grid: "#2c1733", head: "#fb923c", body: "#7c3aed", food: "#f97316", rock: "#413449", border: "#a855f7" },
+        atmosphere: { fog: 0.026, sun: "#e3c7ff", sunI: 0.85, amb: "#241531", ambI: 0.58, fill: "#a855f7", fillI: 0.30, motes: "drift", glow: true },
+        chrome: { bg: "#130a16", panel: "rgba(24,13,28,0.72)", inset: "rgba(10,5,12,0.55)", border: "rgba(168,85,247,0.18)", text: "#ead9f2", dim: "#a37fc0", strong: "#fdf4ff", accent: "#fb923c", accent2: "#a855f7", onAccent: "#1c0a02", overlay: "rgba(10,5,12,0.74)" },
+        fruits: ["pumpkin", "gem", "star"],
+        audio: { synth: "eerie", scale: [0, 3, 5, 7, 10], base: "A3", fx: { rev: 0.55, del: 0.3 }, death: "warmDown" },
+        weatherHint: "EERIE",
+      },
+      THANKSGIVING: {
+        palette: { bg: "#180f07", grid: "#35240f", head: "#fbbf24", body: "#b45309", food: "#f59e0b", rock: "#4a3b2a", border: "#d97706" },
+        atmosphere: { fog: 0.015, sun: "#ffd9a0", sunI: 1.05, amb: "#2c2013", ambI: 0.64, fill: "#d97706", fillI: 0.26, motes: "embers" },
+        chrome: { bg: "#180f07", panel: "rgba(29,19,10,0.72)", inset: "rgba(12,8,4,0.55)", border: "rgba(217,119,6,0.18)", text: "#f0e2d0", dim: "#b39270", strong: "#fff8ed", accent: "#fbbf24", accent2: "#d97706", onAccent: "#1c1205", overlay: "rgba(12,8,4,0.74)" },
+        fruits: ["berry", "star"],
+        audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.25, del: 0.1 }, death: "warmDown" },
+        weatherHint: "PETALS",
+      },
+      LUNAR: {
+        palette: { bg: "#1c0909", grid: "#3d1616", head: "#fcd34d", body: "#dc2626", food: "#fde68a", rock: "#4a2a2a", border: "#f59e0b" },
+        atmosphere: { fog: 0.016, sun: "#ffe3b0", sunI: 1.05, amb: "#301a1a", ambI: 0.64, fill: "#f59e0b", fillI: 0.28, motes: "embers" },
+        chrome: { bg: "#1c0909", panel: "rgba(33,12,12,0.72)", inset: "rgba(14,5,5,0.55)", border: "rgba(245,158,11,0.18)", text: "#f2ded2", dim: "#b38a7a", strong: "#fff7ed", accent: "#fcd34d", accent2: "#dc2626", onAccent: "#1c1205", overlay: "rgba(14,5,5,0.74)" },
+        fruits: ["lantern", "star", "cherry"],
+        audio: { synth: "gong", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.5, del: 0.2 }, death: "rumble" },
+      },
+      DIWALI: {
+        palette: { bg: "#130b20", grid: "#2c1c44", head: "#fbbf24", body: "#e879f9", food: "#fb923c", rock: "#3d2c55", border: "#f472b6" },
+        atmosphere: { fog: 0.015, sun: "#ffd9f2", sunI: 1.05, amb: "#251a3a", ambI: 0.66, fill: "#fb923c", fillI: 0.30, motes: "embers" },
+        chrome: { bg: "#130b20", panel: "rgba(24,14,38,0.72)", inset: "rgba(9,5,16,0.55)", border: "rgba(244,114,182,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#fbbf24", accent2: "#e879f9", onAccent: "#1a1005", overlay: "rgba(9,5,16,0.74)" },
+        fruits: ["diya", "star", "gem"],
+        audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "D4", fx: { rev: 0.55, del: 0.25 }, death: "bellDown" },
+      },
+      NEWYEAR: {
+        palette: { bg: "#0a0e20", grid: "#20294c", head: "#fde68a", body: "#818cf8", food: "#fbbf24", rock: "#364161", border: "#facc15" },
+        atmosphere: { fog: 0.013, sun: "#cfe0ff", sunI: 1.05, amb: "#1a2140", ambI: 0.66, fill: "#facc15", fillI: 0.28, motes: "drift" },
+        chrome: { bg: "#0a0e20", panel: "rgba(14,19,42,0.72)", inset: "rgba(5,8,18,0.55)", border: "rgba(250,204,21,0.16)", text: "#dde4f8", dim: "#8b96bd", strong: "#ffffff", accent: "#fde68a", accent2: "#818cf8", onAccent: "#1a1405", overlay: "rgba(5,8,18,0.74)" },
+        fruits: ["star", "gem", "cherry"],
+        audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.4, del: 0.2 }, death: "bellDown" },
+      },
+      VALENTINE: {
+        palette: { bg: "#1d0f17", grid: "#3d1e2e", head: "#fda4af", body: "#f472b6", food: "#ef4444", rock: "#4e2e3d", border: "#fb7185" },
+        atmosphere: { fog: 0.012, sun: "#ffd6e0", sunI: 1.08, amb: "#33202b", ambI: 0.68, fill: "#fb7185", fillI: 0.28, motes: "drift" },
+        chrome: { bg: "#1d0f17", panel: "rgba(34,19,28,0.72)", inset: "rgba(15,8,12,0.55)", border: "rgba(251,113,133,0.18)", text: "#f2dde4", dim: "#b58a97", strong: "#fff5f7", accent: "#f472b6", accent2: "#ef4444", onAccent: "#1f0a12", overlay: "rgba(15,8,12,0.74)" },
+        fruits: ["heart", "cherry", "gem"],
+        audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "F4", fx: { rev: 0.45, del: 0.15 }, death: "bellDown" },
+      },
+      STPATRICK: {
+        palette: { bg: "#07150d", grid: "#123322", head: "#86efac", body: "#22c55e", food: "#fbbf24", rock: "#33473c", border: "#4ade80" },
+        atmosphere: { fog: 0.014, sun: "#d9ffe6", sunI: 1.05, amb: "#143024", ambI: 0.70, fill: "#4ade80", fillI: 0.24, motes: "pollen" },
+        chrome: { bg: "#07150d", panel: "rgba(11,27,18,0.72)", inset: "rgba(4,11,7,0.55)", border: "rgba(74,222,128,0.18)", text: "#d9f2e2", dim: "#7fae92", strong: "#f0fff6", accent: "#4ade80", accent2: "#fbbf24", onAccent: "#04140a", overlay: "rgba(4,11,7,0.74)" },
+        fruits: ["shamrock", "berry", "gem"],
+        audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "G3", fx: { rev: 0.3, del: 0.1 }, death: "pluckDown" },
+      },
+      EASTER: {
+        palette: { bg: "#f6f1fa", grid: "#e6d9f2", head: "#f9a8d4", body: "#c4b5fd", food: "#fcd34d", rock: "#b0a8b9", border: "#f0abfc" },
+        atmosphere: { fog: 0.006, sun: "#fff4e8", sunI: 1.30, amb: "#ded2e8", ambI: 0.85, fill: "#f0abfc", fillI: 0.22, motes: "pollen" },
+        chrome: { bg: "#f6f1fa", panel: "rgba(255,255,255,0.76)", inset: "rgba(146,110,180,0.08)", border: "rgba(168,85,247,0.16)", text: "#4a3d5c", dim: "#8d7fa3", strong: "#241a33", accent: "#c084fc", accent2: "#f9a8d4", onAccent: "#2a1440", overlay: "rgba(240,232,248,0.78)" },
+        fruits: ["egg", "berry", "cherry"],
+        audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "G4", fx: { rev: 0.5, del: 0.1 }, death: "bellDown" },
+        weatherHint: "PETALS",
+      },
+      JULY4: {
+        palette: { bg: "#0a0e1e", grid: "#1d2b4d", head: "#f8fafc", body: "#ef4444", food: "#60a5fa", rock: "#35415e", border: "#f8fafc" },
+        atmosphere: { fog: 0.013, sun: "#dce8ff", sunI: 1.05, amb: "#182242", ambI: 0.66, fill: "#ef4444", fillI: 0.30, motes: "drift" },
+        chrome: { bg: "#0a0e1e", panel: "rgba(14,19,40,0.72)", inset: "rgba(5,8,17,0.55)", border: "rgba(239,68,68,0.20)", text: "#dfe6f5", dim: "#8b96b8", strong: "#ffffff", accent: "#ef4444", accent2: "#60a5fa", onAccent: "#1f0a0a", overlay: "rgba(5,8,17,0.74)" },
+        fruits: ["firecracker", "star", "gem"],
+        audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.45, del: 0.25 }, death: "bellDown" },
       },
     };
     const ALL_THEMES = Object.keys(THEME_REGISTRY);
@@ -463,19 +556,44 @@
       star:   [[0.26, 0.26, 0.26, 0, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, -0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0, 0.34, 0.21, "gold"], [0.15, 0.15, 0.15, 0, 0.34, -0.21, "gold"]],
       gem:    [[0.34, 0.46, 0.34, 0, 0.30, 0, "food"], [0.22, 0.20, 0.22, 0, 0.60, 0, "lite"]],
       berry:  [[0.40, 0.38, 0.40, 0, 0.26, 0, "food"], [0.26, 0.24, 0.26, 0.04, 0.50, -0.03, "lite"], [0.10, 0.10, 0.10, -0.02, 0.66, 0.02, "leaf"]],
+      // Holiday shapes — roles are palette-driven (food/lite) or fixed
+      // (stem/leaf/gold), so each theme's food color tints its own treats.
+      gift:       [[0.50, 0.40, 0.50, 0, 0.26, 0, "lite"], [0.54, 0.09, 0.12, 0, 0.30, 0, "gold"], [0.12, 0.09, 0.54, 0, 0.30, 0, "gold"], [0.16, 0.12, 0.16, 0, 0.52, 0, "gold"]],
+      candyCane:  [[0.12, 0.46, 0.12, 0, 0.28, 0, "lite"], [0.12, 0.12, 0.12, 0, 0.56, -0.10, "lite"], [0.12, 0.12, 0.12, 0, 0.60, -0.20, "lite"], [0.12, 0.12, 0.12, 0, 0.52, -0.27, "food"]],
+      pumpkin:    [[0.50, 0.42, 0.50, 0, 0.26, 0, "food"], [0.34, 0.30, 0.34, 0, 0.30, 0, "food"], [0.09, 0.16, 0.09, 0, 0.54, 0, "stem"]],
+      heart:      [[0.18, 0.18, 0.18, -0.11, 0.44, 0, "food"], [0.18, 0.18, 0.18, 0.11, 0.44, 0, "food"], [0.22, 0.22, 0.22, 0, 0.30, 0, "food"], [0.12, 0.16, 0.12, 0, 0.14, 0, "food"]],
+      shamrock:   [[0.16, 0.09, 0.16, -0.10, 0.30, 0.02, "leaf"], [0.16, 0.09, 0.16, 0.10, 0.30, 0.02, "leaf"], [0.16, 0.09, 0.16, 0, 0.30, -0.12, "leaf"], [0.06, 0.22, 0.06, 0, 0.14, 0.08, "stem"]],
+      egg:        [[0.36, 0.44, 0.36, 0, 0.28, 0, "lite"], [0.40, 0.09, 0.40, 0, 0.30, 0, "food"]],
+      firecracker:[[0.16, 0.44, 0.16, 0, 0.28, 0, "gold"], [0.05, 0.14, 0.05, 0, 0.57, 0, "stem"], [0.11, 0.11, 0.11, 0, 0.68, 0, "food"]],
+      lantern:    [[0.34, 0.40, 0.34, 0, 0.32, 0, "food"], [0.42, 0.07, 0.42, 0, 0.56, 0, "gold"], [0.42, 0.07, 0.42, 0, 0.10, 0, "gold"], [0.06, 0.14, 0.06, 0, 0.00, 0, "lite"]],
+      diya:       [[0.38, 0.15, 0.38, 0, 0.13, 0, "gold"], [0.12, 0.16, 0.12, 0, 0.28, 0, "lite"], [0.07, 0.11, 0.07, 0, 0.40, 0, "food"]],
     };
 
     // Weather is a presentation-layer axis (client-side only; the WASI director
     // contract is unchanged). rain = fraction of the instanced streak pool that
     // is active; fogMul scales the theme fog; vignette darkens the arena edges;
-    // flash enables storm lightning; snow renders flakes instead of streaks.
+    // flash enables storm lightning; snow renders round flakes instead of
+    // streaks; rainColor tints the streaks (lava rain, embers, meteors…);
+    // rise flips particles upward (ember fall, fireflies); speed overrides the
+    // fall/rise rate; glow raises opacity for luminous particles.
     // Adding weather = adding one entry here.
     const WEATHER_REGISTRY = {
       CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
       RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell" },
       STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true, sound: "rumble" },
+      HURRICANE: { rain: 1.0, fogMul: 1.9, vignette: 0.34, flash: true, sound: "rumble", rainColor: "#8aa0b8", speed: 12 },
       FOG: { rain: 0, fogMul: 3.4, vignette: 0.48, sound: "air" },
+      WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2 },
+      EERIE: { rain: 0, fogMul: 4.2, vignette: 0.55, dim: true, sound: "air" },
       SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, sound: "shimmer" },
+      SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, sound: "rumble", speed: 3.4 },
+      LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true },
+      EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true },
+      PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9 },
+      FIREFLIES: { rain: 0.4, fogMul: 1.0, vignette: 0, sound: "shimmer", rainColor: "#fde047", rise: true, speed: 0.5, glow: true },
+      AURORA:      { rain: 0.25, fogMul: 1.05, vignette: 0.05, sound: "shimmer", rainColor: "#34d399", rise: true, speed: 0.4, glow: true },
+      METEORS: { rain: 0.22, fogMul: 1.0, vignette: 0.04, sound: "swell", rainColor: "#ff7a2f", speed: 12, glow: true, meteor: true },
+      ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8 },
     };
 
     const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
@@ -706,7 +824,7 @@
     }
 
     // Fallback pitches so even the beep mode keeps a per-theme character.
-    const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349 };
+    const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349, CHRISTMAS: 523, HALLOWEEN: 220, THANKSGIVING: 262, LUNAR: 147, DIWALI: 294, NEWYEAR: 523, VALENTINE: 349, STPATRICK: 196, EASTER: 392, JULY4: 262 };
 
     const sfx = {
       Tone: null,
@@ -767,6 +885,12 @@
         // Soft-leaning voices throughout: low level, gentle envelopes, no
         // piercing highs — the pilot world should feel chill, not harsh.
         switch (kind) {
+          case "musicbox": // CHRISTMAS/VALENTINE: bright short-decay tine sparkle
+            return new T.FMSynth({ harmonicity: 4.2, modulationIndex: 12, envelope: { attack: 0.002, decay: 0.28, sustain: 0, release: 0.4 }, volume: -17 });
+          case "eerie":    // HALLOWEEN: dark subharmonic organ bloom — moody, never a scare sting
+            return new T.FMSynth({ harmonicity: 0.5, modulationIndex: 2, envelope: { attack: 0.06, decay: 0.5, sustain: 0.25, release: 0.9 }, volume: -18 });
+          case "gong":     // LUNAR: deep metallic bloom with a long tail
+            return new T.FMSynth({ harmonicity: 2.7, modulationIndex: 16, envelope: { attack: 0.004, decay: 1.1, sustain: 0, release: 1.2 }, volume: -15 });
           case "square":   // MATRIX: soft digital blips
             return new T.Synth({ oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 });
           case "pluck":    // GARDEN: marimba/harp plucks
@@ -1279,7 +1403,18 @@
       [/turbo|hyper|zoom|blazing|rapid|speed ?up|faster|quicker|full (?:speed|throttle)|floor it|gas it|max(?:imum)? speed|warp/i, "speed", "TURBO"],
       [/slow|zen|calm|chill|leisurely|snail|relaxed|slower|low(?:er)? speed|turtle|meditat|serene/i, "speed", "SLOW"],
       [/normal(?:ly)?|default|medium|steady|balanced|standard|middle/i, "speed", "NORMAL"],
-      // theme
+      // theme — holiday/extended cues come first so "christmas winter" reads
+      // CHRISTMAS, not ARCTIC's generic "winter"; first hit per attribute wins.
+      [/christmas|xmas|santa(?: ?clause)?|reindeer|nutcracker|jingle ?bells|mistletoe|yule/i, "theme", "CHRISTMAS"],
+      [/halloween|spooky|pumpkin|jack.?o.?lantern|haunted|creepy|horror|gothic|witch|spectre|phantom/i, "theme", "HALLOWEEN"],
+      [/thanksgiving|harvest|turkey|pilgrim|autumn feast|giving thanks/i, "theme", "THANKSGIVING"],
+      [/lunar|chinese new year|lantern festival|year of the|red envelope|spring festival/i, "theme", "LUNAR"],
+      [/diwali|\bdiya\b|deepavali|deepawali|festival of lights|rangoli|hindu new year/i, "theme", "DIWALI"],
+      [/new ?year|countdown|millennium|\bnye\b/i, "theme", "NEWYEAR"],
+      [/valentine|cupid|romantic?|sweetheart|\blove\w*|be my/i, "theme", "VALENTINE"],
+      [/st\.? ?patricks?|shamrock|clover|leprechaun|irish|luck of the irish/i, "theme", "STPATRICK"],
+      [/easter|bunny|egg hunt|pastel|easter egg|hot cross bun/i, "theme", "EASTER"],
+      [/july ?4|fourth of july|fireworks|independence/i, "theme", "JULY4"],
       [/cyber|neon|synth|retro ?wave|vapor ?wave|electric|night ?city|futura?listic|80s?|arcade|glow/i, "theme", "CYBER"],
       [/matrix|hacker|terminal|green (?:code|rain|screen)|code ?rain|mainframe|glitch|digits|binary/i, "theme", "MATRIX"],
       [/garden|floral|meadow|pastoral|bloom|spring|botanic|countryside|farm|picnic|pollen|blossom/i, "theme", "GARDEN"],
@@ -1298,10 +1433,23 @@
       [/frenzy|swarm|lots? of|tons?|heaps?|butt-?load|multiplying|endless|countless/i, "food", "FRENZY"],
       [/feast|banquet|abundant|bountiful|plentiful|plenty|more apples|extra apples|rich/i, "food", "FEAST"],
       [/single|lone|one apple|only one|just one|scarce|rare|solitary/i, "food", "SINGLE"],
-      // weather — presentation layer only; negations first so they win
+      // weather — presentation layer only; negations first so they win, then
+      // specific genera before generic ones so "snowstorm" reads SNOWSTORM
+      // and not plain SNOW.
       [/no rain|no storm|no snow|clear skies|sunshine|dry(?: out)?/i, "weather", "CLEAR"],
+      [/hurricane|cyclone|typhoon|tropical storm|category ?5/i, "weather", "HURRICANE"],
+      [/snow ?storm|blizzard|whiteout|avalanche/i, "weather", "SNOWSTORM"],
+      [/lava rain|molten rain|erupting rain/i, "weather", "LAVARAIN"],
+      [/wet fog|dripping (?:mist|fog|air)|saturated|humid mist/i, "weather", "WETFOG"],
+      [/eerie|spooky (?:fog|mist)|silent hill|creeping mist|creepy fog|ghostly mist/i, "weather", "EERIE"],
+      [/ember ?fall|falling embers|drifting embers|embers? (?:rain|shower)/i, "weather", "EMBERFALL"],
+      [/petals|flower (?:field|drift|storm)|cherry blossom|sakura/i, "weather", "PETALS"],
+      [/firefl(?:y|ies)|lightning bugs|glow ?worms|glowbugs/i, "weather", "FIREFLIES"],
+      [/aurora|northern lights|southern lights|borealis/i, "weather", "AURORA"],
+      [/meteor|shooting star|starfall|comet/i, "weather", "METEORS"],
+      [/ash ?fall|falling ash|volcanic ash|ash clouds/i, "weather", "ASHFALL"],
       [/storm|thunder|lightning|tempest|downpour|monsoon/i, "weather", "STORM"],
-      [/blizzard|snow|snowy|frost|winter|glacier|arctic/i, "weather", "SNOW"],
+      [/snow|snowy|frost|winter|glacier|arctic/i, "weather", "SNOW"],
       [/fog|foggy|mist|haze|murk|overcast/i, "weather", "FOG"],
       [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
     ];
@@ -1700,6 +1848,11 @@
       head.castShadow = true;
       head.scale.set(0.95, 0.95, 0.95);
 
+      // Dark-scene beacon: rides the head so the worm and nearby food
+      // stay readable under eerie fog; intensity 0 unless the scene is dim.
+      const headLight = new THREE.PointLight(0xffffff, 0, 10, 1.8);
+      scene.add(headLight);
+
       // Expressive pixel face: sclera + pupils that track the nearest fruit,
       // periodic blinks, a chew cycle while eating, and a dizzy dead face.
       // Everything is boxes, so it stays chunky-pixel at any zoom.
@@ -1736,6 +1889,13 @@
       const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
       const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
       const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
+
+      // Pumpkin stem: rides the head, visible only for headStyle "pumpkin".
+      const pumpkinStem = new THREE.Mesh(box, matStem);
+      pumpkinStem.scale.set(0.13, 0.2, 0.13);
+      pumpkinStem.position.set(0, 0.52, 0);
+      pumpkinStem.visible = false;
+      head.add(pumpkinStem);
       const roleMeshes = {};
       for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold })) {
         let maxParts = 1;
@@ -1833,35 +1993,77 @@
         appliedWeather = game.env.weather;
         rainCount = Math.round((w.rain || 0) * RAIN_MAX);
         rain.count = rainCount;
-        rainSpeed = w.snow ? 1.15 : 6 + 5 * (w.rain || 0);
-        matRain.color.set(w.snow ? "#ffffff" : "#bcd7ff");
-        matRain.opacity = w.snow ? 0.95 : 0.5;
+        rainSpeed = w.speed || (w.snow ? 1.15 : 6 + 5 * (w.rain || 0));
+        matRain.color.set(w.rainColor || (w.snow ? "#ffffff" : "#bcd7ff"));
+        matRain.opacity = w.snow ? 0.95 : (w.glow ? 0.85 : 0.5);
+        matRain.blending = w.glow ? THREE.AdditiveBlending : THREE.NormalBlending;
         scene.fog.density = baseFog * (w.fogMul || 1);
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
         if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
+        updateCreatureGlow();
+      }
+
+      let creatureGlow = false;
+
+      // Dark-scene glow: eerie fog / night themes lift emissive on the worm and
+      // food and ignite a head beacon so pickups stay readable; halos render
+      // through fog as pickup beacons when the scene is dim.
+      function updateCreatureGlow() {
+        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim;
+        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
+        matHead.emissiveIntensity = pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : 0.1);
+        matBody.emissive.set(pal.body);
+        matBody.emissiveIntensity = creatureGlow ? 0.85 : 0.05;
+        matApple.emissiveIntensity = creatureGlow ? 1.7 : 0.55;
+        matAppleLite.emissiveIntensity = creatureGlow ? 1.15 : 0.35;
+        matGold.emissiveIntensity = creatureGlow ? 1.2 : 0.4;
+        headLight.color.set(pal.head);
+        headLight.intensity = creatureGlow ? 14 : 0;
+        if (glowMat.fog !== !creatureGlow) { glowMat.fog = !creatureGlow; glowMat.needsUpdate = true; }
+        // Glowing worm + food punch through eerie fog (same trick as the halos)
+        // so they stay readable when the scene is dim.
+        for (const m of [matHead, matBody, matSclera, matPupil, matMouth, matApple, matAppleLite, matStem, matLeaf, matGold]) {
+          if (m.fog !== !creatureGlow) { m.fog = !creatureGlow; m.needsUpdate = true; }
+        }
       }
 
       function updateRain(dt, ts) {
         if (!rainCount) return;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-        const snow = !!w.snow;
+        const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
         const halfX = (COLS + 10) / 2, halfZ = (ROWS + 10) / 2;
         for (let i = 0; i < rainCount; i++) {
           const p = rainState[i];
-          p.y -= p.v * rainSpeed * dt;
-          if (snow) {
+          if (rise) {
+            // Ascending luminous motes (ember fall, fireflies): slow climb with
+            // a gentle wander, recycled at the floor.
+            p.y += p.v * rainSpeed * dt;
             p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
             p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
+            if (p.y > 12.5) { p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
           } else {
-            p.x += 0.6 * dt;
+            p.y -= p.v * rainSpeed * dt;
+            if (snow) {
+              p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
+              p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
+            } else if (meteor) {
+              p.x += 2.6 * dt;
+              p.z += 0.9 * dt;
+            } else {
+              p.x += 0.6 * dt;
+            }
+            if (p.y < 0.06) { p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
           }
-          if (p.y < 0.06) { p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
           if (p.x > halfX) p.x = -halfX;
           if (p.z > halfZ) p.z = -halfZ;
           dummy.position.set(p.x, p.y, p.z);
           dummy.rotation.set(0, 0, 0);
-          if (snow) dummy.scale.set(0.085, 0.085, 0.085);
+          if (snow || rise) dummy.scale.set(0.085, 0.085, 0.085);
+          else if (meteor) dummy.scale.set(0.13, 0.18 + 0.12 * p.v, 0.13);
           else dummy.scale.set(0.03, (0.5 + 0.35 * p.v) * (0.7 + 0.6 * (rainSpeed / 11)), 0.03);
           dummy.updateMatrix();
           rain.setMatrixAt(i, dummy.matrix);
@@ -1900,6 +2102,326 @@
       const gridA = new THREE.Color(), gridB = new THREE.Color();
       let fps = 60;
 
+      // ---- Themed voxel background decor ------------------------------------
+      // Chunky scenery ringed around the board so each theme reads as a place.
+      // Materials are fog-immune (same trick as the glow halos) so decor stays
+      // readable in dim scenes like EERIE.
+      const decorGroup = new THREE.Group();
+      scene.add(decorGroup);
+      const decorMats = [];
+      const decorMatCache = new Map();
+      let builtDecor = "";
+
+      function dmat(color, emissive, ei) {
+        const k = color + "|" + (emissive || "") + "|" + (ei || 0);
+        let m = decorMatCache.get(k);
+        if (!m) {
+          m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.02, emissive: emissive || "#000000", emissiveIntensity: ei || 0, fog: false });
+          decorMatCache.set(k, m);
+          decorMats.push(m);
+        }
+        return m;
+      }
+
+      // db(x, baseY, z, sx, sy, sz, color, emissive?, emissiveIntensity?)
+      function db(x, baseY, z, sx, sy, sz, color, emissive, ei) {
+        const m = new THREE.Mesh(box, dmat(color, emissive, ei));
+        m.position.set(x, baseY + sy / 2, z);
+        m.scale.set(sx, sy, sz);
+        decorGroup.add(m);
+        return m;
+      }
+
+      const DECOR_BUILDERS = {
+        CYBER() {
+          const towers = [[-16, -14, 2.4, 9], [-20.5, -9.5, 2, 6], [-13.5, -19, 2.8, 12], [-22, -17, 2.2, 8], [14.5, -16, 2, 7], [-17, 11.5, 2.4, 5], [16, 11.5, 2, 4.5]];
+          for (const [x, z, w, h] of towers) {
+            db(x, -0.5, z, w, h, w, "#151d36");
+            db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, "#22d3ee", "#22d3ee", 1.5);
+            db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, "#ec4899", "#ec4899", 1.5);
+            db(x, -0.5 + h + 0.3, z, 0.3, 0.6, 0.3, "#ec4899", "#ec4899", 2.2);
+          }
+        },
+        MATRIX() {
+          const cols = [[-15, -13, 7], [-19, -10, 5], [-13, -18, 9.5], [-22, -16, 6], [14, -15, 5.5], [-16, 11, 4], [15.5, 11.5, 3.5]];
+          for (const [x, z, h] of cols) {
+            db(x, -0.5, z, 0.55, h, 0.55, "#06281a");
+            db(x, -0.5 + h, z, 0.62, 0.55, 0.62, "#4ade80", "#4ade80", 1.7);
+          }
+          for (let i = 0; i < 6; i++) db(-10 + i * 4, -0.48, -11.5, 0.5, 0.08, 0.5, "#22c55e", "#22c55e", 0.9);
+        },
+        GARDEN() {
+          const flowers = [[-14, -11, "#f472b6"], [-12.5, -12.5, "#facc15"], [-15.5, -13.5, "#fb7185"], [13.5, -12, "#f9a8d4"], [15, -10.5, "#facc15"], [-13, 10.5, "#fb7185"], [13, 10.5, "#f472b6"], [16, -14, "#ffffff"]];
+          for (const [x, z, c] of flowers) {
+            db(x, -0.5, z, 0.12, 0.55, 0.12, "#16a34a");
+            db(x, 0.05, z, 0.34, 0.3, 0.34, c);
+          }
+          for (const [x, z] of [[-17, -9], [17, -9.5], [-16.5, 9], [16.5, 9.5]]) db(x, -0.5, z, 1.1, 0.8, 1.1, "#22c55e");
+          for (const [x, z] of [[-20, -16], [19, -15]]) {
+            db(x, -0.5, z, 0.5, 1.8, 0.5, "#7c4a21");
+            db(x, 1.3, z, 2.2, 1.1, 2.2, "#15803d");
+            db(x, 2.4, z, 1.5, 0.8, 1.5, "#22c55e");
+          }
+          for (let i = 0; i < 9; i++) db(-8 + i * 2, -0.5, -13.5, 0.16, 1, 0.16, "#f8fafc");
+          db(0, 0.15, -13.5, 17, 0.12, 0.1, "#f1f5f9");
+        },
+        VOLCANO() {
+          const cones = [[-17, -15, 4.6, 5.2], [15, -14, 3.4, 3.6], [-14, 11, 2.6, 2.6]];
+          for (const [x, z, w, h] of cones) {
+            db(x, -0.5, z, w, h * 0.42, w, "#38251c");
+            db(x, -0.5 + h * 0.42, z, w * 0.68, h * 0.34, w * 0.68, "#4a2f22");
+            db(x, -0.5 + h * 0.76, z, w * 0.42, h * 0.24, w * 0.42, "#5b3a29");
+            db(x, -0.5 + h, z, w * 0.46, 0.3, w * 0.46, "#f97316", "#f97316", 2.2);
+            db(x + w * 0.24, -0.5 + h * 0.3, z + w * 0.3, 0.34, h * 0.62, 0.2, "#ef4444", "#ef4444", 1.7);
+          }
+          db(-10, -0.52, -12, 4.5, 0.16, 3, "#dc2626", "#dc2626", 1.3);
+        },
+        DESERT() {
+          const cacti = [[-14.5, -11.5, 3.2], [14, -12.5, 2.6], [-15.5, 10.5, 2.2], [15, 10.8, 2.9], [-19, -14.5, 2.4]];
+          for (const [x, z, h] of cacti) {
+            db(x, -0.5, z, 0.55, h, 0.55, "#3f7d3a");
+            db(x, -0.5 + h * 0.45, z - 0.5, 0.3, 0.28, 0.5, "#3f7d3a");
+            db(x, -0.5 + h * 0.45, z - 0.75, 0.28, h * 0.4, 0.28, "#4a8c44");
+            db(x, -0.5 + h * 0.62, z + 0.55, 0.3, 0.26, 0.45, "#3f7d3a");
+            db(x, -0.5 + h * 0.62, z + 0.8, 0.26, h * 0.3, 0.26, "#4a8c44");
+          }
+          db(-14.5, -0.5 + 3.2, -11.5, 0.2, 0.18, 0.2, "#f472b6");
+          for (const [x, z, w] of [[-12.5, -13.5, 1.4], [12.8, -10.5, 1.1], [-13, 12, 1.2], [16.5, -14, 1.6], [-17.5, 8.5, 1]]) {
+            db(x, -0.5, z, w, w * 0.62, w * 0.85, "#a16207");
+            db(x + w * 0.2, -0.5 + w * 0.62, z, w * 0.55, w * 0.3, w * 0.5, "#ca8a04");
+          }
+          db(17, -0.5, 9, 0.35, 2.2, 0.35, "#6b4a35");
+          db(17.4, 0.9, 9, 0.5, 0.18, 0.18, "#6b4a35");
+          db(16.6, 1.4, 9, 0.45, 0.16, 0.16, "#6b4a35");
+          for (const [x, z, w, d] of [[-20, -8, 7, 4], [19, -6, 6, 3.5], [-8, -16, 8, 4], [6, 14, 7, 3.5]]) db(x, -0.55, z, w, 0.5, d, "#e9d7ae");
+        },
+        ARCTIC() {
+          const peaks = [[-20, -17, 6, 9], [-13, -21, 5, 7], [-24, -11, 4.5, 6], [16, -15, 4, 5.5]];
+          for (const [x, z, w, h] of peaks) {
+            db(x, -0.5, z, w, h * 0.4, w, "#93b8d8");
+            db(x, -0.5 + h * 0.4, z, w * 0.7, h * 0.34, w * 0.7, "#b9d7ee");
+            db(x, -0.5 + h * 0.74, z, w * 0.44, h * 0.26, w * 0.44, "#e8f4fd");
+          }
+          // The Wall — long ice slab on the far side.
+          db(-3, -0.5, -17.5, 15, 6.5, 2.4, "#a5c9e8");
+          db(-3, 6, -17.5, 15.4, 0.5, 2.8, "#e8f4fd");
+          for (const x of [-9, -3, 3]) db(x, 1, -16.2, 0.3, 4, 0.15, "#7dd3fc", "#7dd3fc", 0.8);
+          for (const [x, z] of [[13, 10], [-13.5, 10.5], [16, -9]]) {
+            db(x, -0.5, z, 1, 1.6, 1, "#cfe8fb");
+            db(x, 1.1, z, 0.55, 1.1, 0.55, "#e8f4fd");
+          }
+        },
+        DUSK() {
+          for (const [x, z] of [[-15.5, -12.5], [14.5, -13], [-16, 10.5]]) {
+            db(x, -0.5, z, 2.2, 1.5, 1.8, "#6b4a35");
+            db(x, 1, z, 2.6, 0.4, 2.2, "#9f1239");
+            db(x, 1.4, z, 1.6, 0.35, 1.4, "#be123c");
+            db(x, 0.15, z + 0.92, 0.5, 0.5, 0.08, "#fbbf24", "#fbbf24", 2.0);
+            db(x + 0.7, -0.5, z + 0.92, 0.16, 1.1, 0.16, "#4a3325");
+          }
+          for (const [x, z] of [[-12.5, -10], [12.5, -10.5]]) {
+            db(x, -0.5, z, 0.14, 1.8, 0.14, "#3f3352");
+            db(x, 1.3, z, 0.34, 0.34, 0.34, "#fde68a", "#fde68a", 2.2);
+          }
+        },
+        CHRISTMAS() {
+          const trees = [[-15, -12, 1], [14.5, -12.5, 0.85], [-14, 10.5, 0.8], [15.5, 10, 0.95]];
+          for (const [x, z, s] of trees) {
+            db(x, -0.5, z, 0.4 * s, 0.7 * s, 0.4 * s, "#7c4a21");
+            db(x, -0.5 + 0.7 * s, z, 1.9 * s, 0.62 * s, 1.9 * s, "#166534");
+            db(x, -0.5 + 1.32 * s, z, 1.45 * s, 0.58 * s, 1.45 * s, "#15803d");
+            db(x, -0.5 + 1.9 * s, z, 1 * s, 0.54 * s, 1 * s, "#16a34a");
+            db(x, -0.5 + 2.44 * s, z, 0.3 * s, 0.3 * s, 0.3 * s, "#fde047", "#fde047", 2.0);
+            db(x + 0.5 * s, -0.5 + 1.5 * s, z + 0.5 * s, 0.2, 0.2, 0.2, "#ef4444", "#ef4444", 1.6);
+            db(x - 0.45 * s, -0.5 + 0.95 * s, z - 0.45 * s, 0.2, 0.2, 0.2, "#fbbf24", "#fbbf24", 1.6);
+          }
+          db(12.5, -0.5, 9.5, 0.95, 0.8, 0.95, "#f8fafc");
+          db(12.5, 0.3, 9.5, 0.62, 0.55, 0.62, "#ffffff");
+          db(12.5, 0.5, 10.15, 0.16, 0.12, 0.22, "#fb923c");
+          const rx = -12.5, rz = 9.5;
+          db(rx, -0.5, rz, 1.5, 0.75, 0.6, "#92400e");
+          for (const dx of [-0.55, 0.55]) for (const dz of [-0.2, 0.2]) db(rx + dx, -0.5, rz + dz, 0.16, 0.55, 0.16, "#78350f");
+          db(rx + 0.85, 0.25, rz, 0.45, 0.5, 0.42, "#a16207");
+          db(rx + 1.12, 0.42, rz, 0.16, 0.16, 0.16, "#ef4444", "#ef4444", 2.6);
+          db(rx + 0.8, 0.75, rz - 0.18, 0.08, 0.4, 0.08, "#78350f");
+          db(rx + 0.8, 0.75, rz + 0.18, 0.08, 0.4, 0.08, "#78350f");
+          for (const [gx, gz, c] of [[-13.6, 11.6, "#dc2626"], [-14.6, 11.2, "#22c55e"], [13.4, 11.4, "#fbbf24"]]) {
+            db(gx, -0.5, gz, 0.55, 0.5, 0.55, c);
+            db(gx, -0.28, gz, 0.6, 0.1, 0.12, "#fde047", "#fde047", 1.2);
+          }
+          db(13.9, -0.5, 8.9, 0.55, 0.8, 0.4, "#dc2626");
+          db(13.9, 0.3, 8.9, 0.38, 0.3, 0.3, "#fde8d7");
+          db(13.9, 0.18, 9.08, 0.34, 0.22, 0.1, "#f8fafc");
+          db(13.9, 0.6, 8.9, 0.4, 0.18, 0.34, "#dc2626");
+          db(14.08, 0.78, 8.9, 0.12, 0.12, 0.12, "#f8fafc");
+        },
+        HALLOWEEN() {
+          const pillars = [[-14.5, -11.5, 4.6], [-17.5, -14, 5.6], [-12.5, -15.5, 3.4], [-20, -11, 4], [14, -12.5, 4.2], [17, -15, 5], [-15.5, 10.5, 3.2], [15.5, 10.5, 3.8]];
+          for (const [x, z, h] of pillars) {
+            db(x, -0.5, z, 1, h, 1, "#241a30");
+            db(x, -0.5 + h, z, 1.3, 0.35, 1.3, "#2d2140");
+          }
+          db(-4, -0.5, -14.5, 0.9, 4.4, 0.9, "#1f1630");
+          db(4, -0.5, -14.5, 0.9, 4.4, 0.9, "#1f1630");
+          db(0, 3.9, -14.5, 10.4, 0.7, 1.1, "#2a1d3d");
+          db(0, 3.2, -14.5, 8.6, 0.4, 0.8, "#241a30");
+          for (const [x, y, z] of [[-13, 3.4, -10.5], [-16.5, 4.6, -13], [12.8, 3.8, -11.5], [16, 5, -14], [0, 5.4, -14]]) db(x, y, z, 0.28, 0.28, 0.28, "#86efac", "#4ade80", 1.9);
+          for (const [x, z] of [[-12, -9.8], [12.3, -9.8], [-9.5, 10.8], [9.5, 10.8]]) db(x, -0.5, z, 0.42, 0.36, 0.42, "#f97316", "#fb923c", 1.5);
+        },
+        THANKSGIVING() {
+          db(-2, -0.62, -21, 30, 0.25, 9, "#0369a1");
+          for (const [x, z] of [[-12, -19], [-4, -22.5], [5, -19.5], [10, -22]]) db(x, -0.4, z, 1.6, 0.06, 0.3, "#e0f2fe");
+          const sx = 6, sz = -20.5;
+          db(sx, -0.35, sz, 3.4, 0.75, 1.3, "#5b3a29");
+          db(sx - 0.6, 0.4, sz, 1.4, 0.55, 1, "#7c4a21");
+          db(sx + 0.4, 0.4, sz, 0.16, 3.2, 0.16, "#4a3325");
+          db(sx + 0.4, 1.2, sz + 0.3, 1.5, 1.7, 0.08, "#f5f0e6");
+          db(sx + 0.4, 3.6, sz, 0.5, 0.3, 0.06, "#b91c1c");
+          const tx = 14.5, tz = -8;
+          db(tx, -0.5, tz, 1, 0.85, 0.75, "#92400e");
+          db(tx + 0.6, -0.15, tz, 0.3, 1.15, 1, "#b45309");
+          db(tx + 0.62, 0.05, tz, 0.12, 0.7, 0.7, "#dc2626", "#dc2626", 0.7);
+          db(tx - 0.62, 0.15, tz, 0.32, 0.34, 0.3, "#a16207");
+          db(tx - 0.78, 0.22, tz, 0.1, 0.16, 0.08, "#ef4444");
+          db(tx - 0.8, 0.12, tz, 0.12, 0.1, 0.1, "#fbbf24");
+          for (const [px2, pz2] of [[12.8, -10.5], [13.8, -11], [12.2, -11.4]]) db(px2, -0.5, pz2, 0.4, 0.34, 0.4, "#f97316", "#fb923c", 0.9);
+        },
+        LUNAR() {
+          for (const [x, z] of [[-14, -11], [14, -11.5], [-15.5, 10], [15, 10.5], [-18, -14.5]]) {
+            db(x, -0.5, z, 0.6, 0.25, 0.6, "#4a2a2a");
+            db(x, -0.25, z, 0.26, 0.85, 0.26, "#5b3a3a");
+            db(x, 0.6, z, 0.62, 0.55, 0.62, "#fbbf24", "#f59e0b", 1.9);
+            db(x, 1.15, z, 0.85, 0.2, 0.85, "#3d1616");
+          }
+          for (const [x, y, z] of [[-10, 6.5, -16], [-3, 8.5, -18], [4, 7, -15.5], [11, 9, -17], [0, 10.5, -20]]) db(x, y, z, 0.34, 0.44, 0.34, "#fcd34d", "#f59e0b", 1.6);
+        },
+        DIWALI() {
+          for (let i = 0; i < 8; i++) {
+            const x = -10.5 + i * 3;
+            db(x, -0.5, -11.8, 0.36, 0.16, 0.36, "#b45309");
+            db(x, -0.34, -11.8, 0.15, 0.22, 0.15, "#fb923c", "#fb923c", 2.3);
+          }
+          for (const [c, x, z] of [["#f472b6", -14, -9.5], ["#fbbf24", -15.5, -12], ["#a78bfa", 14, -9.8], ["#fb923c", 15.5, -12.3], ["#f472b6", -13.5, 10.5], ["#fbbf24", 13.8, 10.8]]) {
+            db(x, -0.5, z, 0.9, 0.07, 0.9, c, c, 0.7);
+            db(x, -0.43, z, 0.45, 0.07, 0.45, "#fdf4ff", "#fdf4ff", 0.5);
+          }
+        },
+        NEWYEAR() {
+          for (const [x, z, h] of [[-15, -12, 4.5], [14.5, -12.5, 3.8], [-16, 10.5, 3], [15.5, 10.5, 3.4]]) {
+            db(x, -0.5, z, 0.9, h, 0.9, "#2a3358");
+            db(x, -0.5 + h * 0.55, z, 1, 0.14, 1, "#facc15", "#facc15", 1.4);
+            db(x, -0.5 + h, z, 0.5, 0.5, 0.5, "#fde68a", "#facc15", 2.0);
+          }
+        },
+        VALENTINE() {
+          for (const [x, z] of [[-14.5, -10.5], [14, -11], [-13.5, 10.5], [14.5, 10.8]]) {
+            db(x, -0.5, z, 1.8, 0.75, 0.6, "#166534");
+            for (const dx of [-0.6, 0, 0.6]) db(x + dx, 0.25, z, 0.2, 0.2, 0.2, "#ef4444", "#ef4444", 0.8);
+          }
+          const heart = [[1, 0], [2, 0], [4, 0], [5, 0], [6, 0], [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [1, 2], [2, 2], [3, 2], [4, 2], [5, 2], [2, 3], [3, 3], [4, 3], [3, 4]];
+          for (const [hx, hy, hz] of [[-15, 4.2, -13], [13.5, 5, -14.5]]) {
+            for (const [dx, dy] of heart) db(hx + (dx - 3) * 0.26, hy + (4 - dy) * 0.26, hz, 0.24, 0.24, 0.24, "#fb7185", "#f43f5e", 1.5);
+          }
+        },
+        STPATRICK() {
+          const rb = ["#ef4444", "#fb923c", "#facc15", "#4ade80", "#38bdf8", "#6366f1", "#a855f7"];
+          for (let c = 0; c < 7; c++) db(-2, 1.2 + c * 0.62, -19, 22 - c * 2.4, 0.5, 0.7, rb[c], rb[c], 0.45);
+          db(13.5, -0.5, -10, 0.9, 0.7, 0.9, "#1c1917");
+          db(13.5, 0.2, -10, 0.7, 0.25, 0.7, "#fbbf24", "#f59e0b", 1.4);
+          for (const [x, z] of [[-13, -10.5], [-15, -13], [12.8, 10.5], [-12.8, 10.8], [15.5, -12.5]]) {
+            db(x, -0.5, z, 0.5, 0.42, 0.5, "#22c55e");
+            db(x, -0.08, z, 0.3, 0.14, 0.3, "#4ade80", "#4ade80", 0.6);
+          }
+        },
+        EASTER() {
+          for (const [x, z, c, c2] of [[-14.5, -11.5, "#f9a8d4", "#fbcfe8"], [14, -12, "#c4b5fd", "#ddd6fe"], [-15, 10.5, "#fcd34d", "#fde68a"], [15, 10.5, "#86efac", "#bbf7d0"]]) {
+            db(x, -0.5, z, 1.25, 0.85, 1.25, c);
+            db(x, 0.35, z, 1.05, 0.7, 1.05, c);
+            db(x, 1.05, z, 0.7, 0.5, 0.7, c2);
+            db(x, 0.1, z, 1.3, 0.16, 1.3, "#ffffff", "#ffffff", 0.35);
+          }
+          const bx = 12.6, bz = 9.6;
+          db(bx, -0.5, bz, 0.85, 0.55, 0.65, "#f8fafc");
+          db(bx - 0.5, -0.05, bz, 0.42, 0.4, 0.4, "#ffffff");
+          db(bx - 0.55, 0.35, bz - 0.12, 0.1, 0.45, 0.1, "#f8fafc");
+          db(bx - 0.55, 0.35, bz + 0.12, 0.1, 0.45, 0.1, "#f8fafc");
+          db(bx - 0.72, 0.08, bz, 0.08, 0.08, 0.08, "#f9a8d4");
+          for (const [fx, fz] of [[-12.8, -9.8], [-11.8, -10.6], [12.2, -10.2], [-13.5, 9.8], [13.5, 9.4]]) {
+            db(fx, -0.5, fz, 0.1, 0.4, 0.1, "#4ade80");
+            db(fx, -0.1, fz, 0.26, 0.22, 0.26, "#f472b6");
+          }
+        },
+        JULY4() {
+          const fx = 14.5, fz = -9.5;
+          db(fx, -0.5, fz, 0.16, 5.4, 0.16, "#94a3b8");
+          db(fx, 4.9, fz, 0.1, 0.24, 0.1, "#fbbf24", "#fbbf24", 1.2);
+          const sw = 2.6, cx0 = fx - 0.1 - sw / 2;
+          for (let i = 0; i < 7; i++) db(cx0, 4.66 - i * 0.19, fz, sw, 0.17, 0.07, i % 2 ? "#f8fafc" : "#dc2626");
+          db(fx - 0.1 - sw + 0.55, 3.98, fz, 1.15, 0.77, 0.09, "#1d4ed8");
+          for (const [dx, dy] of [[-0.3, 0.15], [0.1, -0.12], [-0.12, -0.22], [0.32, 0.18]]) db(fx - 0.1 - sw + 0.55 + dx, 4.36 + dy, fz + 0.06, 0.09, 0.09, 0.05, "#ffffff", "#ffffff", 0.8);
+        },
+      };
+
+      function buildDecor(themeId) {
+        if (themeId === builtDecor) return;
+        builtDecor = themeId;
+        for (const m of decorMats) m.dispose();
+        decorMats.length = 0;
+        decorMatCache.clear();
+        decorGroup.clear();
+        const fn = DECOR_BUILDERS[themeId];
+        if (fn) fn();
+      }
+
+      // ---- Fireworks (JULY4 / NEWYEAR): instanced voxel bursts over the far sky.
+      const FW_BURSTS = 3, FW_PARTS = 26;
+      const fwMat = new THREE.MeshBasicMaterial({ fog: false });
+      const fw = new THREE.InstancedMesh(box, fwMat, FW_BURSTS * FW_PARTS);
+      fw.frustumCulled = false;
+      fw.count = 0;
+      scene.add(fw);
+      const FW_COLORS = ["#ef4444", "#f8fafc", "#3b82f6", "#fbbf24", "#f472b6", "#4ade80", "#fb923c"];
+      const fwState = Array.from({ length: FW_BURSTS }, () => ({ t: 0, life: 1, cx: 0, cy: 12, cz: -14, color: "#ffffff", vs: [] }));
+
+      function respawnBurst(b) {
+        b.t = 0;
+        b.life = 1 + Math.random() * 0.6;
+        b.cx = -16 + Math.random() * 32;
+        b.cy = 9 + Math.random() * 7;
+        b.cz = -20 + Math.random() * 12;
+        b.color = FW_COLORS[(Math.random() * FW_COLORS.length) | 0];
+        b.vs = Array.from({ length: FW_PARTS }, () => {
+          const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1), sp = 2.4 + Math.random() * 2.4;
+          return [Math.sin(ph) * Math.cos(th) * sp, Math.cos(ph) * sp * 0.9, Math.sin(ph) * Math.sin(th) * sp];
+        });
+      }
+
+      function updateFireworks(dt) {
+        const on = game.env.theme === "JULY4" || game.env.theme === "NEWYEAR";
+        fw.count = on ? FW_BURSTS * FW_PARTS : 0;
+        if (!on) return;
+        let i = 0;
+        for (const b of fwState) {
+          b.t += dt;
+          if (b.t >= b.life || !b.vs.length) respawnBurst(b);
+          const k = b.t / b.life;
+          const s = Math.max(0.001, 0.26 * Math.min(1, b.t * 9) * (1 - k * k));
+          tmpColor.set(b.color);
+          for (let p = 0; p < FW_PARTS; p++) {
+            const v = b.vs[p];
+            dummy.position.set(b.cx + v[0] * b.t, b.cy + v[1] * b.t - 2.4 * b.t * b.t, b.cz + v[2] * b.t);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.setScalar(s);
+            dummy.updateMatrix();
+            fw.setMatrixAt(i, dummy.matrix);
+            fw.setColorAt(i, tmpColor);
+            i++;
+          }
+        }
+        fw.instanceMatrix.needsUpdate = true;
+        if (fw.instanceColor) fw.instanceColor.needsUpdate = true;
+      }
+
       function applyWorldLook() {
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const atm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
@@ -1918,7 +2440,13 @@
         gridB.set(pal.grid).multiplyScalar(0.78);
         matHorizon.color.set(pal.grid).multiplyScalar(0.5);
         matWall.color.set(pal.border);
-        matHead.color.set(pal.head);
+        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        matHead.color.set(pumpkin ? "#f97316" : pal.head);
+        head.scale.set(pumpkin ? 1.05 : 0.95, pumpkin ? 0.88 : 0.95, pumpkin ? 1.05 : 0.95);
+        pumpkinStem.visible = pumpkin;
+        matSclera.color.set(pumpkin ? "#fde047" : "#f8fafc");
+        matPupil.color.set(pumpkin ? "#431407" : "#0f172a");
+        matMouth.color.set(pumpkin ? "#fde047" : "#0f172a");
         matApple.color.set(pal.food);
         matApple.emissive.set(pal.food);
         matAppleLite.color.set(pal.food).lerp(WHITE, 0.45);
@@ -1937,6 +2465,7 @@
         }
         if (motes.instanceColor) motes.instanceColor.needsUpdate = true;
 
+        buildDecor(game.env.theme);
         applyWeatherLook();
       }
 
@@ -2143,6 +2672,7 @@
 
           if (i === 0) {
             head.position.set(sp.x, 0.475 + Math.sin(ts * 0.006) * 0.045, sp.z);
+            headLight.position.set(head.position.x, head.position.y + 0.7, head.position.z);
             const d = DIRS[game.dirIdx];
             const targetYaw = Math.atan2(d.x, d.y);
             let dyaw = targetYaw - cam.headYaw;
@@ -2222,11 +2752,12 @@
           m.instanceMatrix.needsUpdate = true;
         }
         for (let i = fruitCount; i < APPLE_MAX; i++) glows[i].visible = false;
-        glowMat.opacity = 0.42 + Math.sin(ts * 0.005) * 0.12;
+        glowMat.opacity = (creatureGlow ? 0.85 : 0.42) + Math.sin(ts * 0.005) * 0.12;
 
         updateDust(dt);
         updateMotes(dt, ts);
         updateRain(dt, ts);
+        updateFireworks(dt);
 
         // Storm lightning: brief global intensity spike on a random timer.
         if (flashChance && ts > nextFlashAt) {
@@ -2268,7 +2799,7 @@
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, fwMat, ...decorMats]) m.dispose();
         box.dispose();
         scleraGeo.dispose();
         pupilGeo.dispose();
@@ -2288,6 +2819,11 @@
         get wallsVisible() { return walls.visible; },
         get weather() { return game.env.weather; },
         get rainAlive() { return rainCount; },
+        get rainColorHex() { return matRain.color.getHexString(); },
+        get headGlow() { return matHead.emissiveIntensity; },
+        get headColorHex() { return matHead.color.getHexString(); },
+        get foodGlow() { return matApple.emissiveIntensity; },
+        get headLightI() { return headLight.intensity; },
         get dustAlive() { let c = 0; for (const p of dustState) if (p.alive) c++; return c; },
       };
     }
@@ -2357,6 +2893,11 @@
       walls: game.env.walls,
       weather: game.env.weather,
       rainAlive: voxel3D ? voxel3D.rainAlive : 0,
+      rainColor: voxel3D ? "#" + voxel3D.rainColorHex : null,
+      headGlow: voxel3D ? voxel3D.headGlow : null,
+      headColor: voxel3D ? "#" + voxel3D.headColorHex : null,
+      foodGlow: voxel3D ? voxel3D.foodGlow : null,
+      headLight: voxel3D ? voxel3D.headLightI : null,
       fog: voxel3D ? "#" + voxel3D.scene.fog.color.getHexString() : null,
       clearColor: voxel3D ? voxel3D.clearColorHex : null,
       wallsVisible: voxel3D ? voxel3D.wallsVisible : null,
