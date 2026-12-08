@@ -2178,6 +2178,54 @@
                 : [x + lat, wy, z + nz * (w / 2 + 0.05), [CY, PK, IN, "#9be7ff"][(i + k) % 4]]);
             }
           }
+          // Density pass — mid-ground low-rise clusters fill the ring between
+          // the board and the towers (the empty "white space" Dusk flagged),
+          // and a second, darker skyline ring layers the sky so the city reads
+          // as endless. One instanced draw each; windows join the shared
+          // winMesh above. Entries are [x, z, w, h].
+          const lowries = [
+            [-14.2, -4.8, 2.0, 2.6], [-16.6, -0.8, 2.2, 3.0], [-13.6, 4.4, 1.8, 2.2],
+            [-16.4, 7.6, 2.0, 2.6], [-19.3, -5.8, 1.9, 2.4], [-14.6, -8.6, 1.8, 2.4],
+            [-4.8, -15.2, 2.0, 2.8], [-1.8, -18.2, 2.2, 3.2], [1.8, -14.2, 1.7, 2.2],
+            [-7.8, -13.4, 1.6, 2.0], [8.8, -14.5, 1.9, 2.6], [11.2, -18.5, 2.1, 3.0],
+            [13.4, -5.2, 1.9, 2.4], [13.8, 2.2, 1.7, 2.0], [14.6, 7.8, 1.9, 2.2],
+            [18.9, -4.2, 2.0, 2.8], [18.9, 2.8, 1.8, 2.2],
+            [2.8, 10.2, 1.7, 1.8], [7.5, 10.4, 1.9, 2.2], [11.2, 10.8, 1.8, 1.9],
+            [5.2, 14.6, 2.0, 2.4], [12.4, 14.6, 1.8, 2.0],
+          ];
+          for (let i = 0; i < lowries.length; i++) {
+            const [x, z, w, h] = lowries[i];
+            const len = Math.hypot(x, z) || 1;
+            const nx = -x / len, nz = -z / len;
+            const wide = Math.abs(nx) >= Math.abs(nz);
+            for (let k = 0; k < 2 + (i % 3); k++) {
+              const lat = ((k % 3) - 1) * w * 0.26;
+              const wy = -0.1 + ((k * 29 + i * 13) % Math.max(1, Math.floor(h - 0.6)));
+              wins.push(wide
+                ? [x + nx * (w / 2 + 0.05), wy, z + lat, [CY, PK, IN, "#9be7ff"][(i + k) % 4]]
+                : [x + lat, wy, z + nz * (w / 2 + 0.05), [CY, PK, IN, "#9be7ff"][(i + k) % 4]]);
+            }
+          }
+          const ring2 = [];
+          for (let i = 0; i < 18; i++) {
+            const ang = (i / 18) * Math.PI * 2 + 0.31;
+            const r = 33 + ((i * 29) % 8);
+            const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
+            const w = 2.6 + ((i * 17) % 5) * 0.5;
+            const h = 7 + ((i * 31) % 10);
+            ring2.push([x, z, w, h, i % 2 ? "#0c142e" : "#0f1838"]);
+            if (i % 6 === 2) db(x, -0.5 + h, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
+            const len = Math.hypot(x, z) || 1;
+            const nx = -x / len, nz = -z / len;
+            const wide = Math.abs(nx) >= Math.abs(nz);
+            for (let k = 0; k < 1 + (i % 2); k++) {
+              const lat = ((k % 2) - 0.5) * w * 0.4;
+              const wy = 0.6 + ((k * 37 + i * 23) % Math.max(1, Math.floor(h - 2)));
+              wins.push(wide
+                ? [x + nx * (w / 2 + 0.05), wy, z + lat, (i + k) % 2 ? IN : "#9be7ff"]
+                : [x + lat, wy, z + nz * (w / 2 + 0.05), (i + k) % 2 ? IN : "#9be7ff"]);
+            }
+          }
           if (wins.length) {
             const winMat = new THREE.MeshBasicMaterial({ fog: false });
             decorMats.push(winMat);
@@ -2192,6 +2240,43 @@
               winMesh.setColorAt(i2, tmpColor.set(c));
             });
             decorGroup.add(winMesh);
+          }
+
+          // Low-rise clusters and the far ring render as two instanced draws;
+          // instance colors carry the dark-block variation (white base mats).
+          const blockMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0.02, fog: false });
+          decorMats.push(blockMat);
+          const blockMesh = new THREE.InstancedMesh(box, blockMat, lowries.length);
+          blockMesh.frustumCulled = false;
+          lowries.forEach(([x, z, w, h], i4) => {
+            dummy.position.set(x, -0.5 + h / 2, z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(w, h, w * 0.9);
+            dummy.updateMatrix();
+            blockMesh.setMatrixAt(i4, dummy.matrix);
+            blockMesh.setColorAt(i4, tmpColor.set(i4 % 3 === 0 ? DARKER : i4 % 3 === 1 ? DARK : "#111a38"));
+          });
+          decorGroup.add(blockMesh);
+
+          const ring2Mat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, metalness: 0.02, fog: false });
+          decorMats.push(ring2Mat);
+          const ring2Mesh = new THREE.InstancedMesh(box, ring2Mat, ring2.length);
+          ring2Mesh.frustumCulled = false;
+          ring2.forEach(([x, z, w, h, c], i4) => {
+            dummy.position.set(x, -0.5 + h / 2, z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(w, h, w);
+            dummy.updateMatrix();
+            ring2Mesh.setMatrixAt(i4, dummy.matrix);
+            ring2Mesh.setColorAt(i4, tmpColor.set(c));
+          });
+          decorGroup.add(ring2Mesh);
+
+          // Holo-signs on three low-rise roofs. The flickering one carries a
+          // unique dmat intensity so it never shares a material with a band.
+          for (const [rx, rz, rh, c, ei, flick] of [[-16.6, -0.8, 3.0, CY, 1.75, true], [8.8, -14.5, 2.6, PK, 1.9, false], [7.5, 10.4, 2.2, IN, 1.7, false]]) {
+            const panel = db(rx, -0.5 + rh, rz, 0.9, 0.5, 0.12, c, c, ei);
+            if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0052, ph: 2.9 });
           }
 
           // Mid ring: the original seven towers plus three new blocks closing
@@ -2252,9 +2337,13 @@
           // axis — see the torii comment for why that matters for framing.
           db(5.5, -0.5, -16.1, 2.3, 0.06, 13.8, ROAD);
           db(0, -0.5, -10.9, 43, 0.05, 1.7, ROAD);
+          db(0, -0.5, 12.6, 31, 0.05, 1.7, ROAD);       // near-side cross street
+          db(16.5, -0.5, -1.5, 1.9, 0.05, 23, ROAD);    // right-side avenue
           const dashes = [];
           for (let z2 = -10.2; z2 > -22.4; z2 -= 1.5) dashes.push([5.5, z2, 0.16, 0.75]);
           for (let x2 = -20.5; x2 <= 20.5; x2 += 1.7) dashes.push([x2, -10.9, 0.8, 0.16]);
+          for (let x2 = -14.5; x2 <= 14.5; x2 += 1.7) dashes.push([x2, 12.6, 0.8, 0.16]);
+          for (let z2 = -9.6; z2 <= 9; z2 += 1.6) dashes.push([16.5, z2, 0.16, 0.75]);
           const dashMat = new THREE.MeshBasicMaterial({ color: CY, fog: false });
           decorMats.push(dashMat);
           const dashMesh = new THREE.InstancedMesh(box, dashMat, dashes.length);
@@ -2276,6 +2365,10 @@
           for (const lx of [4.05, 6.95]) for (const lz of [-11.6, -15.4, -19.2]) {
             db(lx, -0.5, lz, 0.09, 1.75, 0.09, "#2a3352");
             db(lx, 1.25, lz, 0.24, 0.12, 0.24, CY, CY, 2.0);
+          }
+          for (const [lx2, lz2] of [[-2.5, 11.45], [9.5, 11.45], [2.5, 13.75], [-13.2, -2.5]]) {
+            db(lx2, -0.5, lz2, 0.09, 1.75, 0.09, "#2a3352");
+            db(lx2, 1.25, lz2, 0.24, 0.12, 0.24, CY, CY, 2.0);
           }
 
           // Landmark: neon torii capping the avenue — Tokyo, in our palette.
@@ -2304,13 +2397,14 @@
           // bit right of the board edge so the camera's rightward pan states
           // (target x=+6) do not sweep it off the left frame edge. Rooftop
           // light beams and the holo-ring were cut: the default camera looks
-          // down, so sky-high geometry projects off-frame — dead draws.
-          for (const [kx, kz, c] of [[-11.2, 10.6, CY], [-12.0, 12.2, PK], [-10.4, 13.4, CY]]) {
+          // down, so sky-high geometry projects off-frame — dead draws. The
+          // row sits just north of the near-side cross street (shops facing it).
+          for (const [kx, kz, c] of [[-11.2, 9.6, CY], [-12.0, 10.7, PK], [-10.4, 11.1, CY]]) {
             db(kx, -0.5, kz, 0.7, 0.85, 0.55, DARK);
             db(kx + 0.36, -0.34, kz, 0.05, 0.55, 0.4, c, c, 1.7);
           }
-          db(-11.6, -0.5, 11.4, 0.09, 1.6, 0.09, "#2a3352");
-          db(-11.6, 1.1, 11.4, 0.22, 0.12, 0.22, CY, CY, 2.0);
+          db(-11.6, -0.5, 10.1, 0.09, 1.6, 0.09, "#2a3352");
+          db(-11.6, 1.1, 10.1, 0.22, 0.12, 0.22, CY, CY, 2.0);
         },
         MATRIX() {
           const cols = [[-15, -13, 7], [-19, -10, 5], [-13, -18, 9.5], [-22, -16, 6], [14, -15, 5.5], [-16, 11, 4], [15.5, 11.5, 3.5]];
@@ -2575,6 +2669,29 @@
       });
       for (let i = 0; i < CAR_N; i++) cars.setColorAt(i, tmpColor.set(CAR_COLORS[i % CAR_COLORS.length]));
 
+      // Ground traffic — the street-level flow that gives the city its depth
+      // (roads + cars at the bottom of the frame). Lanes wrap at lo/hi so cars
+      // never drive off the pavement; the avenue lane ducks under the torii.
+      const GCAR_N = 14;
+      const gcarMat = new THREE.MeshBasicMaterial({ fog: false });
+      const gcars = new THREE.InstancedMesh(box, gcarMat, GCAR_N);
+      gcars.frustumCulled = false;
+      gcars.count = 0;
+      scene.add(gcars);
+      const GCAR_LANES = [
+        { axis: "x", y: -0.28, off: 12.6, speed: 3.4, dir: 1, lo: -14.5, hi: 14.5 },
+        { axis: "x", y: -0.28, off: -10.9, speed: 2.9, dir: -1, lo: -20, hi: 20 },
+        { axis: "z", y: -0.28, off: 5.5, speed: 2.6, dir: -1, lo: -22, hi: -10 },
+        { axis: "z", y: -0.28, off: 16.5, speed: 3.0, dir: 1, lo: -12, hi: 9 },
+      ];
+      const GCAR_COLORS = ["#22d3ee", "#ec4899", "#f8fafc", "#6366f1", "#22d3ee", "#ec4899", "#9be7ff"];
+      const gcarState = Array.from({ length: GCAR_N }, (_, i) => {
+        const lane = i % GCAR_LANES.length;
+        const ln = GCAR_LANES[lane];
+        return { lane, s: ln.lo + ((i * 5.77) % (ln.hi - ln.lo)) };
+      });
+      for (let i = 0; i < GCAR_N; i++) gcars.setColorAt(i, tmpColor.set(GCAR_COLORS[i % GCAR_COLORS.length]));
+
       const DRONE_POS = [[-13.5, 12.9, -19], [14.5, 7.9, -16], [-17, 6.4, 11.5]];
       const droneMats = [
         new THREE.MeshBasicMaterial({ color: "#f43f5e", fog: false }),
@@ -2639,13 +2756,14 @@
       }
 
       // Per-frame city life for CYBER: ping-pong monorail trains, wrapped sky
-      // traffic, blinking drones, spinning holo-ring, pulsing beacons and
-      // flickering billboards. Gated on the active theme; everything else
-      // hides so other themes pay nothing.
+      // and ground traffic, blinking drones, pulsing beacons and flickering
+      // billboards. Gated on the active theme; everything else hides so other
+      // themes pay nothing.
       function updateCityLife(dt, ts) {
         const on = game.env.theme === "CYBER";
         trainA.visible = trailA.visible = trainB.visible = trailB.visible = on;
         cars.count = on ? CAR_N : 0;
+        gcars.count = on ? GCAR_N : 0;
         for (const d of drones) d.visible = on;
         if (!on) return;
 
@@ -2676,6 +2794,25 @@
           cars.setMatrixAt(i, dummy.matrix);
         }
         cars.instanceMatrix.needsUpdate = true;
+
+        // Ground traffic wraps at its lane bounds so cars stay on pavement.
+        for (let i = 0; i < GCAR_N; i++) {
+          const st = gcarState[i], ln = GCAR_LANES[st.lane];
+          st.s += ln.speed * ln.dir * dt;
+          if (st.s > ln.hi) st.s = ln.lo;
+          if (st.s < ln.lo) st.s = ln.hi;
+          dummy.rotation.set(0, 0, 0);
+          if (ln.axis === "x") {
+            dummy.position.set(st.s, ln.y, ln.off);
+            dummy.scale.set(0.62, 0.2, 0.3);
+          } else {
+            dummy.position.set(ln.off, ln.y, st.s);
+            dummy.scale.set(0.3, 0.2, 0.62);
+          }
+          dummy.updateMatrix();
+          gcars.setMatrixAt(i, dummy.matrix);
+        }
+        gcars.instanceMatrix.needsUpdate = true;
 
         // Hover drones: gentle bob + occasional blink-off.
         for (let i = 0; i < drones.length; i++) {
@@ -3071,7 +3208,7 @@
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, fwMat, trainMatCY, trainMatPK, trailMatCY, trailMatPK, carMat, ...droneMats, ...decorMats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, fwMat, trainMatCY, trainMatPK, trailMatCY, trailMatPK, carMat, gcarMat, ...droneMats, ...decorMats]) m.dispose();
         box.dispose();
         scleraGeo.dispose();
         pupilGeo.dispose();
