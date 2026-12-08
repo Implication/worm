@@ -2138,8 +2138,10 @@
       // traffic lanes and flickering billboards all hang off these hooks so a
       // theme rebuild never orphans an animated reference.
       const CITY = {
-        trackA: { y: 4.3, z: -17.5, x0: -27, x1: 27 },  // far monorail, runs x
-        trackB: { y: 3.5, x: -19.5, z0: -21, z1: 21 },  // side monorail, runs z
+        // Chords nudged off the tower faces so the guide girders under the
+        // trains clear tower[-13.5,-19], tower[14.5,-16] and tower[-20.5,-9.5].
+        trackA: { y: 4.3, z: -17.35, x0: -27, x1: 27 },  // far monorail, runs x
+        trackB: { y: 3.5, x: -19.2, z0: -21, z1: 21 },   // side monorail, runs z
       };
       const cityFlicker = [];      // {m, base, sp, ph} billboard materials
       let cityBeaconMat = null;    // pulsing antenna-tip material
@@ -2430,7 +2432,7 @@
           // right avenue (x=16.5) edges
           P(15.4, -6.5, 0.42, 0.34, 0.42, CRATE, 0.55);
           P(17.6, 3.2, 0.4, 0.38, 0.4, GEAR, 0.25);
-          P(17.5, -9.8, 0.88, 0.54, 0.52, BIN, -0.2);
+          P(20.2, -12.6, 0.88, 0.54, 0.52, BIN, -0.2);
           P(15.5, 7.5, 0.13, 0.9, 0.13, GEAR);
           // west street (x=-12.9) edges
           P(-11.9, 2.5, 0.4, 0.36, 0.4, CRATE, 0.35);
@@ -2449,6 +2451,32 @@
           P(-22.6, -14.9, 1.05, 0.42, 0.12, PK, -0.4);
           P(-21.2, -13.6, 0.13, 1.0, 0.13, GEAR);
           P(-21.45, -13.5, 0.13, 0.75, 0.13, GEAR);
+          // Density keyed to the night profiles: buildings whose window grids
+          // rolled bright (fracOf >= 0.55 — lowries seed i+50, towers i+200)
+          // get the clutter clusters; the dark ones stay austere. Girder
+          // pylons and garage columns ride this draw too.
+          P(-17.9, -5.2, 0.42, 0.38, 0.42, CRATE, 0.3);
+          P(-6.4, -13.1, 0.88, 0.52, 0.5, BIN, 0.3);
+          P(-3.4, -14.6, 0.4, 0.34, 0.4, GEAR, 0.6);
+          P(12.2, -6.6, 0.4, 0.36, 0.4, CRATE, 0.2);
+          P(4.1, 11.2, 0.4, 0.36, 0.4, CRATE, 0.5);
+          P(12.6, 11.4, 0.44, 0.3, 0.44, GEAR, 0.4);
+          P(-14.4, -13.2, 0.4, 0.36, 0.4, CRATE, 0.7);
+          P(-16.8, -12.4, 0.36, 0.32, 0.36, GEAR, 0.2);
+          P(19.8, -11.5, 0.44, 0.3, 0.44, GEAR, 0.6);
+          P(19.3, -12.5, 0.4, 0.36, 0.4, CRATE, 0.5);
+          P(-24, -17.35, 0.3, 4.4, 0.3, DARKER);
+          P(-4, -17.35, 0.3, 4.4, 0.3, DARKER);
+          P(13, -17.35, 0.3, 4.4, 0.3, DARKER);
+          P(-19.2, -18, 0.3, 3.6, 0.3, DARKER);
+          P(-19.2, -4.5, 0.3, 3.6, 0.3, DARKER);
+          P(-19.2, 14, 0.3, 3.6, 0.3, DARKER);
+          P(14.2, -21.05, 0.24, 3.6, 0.24, DARK);
+          P(14.2, -17.95, 0.24, 3.6, 0.24, DARK);
+          P(16.5, -21.05, 0.24, 3.6, 0.24, DARK);
+          P(16.5, -17.95, 0.24, 3.6, 0.24, DARK);
+          P(18.8, -21.05, 0.24, 3.6, 0.24, DARK);
+          P(18.8, -17.95, 0.24, 3.6, 0.24, DARK);
           const propMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0.05, fog: false });
           decorMats.push(propMat);
           const propMesh = new THREE.InstancedMesh(box, propMat, props.length);
@@ -2473,6 +2501,7 @@
             [-12.7, 6.5, 0.55, 0.4, "#0c3d4d"], [-4.5, 11.9, 0.7, 0.4, "#1c2a63"],
             [13.2, -1.0, 0.6, 0.4, "#0c3d4d"], [-3.5, -9.6, 0.6, 0.4, "#1c2a63"],
             [7.2, -9.7, 0.55, 0.4, "#0c3d4d"],
+            [16.5, -19.5, 1.7, 1.1, "#1c2a63"],     // light spill under the garage
           ];
           const pudMat = new THREE.MeshBasicMaterial({ fog: false });
           decorMats.push(pudMat);
@@ -2548,14 +2577,14 @@
             [-19, 4.6, 7.5, 8.9, 2.034],          // tower5 <-> tower9
             [16.5, 4.9, -0.4, 26, Math.PI / 2],   // over right avenue
           ];
-          const cableMat = new THREE.MeshStandardMaterial({ color: "#141c38", roughness: 0.9, metalness: 0.05, fog: false });
+          const cableMat = new THREE.MeshStandardMaterial({ color: "#26345c", roughness: 0.9, metalness: 0.05, fog: false });
           decorMats.push(cableMat);
           const cableMesh = new THREE.InstancedMesh(box, cableMat, cables.length);
           cableMesh.frustumCulled = false;
           cables.forEach(([cx, cy, cz, clen, cyt], i9) => {
             dummy.position.set(cx, cy, cz);
             dummy.rotation.set(0, cyt, 0);
-            dummy.scale.set(clen, 0.05, 0.05);
+            dummy.scale.set(clen, 0.08, 0.08);
             dummy.updateMatrix();
             cableMesh.setMatrixAt(i9, dummy.matrix);
           });
@@ -2583,6 +2612,119 @@
           db(19.75, 7.02, -0.5, 0.5, 0.42, 0.45, "#1a2340");      // cab
           db(16.6, 5.8, -0.5, 0.05, 1.7, 0.05, DARKER);           // hook cable
           db(16.6, 5.64, -0.5, 0.16, 0.16, 0.16, PK, PK, 1.8);    // hook light
+
+          // ---- City ground: the district finally sits on a surface. Plate
+          // jitter over the horizon plane (r <= 30) reads as worn asphalt
+          // panels; lot aprons + stall paint finish two lots. One instanced
+          // draw. Plate tops stay 0.005 under the street/tile undersides so
+          // nothing z-fights.
+          const gdet = [];   // [x, yBase, z, sx, sy, sz, color]
+          const G = (x, y, z, sx, sy, sz, c) => gdet.push([x, y, z, sx, sy, sz, c]);
+          const PLATE_C = ["#0c142e", "#0e1734", "#0b1228", "#0d1530", "#101a3a"];
+          for (let gi = -11; gi <= 11; gi++) for (let gj = -11; gj <= 11; gj++) {
+            const gx = gi * 2.6, gz = gj * 2.6;
+            if (gx * gx + gz * gz > 900) continue;
+            G(gx, -0.515, gz, 2.35, 0.01, 2.35, PLATE_C[(((gi * 31 + gj * 17) % 5) % 5 + 5) % 5]);
+          }
+          G(13.6, -0.51, -8.2, 2.6, 0.015, 2.8, "#101a3a");       // east lot apron
+          G(-19, -0.51, -1.5, 2.6, 0.015, 2.8, "#101a3a");        // west lot apron
+          for (const lx of [12.7, 13.3, 13.9, 14.5]) G(lx, -0.49, -8.2, 0.05, 0.015, 1.9, "#46537a");
+          for (const lx of [-19.8, -19, -18.2]) G(lx, -0.49, -1.5, 0.05, 0.015, 1.9, "#46537a");
+          const gdMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, metalness: 0.02, fog: false });
+          decorMats.push(gdMat);
+          const gdMesh = new THREE.InstancedMesh(box, gdMat, gdet.length);
+          gdMesh.frustumCulled = false;
+          gdet.forEach(([gx2, gy, gz2, sx, sy, sz, c], i10) => {
+            dummy.position.set(gx2, gy + sy / 2, gz2);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            gdMesh.setMatrixAt(i10, dummy.matrix);
+            gdMesh.setColorAt(i10, tmpColor.set(c));
+          });
+          decorGroup.add(gdMesh);
+
+          // Parked cars — 31 static cars across street shoulders, the two
+          // lots, the alley and both parking structures. Dark bodies, one
+          // instanced draw.
+          const parked = [];  // [x, yCenter, z, sx, sy, sz, color, rotY]
+          const PCARS = ["#1a2340", "#16203c", "#232c4e", "#2a3352", "#1c2542", "#20294a"];
+          const PKC = (x, y, z, c, rot = 0, long = "z") =>
+            parked.push([x, y, z, long === "z" ? 0.3 : 0.62, 0.2, long === "z" ? 0.62 : 0.3, c, rot]);
+          PKC(14.75, -0.4, -7.6, PCARS[0]);
+          PKC(14.75, -0.4, -0.6, PCARS[1]);
+          PKC(14.75, -0.4, 5.6, PCARS[2]);
+          PKC(-18.5, -0.4, -12.45, PCARS[3], 0.08, "x");
+          PKC(-12, -0.4, -12.45, PCARS[1], -0.06, "x");
+          PKC(-5.5, -0.4, -12.45, PCARS[2], 0.1, "x");
+          PKC(2, -0.4, -12.45, PCARS[3], -0.08, "x");
+          PKC(11.5, -0.4, -12.45, PCARS[3], 0.06, "x");
+          PKC(-11, -0.4, 14.15, PCARS[1], -0.1, "x");
+          PKC(-3, -0.4, 14.15, PCARS[0], 0.07, "x");
+          PKC(8.5, -0.4, 14.15, PCARS[2], -0.05, "x");
+          PKC(14.2, -0.4, 14.15, PCARS[3], 0.1, "x");
+          PKC(-14.85, -0.4, -6.8, PCARS[0], 0.06);
+          PKC(-14.85, -0.4, -2, PCARS[1], -0.05);
+          PKC(-14.85, -0.4, 7.5, PCARS[2], 0.09);
+          PKC(3.95, -0.4, -14.5, PCARS[3], 0.05);
+          PKC(3.95, -0.4, -19.8, PCARS[0], -0.07);
+          PKC(13, -0.39, -8.2, PCARS[1], 0.12);
+          PKC(13.6, -0.39, -8.2, PCARS[2], -0.1);
+          PKC(14.2, -0.39, -8.2, PCARS[3], 0.15);
+          PKC(-19.4, -0.39, -1.5, PCARS[0], -0.12);
+          PKC(-18.6, -0.39, -1.5, PCARS[1], 0.1);
+          PKC(15.3, -0.4, -20.4, PCARS[0]);
+          PKC(17.5, -0.4, -18.6, PCARS[1]);
+          PKC(15.1, 1.78, -20.4, PCARS[2]);
+          PKC(16.7, 1.78, -18.6, PCARS[3]);
+          PKC(18.1, 1.78, -20.4, PCARS[0]);
+          PKC(11.55, 0.88, -13.15, PCARS[1]);
+          PKC(11.55, 2.98, -13.15, PCARS[2]);
+          PKC(12.45, 0.88, -13.15, PCARS[2]);
+          PKC(12.45, 2.98, -13.15, PCARS[3]);
+          const pkMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.8, metalness: 0.1, fog: false });
+          decorMats.push(pkMat);
+          const pkMesh = new THREE.InstancedMesh(box, pkMat, parked.length);
+          pkMesh.frustumCulled = false;
+          parked.forEach(([px, py, pz, sx, sy, sz, c, rot], i11) => {
+            dummy.position.set(px, py, pz);
+            dummy.rotation.set(0, rot, 0);
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            pkMesh.setMatrixAt(i11, dummy.matrix);
+            pkMesh.setColorAt(i11, tmpColor.set(c));
+          });
+          decorGroup.add(pkMesh);
+
+          // Monorail guide girders — the trains used to hang as light-bars
+          // with nothing under them. Dark deck + dim guide-light strip; the
+          // pylons ride the props draw on clear footprints.
+          db(0, 3.9, -17.35, 54, 0.22, 0.5, DARK);
+          db(0, 3.94, -17.08, 54, 0.07, 0.06, CY, CY, 1.4);
+          db(-19.2, 3.1, 0, 0.5, 0.22, 42, DARK);
+          db(-18.92, 3.14, 0, 0.06, 0.07, 42, PK, PK, 1.4);
+
+          // Two-level open-deck garage, NE district — due-east placement
+          // projected off-frame right in every camera state; here it fills
+          // the flat far band at 6/9. Cars ride the parked draw; columns the
+          // props draw.
+          db(16.5, 1.5, -19.5, 5, 0.18, 3.5, DARK);
+          db(16.5, 3.1, -19.5, 5, 0.16, 3.5, DARKER);
+          db(16.5, 3.26, -17.79, 5, 0.08, 0.07, PK, PK, 1.6);
+          db(14.04, 3.26, -19.5, 0.07, 0.08, 3.5, PK, PK, 1.2);
+          db(18.7, 3.26, -18.05, 0.08, 0.7, 0.08, DARK);
+          db(18.7, 3.96, -18.05, 0.5, 0.5, 0.12, PK, PK, 1.8);
+          db(18.7, 4.06, -17.97, 0.18, 0.3, 0.06, "#f8fafc", "#f8fafc", 1.9);
+
+          // Automated stack parking, north-centre — open front shows the cars
+          // racked inside; the PK blade is the signage it needs.
+          db(12, -0.5, -13.9, 1.8, 5.2, 0.8, DARKER);
+          db(11.17, -0.5, -13.3, 0.14, 5.2, 1.2, DARK);
+          db(12.83, -0.5, -13.3, 0.14, 5.2, 1.2, DARK);
+          for (const dy of [0.7, 1.75, 2.8, 3.85]) db(12, dy, -13.3, 1.8, 0.08, 1.2, DARK);
+          db(12, 4.7, -13.5, 2, 0.14, 1.4, DARKER);
+          db(12, 4.84, -12.83, 2, 0.07, 0.07, PK, PK, 1.6);
+          db(12.95, 1.2, -13.5, 0.1, 2.6, 0.4, PK, PK, 1.7);
 
           // Landmark: neon torii capping the avenue — Tokyo, in our palette.
           // Corner-sweep projection probe: the follow-cam target wanders over
@@ -2985,10 +3127,10 @@
         const a = CITY.trackA, b = CITY.trackB;
         const kA = (ts * 0.00011) % 2, triA = kA < 1 ? kA : 2 - kA;
         trainA.position.set(a.x0 + triA * (a.x1 - a.x0), a.y, a.z);
-        trailA.position.set(trainA.position.x - 4.4, a.y, a.z);
+        trailA.position.set(trainA.position.x - 4.4 * (kA < 1 ? 1 : -1), a.y, a.z);
         const kB = (ts * 0.00009 + 0.7) % 2, triB = kB < 1 ? kB : 2 - kB;
         trainB.position.set(b.x, b.y, b.z0 + triB * (b.z1 - b.z0));
-        trailB.position.set(b.x, b.y, trainB.position.z - 4.4);
+        trailB.position.set(b.x, b.y, trainB.position.z - 4.4 * (kB < 1 ? 1 : -1));
 
         // Sky traffic: constant-speed lanes, wrapped at the span ends.
         for (let i = 0; i < CAR_N; i++) {
