@@ -2155,6 +2155,24 @@
           // city reads as endless instead of seven lonely towers. Deterministic
           // index jitter keeps rebuilds from shimmering.
           const wins = [];
+          // Per-building night profile: each building picks a lit-window ratio
+          // from {almost-dark, sparse, half, mostly-lit, all-nighter} so the
+          // skyline reads as midnight — some rooms awake, most not.
+          const fracOf = (seed) => [0.1, 0.2, 0.35, 0.55, 0.8][(seed * 7 + 3) % 5];
+          const winGrid = (x, z, w, h, nx, nz, seed, pal, fracMul = 1) => {
+            const cols = Math.max(1, Math.floor((w - 0.3) / 0.45));
+            const rows = Math.max(1, Math.floor((h - 0.4) / 0.6));
+            const wide = Math.abs(nx) >= Math.abs(nz);
+            for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+              if (((c * 73 + r * 151 + seed * 397) % 997) / 997 >= fracOf(seed) * fracMul) continue;
+              const lat = (c - (cols - 1) / 2) * 0.42;
+              const wy = -0.1 + r * 0.6;
+              const col = pal[(c + r + seed) % pal.length];
+              wins.push(wide
+                ? [x + nx * (w / 2 + 0.05), wy, z + lat, col]
+                : [x + lat, wy, z + nz * (w / 2 + 0.05), col]);
+            }
+          };
           for (let i = 0; i < 20; i++) {
             const ang = (i / 20) * Math.PI * 2 + 0.13;
             const r = 25 + ((i * 37) % 8);
@@ -2167,17 +2185,8 @@
               db(x, -0.5 + h, z, 0.16, 1.1, 0.16, DARKER);
               db(x, -0.5 + h + 1.1, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
             }
-            // windows on the face pointing at the board
             const len = Math.hypot(x, z) || 1;
-            const nx = -x / len, nz = -z / len;
-            const wide = Math.abs(nx) >= Math.abs(nz);
-            for (let k = 0; k < 2 + (i % 3); k++) {
-              const lat = ((k % 3) - 1) * w * 0.26;
-              const wy = 0.9 + ((k * 31 + i * 17) % Math.max(1, Math.floor(h - 1.5)));
-              wins.push(wide
-                ? [x + nx * (w / 2 + 0.05), wy, z + lat, [CY, PK, IN, "#9be7ff"][(i + k) % 4]]
-                : [x + lat, wy, z + nz * (w / 2 + 0.05), [CY, PK, IN, "#9be7ff"][(i + k) % 4]]);
-            }
+            winGrid(x, z, w, h, -x / len, -z / len, i, [CY, PK, IN, "#9be7ff"]);
           }
           // Density pass — mid-ground low-rise clusters fill the ring between
           // the board and the towers (the empty "white space" Dusk flagged),
@@ -2185,11 +2194,11 @@
           // as endless. One instanced draw each; windows join the shared
           // winMesh above. Entries are [x, z, w, h].
           const lowries = [
-            [-14.2, -4.8, 2.0, 2.6], [-16.6, -0.8, 2.2, 3.0], [-13.6, 4.4, 1.8, 2.2],
-            [-16.4, 7.6, 2.0, 2.6], [-19.3, -5.8, 1.9, 2.4], [-14.6, -8.6, 1.8, 2.4],
+            [-15.3, -4.8, 2.0, 2.6], [-16.6, -0.8, 2.2, 3.0], [-14.8, 4.4, 1.8, 2.2],
+            [-16.4, 7.6, 2.0, 2.6], [-19.3, -5.8, 1.9, 2.4], [-15.6, -8.6, 1.8, 2.4],
             [-4.8, -15.2, 2.0, 2.8], [-1.8, -18.2, 2.2, 3.2], [1.8, -14.2, 1.7, 2.2],
             [-7.8, -13.4, 1.6, 2.0], [8.8, -14.5, 1.9, 2.6], [11.2, -18.5, 2.1, 3.0],
-            [13.4, -5.2, 1.9, 2.4], [13.8, 2.2, 1.7, 2.0], [14.6, 7.8, 1.9, 2.2],
+            [13.4, -5.2, 1.9, 2.4], [13.8, 2.2, 1.7, 2.0], [14.2, 7.8, 1.9, 2.2],
             [18.9, -4.2, 2.0, 2.8], [18.9, 2.8, 1.8, 2.2],
             [2.8, 10.2, 1.7, 1.8], [7.5, 10.4, 1.9, 2.2], [11.2, 10.8, 1.8, 1.9],
             [5.2, 14.6, 2.0, 2.4], [12.4, 14.6, 1.8, 2.0],
@@ -2197,15 +2206,7 @@
           for (let i = 0; i < lowries.length; i++) {
             const [x, z, w, h] = lowries[i];
             const len = Math.hypot(x, z) || 1;
-            const nx = -x / len, nz = -z / len;
-            const wide = Math.abs(nx) >= Math.abs(nz);
-            for (let k = 0; k < 2 + (i % 3); k++) {
-              const lat = ((k % 3) - 1) * w * 0.26;
-              const wy = -0.1 + ((k * 29 + i * 13) % Math.max(1, Math.floor(h - 0.6)));
-              wins.push(wide
-                ? [x + nx * (w / 2 + 0.05), wy, z + lat, [CY, PK, IN, "#9be7ff"][(i + k) % 4]]
-                : [x + lat, wy, z + nz * (w / 2 + 0.05), [CY, PK, IN, "#9be7ff"][(i + k) % 4]]);
-            }
+            winGrid(x, z, w, h, -x / len, -z / len, i + 50, [CY, PK, IN, "#9be7ff"]);
           }
           const ring2 = [];
           for (let i = 0; i < 18; i++) {
@@ -2217,15 +2218,15 @@
             ring2.push([x, z, w, h, i % 2 ? "#0c142e" : "#0f1838"]);
             if (i % 6 === 2) db(x, -0.5 + h, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
             const len = Math.hypot(x, z) || 1;
-            const nx = -x / len, nz = -z / len;
-            const wide = Math.abs(nx) >= Math.abs(nz);
-            for (let k = 0; k < 1 + (i % 2); k++) {
-              const lat = ((k % 2) - 0.5) * w * 0.4;
-              const wy = 0.6 + ((k * 37 + i * 23) % Math.max(1, Math.floor(h - 2)));
-              wins.push(wide
-                ? [x + nx * (w / 2 + 0.05), wy, z + lat, (i + k) % 2 ? IN : "#9be7ff"]
-                : [x + lat, wy, z + nz * (w / 2 + 0.05), (i + k) % 2 ? IN : "#9be7ff"]);
-            }
+            winGrid(x, z, w, h, -x / len, -z / len, i + 100, [IN, "#9be7ff"], 0.5);
+          }
+          // Mid-ring towers join the window mesh too — hoisted so their grids
+          // are collected before winMesh is built.
+          const towers = [[-16, -14, 2.4, 9], [-20.5, -9.5, 2, 6], [-13.5, -19, 2.8, 12], [-22, -17, 2.2, 8], [14.5, -16, 2, 7], [-17, 11.5, 2.4, 5], [16, 11.5, 2, 4.5], [-8, -19.5, 2.2, 7.5], [18.5, -13, 2, 6], [-21, 3.5, 2.4, 5.5]];
+          for (let i = 0; i < towers.length; i++) {
+            const [x, z, w, h] = towers[i];
+            const len = Math.hypot(x, z) || 1;
+            winGrid(x, z, w, h, -x / len, -z / len, i + 200, [CY, "#9be7ff", PK]);
           }
           if (wins.length) {
             const winMat = new THREE.MeshBasicMaterial({ fog: false });
@@ -2293,7 +2294,6 @@
 
           // Mid ring: the original seven towers plus three new blocks closing
           // the gaps, upgraded with rooftop gear and captured beacon material.
-          const towers = [[-16, -14, 2.4, 9], [-20.5, -9.5, 2, 6], [-13.5, -19, 2.8, 12], [-22, -17, 2.2, 8], [14.5, -16, 2, 7], [-17, 11.5, 2.4, 5], [16, 11.5, 2, 4.5], [-8, -19.5, 2.2, 7.5], [18.5, -13, 2, 6], [-21, 3.5, 2.4, 5.5]];
           for (const [x, z, w, h] of towers) {
             db(x, -0.5, z, w, h, w, DARK);
             db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5);
@@ -2350,12 +2350,14 @@
           db(5.5, -0.5, -16.1, 2.3, 0.06, 13.8, ROAD);
           db(0, -0.5, -10.9, 43, 0.05, 1.7, ROAD);
           db(0, -0.5, 12.6, 31, 0.05, 1.7, ROAD);       // near-side cross street
-          db(16.5, -0.5, -1.5, 1.9, 0.05, 23, ROAD);    // right-side avenue
+          db(16.5, -0.5, -0.4, 1.9, 0.055, 26, ROAD);    // right-side avenue (reaches the near street)
+          db(-12.9, -0.5, 0.85, 1.7, 0.055, 23.5, ROAD); // west street: completes the grid around the board
           const dashes = [];
           for (let z2 = -10.2; z2 > -22.4; z2 -= 1.5) dashes.push([5.5, z2, 0.16, 0.75]);
           for (let x2 = -20.5; x2 <= 20.5; x2 += 1.7) dashes.push([x2, -10.9, 0.8, 0.16]);
           for (let x2 = -14.5; x2 <= 14.5; x2 += 1.7) dashes.push([x2, 12.6, 0.8, 0.16]);
-          for (let z2 = -9.6; z2 <= 9; z2 += 1.6) dashes.push([16.5, z2, 0.16, 0.75]);
+          for (let z2 = -9.6; z2 <= 11.8; z2 += 1.6) dashes.push([16.5, z2, 0.16, 0.75]);
+          for (let z2 = -10.2; z2 <= 11.9; z2 += 1.6) dashes.push([-12.9, z2, 0.16, 0.75]);
           const dashMat = new THREE.MeshBasicMaterial({ color: CY, fog: false });
           decorMats.push(dashMat);
           const dashMesh = new THREE.InstancedMesh(box, dashMat, dashes.length);
@@ -2383,6 +2385,205 @@
             db(lx2, 1.25, lz2, 0.24, 0.12, 0.24, CY, CY, 2.0);
           }
 
+          // ---- Set dressing: the ground reads as a lived-in street, not a
+          // black box. Clutter (crates, dumpsters, AC units, pipes, barricades)
+          // is one instanced draw; wet-asphalt puddle glows another. Hand-
+          // placed along street edges, building bases and the crane's
+          // construction zone — clear of the board, traffic lanes and landmarks.
+          const props = [];   // [x, z, sx, sy, sz, color, rotY]
+          const P = (x, z, sx, sy, sz, c, rot = 0) => props.push([x, z, sx, sy, sz, c, rot]);
+          const CRATE = "#1a2340", GEAR = "#2a3352", BIN = "#16203c";
+          // cross street (z=-10.9) edges + intersection corners
+          P(-17.5, -9.95, 0.44, 0.4, 0.44, CRATE, 0.4);
+          P(-14.2, -11.85, 0.5, 0.34, 0.4, GEAR);
+          P(-6.5, -9.9, 0.36, 0.36, 0.36, CRATE, 0.9);
+          P(8.2, -11.9, 0.46, 0.3, 0.46, GEAR, 0.2);
+          P(12.6, -9.95, 0.4, 0.44, 0.4, CRATE, 0.6);
+          P(17.8, -11.85, 0.5, 0.36, 0.44, GEAR);
+          P(-9.5, -11.9, 0.9, 0.56, 0.55, BIN);
+          P(3.2, -9.95, 0.85, 0.52, 0.5, BIN, 0.15);
+          P(14.8, -11.9, 0.9, 0.56, 0.55, BIN, -0.3);
+          P(-2.2, -11.8, 1.1, 0.42, 0.12, PK);
+          P(4.0, -11.9, 1.05, 0.42, 0.12, PK, 0.1);
+          P(7.0, -9.85, 1.0, 0.4, 0.12, CY, -0.15);
+          P(-8.5, -9.8, 0.13, 0.9, 0.13, GEAR);
+          P(8.6, -9.95, 0.4, 0.36, 0.4, CRATE, 0.5);
+          // AC units + pipes hugging building bases
+          P(-15.9, -3.5, 0.4, 0.32, 0.34, GEAR);
+          P(-16.2, 5.6, 0.36, 0.3, 0.3, GEAR, 0.5);
+          P(12.9, 6.2, 0.4, 0.34, 0.34, GEAR);
+          P(14.9, -3.2, 0.14, 1.1, 0.14, GEAR);
+          P(15.15, -3.2, 0.14, 0.8, 0.14, GEAR);
+          // near-side street (z=12.6) edges
+          P(-12.5, 13.6, 0.44, 0.36, 0.44, CRATE, 0.7);
+          P(-8.2, 11.6, 0.38, 0.42, 0.38, GEAR, 0.3);
+          P(1.6, 13.55, 0.4, 0.34, 0.4, CRATE, 0.5);
+          P(6.8, 11.65, 0.46, 0.3, 0.46, GEAR);
+          P(11.5, 13.6, 0.36, 0.4, 0.36, CRATE, 0.8);
+          P(9.2, 11.7, 0.12, 0.85, 0.12, GEAR);
+          P(9.45, 11.78, 0.12, 0.6, 0.12, GEAR);
+          // avenue (x=5.5) edges, clear of vending + torii
+          P(4.1, -13.4, 0.4, 0.36, 0.4, CRATE, 0.4);
+          P(6.9, -16.2, 0.44, 0.3, 0.44, GEAR, 0.2);
+          P(4.15, -18.6, 0.36, 0.4, 0.36, CRATE);
+          P(6.85, -12.9, 0.14, 0.95, 0.14, GEAR);
+          // right avenue (x=16.5) edges
+          P(15.4, -6.5, 0.42, 0.34, 0.42, CRATE, 0.55);
+          P(17.6, 3.2, 0.4, 0.38, 0.4, GEAR, 0.25);
+          P(17.5, -9.8, 0.88, 0.54, 0.52, BIN, -0.2);
+          P(15.5, 7.5, 0.13, 0.9, 0.13, GEAR);
+          // west street (x=-12.9) edges
+          P(-11.9, 2.5, 0.4, 0.36, 0.4, CRATE, 0.35);
+          P(-13.95, -3.5, 0.44, 0.3, 0.44, GEAR, 0.6);
+          P(-11.95, -6.5, 0.36, 0.32, 0.32, GEAR);
+          P(-13.9, 8.6, 0.9, 0.5, 0.5, BIN, 0.4);
+          // east alley clutter (between board edge and right avenue)
+          P(12.8, -2.5, 0.88, 0.54, 0.52, BIN, 0.1);
+          P(13.4, 0.8, 0.42, 0.38, 0.42, CRATE, 0.45);
+          P(12.4, 4.6, 0.36, 0.32, 0.36, GEAR, 0.2);
+          // construction zone under the crane (-22,-13)
+          P(-20.8, -12.2, 0.46, 0.4, 0.46, CRATE, 0.3);
+          P(-21.6, -14.2, 0.4, 0.34, 0.4, GEAR, 0.7);
+          P(-22.8, -11.8, 0.36, 0.3, 0.36, CRATE);
+          P(-20.2, -13.2, 1.15, 0.44, 0.12, PK, 0.5);
+          P(-22.6, -14.9, 1.05, 0.42, 0.12, PK, -0.4);
+          P(-21.2, -13.6, 0.13, 1.0, 0.13, GEAR);
+          P(-21.45, -13.5, 0.13, 0.75, 0.13, GEAR);
+          const propMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0.05, fog: false });
+          decorMats.push(propMat);
+          const propMesh = new THREE.InstancedMesh(box, propMat, props.length);
+          propMesh.frustumCulled = false;
+          props.forEach(([px, pz, sx, sy, sz, c, rot], i6) => {
+            dummy.position.set(px, -0.5 + sy / 2, pz);
+            dummy.rotation.set(0, rot, 0);
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            propMesh.setMatrixAt(i6, dummy.matrix);
+            propMesh.setColorAt(i6, tmpColor.set(c));
+          });
+          decorGroup.add(propMesh);
+
+          // Wet-asphalt glows: dimmed palette hues standing in for neon
+          // reflections under the signs, vending machines and screens.
+          const puddles = [
+            [-8.3, -18.2, 1.1, 0.5, "#0c3d4d"], [-7.3, -19.9, 0.7, 0.4, "#0c3d4d"],
+            [3.9, -12.9, 0.6, 0.4, "#0c3d4d"], [7.1, -15.3, 0.55, 0.4, "#4a1234"],
+            [0.3, -10.1, 0.8, 0.45, "#4a1234"], [5.2, -19.8, 0.7, 0.4, "#4a1234"],
+            [-10.2, 11.5, 0.65, 0.4, "#0c3d4d"], [16.3, 1.5, 0.6, 0.45, "#1c2a63"],
+            [-12.7, 6.5, 0.55, 0.4, "#0c3d4d"], [-4.5, 11.9, 0.7, 0.4, "#1c2a63"],
+            [13.2, -1.0, 0.6, 0.4, "#0c3d4d"], [-3.5, -9.6, 0.6, 0.4, "#1c2a63"],
+            [7.2, -9.7, 0.55, 0.4, "#0c3d4d"],
+          ];
+          const pudMat = new THREE.MeshBasicMaterial({ fog: false });
+          decorMats.push(pudMat);
+          const pudMesh = new THREE.InstancedMesh(box, pudMat, puddles.length);
+          pudMesh.frustumCulled = false;
+          puddles.forEach(([qx, qz, sx, sz, c], i7) => {
+            dummy.position.set(qx, -0.44, qz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sx, 0.02, sz);
+            dummy.updateMatrix();
+            pudMesh.setMatrixAt(i7, dummy.matrix);
+            pudMesh.setColorAt(i7, tmpColor.set(c));
+          });
+          decorGroup.add(pudMesh);
+
+          // Vertical blade signs at key corners — the Shinjuku stack: panels
+          // mounted perpendicular to the wall, readable from the street. One
+          // instanced draw each for panels, glyphs and mount arms. The west
+          // tower's stack is offset along the wall to clear its billboard.
+          const bladePanels = [], bladeGlyphs = [], bladeArms = [];
+          const BLADE_C = [CY, PK, IN];
+          for (const [bx, bz, bw, wide, n, seed, lat] of [
+            [-14.8, 4.4, 1.8, true, 3, 0, 0],
+            [-15.3, -4.8, 2.0, true, 3, 1, 0],
+            [13.4, -5.2, 1.9, true, 2, 2, 0],
+            [-20.5, -9.5, 2, true, 5, 3, 0.95],
+            [8.8, -14.5, 1.9, false, 3, 4, 0],
+          ]) {
+            const len = Math.hypot(bx, bz) || 1;
+            const nx = -bx / len, nz = -bz / len;
+            const fx = bx + nx * (bw / 2 + 0.32) + (wide ? 0 : lat);
+            const fz = bz + nz * (bw / 2 + 0.32) + (wide ? lat : 0);
+            for (let k = 0; k < n; k++) {
+              const py = 0.55 + k * 0.5;
+              bladePanels.push([fx, py, fz, wide ? 0.14 : 0.55, 0.42, wide ? 0.55 : 0.14, BLADE_C[(seed + k) % 3]]);
+              if ((seed + k) % 3 === 0)
+                bladeGlyphs.push([fx + nx * 0.09, py, fz + nz * 0.09, wide ? 0.06 : 0.3, 0.16, wide ? 0.3 : 0.06]);
+              if (k === 0 || k === n - 1)
+                bladeArms.push([bx + nx * (bw / 2 + 0.16), py, bz + nz * (bw / 2 + 0.16), wide ? 0.32 : 0.06, 0.06, wide ? 0.06 : 0.32]);
+            }
+          }
+          const bladePanelMat = new THREE.MeshBasicMaterial({ fog: false });
+          const bladeGlyphMat = new THREE.MeshBasicMaterial({ color: "#f8fafc", fog: false });
+          const bladeArmMat = new THREE.MeshStandardMaterial({ color: "#1c2542", roughness: 0.9, metalness: 0.05, fog: false });
+          decorMats.push(bladePanelMat, bladeGlyphMat, bladeArmMat);
+          const mkInst = (list, mat, noColor) => {
+            const m = new THREE.InstancedMesh(box, mat, list.length);
+            m.frustumCulled = false;
+            list.forEach((e, i8) => {
+              dummy.position.set(e[0], e[1], e[2]);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(e[3], e[4], e[5]);
+              dummy.updateMatrix();
+              m.setMatrixAt(i8, dummy.matrix);
+              if (!noColor) m.setColorAt(i8, tmpColor.set(e[6]));
+            });
+            decorGroup.add(m);
+          };
+          mkInst(bladePanels, bladePanelMat, false);
+          mkInst(bladeGlyphs, bladeGlyphMat, true);
+          mkInst(bladeArms, bladeArmMat, true);
+
+          // Overhead cable runs stitching the district together — the first
+          // hint of the enclosure layer when the eye drifts up. One instanced
+          // draw, rotated per span; ends land on tower faces or run off-frame.
+          const cables = [
+            [-12, 6.7, -16.75, 9.7, 0.605],       // tower0 <-> tower7
+            [-17.75, 7.2, -18, 8.7, -2.91],       // tower2 <-> tower3
+            [16.5, 5.4, -14.5, 5, -0.644],        // tower4 <-> tower8 (over skybridge)
+            [0, 5.2, -10.9, 40, 0],               // district run over cross street
+            [0, 4.8, 12.6, 31, 0],                // over near-side street
+            [-12.9, 4.6, 0.85, 23.5, Math.PI / 2],// over west street
+            [-19, 4.6, 7.5, 8.9, 2.034],          // tower5 <-> tower9
+            [16.5, 4.9, -0.4, 26, Math.PI / 2],   // over right avenue
+          ];
+          const cableMat = new THREE.MeshStandardMaterial({ color: "#141c38", roughness: 0.9, metalness: 0.05, fog: false });
+          decorMats.push(cableMat);
+          const cableMesh = new THREE.InstancedMesh(box, cableMat, cables.length);
+          cableMesh.frustumCulled = false;
+          cables.forEach(([cx, cy, cz, clen, cyt], i9) => {
+            dummy.position.set(cx, cy, cz);
+            dummy.rotation.set(0, cyt, 0);
+            dummy.scale.set(clen, 0.05, 0.05);
+            dummy.updateMatrix();
+            cableMesh.setMatrixAt(i9, dummy.matrix);
+          });
+          decorGroup.add(cableMesh);
+
+          // Overhead portal sign spanning the cross street — the key-area
+          // anchor north of the board, two-tier, flickering top panel.
+          db(0, -0.5, -9.85, 0.22, 2.6, 0.22, DARK);
+          db(0, -0.5, -11.95, 0.22, 2.6, 0.22, DARK);
+          db(0, 2.2, -10.9, 0.3, 0.26, 2.5, DARK);
+          const portalSign = db(0, 1.55, -10.72, 1.9, 0.5, 0.1, CY, CY, 1.85);
+          cityFlicker.push({ m: portalSign.material, base: 1.85, sp: 0.0038, ph: 1.3 });
+          db(0, 1.62, -10.65, 1.2, 0.26, 0.06, "#f8fafc", "#f8fafc", 1.9);
+          db(0, 1.02, -10.75, 1.2, 0.3, 0.08, PK, PK, 1.55);
+
+          // Construction crane on the east side — the city is always being
+          // built. West placement projected above the frame top in every
+          // camera state (dead draws); at this distance only geometry within
+          // ~30 units keeps its top inside the frame. Jib leans over the
+          // right avenue, hook and all.
+          db(19.5, -0.5, -0.5, 0.28, 8, 0.28, "#1a2340");
+          db(17.65, 7.5, -0.5, 3.7, 0.22, 0.26, "#1a2340");       // jib (-x)
+          db(20.45, 7.3, -0.5, 1.7, 0.3, 0.3, "#1a2340");         // counter-jib (+x)
+          db(21.1, 7.12, -0.5, 0.5, 0.46, 0.4, DARKER);           // counterweight
+          db(19.75, 7.02, -0.5, 0.5, 0.42, 0.45, "#1a2340");      // cab
+          db(16.6, 5.8, -0.5, 0.05, 1.7, 0.05, DARKER);           // hook cable
+          db(16.6, 5.64, -0.5, 0.16, 0.16, 0.16, PK, PK, 1.8);    // hook light
+
           // Landmark: neon torii capping the avenue — Tokyo, in our palette.
           // Corner-sweep projection probe: the follow-cam target wanders over
           // x±6/z±4.5, and far-district geometry rises off the frame's top
@@ -2400,7 +2601,7 @@
           db(5.5, 1.39, tz + 0.2, 0.5, 0.58, 0.09, CY, CY, 1.6);  // glyph plaque
 
           // District markers framing the play field's corners.
-          for (const [mx, mz] of [[-12.2, -9.2], [12.2, -9.2], [-12.2, 9.2], [12.2, 9.2]]) {
+          for (const [mx, mz] of [[-11.7, -9.2], [11.7, -9.2], [-11.7, 9.2], [11.7, 9.2]]) {
             db(mx, -0.5, mz, 0.42, 1.25, 0.42, DARK);
             db(mx, 0.75, mz, 0.3, 0.3, 0.3, CY, CY, 1.8);
           }
@@ -2411,12 +2612,12 @@
           // light beams and the holo-ring were cut: the default camera looks
           // down, so sky-high geometry projects off-frame — dead draws. The
           // row sits just north of the near-side cross street (shops facing it).
-          for (const [kx, kz, c] of [[-11.2, 9.6, CY], [-12.0, 10.7, PK], [-10.4, 11.1, CY]]) {
+          for (const [kx, kz, c] of [[-10.6, 9.6, CY], [-11.4, 10.7, PK], [-9.8, 11.1, CY]]) {
             db(kx, -0.5, kz, 0.7, 0.85, 0.55, DARK);
             db(kx + 0.36, -0.34, kz, 0.05, 0.55, 0.4, c, c, 1.7);
           }
-          db(-11.6, -0.5, 10.1, 0.09, 1.6, 0.09, "#2a3352");
-          db(-11.6, 1.1, 10.1, 0.22, 0.12, 0.22, CY, CY, 2.0);
+          db(-10.8, -0.5, 10.1, 0.09, 1.6, 0.09, "#2a3352");
+          db(-10.8, 1.1, 10.1, 0.22, 0.12, 0.22, CY, CY, 2.0);
         },
         MATRIX() {
           const cols = [[-15, -13, 7], [-19, -10, 5], [-13, -18, 9.5], [-22, -16, 6], [14, -15, 5.5], [-16, 11, 4], [15.5, 11.5, 3.5]];
@@ -2684,7 +2885,7 @@
       // Ground traffic — the street-level flow that gives the city its depth
       // (roads + cars at the bottom of the frame). Lanes wrap at lo/hi so cars
       // never drive off the pavement; the avenue lane ducks under the torii.
-      const GCAR_N = 14;
+      const GCAR_N = 20;
       const gcarMat = new THREE.MeshBasicMaterial({ fog: false });
       const gcars = new THREE.InstancedMesh(box, gcarMat, GCAR_N);
       gcars.frustumCulled = false;
@@ -2694,7 +2895,8 @@
         { axis: "x", y: -0.28, off: 12.6, speed: 3.4, dir: 1, lo: -14.5, hi: 14.5 },
         { axis: "x", y: -0.28, off: -10.9, speed: 2.9, dir: -1, lo: -20, hi: 20 },
         { axis: "z", y: -0.28, off: 5.5, speed: 2.6, dir: -1, lo: -22, hi: -10 },
-        { axis: "z", y: -0.28, off: 16.5, speed: 3.0, dir: 1, lo: -12, hi: 9 },
+        { axis: "z", y: -0.28, off: 16.5, speed: 3.0, dir: 1, lo: -12.4, hi: 11.9 },
+        { axis: "z", y: -0.28, off: -12.9, speed: 2.7, dir: -1, lo: -10.2, hi: 11.9 },
       ];
       const GCAR_COLORS = ["#22d3ee", "#ec4899", "#f8fafc", "#6366f1", "#22d3ee", "#ec4899", "#9be7ff"];
       const gcarState = Array.from({ length: GCAR_N }, (_, i) => {
