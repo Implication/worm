@@ -13,9 +13,9 @@ import { THEME_PALETTES, WEATHER_REGISTRY } from '../data.js';
 // the ring2/ring3 towers and landmark bases (hazy depth at any angle) and
 // reads as a full cloud bank when the player orbits down toward the skyline.
 const DECKS = [
-  { n: 10, y: [3.5, 6.5], r: [34, 44], spd: 0.014, op: 0.95, mix: 0.38, dark: 1.15 },
-  { n: 11, y: [6.0, 9.5], r: [40, 52], spd: 0.010, op: 0.88, mix: 0.26, dark: 0.95 },
-  { n: 12, y: [8.5, 12.0], r: [46, 62], spd: 0.006, op: 0.72, mix: 0.16, dark: 0.80 },
+  { n: 10, y: [3.5, 6.5], r: [34, 44], spd: 0.014, op: 0.95, mix: 0.45, dark: 1.50 },
+  { n: 11, y: [6.0, 9.5], r: [40, 52], spd: 0.010, op: 0.88, mix: 0.32, dark: 1.40 },
+  { n: 12, y: [8.5, 12.0], r: [46, 62], spd: 0.006, op: 0.72, mix: 0.28, dark: 1.35 },
 ];
 const STREAK_N = 7;
 
@@ -205,7 +205,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       dummy.updateMatrix();
       glowMesh.setMatrixAt(c.idx, dummy.matrix);
       dummy.position.set(cx, cy + m0.oy + m0.sy / 2 + 0.06, cz);
-      dummy.scale.set(m0.sx * 0.8, 0.16, m0.sz * 0.8);
+      dummy.scale.set(m0.sx * 0.88, 0.24, m0.sz * 0.88);
       dummy.updateMatrix();
       crownMesh.setMatrixAt(c.idx, dummy.matrix);
     }
