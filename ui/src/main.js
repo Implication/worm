@@ -416,6 +416,7 @@ window.__voxelDebug = () => ({
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
   weatherFx: voxel3D ? voxel3D.weatherFxDebug() : null,
+  sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
   wormLen: game.worm.length,
   foods: game.foods.length,

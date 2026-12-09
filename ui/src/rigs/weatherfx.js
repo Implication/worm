@@ -7,11 +7,13 @@
 // ("wet"|"snow"|"lava"|"ash"|"petals"|"scorch"|"ember"), splash (boolean),
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
-import { COLS, ROWS, THEME_PALETTES } from "../data.js";
+import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY } from "../data.js";
 
 const GROUND_N = COLS * ROWS;
 const FLASH_MAX = 36;    // pooled ground glow flashes
 const EMBER_MAX = 28;    // pooled transient glow spots
+const BOLT_SLOTS = 2;    // concurrent arena lightning bolts
+const BOLT_SEG_MAX = 24; // segment instances per bolt slot (column + branches)
 const RES_CAP = GROUND_N; // matte decals: at most one per cell
 
 // Residue kind ids (0 = empty).
@@ -55,6 +57,22 @@ export function createWeatherFx(THREE, ctx) {
   flash.count = 0;
   scene.add(flash);
 
+  // Arena lightning: jagged emissive voxel columns from the sky deck down to
+  // a ground impact point, with short branches. Fired in sync with the
+  // renderer's global flash spike so the whole scene lights up as the bolt
+  // strikes. Additive, fog-immune (reads through storm murk), theme-aware
+  // tint resolved at strike time (weather rainColor, else theme head accent).
+  const boltMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff, fog: false, transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const boltMesh = new THREE.InstancedMesh(box, boltMat, BOLT_SLOTS * BOLT_SEG_MAX);
+  boltMesh.frustumCulled = false;
+  boltMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  boltMesh.count = 0;
+  boltMesh.renderOrder = 6;
+  scene.add(boltMesh);
+
   // ---- Residue field (one decal slot per ground cell) ------------------
   const resKind = new Uint8Array(GROUND_N);
   const resAmt = new Float32Array(GROUND_N);   // 0..1 intensity/accumulation
@@ -69,6 +87,14 @@ export function createWeatherFx(THREE, ctx) {
   const flashState = Array.from({ length: FLASH_MAX }, () => ({ alive: false, x: 0, y: 0, z: 0, life: 0, maxLife: 1, size: 1 }));
   let flashCursor = 0;
   let flashBudget = 0;   // flashes allowed per frame (rate limiter)
+
+  // ---- Arena lightning bolts (pooled; no per-frame allocations) ----------
+  const cWhite = new THREE.Color("#ffffff");
+  const boltCol = new THREE.Color("#22d3ee");
+  const boltSlots = Array.from({ length: BOLT_SLOTS }, () => ({
+    active: false, t: 0, life: 0.3, n: 0,
+    segs: Array.from({ length: BOLT_SEG_MAX }, () => ({ mx: 0, my: 0, mz: 0, len: 1, bright: 1 })),
+  }));
 
   // Active flash tint + power, rebuilt only when the weather entry changes.
   let lastW = null;
@@ -91,20 +117,20 @@ export function createWeatherFx(THREE, ctx) {
   const cLavaCold = new THREE.Color("#3b0d02"), cLavaHot = new THREE.Color("#ff8a3c");
   const cEmber = new THREE.Color("#fbbf24"), cEmberHot = new THREE.Color("#ff7a2f");
 
-  const stats = { landings: 0, flashes: 0, deposits: 0, ignitions: 0 };
+  const stats = { landings: 0, flashes: 0, deposits: 0, ignitions: 0, bolts: 0 };
 
   function rockTop(rk) {
     const j = ((rk.x * 31 + rk.y * 17) % 7) / 7;
     return 0.55 + (1.05 + j * 0.15) / 2;   // matches the renderer's rock draw
   }
 
-  function spawnFlash(x, y, z) {
+  function spawnFlash(x, y, z, power) {
     const f = flashState[flashCursor];
     flashCursor = (flashCursor + 1) % FLASH_MAX;
     f.alive = true;
     f.x = x; f.y = y; f.z = z;
     f.maxLife = f.life = 0.3 + Math.random() * 0.18;
-    f.size = (0.55 + Math.random() * 0.25) * flashPower;
+    f.size = (0.55 + Math.random() * 0.25) * flashPower * (power || 1);
     stats.flashes++;
   }
 
@@ -148,7 +174,10 @@ export function createWeatherFx(THREE, ctx) {
       }
     }
     // Ground light-up at the impact point (rate-limited; meteors hit harder).
-    if (w.splash && flashBudget > 0 && Math.random() < 0.55) {
+    // Storm/hurricane skip the per-drop flash: there the voxel bolt (and its
+    // impact glow) owns the light show — random white drops read as failed
+    // lightning (Dusk review of PR #44).
+    if (w.splash && !w.flash && flashBudget > 0 && Math.random() < 0.55) {
       flashBudget--;
       spawnFlash(wx, surfY + 0.05, wz);
     }
@@ -165,6 +194,71 @@ export function createWeatherFx(THREE, ctx) {
     const gx = Math.min(COLS - 1, Math.max(0, Math.round(wx + cx)));
     const gz = Math.min(ROWS - 1, Math.max(0, Math.round(wz + cz)));
     if (Math.random() < 0.55) spawnEmber(gx - cx, 0.08, gz - cz, 1.3 + Math.random() * 1.4, 0);
+  }
+
+  // Arena lightning strike (called by the renderer exactly when it fires the
+  // global flash spike, so bolt + scene-wide light-up are synced). The impact
+  // point is a random board cell — the bolt hits the world, not the worm —
+  // and fires a strong ground glow flash AT the impact, tying the landing
+  // light to the bolt itself.
+  function fireBolt() {
+    const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+    if (!w.flash) return;
+    let b = null;
+    for (const s of boltSlots) if (!s.active) { b = s; break; }
+    if (!b) return;
+    // Color resolution mirrors the sky rig: the weather's rainColor when it
+    // has one (hurricane steel), else the theme's head accent (cyan on
+    // CYBER, orange on VOLCANO, green on MATRIX...), lifted toward white.
+    const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+    boltCol.set(w.rainColor || pal.head || "#22d3ee").lerp(cWhite, 0.45);
+    const gx = (Math.random() * COLS) | 0, gz = (Math.random() * ROWS) | 0;
+    const ix = gx - cx, iz = gz - cz;
+    let surfY = 0;
+    const rocks = game.rocks;
+    for (let r = 0; r < rocks.length; r++) {
+      if (rocks[r].x === gx && rocks[r].y === gz) { surfY = rockTop(rocks[r]); break; }
+    }
+    const topY = 12.5 + Math.random() * 1.5;
+    const nMain = 9 + ((Math.random() * 3) | 0);
+    b.n = 0;
+    let px = ix + (Math.random() - 0.5) * 2.5, pz = iz + (Math.random() - 0.5) * 2.5;
+    const jitter = 0.9;
+    for (let s = 0; s < nMain && b.n < BOLT_SEG_MAX; s++) {
+      const y0 = topY + (surfY - topY) * (s / nMain);
+      const y1 = topY + (surfY - topY) * ((s + 1) / nMain);
+      const nx = s === nMain - 1 ? ix : px + (Math.random() - 0.5) * 2 * jitter;
+      const nz = s === nMain - 1 ? iz : pz + (Math.random() - 0.5) * 2 * jitter;
+      const seg = b.segs[b.n++];
+      seg.mx = (px + nx) / 2; seg.my = (y0 + y1) / 2; seg.mz = (pz + nz) / 2;
+      seg.len = Math.hypot(nx - px, y1 - y0, nz - pz) + 0.05;
+      seg.bright = 0.6 + Math.random() * 0.4;
+      px = nx; pz = nz;
+    }
+    // 1-2 short branches kicking out from mid-column.
+    const nBr = 1 + ((Math.random() * 2) | 0);
+    for (let br = 0; br < nBr; br++) {
+      const src = b.segs[1 + ((Math.random() * Math.max(1, nMain - 2)) | 0)];
+      let bx = src.mx, by = src.my, bz = src.mz;
+      const dirX = Math.random() < 0.5 ? -1 : 1, dirZ = (Math.random() - 0.5) * 2;
+      const nSeg = 3 + ((Math.random() * 2) | 0);
+      for (let s = 0; s < nSeg && b.n < BOLT_SEG_MAX; s++) {
+        const nx = bx + dirX * (0.5 + Math.random() * 0.7);
+        const nz = bz + dirZ * (0.4 + Math.random() * 0.6);
+        const ny = by - (0.6 + Math.random() * 0.9);
+        const seg = b.segs[b.n++];
+        seg.mx = (bx + nx) / 2; seg.my = (by + ny) / 2; seg.mz = (bz + nz) / 2;
+        seg.len = Math.hypot(nx - bx, ny - by, nz - bz) + 0.04;
+        seg.bright = 0.4 + Math.random() * 0.35;
+        bx = nx; by = ny; bz = nz;
+      }
+    }
+    b.active = true;
+    b.t = 0;
+    b.life = 0.24 + Math.random() * 0.1;   // ~0.15-0.3s: brief, quick fade
+    stats.bolts++;
+    // Ground light-up at the impact point — the bolt's own landing glow.
+    spawnFlash(ix, surfY + 0.05, iz, 2.4);
   }
 
   // ---- Per-frame update --------------------------------------------------
@@ -287,32 +381,68 @@ export function createWeatherFx(THREE, ctx) {
       fi++;
     }
 
+    // Arena bolts: double-blink envelope then quick fade (synced with the
+    // renderer's global flash spike, which fires them).
+    let bi = 0;
+    for (const b of boltSlots) {
+      if (!b.active) continue;
+      b.t += dt;
+      if (b.t > b.life) { b.active = false; continue; }
+      const t = b.t;
+      const blink = t < 0.05 ? 1 : t < 0.1 ? 0.15 : t < 0.17 ? 0.9 : 1;
+      const fade = t < b.life * 0.55 ? 1 : Math.max(0, 1 - (t - b.life * 0.55) / (b.life * 0.45));
+      const env = blink * fade;
+      for (let s = 0; s < b.n; s++) {
+        const sg = b.segs[s];
+        dummy.position.set(sg.mx, sg.my, sg.mz);
+        dummy.rotation.set(0, 0, 0);
+        const th = 0.11 * (0.5 + env * 0.5);
+        dummy.scale.set(th, sg.len * 1.12, th);
+        dummy.updateMatrix();
+        boltMesh.setMatrixAt(bi, dummy.matrix);
+        tmpColor.copy(boltCol).multiplyScalar(env * sg.bright);
+        boltMesh.setColorAt(bi, tmpColor);
+        bi++;
+      }
+    }
+    boltMesh.count = bi;
+
     matte.count = mi;
     glow.count = gi;
     flash.count = fi;
     if (mi) { matte.instanceMatrix.needsUpdate = true; if (matte.instanceColor) matte.instanceColor.needsUpdate = true; }
     if (gi) { glow.instanceMatrix.needsUpdate = true; if (glow.instanceColor) glow.instanceColor.needsUpdate = true; }
     if (fi) { flash.instanceMatrix.needsUpdate = true; if (flash.instanceColor) flash.instanceColor.needsUpdate = true; }
+    if (bi) { boltMesh.instanceMatrix.needsUpdate = true; if (boltMesh.instanceColor) boltMesh.instanceColor.needsUpdate = true; }
   }
 
   // ---- Debug snapshot (probe-only; allocation is fine outside hot path) --
   function debug() {
     const byType = { wet: 0, snow: 0, lava: 0, ash: 0, petals: 0, scorch: 0 };
-    let residue = 0, emberAlive = 0, flashAlive = 0;
+    let residue = 0, emberAlive = 0, flashAlive = 0, farCells = 0;
+    let boltsActive = 0, boltSegs = 0;
+    for (const b of boltSlots) if (b.active) { boltsActive++; boltSegs += b.n; }
+    // Coverage audit: residue cells farther than 8 from the worm head —
+    // weather must mark the whole world, not a worm-shaped patch.
+    let hx = 0, hy = 0;
+    if (game.worm && game.worm.length) { hx = game.worm[0].x; hy = game.worm[0].y; }
     for (let i = 0; i < GROUND_N; i++) {
       const k = resKind[i];
       if (!k || resAmt[i] <= 0.015) continue;
       residue++;
       byType[TYPE_NAME[k]]++;
+      const dx = (i % COLS) - hx, dz = ((i / COLS) | 0) - hy;
+      if (dx * dx + dz * dz > 64) farCells++;
     }
     for (const e of emberState) if (e.alive) emberAlive++;
     for (const p of flashState) if (p.alive) flashAlive++;
     return {
-      residue, byType, emberAlive, flashAlive,
+      residue, byType, emberAlive, flashAlive, farCells,
+      boltsActive, boltSegs,
       landings: stats.landings, flashes: stats.flashes,
-      deposits: stats.deposits, ignitions: stats.ignitions,
+      deposits: stats.deposits, ignitions: stats.ignitions, bolts: stats.bolts,
     };
   }
 
-  return { update, onLand, onSettle, debug, mats: [matMatte, matGlow, matFlash] };
+  return { update, onLand, onSettle, fireBolt, debug, mats: [matMatte, matGlow, matFlash, boltMat] };
 }

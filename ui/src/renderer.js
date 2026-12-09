@@ -295,7 +295,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // storm flashes and an edge vignette. Driven by WEATHER_REGISTRY via
       // game.env.weather (client-side only; the WASI director contract is
       // unchanged).
-      const RAIN_MAX = 150;
+      const RAIN_MAX = 200;
       const matRain = new THREE.MeshBasicMaterial({ color: 0xbcd7ff, transparent: true, opacity: 0.5 });
       const rain = new THREE.InstancedMesh(box, matRain, RAIN_MAX);
       rain.frustumCulled = false;
@@ -314,6 +314,22 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       let baseFog = 0.016, curAtm = null;
       const vignetteEl = document.getElementById("weather-vignette");
 
+      // Surface response per residue kind: the WETFOG wet-haze treatment
+      // ("S+" per Dusk) extended to anything that leaves residue — one table
+      // keyed by the weather's residue field, not per-weather hardcoding.
+      // rough/metal = wet-stone response; horizon/decor soften the whole
+      // scene's reflectivity; emissive tints the world toward the residue
+      // color (lava rain glows orange through its haze). `sheen: true` in
+      // the registry forces the full wet treatment. Weathers without a table
+      // entry (clear, scorch, ember) keep the dry matte response.
+      const RESIDUE_SHEEN = {
+        wet:    { rough: 0.30, metal: 0.35, horizon: 0.45, hMetal: 0.25, decor: 0.35 },
+        lava:   { rough: 0.38, metal: 0.28, horizon: 0.50, hMetal: 0.20, decor: 0.42, emissive: "#ff6a2a", eIntensity: 0.15 },
+        snow:   { rough: 0.58, metal: 0.10, horizon: 0.70, hMetal: 0.06, decor: 0.62 },
+        ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75 },
+        petals: { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75 },
+      };
+
       function applyWeatherLook() {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         appliedWeather = game.env.weather;
@@ -330,15 +346,28 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // FOG (dark): dim the light rig so the heavy murk reads oppressive;
         // the creature-glow beacon keeps the board playable regardless.
         lightMul = w.dark ? 0.5 : 1;
-        // WETFOG (sheen): wet-surface finish on ground + decor so the haze
-        // reads as light reflecting off wet stone, not just fog. Re-applied
-        // on every weather change and right after each buildDecor.
-        const sheen = !!w.sheen;
-        matGround.roughness = sheen ? 0.3 : 0.92;
-        matGround.metalness = sheen ? 0.35 : 0.02;
-        matHorizon.roughness = sheen ? 0.45 : 1;
-        matHorizon.metalness = sheen ? 0.25 : 0;
-        for (const m of decorMats) m.roughness = sheen ? 0.35 : 0.85;
+        // Surface treatment (sheen): data-driven per residue kind from
+        // RESIDUE_SHEEN above — rain/storm/hurricane get the full wet-haze
+        // response, lava rain the same treatment tinted toward lava orange,
+        // snow a softer version, ash/petals a light dusting response.
+        // Re-applied on every weather change and right after each buildDecor.
+        const sd = w.sheen ? RESIDUE_SHEEN.wet : (w.residue ? RESIDUE_SHEEN[w.residue] : undefined);
+        matGround.roughness = sd ? sd.rough : 0.92;
+        matGround.metalness = sd ? sd.metal : 0.02;
+        matHorizon.roughness = sd ? sd.horizon : 1;
+        matHorizon.metalness = sd ? sd.hMetal : 0;
+        for (const m of decorMats) m.roughness = sd ? sd.decor : 0.85;
+        if (sd && sd.emissive) {
+          matGround.emissive.set(sd.emissive);
+          matGround.emissiveIntensity = sd.eIntensity;
+          matHorizon.emissive.set(sd.emissive);
+          matHorizon.emissiveIntensity = sd.eIntensity * 0.6;
+        } else {
+          matGround.emissive.set(0x000000);
+          matGround.emissiveIntensity = 1;
+          matHorizon.emissive.set(0x000000);
+          matHorizon.emissiveIntensity = 1;
+        }
         updateCreatureGlow();
       }
 
@@ -387,7 +416,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         if (!rainCount) return;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
-        const halfX = (COLS + 10) / 2, halfZ = (ROWS + 10) / 2;
+        // Precipitation covers the whole camera-visible arena, not a patch
+        // around the worm: the volume is centered on the camera target (which
+        // follows the head near the board, or free-roam pans) and sized past
+        // the board edges so rain visibly reaches toward the horizon.
+        const rcx = cam.target.x, rcz = cam.target.z;
+        const halfX = COLS / 2 + 9, halfZ = ROWS / 2 + 7;
         for (let i = 0; i < rainCount; i++) {
           const p = rainState[i];
           if (rise) {
@@ -396,7 +430,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             p.y += p.v * rainSpeed * dt;
             p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
             p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
-            if (p.y > 12.5) { p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; weatherFx.onSettle(p.x, p.z, w); }
+            if (p.y > 12.5) { p.y = 0.15; p.x = rcx + (Math.random() - 0.5) * 2 * halfX; p.z = rcz + (Math.random() - 0.5) * 2 * halfZ; weatherFx.onSettle(p.x, p.z, w); }
           } else {
             p.y -= p.v * rainSpeed * dt;
             if (snow) {
@@ -408,10 +442,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             } else {
               p.x += 0.6 * dt;
             }
-            if (p.y < 0.06) { weatherFx.onLand(p.x, p.z, w); p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+            if (p.y < 0.06) { weatherFx.onLand(p.x, p.z, w); p.y = 8.5 + Math.random() * 4.5; p.x = rcx + (Math.random() - 0.5) * 2 * halfX; p.z = rcz + (Math.random() - 0.5) * 2 * halfZ; }
           }
-          if (p.x > halfX) p.x = -halfX;
-          if (p.z > halfZ) p.z = -halfZ;
+          if (p.x > rcx + halfX) p.x = rcx - halfX; else if (p.x < rcx - halfX) p.x = rcx + halfX;
+          if (p.z > rcz + halfZ) p.z = rcz - halfZ; else if (p.z < rcz - halfZ) p.z = rcz + halfZ;
           dummy.position.set(p.x, p.y, p.z);
           dummy.rotation.set(0, 0, 0);
           if (snow || rise) dummy.scale.set(0.085, 0.085, 0.085);
@@ -1059,10 +1093,14 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         cityLife.update(dt, ts);
         cyberRig.update(dt, ts);
 
-        // Storm lightning: brief global intensity spike on a random timer.
+        // Storm lightning: brief global intensity spike on a random timer,
+        // synced with a voxel bolt strike (weatherfx.fireBolt) so the
+        // scene-wide light-up and the jagged emissive column fire together;
+        // the bolt's impact point gets its own ground glow flash.
         if (flashChance && ts > nextFlashAt) {
           weatherFlash = 1;
           nextFlashAt = ts + 2200 + Math.random() * 4800;
+          weatherFx.fireBolt();
         }
         weatherFlash *= Math.exp(-dt * 8);
         if (curAtm) {
@@ -1151,6 +1189,15 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get portalsVisible() { return cyberRig.portalGroup.visible; },
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
         weatherFxDebug: () => weatherFx.debug(),
+        // Surface-treatment probe: the material response the current weather
+        // applies (wet sheen / lava tint / softer snow), for headless checks.
+        sheenParams: () => ({
+          rough: +matGround.roughness.toFixed(3),
+          metal: +matGround.metalness.toFixed(3),
+          horizonRough: +matHorizon.roughness.toFixed(3),
+          decorRough: decorMats.length ? +decorMats[0].roughness.toFixed(3) : null,
+          groundEmissive: "#" + matGround.emissive.getHexString(),
+        }),
         setMood(id) {
           if (id !== null && !MOODS[id]) return false;
           moodId = id;
