@@ -121,7 +121,7 @@ const sfx = {
         return new T.AMSynth({ harmonicity: 2, envelope: { attack: 0.02, decay: 0.25, sustain: 0.35, release: 0.55 }, volume: -13 });
       case "fat":
       default:         // CYBER: mellow filtered lead
-        return new T.MonoSynth({ oscillator: { type: "triangle" }, detune: 6, envelope: { attack: 0.008, decay: 0.16, sustain: 0.08, release: 0.15 }, filterEnvelope: { attack: 0.008, decay: 0.22, sustain: 0.4, release: 0.15, baseFrequency: 150, octave: 1.8 }, volume: -14 });
+        return new T.MonoSynth({ oscillator: { type: "triangle" }, detune: 6, envelope: { attack: 0.025, decay: 0.18, sustain: 0.12, release: 0.25 }, filterEnvelope: { attack: 0.02, decay: 0.22, sustain: 0.4, release: 0.25, baseFrequency: 130, octave: 1.3 }, volume: -14 });
     }
   },
 
@@ -169,7 +169,7 @@ const sfx = {
         const cycle = scale.length * 2;
         const pos = step % cycle;
         const idx = pos < scale.length ? pos : cycle - 1 - pos;
-        this.fire(rig.inst, this.note(base, scale[idx]), 0.1, 0, 0.85);
+        this.fire(rig.inst, this.note(base, scale[idx]), 0.14, 0, 0.85);
         break;
       }
       case "death": {
