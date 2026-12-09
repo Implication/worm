@@ -6,6 +6,7 @@ import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount } from './game.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
+import { initReactive } from './reactive.js';
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -215,6 +216,29 @@ document.getElementById("btn-sound").addEventListener("click", () => {
   if (sfxOn) sfx.play("ui");
 });
 
+// Reactive world: bus-driven scene reactions (CYBER-first), default OFF.
+// Pulse fires demo events so the lane is visible before the cluster source lands.
+const PULSE_CYCLE = ["critical", "warn", "info"];
+let pulseIdx = 0;
+document.getElementById("btn-reactive").addEventListener("click", () => {
+  const on = !window.__reactiveState().enabled;
+  window.__reactiveToggle(on);
+  const btn = document.getElementById("btn-reactive");
+  btn.textContent = on ? "Reactive: On" : "Reactive: Off";
+  btn.classList.toggle("w-btn-primary", on);
+  if (on) sfx.play("ui");
+});
+document.getElementById("btn-pulse").addEventListener("click", () => {
+  const severity = PULSE_CYCLE[pulseIdx % PULSE_CYCLE.length];
+  pulseIdx += 1;
+  window.__fireEvent({ source: "demo", severity, payload: { note: "test pulse" } });
+  if (!window.__reactiveState().enabled) {
+    showToast("Reactive is off — enable it and pulse again");
+  } else {
+    sfx.play("ui");
+  }
+});
+
 function syncFreeCamBtn() {
   const b = document.getElementById("btn-freecam");
   const on = !!(voxel3D && voxel3D.freeCam);
@@ -317,6 +341,7 @@ window.onload = async () => {
   buildWorldControls();
   initCollapsibles();
   sfx.init();
+  initReactive();
   await pickRenderer();
   resizeCanvas();
   syncWorldUI();
