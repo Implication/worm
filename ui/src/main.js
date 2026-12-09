@@ -329,6 +329,7 @@ window.__voxelDebug = () => ({
   reticleCount: voxel3D ? voxel3D.reticleCount : 0,
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
+  mood: voxel3D ? voxel3D.mood : null,
   wormLen: game.worm.length,
   foods: game.foods.length,
   score: game.score,

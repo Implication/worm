@@ -1,6 +1,6 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS } from './data.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
@@ -329,12 +329,16 @@ import { createSkyClouds } from './rigs/skyclouds.js';
       }
 
       let creatureGlow = false;
+      // The palette/emissions currently on screen: theme colors, or a mood
+      // blend while reactive events hold. updateCreatureGlow reads this so
+      // worm/food emissives follow the morph instead of fighting it.
+      let livePal = THEME_PALETTES.CYBER;
 
       // Dark-scene glow: eerie fog / night themes lift emissive on the worm and
       // food and ignite a head beacon so pickups stay readable; halos render
       // through fog as pickup beacons when the scene is dim.
       function updateCreatureGlow() {
-        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const pal = livePal;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim;
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
@@ -472,6 +476,50 @@ import { createSkyClouds } from './rigs/skyclouds.js';
       const cyberTrace = new THREE.Color("#155e75");
       let appliedTheme = "", appliedWalls = "";
       const gridA = new THREE.Color(), gridB = new THREE.Color();
+      // Mood morph state: severity palettes (MOODS) blend over the active
+      // theme while reactive events hold. moodK animates toward moodTargetK
+      // every frame; k=0 is pure theme, k=1 is pure mood.
+      let moodId = null, moodK = 0, moodTargetK = 0;
+      const palScratch = { bg: "", grid: "", head: "", body: "", food: "", rock: "", border: "" };
+      const atmScratch = { fog: 0, sun: "", sunI: 0, amb: "", ambI: 0, fill: "", fillI: 0 };
+      const blendA = new THREE.Color(), blendB = new THREE.Color();
+      // Per-channel blend: hex strings lerp in RGB, numbers lerp linearly,
+      // anything else (motes mode, glow flags) passes through from the theme.
+      function blendInto(out, base, mood, k) {
+        for (const key of Object.keys(base)) {
+          const b = base[key], m = mood ? mood[key] : undefined;
+          if (typeof b === "number") out[key] = typeof m === "number" ? b + (m - b) * k : b;
+          else if (typeof m === "string" && m.charAt(0) === "#") {
+            blendA.set(b);
+            if (k > 0) blendA.lerp(blendB.set(m), k);
+            out[key] = "#" + blendA.getHexString();
+          } else out[key] = b;
+        }
+        return out;
+      }
+      // Re-apply the one-shot look targets from a (possibly blended) pair.
+      // Fog density stays weather-owned (baseFog * fogMul) so rain/snow
+      // scaling never fights the morph; mood owns color only. Light
+      // intensities for ambient/sun are re-derived per frame from curAtm by
+      // the storm-flash block, so blending curAtm covers them.
+      function applyMoodColors(pal, atm) {
+        renderer.setClearColor(clearColor.set(pal.bg), 1);
+        scene.fog.color.set(pal.bg);
+        ambient.color.set(atm.amb);
+        sun.color.set(atm.sun);
+        fillLight.color.set(atm.fill);
+        fillLight.intensity = atm.fillI;
+        gridA.set(pal.grid);
+        gridB.set(pal.grid).multiplyScalar(0.78);
+        matHorizon.color.set(pal.grid).multiplyScalar(0.5);
+        matWall.color.set(pal.border);
+        matHead.color.set(pal.head);
+        matApple.color.set(pal.food);
+        matApple.emissive.set(pal.food);
+        matAppleLite.color.set(pal.food).lerp(WHITE, 0.45);
+        matAppleLite.emissive.set(pal.food);
+        glowMat.color.set(pal.food);
+      }
       let fps = 60;
 
       // ---- Themed voxel background decor ------------------------------------
@@ -530,6 +578,7 @@ import { createSkyClouds } from './rigs/skyclouds.js';
         appliedTheme = game.env.theme;
         appliedWalls = game.env.walls;
         curAtm = atm;
+        livePal = pal;
         baseFog = atm.fog;
 
         renderer.setClearColor(clearColor.set(pal.bg), 1);
@@ -727,7 +776,30 @@ import { createSkyClouds } from './rigs/skyclouds.js';
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
         if (game.env.weather !== appliedWeather) applyWeatherLook();
-        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
+        let pal = themePal;
+        // Mood morph: animate the blend toward the held severity palette (or
+        // back to the theme), then repaint the one-shot look targets. The
+        // per-frame instance colors below (floor/body/rocks) read `pal`, and
+        // curAtm feeds the storm-flash intensity block.
+        if (moodK > 0.0005 || moodTargetK > 0) {
+          moodK += (moodTargetK - moodK) * (1 - Math.exp(-dt * 2.4));
+          if (moodTargetK === 0 && moodK < 0.002) moodK = 0;
+          if (moodTargetK === 1 && moodK > 0.998) moodK = 1;
+          const m = MOODS[moodId];
+          if (moodK > 0 && m) {
+            pal = blendInto(palScratch, themePal, m.palette, moodK);
+            blendInto(atmScratch, themeAtm, m.atmosphere, moodK);
+            curAtm = atmScratch;
+            applyMoodColors(pal, atmScratch);
+          } else {
+            curAtm = themeAtm;
+            applyMoodColors(themePal, themeAtm);
+          }
+          livePal = pal;
+          updateCreatureGlow();
+        }
 
         // Occupancy for per-block ambient occlusion: occupants darken their own
         // tile plus the four neighbors (Minecraft-style smooth contact shading).
@@ -1028,6 +1100,13 @@ import { createSkyClouds } from './rigs/skyclouds.js';
         get reticleCount() { return cyberRig.reticles.count; },
         get portalsVisible() { return cyberRig.portalGroup.visible; },
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
+        setMood(id) {
+          if (id !== null && !MOODS[id]) return false;
+          moodId = id;
+          moodTargetK = id ? 1 : 0;
+          return moodId;
+        },
+        get mood() { return { id: moodId, k: +moodK.toFixed(3) }; },
       };
     }
 

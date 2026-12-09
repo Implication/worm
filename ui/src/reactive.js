@@ -2,11 +2,12 @@
 // through state the renderer already owns. Default OFF — while off, events
 // still log but the world stays put until window.__reactiveToggle(true).
 //
-// Reactions are deliberately loud: the weather registry has unmistakable
-// looks (glowing lava rain, white snowfall, rising aurora), and each severity
-// also fires a colored screen-flash overlay, a toast, a HUD pill pop, and
-// dust bursts (power >= 0.9 kicks the floor ripple). A subtle reaction is
-// invisible against the RAIN baseline — that was the first iteration's flaw.
+// Reactions are deliberately loud: the headline is a whole-world palette
+// morph (renderer mood blend — violet/ember/red per severity), stacked with
+// unmistakable weather (glowing lava rain, white snowfall, rising aurora), a
+// colored screen-flash overlay, a toast, a HUD pill pop, and dust bursts
+// (power >= 0.9 kicks the floor ripple). A subtle reaction is invisible
+// against the RAIN baseline — that was the first iteration's flaw.
 //
 // Future source adapter (not built yet): a cluster webhook poller would
 // normalize alerts to {source:'cluster', severity, payload} and call
@@ -20,12 +21,15 @@ import { voxel3D } from './renderer.js';
 
 // Reaction presets. `weather` keys must exist in WEATHER_REGISTRY (the
 // renderer re-applies weather per frame, so particles/fog-density/lightning
-// follow automatically). `fog` tints scene.fog.color on top of the theme's
-// own fog. `bursts` fire dust shockwaves at worm body parts (power >= 0.9
-// also triggers the floor ripple). `flash` colors the screen-edge overlay.
+// follow automatically). `mood` keys must exist in MOODS — the renderer then
+// morphs the whole world's palette toward the severity color (violet/ember/
+// red) for `holdMs` before fading back to the theme. `fog` tints scene.fog.color
+// on top of the theme's own fog. `bursts` fire dust shockwaves at worm body
+// parts (power >= 0.9 also triggers the floor ripple). `flash` colors the
+// screen-edge overlay.
 const REACTIONS = {
   critical: {
-    weather: "LAVARAIN", fog: "#4a0e1c", flash: "#ff2a3c",
+    weather: "LAVARAIN", fog: "#4a0e1c", flash: "#ff2a3c", mood: "INFERNO", holdMs: 15000,
     toast: "CRITICAL event — lava rain inbound",
     bursts: [
       { part: "head", n: 24, power: 1.5, color: "#ff4d5e" },
@@ -34,12 +38,12 @@ const REACTIONS = {
     ],
   },
   warn: {
-    weather: "SNOW", fog: "#2a1245", flash: "#a78bfa",
+    weather: "SNOW", fog: "#2a1245", flash: "#a78bfa", mood: "STRAINED", holdMs: 11000,
     toast: "WARN event — snowfall front",
     bursts: [{ part: "head", n: 14, power: 1.2, color: "#a78bfa" }],
   },
   info: {
-    weather: "AURORA", fog: "#0e2a33", flash: "#22d3ee",
+    weather: "AURORA", fog: "#0e2a33", flash: "#22d3ee", mood: "THINKING", holdMs: 7000,
     toast: "INFO event — aurora drift",
     bursts: [{ part: "head", n: 8, power: 1.0, color: "#22d3ee" }],
   },
@@ -84,6 +88,7 @@ export function initReactive(opts = {}) {
   let baseline = null;   // { weather, fog } captured on enable, restored on disable
   let lastEvent = null;
   let reactions = 0;
+  let moodTimer = 0;     // holds the severity mood, then fades back to theme
 
   function captureBaseline() {
     const v = vox();
@@ -99,6 +104,8 @@ export function initReactive(opts = {}) {
     syncWeatherPill(baseline.weather);
     const v = vox();
     if (v && v.scene && v.scene.fog && baseline.fog) v.scene.fog.color.set(baseline.fog);
+    clearTimeout(moodTimer);
+    if (v && v.setMood) v.setMood(null);
     baseline = null;
     syncFrame();
   }
@@ -124,6 +131,16 @@ export function initReactive(opts = {}) {
       syncWeatherPill(r.weather);
     }
     if (r.fog) v.scene.fog.color.set(r.fog);
+    // World-color morph: the headline reaction — the whole palette slides
+    // toward the severity mood and holds, then fades back to the theme.
+    if (r.mood && v.setMood) {
+      v.setMood(r.mood);
+      clearTimeout(moodTimer);
+      moodTimer = setTimeout(() => {
+        const vx = vox();
+        if (vx && vx.setMood) vx.setMood(null);
+      }, r.holdMs);
+    }
     if (g.worm && g.worm.length && r.bursts) {
       const parts = {
         head: g.worm[0],
@@ -152,12 +169,16 @@ export function initReactive(opts = {}) {
     }
     return window.__reactiveState();
   };
-  window.__reactiveState = () => ({
-    enabled,
-    theme: g.env.theme,
-    weather: g.env.weather,
-    lastEvent,
-    reactions,
-  });
+  window.__reactiveState = () => {
+    const v = vox();
+    return {
+      enabled,
+      theme: g.env.theme,
+      weather: g.env.weather,
+      mood: v && v.mood ? v.mood : null,
+      lastEvent,
+      reactions,
+    };
+  };
   return { bus, toggle: window.__reactiveToggle, state: window.__reactiveState };
 }
