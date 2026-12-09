@@ -993,7 +993,16 @@ impl Gpu {
                 buffers: &[],
             },
             primitive: PrimitiveState::default(),
-            depth_stencil: None,
+            // The sky draws inside the world pass, so its depth state must match
+            // the pass's Depth24Plus attachment — None here is a fatal wgpu
+            // validation error even though the sky never writes depth.
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &shader,
