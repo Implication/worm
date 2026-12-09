@@ -276,3 +276,73 @@ test("state() exposes live detector fields for headless repro", () => {
   assert.equal(st.episodesThisRun, 1);
   assert.equal(st.corpusSize, 0, "open episode not yet in corpus");
 });
+
+// ---- worm#58: state-recurrence ring (wide-loop detection) ----------------
+
+// Rectangular-circuit driver: turns RIGHT at the end of each leg, tracing an
+// a×b rectangle of perimeter 2(a+b) — with follow:false the guard's overrides
+// never touch it, so the head laps the exact circuit and every state
+// (x, y, dir) repeats with period 2(a+b).
+function rectLoop(a, b) {
+  const legs = [a, b, a, b]; // RIGHT, DOWN, LEFT, UP leg lengths
+  let stepsInLeg = 0;
+  let legIdx = 0;
+  let dir = 0;
+  return () => {
+    stepsInLeg++;
+    if (stepsInLeg > legs[legIdx]) {
+      stepsInLeg = 1;
+      legIdx = (legIdx + 1) % 4;
+      dir = (dir + 1) % 4; // corner: turn right
+    }
+    return dir;
+  };
+}
+
+test("wide rectangular loop trips the recurrence ring (the window misses it)", () => {
+  clearCorpus();
+  const g = createStuckGuard({});
+  // 14×10 circuit: perimeter 48 — doesn't divide dispWindow (40), and points
+  // 8 steps apart on it are ≥8 apart Manhattan, so displacement reads a
+  // healthy ≥8 every tick and never fires. The 64-slot recurrence ring sees
+  // the exact (x, y, dir) state repeat at tick 49 (the state at tick 1).
+  const { verdicts } = simulate(g, { ticks: 60, driver: rectLoop(14, 10), follow: false });
+  assert.ok(
+    verdicts.slice(0, 48).every((v) => v.dir === null && !v.stuck),
+    "nothing fires before the first exact state repeat"
+  );
+  const fire = verdicts[48]; // tick 49 = first repeat of the tick-1 state
+  assert.equal(fire.trigger, "recurrence");
+  assert.ok(fire.stuck && fire.escaping);
+  assert.ok(fire.dir !== null);
+  assert.notEqual(fire.dir, 2, "driver heading was 0 → reversal 2 must not be chosen");
+  // The recurrence trigger rides into the corpus episode.
+  g.onDeath({ x: 0, y: 0 });
+  const eps = parseCorpus();
+  assert.equal(eps.length, 1);
+  assert.equal(eps[0].trigger, "recurrence");
+});
+
+test("eating fruit resets the recurrence ring", () => {
+  clearCorpus();
+  const g = createStuckGuard({});
+  // Same wide circuit, fruit every 20 ticks: the ring clears on every meal so
+  // states never accumulate a repeat; the fruit clock (20 < 110) and the
+  // displacement window (perimeter 48) can't fire either.
+  const { verdicts } = simulate(g, {
+    ticks: 100, driver: rectLoop(14, 10), follow: false, fruitEvery: 20,
+  });
+  assert.ok(verdicts.every((v) => v.dir === null), "no escape while feeding");
+  assert.ok(verdicts.every((v) => !v.stuck), "never reports stuck");
+  assert.equal(g.state().episodesThisRun, 0);
+});
+
+test("state() exposes the recurrence ring fields (worm#58)", () => {
+  clearCorpus();
+  const g = createStuckGuard({});
+  simulate(g, { ticks: 49, driver: rectLoop(14, 10), follow: false });
+  const st = g.state();
+  assert.equal(st.recurWindow, 64, "fixed 64-slot ring per the issue");
+  assert.equal(st.recurHits, 1, "the tick-49 state repeats the tick-1 state");
+  assert.equal(st.recurStuck, true);
+});

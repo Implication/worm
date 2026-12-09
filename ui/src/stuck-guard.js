@@ -10,11 +10,19 @@
 // LLM chaos turns amplify the oscillation.
 //
 // This module is the external escape hatch the issue asks for: it tracks the
-// two progress signals by name (ticks since last fruit, head displacement over
-// a window), forces the most-open heading when either crosses its threshold,
-// holds it until progress resumes, and records every stuck episode (sensors,
-// trajectory, escape headings, resolution) as JSONL corpus data so a future
-// autopilot retrain can learn to break out on its own.
+// progress signals by name (ticks since last fruit, head displacement over a
+// window, and — since worm#58 — exact state recurrence), forces the
+// most-open heading when any crosses its threshold, holds it until progress
+// resumes, and records every stuck episode (sensors, trajectory, escape
+// headings, resolution) as JSONL corpus data so a future autopilot retrain
+// can learn to break out on its own.
+//
+// worm#58 upgrade: a fixed 64-slot state-recurrence ring hashes
+// (head.x, head.y, dirIdx) every tick; when the exact state has been seen
+// recurRepeat× within the ring without fruit in between, the run counts as
+// wedged immediately. That catches wide rectangular circuits whose perimeter
+// doesn't divide dispWindow — the displacement window reads their net
+// movement as healthy while the worm laps the same loop (issue #58).
 //
 // Pure module: no DOM at import time (localStorage is feature-detected and
 // quota-guarded), no Math.random — headless repro via __stepWorm(n) stays
@@ -48,6 +56,12 @@ const STUCK_DEFAULTS = {
   escapeCooldown: 10,
   /** open-space scan depth when choosing the escape heading */
   maxRun: 6,
+  /** worm#58: state-recurrence ring size in ticks (fixed-size per the issue) */
+  recurWindow: 64,
+  /** worm#58: how many times the exact (x, y, dir) state must appear within
+   *  the ring to count as a wedge (2 = one exact repeat without eating
+   *  fruit in between) */
+  recurRepeat: 2,
 };
 
 // Trajectory sampling for the corpus: one head sample every TRAJ_STRIDE
@@ -62,6 +76,17 @@ const CORPUS_KEY = "worm-stuck-corpus-v1";
 
 function manhattan(a, b) {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+}
+
+// worm#58: deterministic 32-bit mix of (x, y, dirIdx) for the state-recurrence
+// ring. Integer-only (Math.imul / >>>), so headless repro stays engine-stable.
+// A hash collision (~64²/2³² per window, in principle) costs one unnecessary
+// escape — never a wrong kill — so the fixed-size ring stays exact enough.
+function hashState(x, y, dirIdx) {
+  let h = Math.imul(x | 0, 0x27d4eb2f) ^ Math.imul(y | 0, 0x9e3779b1) ^ Math.imul(dirIdx | 0, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15), 0x27d4eb2f);
+  h = Math.imul(h ^ (h >>> 13), 0x85ebca6b);
+  return (h ^ (h >>> 16)) >>> 0;
 }
 
 // Consecutive open cells ahead in `dir` (0..maxRun); 0 means the very first
@@ -172,6 +197,13 @@ export function createStuckGuard(opts = {}) {
     // (t-W) % (W+1) still holds the head from tick t-W (t and t-W never share
     // a slot mod W+1), so displacement is O(1) with bounded memory.
     ring: new Array(W + 1).fill(null),
+    // worm#58 state-recurrence ring: fixed recurWindow slots of hashed
+    // (head.x, head.y, dirIdx) states, -1 = empty. Slot ticks % recurWindow
+    // is overwritten each tick, so the ring spans the last recurWindow ticks;
+    // counting BEFORE the overwrite still sees a full-period loop's earlier
+    // state sitting in the same slot.
+    recurRing: new Array(o.recurWindow).fill(-1),
+    recurHits: 0,
     escaping: false,
     escapeDir: 0,
     escapeTicksLeft: 0,
@@ -235,9 +267,24 @@ export function createStuckGuard(opts = {}) {
     const prev = dispValid ? s.ring[(s.ticks - W) % (W + 1)] : null;
     const disp = dispValid ? manhattan(input.head, prev) : Infinity;
 
+    // worm#58 state recurrence: how many of the last recurWindow ticks
+    // carried this exact (head.x, head.y, dirIdx) state (counted BEFORE the
+    // insert). Arms only once the displacement window is valid: tighter
+    // circuits are the displacement signal's job, and when both fire on the
+    // same tick displacement wins as the more specific signal. Recurrence
+    // exists for the wedge the window misses — a wide circuit whose perimeter
+    // doesn't divide dispWindow reads as healthy net movement while the worm
+    // laps the same loop.
+    const h = hashState(input.head.x, input.head.y, input.dirIdx);
+    let recurHits = 0;
+    for (let i = 0; i < o.recurWindow; i++) if (s.recurRing[i] === h) recurHits++;
+    s.recurRing[s.ticks % o.recurWindow] = h;
+    s.recurHits = recurHits;
+    const recurStuck = dispValid && recurHits + 1 >= o.recurRepeat;
+
     const fruitStuck = s.ticksSinceFruit >= o.fruitTicks;
     const dispStuck = dispValid && disp < o.dispThreshold;
-    const stuckNow = fruitStuck || dispStuck;
+    const stuckNow = fruitStuck || dispStuck || recurStuck;
 
     // Bounded trajectory sample for the open episode.
     if (s.episode && s.episode.traj.length < TRAJ_CAP &&
@@ -269,8 +316,9 @@ export function createStuckGuard(opts = {}) {
 
     // 3) Wedged and ready: open the episode (once) and force an escape.
     if (stuckNow && s.cooldown === 0) {
-      // Displacement is the more specific signal when both are over.
-      const trigger = dispStuck ? "displacement" : "fruit";
+      // Signal priority when several are over: displacement is the most
+      // specific, then recurrence (worm#58), then the fruit backstop.
+      const trigger = dispStuck ? "displacement" : recurStuck ? "recurrence" : "fruit";
       if (!s.episode) {
         openEpisode(trigger, input, disp);
         s.episodesThisRun++;
@@ -285,9 +333,11 @@ export function createStuckGuard(opts = {}) {
 
     // 4) Not escaping: an episode whose escape completed and whose head is
     // moving again has resolved — the worm broke out on its own. (Gated on
-    // !fruitStuck: while the fruit clock is stale the wedge is not over, and
-    // step 3 would immediately re-open a fresh escape anyway.)
-    if (s.episode && s.everEscaped && !fruitStuck && dispValid && disp >= o.dispThreshold) {
+    // !fruitStuck and !recurStuck: while either signal is still over the
+    // wedge is not over, and step 3 would immediately re-open a fresh escape
+    // anyway.)
+    if (s.episode && s.everEscaped && !fruitStuck && !recurStuck &&
+        dispValid && disp >= o.dispThreshold) {
       closeEpisode("escaped", input.head);
     }
 
@@ -296,6 +346,10 @@ export function createStuckGuard(opts = {}) {
 
   function onFruit(head) {
     s.ticksSinceFruit = 0;
+    // worm#58: fruit is progress — the recurrence ring only counts states
+    // seen WITHOUT eating in between, so clear it with the fruit clock.
+    s.recurRing.fill(-1);
+    s.recurHits = 0;
     if (s.episode) {
       s.episode.fruit++;
       closeEpisode("ate", head);
@@ -324,13 +378,17 @@ export function createStuckGuard(opts = {}) {
     const disp = dispValid && cur && prev ? manhattan(cur, prev) : null;
     const fruitStuck = s.ticksSinceFruit >= o.fruitTicks;
     const dispStuck = disp !== null && disp < o.dispThreshold;
+    const recurStuck = dispValid && s.recurHits + 1 >= o.recurRepeat;
     return {
       ticks: s.ticks,
       ticksSinceFruit: s.ticksSinceFruit,
       fruitTicks: o.fruitTicks,
       disp,
       dispThreshold: o.dispThreshold,
-      stuck: fruitStuck || dispStuck,
+      recurWindow: o.recurWindow,
+      recurHits: s.recurHits,
+      recurStuck,
+      stuck: fruitStuck || dispStuck || recurStuck,
       escaping: s.escaping,
       escapeDir: s.escaping ? s.escapeDir : null,
       cooldown: s.cooldown,
