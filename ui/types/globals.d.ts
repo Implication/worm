@@ -7,4 +7,5 @@ interface Window {
   __voxelStep?: (n?: number) => void;
   __cloudDebug?: () => any;
   __forceBolt?: () => void;
+  __hurricaneDebug?: () => any;
 }

@@ -8,6 +8,7 @@ import { createCyberRig } from './rigs/cyber.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
+import { createHurricaneStorm } from './rigs/hurricane.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -569,8 +570,10 @@ import { createSkyClouds } from './rigs/skyclouds.js';
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
+      const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
+      window.__hurricaneDebug = () => hurricane.debug();
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem("worm-clouds") !== "0"); } catch (e) { /* private mode */ }
@@ -1050,6 +1053,7 @@ import { createSkyClouds } from './rigs/skyclouds.js';
           sun.intensity = curAtm.sunI * (1 + 1.2 * f);
         }
         skyClouds.update(dt, ts, weatherFlash);
+        hurricane.update(dt, ts, weatherFlash);
 
         // Camera: smooth follow on the head + decaying death shake. The follow
         // target is clamped near the board so edge cells never pan the view
@@ -1089,7 +1093,8 @@ import { createSkyClouds } from './rigs/skyclouds.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats]) m.dispose();
+        hurricane.dispose();
         box.dispose();
         scleraGeo.dispose();
         pupilGeo.dispose();
