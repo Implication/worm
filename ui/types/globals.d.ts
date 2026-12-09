@@ -4,7 +4,7 @@ interface Window {
   Tone?: any;
   webkitAudioContext?: typeof AudioContext;
   __voxelDebug?: () => any;
-  __voxelStep?: (n?: number) => void;
+  __voxelStep?: (n?: number, dt?: number) => void;
   __cloudDebug?: () => any;
   __forceBolt?: () => void;
   __hurricaneDebug?: () => any;
