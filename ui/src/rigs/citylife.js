@@ -1,6 +1,12 @@
 // CYBER city life: monorail trains, sky + ground traffic, hover drones,
 // beacon pulse and billboard flicker. Layout from decor/cyber.js.
-import { CITY, cityFlicker, cityHazards, cityState } from '../decor/cyber.js';
+// Also carries the EERIE "broken city" treatment (Dusk: "horror version of
+// cyberpunk"): erratic window dropout/surge, neon signs that die then
+// re-ignite, slow dark pulses and a sickly color shift — all gated on the
+// weather's brokenCity flag, allocation-free per frame, and springing back
+// to the EXACT decor baseline when the weather changes away.
+import { CITY, cityFlicker, cityHazards, cityState, cityWindows } from '../decor/cyber.js';
+import { WEATHER_REGISTRY } from '../data.js';
 
 export function createCityLife(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor } = ctx;
@@ -195,6 +201,82 @@ export function createCityLife(THREE, ctx) {
     }
 
 
+    // ---- EERIE "broken city" treatment ---------------------------------
+    // Dusk: eerie should turn the whole cybertown into "a horror version of
+    // cyberpunk" with "way more of a 'broken effects' on the city itself".
+    // Gated on WEATHER_REGISTRY.brokenCity (EERIE) + CYBER theme. Everything
+    // is computed from the decor baseline per frame — no persistent visual
+    // state — so switching weather away springs back to EXACT baseline:
+    //   - windows: per-window hash phases drive erratic dropout (near-black),
+    //     surge (overbright) and nervous flicker, plus a slow dark pulse that
+    //     sweeps buildings in and out, and a sickly green color shift;
+    //   - neon signs (cityFlicker materials): die for stretches, then
+    //     re-ignite with an overbright surge;
+    //   - hazard strobes: long dead stretches.
+    // Per-frame hot path writes straight into the instanced color arrays —
+    // zero allocations. `eerieApplied` guarantees the one-shot restore.
+    let eerieGen = -1;          // cityWindows.gen last synced
+    let eerieApplied = false;   // modified colors currently on the meshes
+    let eerieDropped = 0;       // debug: windows dropped/surging this frame
+    let eerieDead = 0;          // debug: neon signs dead this frame
+    const winHash = (i) => {
+      const h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);
+      return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+    };
+    // One-shot springback: rewrite the exact decor baseline colors.
+    function restoreCityWindows() {
+      for (const e of cityWindows.meshes) {
+        const arr = e.mesh.instanceColor && e.mesh.instanceColor.array;
+        if (!arr) continue;
+        arr.set(e.base);
+        e.mesh.instanceColor.needsUpdate = true;
+      }
+      eerieApplied = false;
+    }
+    function updateEerieCity(ts) {
+      // Decor rebuild (theme switch) hands us fresh baseline meshes; nothing
+      // to restore and stale refs must be dropped.
+      if (cityWindows.gen !== eerieGen) { eerieGen = cityWindows.gen; eerieApplied = false; }
+      let dropped = 0, dead = 0;
+      // Sickly color temperature: pull cyan/pink/indigo toward gangrenous
+      // green-yellow so the whole skyline reads wrong.
+      const SR = 0.78, SG = 1.0, SB = 0.82;
+      for (const e of cityWindows.meshes) {
+        const ic = e.mesh.instanceColor;
+        if (!ic) continue;
+        const arr = ic.array, base = e.base, n = e.count;
+        for (let i = 0; i < n; i++) {
+          const h = winHash(i);
+          // Erratic per-window stutter: fast nervous sine decides dropouts
+          // (s > 0.90) and surges (s < -0.96); between events the window
+          // breathes at 0.72..1.0 instead of steady glow.
+          const s = Math.sin(ts * (0.0016 + h * 0.0034) + h * 41.7);
+          let g = 0.72 + 0.28 * Math.sin(ts * 0.011 + h * 97.3);
+          if (s > 0.9) { g *= 0.04; dropped++; }          // window dies
+          else if (s < -0.96) { g *= 1.9; dropped++; }    // overbright surge
+          // Slow dark pulse sweeping the district (per-window phase offset).
+          g *= 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(ts * 0.00042 + h * 6.283));
+          const j = i * 3;
+          arr[j] = base[j] * g * SR;
+          arr[j + 1] = base[j + 1] * g * SG;
+          arr[j + 2] = base[j + 2] * g * SB;
+        }
+        ic.needsUpdate = true;
+      }
+      eerieApplied = true;
+      // Neon signs: die for stretches, re-ignite with a surge. cityFlicker
+      // materials are recomputed from f.base every frame by the normal
+      // loop below — the eerie modifier rides on top and vanishes when the
+      // weather changes (no persistent state).
+      for (const f of cityFlicker) {
+        const d = Math.sin(ts * 0.0011 + f.ph * 3.1);
+        if (d > 0.8) { f.m.emissiveIntensity *= 0.04; dead++; }
+        else if (d > 0.7) f.m.emissiveIntensity *= 2.1;   // re-ignite surge
+      }
+      eerieDropped = dropped;
+      eerieDead = dead;
+    }
+
     function updateCityLife(dt, ts) {
       const on = game.env.theme === "CYBER";
       trainA.visible = trailA.visible = trainB.visible = trailB.visible = on;
@@ -290,6 +372,15 @@ export function createCityLife(THREE, ctx) {
         h.m.emissiveIntensity = v;
       }
 
+      // EERIE broken-city pass. Runs AFTER the flicker/hazard loops so the
+      // neon death/surge modifiers multiply the just-written intensities;
+      // those reset every frame, and window colors restore in one shot when
+      // the weather changes away — no persistent visual state either way.
+      const wEnv = WEATHER_REGISTRY[game.env.weather];
+      const eerie = !!(wEnv && wEnv.brokenCity);
+      if (eerie) updateEerieCity(ts);
+      else if (eerieApplied) restoreCityWindows();
+
       // Pedestrians: patrol, duck through doors, reappear at the far end.
       for (let i = 0; i < PED_N; i++) {
         const st = pedState[i], seg = st.seg;
@@ -356,8 +447,25 @@ export function createCityLife(THREE, ctx) {
       pedHeads.instanceMatrix.needsUpdate = true;
     }
 
+  // Debug snapshot for headless probes (allocation fine outside hot path):
+  // how many windows are dropping/surging and how many signs are dead right
+  // now — proves the broken-city treatment is actually running under EERIE.
+  function debug() {
+    let windows = 0;
+    for (const e of cityWindows.meshes) windows += e.count;
+    return {
+      eerie: !!(WEATHER_REGISTRY[game.env.weather] || {}).brokenCity && game.env.theme === "CYBER",
+      applied: eerieApplied,
+      windows,
+      dropped: eerieDropped,
+      deadSigns: eerieDead,
+      gen: cityWindows.gen,
+    };
+  }
+
   return {
     update: updateCityLife,
+    debug,
     mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, trainBodyMat, trainWinMat,
       trainRoofMat, trainDarkMat, trainHeadMat, carMat, canopyMat, thrusterMat,
       gcarMat, pedMat, pedHeadMat, ...droneMats],

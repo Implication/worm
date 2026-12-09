@@ -237,7 +237,10 @@ const WEATHER_REGISTRY = {
   HURRICANE: { rain: 1.0, fogMul: 1.9, vignette: 0.34, flash: true, sound: "rumble", rainColor: "#8aa0b8", speed: 12, residue: "wet", splash: true },
   FOG: { rain: 0, fogMul: 3.8, vignette: 0.54, sound: "air", dark: true },
   WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2, residue: "wet", splash: true, sheen: true },
-  EERIE: { rain: 0, fogMul: 4.2, vignette: 0.55, dim: true, sound: "air" },
+  // EERIE: horror-cyberpunk. fogMul kept modest (2.9, was 4.2) so the CYBER
+  // town is actually visible through the murk — the horror comes from the
+  // brokenCity rig (window dropout/surge, dead neon, dark pulses), not fog.
+  EERIE: { rain: 0, fogMul: 2.9, vignette: 0.55, dim: true, sound: "air", brokenCity: true },
   SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true },
   SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: true },
   LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },

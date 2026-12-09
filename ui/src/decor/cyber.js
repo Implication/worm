@@ -8,6 +8,14 @@ export const CITY = {
 export const cityFlicker = [];          // {m, base, sp, ph} billboard materials
 export const cityHazards = [];          // {m, base, sp, ph} amber hazard strobes
 export const cityState = { beaconMat: null };  // pulsing antenna-tip material
+// Per-instance color snapshots of every window InstancedMesh, for the EERIE
+// broken-city rig (src/rigs/cyber.js reads it via citylife.js). Base colors
+// are copied at build time so the rig can flicker/drop/surge windows in
+// eerie mode and restore the EXACT baseline when the weather changes away —
+// no persistent visual state. `gen` bumps on every decor rebuild so the rig
+// discards stale mesh references. Visual only.
+/** @type {{ gen: number, meshes: { mesh: any, base: Float32Array, count: number }[] }} */
+export const cityWindows = { gen: 0, meshes: [] };
 // Instanced city blocks the CYBER hurricane rig can shake when a mini
 // tornado passes close by (Dusk: tornadoes going THROUGH buildings "which
 // doesn't make sense to see"). Filled by build() below; the rig reads it
@@ -27,6 +35,8 @@ export function build(ctx) {
   cityFlicker.length = 0;
   cityHazards.length = 0;
   cityState.beaconMat = null;
+  cityWindows.gen++;
+  cityWindows.meshes.length = 0;
   cityBlocks.gen++;
   cityBlocks.list.length = 0;
   cityBlocks.meshBlock = null;
@@ -204,6 +214,11 @@ export function build(ctx) {
       winMesh.setColorAt(i2, tmpColor.set(c));
     });
     decorGroup.add(winMesh);
+    // EERIE broken-city rig: snapshot the baseline instance colors so the
+    // flicker treatment can spring back to EXACTLY these on weather change.
+    const base = new Float32Array(wins.length * 3);
+    if (winMesh.instanceColor) base.set(winMesh.instanceColor.array);
+    cityWindows.meshes.push({ mesh: winMesh, base, count: wins.length });
   }
 
   // Low-rise clusters and the far ring render as two instanced draws;
@@ -1181,6 +1196,12 @@ export function build(ctx) {
     rwinMesh.setColorAt(i, tmpColor.set(c));
   });
   decorGroup.add(rwinMesh);
+  // EERIE broken-city snapshot (same contract as winMesh above).
+  {
+    const base = new Float32Array(rwin.length * 3);
+    if (rwinMesh.instanceColor) base.set(rwinMesh.instanceColor.array);
+    cityWindows.meshes.push({ mesh: rwinMesh, base, count: rwin.length });
+  }
 
   // Landmark accents: crown rings, mast tips, the holo-ring platform's
   // light column + hovering cube ring, skyway running lights.

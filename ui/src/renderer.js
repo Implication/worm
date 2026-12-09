@@ -1241,6 +1241,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get portalsVisible() { return cyberRig.portalGroup.visible; },
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
         weatherFxDebug: () => weatherFx.debug(),
+        // EERIE broken-city probe: windows dropping/surging + signs dead.
+        cityFxDebug: () => cityLife.debug(),
         // Surface-treatment probe: the material response the current weather
         // applies (wet sheen / lava tint / softer snow), for headless checks.
         sheenParams: () => ({
