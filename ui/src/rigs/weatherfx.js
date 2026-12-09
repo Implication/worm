@@ -69,6 +69,7 @@ export function createWeatherFx(THREE, ctx) {
   // and fading instead of throwing particles into the air.
   const matFlash = new THREE.MeshBasicMaterial({
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
   const flash = new THREE.InstancedMesh(box, matFlash, FLASH_MAX);
   flash.frustumCulled = false;

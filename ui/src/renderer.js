@@ -183,7 +183,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const SAND_BLOCK_MAX = 1200;
       const SAND_GLOW_MAX = 640;
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
-      const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+      const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const sandGround = new THREE.InstancedMesh(box, matSand, SAND_N);
       sandGround.receiveShadow = true;
       sandGround.frustumCulled = false;
