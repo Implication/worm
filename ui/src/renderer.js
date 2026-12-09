@@ -191,6 +191,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // stay readable under eerie fog; intensity 0 unless the scene is dim.
       const headLight = new THREE.PointLight(0xffffff, 0, 10, 1.8);
       scene.add(headLight);
+      // EERIE horror beacon: narrow flashlight SpotLight mounted to the
+      // head, aimed along the heading with battery flicker — replaces the
+      // omnidirectional headLight point glow while brokenCity weather runs.
+      const headSpot = new THREE.SpotLight(0xf0e0b8, 0, 17, 0.3, 0.55, 1.5);
+      headSpot.castShadow = false;
+      scene.add(headSpot, headSpot.target);
 
       // Expressive pixel face: sclera + pupils that track the nearest fruit,
       // periodic blinks, a chew cycle while eating, and a dizzy dead face.
@@ -219,6 +225,19 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       mouth.position.set(0, -0.18, 0.02);
       face.add(mouth);
       let blinkAt = 2500, blinkUntil = 0, chewUntil = 0, deadUntil = 0;
+      // EERIE animatronic pass: asymmetric eye twitches + jerky mechanical
+      // head-twitch snaps (rapid tiny yaw/roll, instant back to baseline).
+      let twitchAt = 0, twitchUntil = 0, twitchSide = 1;
+      let headTwitchAt = 0, headTwitchUntil = 0, headTwitchYaw = 0, headTwitchRoll = 0;
+      // Tarnished/bruised shell + sickly glow tints (preallocated; the hot
+      // path only copies/lerps). Stepped-hash helper for wiring flicker.
+      const EERIE_HEAD_MUD = new THREE.Color("#3f3a30");
+      const EERIE_BODY_MUD = new THREE.Color("#4a4238");
+      const EERIE_SICK_GLOW = new THREE.Color("#93a583");
+      const eerieHash = (n) => {
+        const h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+        return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+      };
       scene.add(head);
 
       const APPLE_MAX = 16;
@@ -519,6 +538,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       }
 
       let creatureGlow = false;
+      let wormEerie = false;    // animatronic horror pass active (brokenCity)
       // Fruit-only haze treatment: residue/fog weather lifts the pickups so
       // they read as outlined shapes instead of vanishing (Dusk: "fog shouldn't
       // make things disappear"). The worm keeps its own glow rules.
@@ -545,13 +565,32 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         fruitHaze = !creatureGlow && (!!w.residue || (w.fogMul || 1) >= 1.5);
         const wetSheen = w.residue === "wet" || w.residue === "lava";
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        // Animatronic horror pass (brokenCity): tarnished bruised shell,
+        // hollow dark sockets with pinpoint glow pupils, sickly muted
+        // emissives. Everything below recomputes from the palette/registry
+        // each call, so leaving EERIE restores the exact baselines.
+        wormEerie = !!w.brokenCity;
+        matSclera.color.set(wormEerie ? "#070907" : "#f8fafc");
+        matPupil.color.set(wormEerie ? "#dce8c8" : "#0f172a");
+        matMouth.color.set(wormEerie ? "#040504" : "#0f172a");
+        matBody.roughness = wormEerie ? 0.88 : 0.5;
+        matBody.metalness = wormEerie ? 0.3 : 0.08;
+        matHead.roughness = wormEerie ? 0.9 : 0.35;
+        matHead.metalness = wormEerie ? 0.28 : 0.1;
+        matHead.color.set(pal.head);
+        if (wormEerie) matHead.color.lerp(EERIE_HEAD_MUD, 0.78);
         matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
-        glowBase.head = pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : (w.blizzard ? 0.4 : 0.1));
+        if (wormEerie && !pumpkin) matHead.emissive.lerp(EERIE_SICK_GLOW, 0.85);
+        // The pass crushes the friendly glow so the town reads dead; the
+        // spine wiring + flashlight beam carry readability instead.
+        const glowLift = wormEerie ? 0.32 : 1;
+        glowBase.head = (pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : (w.blizzard ? 0.4 : 0.1))) * glowLift;
         matHead.emissiveIntensity = glowBase.head;
         matBody.emissive.set(pal.body);
+        if (wormEerie) matBody.emissive.lerp(EERIE_SICK_GLOW, 0.8);
         // Blizzard whiteout: a subtle emissive rim keeps the worm readable
         // against the washed-out scene (food already rides fruitHaze).
-        glowBase.body = creatureGlow ? 0.85 : (w.blizzard ? 0.3 : 0.05);
+        glowBase.body = (creatureGlow ? 0.85 : (w.blizzard ? 0.3 : 0.05)) * glowLift;
         matBody.emissiveIntensity = glowBase.body;
         glowBase.apple = creatureGlow ? 1.7 : (fruitHaze ? 1.35 : 0.55);
         matApple.emissiveIntensity = glowBase.apple;
@@ -559,7 +598,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matAppleLite.emissiveIntensity = glowBase.lite;
         matGold.emissiveIntensity = creatureGlow ? 1.2 : (fruitHaze ? 0.9 : 0.4);
         headLight.color.set(pal.head);
-        glowBase.light = creatureGlow ? 14 : 0;
+        // EERIE: the omnidirectional beacon becomes a very dim close rim —
+        // the narrow headSpot flashlight cuts the beam through the dark.
+        glowBase.light = creatureGlow ? (wormEerie ? 2.2 : 14) : 0;
         headLight.intensity = glowBase.light;
         // Wet-sheen response on the fruit — same lighting trick as the
         // buildings: glossier + more metallic so the carry fill and storm
@@ -1050,7 +1091,17 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // Face animation: blink timer, pupil tracking toward the nearest fruit
       // (converted into head-local space), chew cycle, and a dizzy dead face.
       function updateFace(ts, dt) {
-        if (ts > blinkAt) { blinkUntil = ts + 130; blinkAt = ts + 1800 + Math.random() * 3800; }
+        // EERIE: unnervingly long unblinking stares with rare sharp blinks,
+        // plus asymmetric eye twitches (one socket jerks off-beat).
+        if (ts > blinkAt) {
+          blinkUntil = ts + (wormEerie ? 70 : 130);
+          blinkAt = ts + (wormEerie ? 9000 + Math.random() * 12000 : 1800 + Math.random() * 3800);
+        }
+        if (wormEerie && ts > twitchAt) {
+          twitchUntil = ts + 110;
+          twitchSide = Math.random() < 0.5 ? -1 : 1;
+          twitchAt = ts + 1800 + Math.random() * 5200;
+        }
         const dead = ts < deadUntil;
         const ease = Math.min(1, dt * 14);
         const eyeY = dead ? 0.08 : (ts < blinkUntil ? 0.12 : 1);
@@ -1073,16 +1124,26 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             lookY = Math.max(-1, Math.min(1, fx * fwdX + fz * fwdZ)) * 0.022;
           }
         }
-        for (const e of eyes) {
+        for (let ei = 0; ei < eyes.length; ei++) {
+          const e = eyes[ei];
+          const side = ei === 0 ? -1 : 1;
+          const tw = wormEerie && !dead && ts < twitchUntil && side === twitchSide;
           e.g.scale.y += (eyeY - e.g.scale.y) * Math.min(1, dt * 24);
-          e.pupil.position.x += ((dead ? 0 : lookX) - e.pupil.position.x) * ease;
-          e.pupil.position.y += ((dead ? 0 : lookY) - e.pupil.position.y) * ease;
-          const ps = dead ? 0.01 : 1;
+          // Pinpoint pupils snap (not glide) under the animatronic pass;
+          // tracking stays irregular via the twitch offsets.
+          const k = wormEerie ? Math.min(1, dt * 40) : ease;
+          e.pupil.position.x += ((dead ? 0 : lookX) + (tw ? side * 0.035 : 0) - e.pupil.position.x) * k;
+          e.pupil.position.y += ((dead ? 0 : lookY) + (tw ? 0.02 : 0) - e.pupil.position.y) * k;
+          const ps = dead ? 0.01 : (wormEerie ? 0.42 : 1);
           e.pupil.scale.x += (ps - e.pupil.scale.x) * ease;
           e.pupil.scale.y = e.pupil.scale.x;
+          e.g.rotation.z = wormEerie ? (tw ? side * 0.14 : 0) : 0;
         }
+        // Widened, broken dark mouth under the animatronic pass.
         const chewOpen = ts < chewUntil ? 1 + 2.2 * Math.abs(Math.sin((chewUntil - ts) * 0.05)) : 1;
-        mouth.scale.y += ((dead ? 2.6 : chewOpen) - mouth.scale.y) * Math.min(1, dt * 18);
+        const mY = dead ? 2.6 : chewOpen;
+        mouth.scale.y += ((wormEerie ? mY * 1.35 : mY) - mouth.scale.y) * Math.min(1, dt * 18);
+        mouth.scale.x += ((wormEerie ? 1.55 : 1) - mouth.scale.x) * Math.min(1, dt * 18);
       }
 
       function updateDust(dt) {
@@ -1282,6 +1343,32 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             while (dyaw < -Math.PI) dyaw += Math.PI * 2;
             cam.headYaw += dyaw * (1 - Math.exp(-dt * 14));
             head.rotation.y = cam.headYaw;
+            if (wormEerie) {
+              // Jerky mechanical head-twitch: rapid tiny yaw/roll snaps that
+              // cut back instantly — no easing, no rhythm.
+              if (ts > headTwitchAt) {
+                headTwitchUntil = ts + 90 + Math.random() * 90;
+                headTwitchYaw = (Math.random() - 0.5) * 0.24;
+                headTwitchRoll = (Math.random() - 0.5) * 0.16;
+                headTwitchAt = ts + 1400 + Math.random() * 4200;
+              }
+              const ht = ts < headTwitchUntil;
+              head.rotation.y += ht ? headTwitchYaw : 0;
+              head.rotation.z = ht ? headTwitchRoll : 0;
+              head.rotation.x = ht ? headTwitchRoll * 0.4 : 0;
+              // Narrow flashlight beam along the heading + battery flicker
+              // (stepped dropout sputter, never a smooth pulse).
+              headSpot.position.set(head.position.x, head.position.y + 0.3, head.position.z);
+              headSpot.target.position.set(
+                head.position.x + Math.sin(cam.headYaw) * 9,
+                head.position.y - 0.55,
+                head.position.z + Math.cos(cam.headYaw) * 9);
+              const bf = eerieHash((((ts * 0.016) | 0) * 17 + 3) | 0);
+              headSpot.intensity = bf < 0.07 ? 7 : 52 + bf * 30;
+            } else {
+              if (head.rotation.z !== 0 || head.rotation.x !== 0) { head.rotation.z = 0; head.rotation.x = 0; }
+              if (headSpot.intensity !== 0) headSpot.intensity = 0;
+            }
             updateFace(ts, dt);
           } else if (bodyCount < BODY_MAX) {
             const t = i / Math.max(1, n - 1);
@@ -1292,6 +1379,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             dummy.updateMatrix();
             body.setMatrixAt(bodyCount, dummy.matrix);
             tmpColor.set(pal.body).multiplyScalar(1 - 0.45 * t);
+            // Animatronic pass: bruised tarnish over the glossy palette.
+            if (wormEerie) tmpColor.lerp(EERIE_BODY_MUD, 0.82);
             body.setColorAt(bodyCount, tmpColor);
             bodyCount++;
           }
@@ -1314,8 +1403,19 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             dummy.scale.set(0.14, 0.05, s * 0.62);
             dummy.updateMatrix();
             cyberRig.spine.setMatrixAt(si, dummy.matrix);
-            const wave = 0.3 + 0.7 * Math.max(0, Math.sin(ts * 0.006 - i * 0.55)) + surge;
-            tmpColor.setRGB(0.13 * wave, 0.83 * wave, 0.93 * wave);
+            if (wormEerie) {
+              // Failing exposed wiring: dead stretches, sickly crimson /
+              // pale-white flicker, rare overbright spark moments — stepped
+              // hashes, never the smooth cyan wave.
+              const hsh = eerieHash((((ts * 0.02 + i * 13) | 0) * 131 + i * 911) | 0);
+              if (hsh < 0.5) tmpColor.setRGB(0.05, 0.07, 0.06);        // dead wire
+              else if (hsh < 0.78) tmpColor.setRGB(0.5, 0.1, 0.12);    // sickly crimson
+              else if (hsh < 0.95) tmpColor.setRGB(0.62, 0.66, 0.55);  // pale sickly white
+              else tmpColor.setRGB(1.5, 1.45, 1.2);                    // spark arc
+            } else {
+              const wave = 0.3 + 0.7 * Math.max(0, Math.sin(ts * 0.006 - i * 0.55)) + surge;
+              tmpColor.setRGB(0.13 * wave, 0.83 * wave, 0.93 * wave);
+            }
             cyberRig.spine.setColorAt(si, tmpColor);
             si++;
           }
@@ -1360,7 +1460,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matBody.emissiveIntensity = glowBase.body + far * 0.28;
         matApple.emissiveIntensity = glowBase.apple * (1 + far * 1.3);
         matAppleLite.emissiveIntensity = glowBase.lite * (1 + far * 0.9);
-        headLight.intensity = glowBase.light + far * 9;
+        headLight.intensity = glowBase.light + far * (wormEerie ? 2.5 : 9);
 
         // Fruit: registry-shaped voxel clusters (bob + spin + halo) rendered
         // through the per-role InstancedMeshes.
@@ -1531,6 +1631,23 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         weatherFxDebug: () => weatherFx.debug(),
         // EERIE broken-city probe: windows dropping/surging + signs dead.
         cityFxDebug: () => cityLife.debug(),
+        // EERIE animatronic-worm probe: pass state + light/material swaps.
+        wormDebug: () => ({
+          eerie: wormEerie,
+          bodyRough: +matBody.roughness.toFixed(3),
+          bodyMetal: +matBody.metalness.toFixed(3),
+          headRough: +matHead.roughness.toFixed(3),
+          headColor: "#" + matHead.color.getHexString(),
+          headEm: +matHead.emissiveIntensity.toFixed(3),
+          bodyEm: +matBody.emissiveIntensity.toFixed(3),
+          spotI: +headSpot.intensity.toFixed(2),
+          spotColor: "#" + headSpot.color.getHexString(),
+          pointI: +headLight.intensity.toFixed(2),
+          scleraColor: "#" + matSclera.color.getHexString(),
+          pupilColor: "#" + matPupil.color.getHexString(),
+          mouthScaleX: +mouth.scale.x.toFixed(3),
+          headRoll: +head.rotation.z.toFixed(3),
+        }),
         // Surface-treatment probe: the material response the current weather
         // applies (wet sheen / lava tint / softer snow), for headless checks.
         sheenParams: () => ({
