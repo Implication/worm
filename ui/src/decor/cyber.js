@@ -29,6 +29,14 @@ export const cityWindows = { gen: 0, meshes: [] };
 // c = the block's own base color, reused to tint reaction dust.
 /** @type {{ gen: number, list: any[], meshBlock: any, meshRing2: any }} */
 export const cityBlocks = { gen: 0, list: [], meshBlock: null, meshRing2: null };
+// Town snow cover (SNOW/SNOWSTORM): one instanced mesh of caps over every
+// CYBER rooftop plus thin blankets over the streets, built from the same
+// cityBlocks coordinates + road list. `cover` (0..1) is eased by citylife.js
+// from WEATHER_REGISTRY.snowCover — light dusting in SNOW, heavy white
+// blanket in SNOWSTORM — and the mesh renders at count 0 when cover hits 0,
+// so switching weather away leaves no trace. `gen` bumps per decor rebuild.
+/** @type {{ gen: number, mesh: any, mat: any, caps: { x: number, y: number, z: number, sx: number, sz: number }[], cover: number }} */
+export const citySnow = { gen: 0, mesh: null, mat: null, caps: [], cover: 0 };
 
 export function build(ctx) {
   const { db, THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
@@ -41,6 +49,11 @@ export function build(ctx) {
   cityBlocks.list.length = 0;
   cityBlocks.meshBlock = null;
   cityBlocks.meshRing2 = null;
+  citySnow.gen++;
+  citySnow.mesh = null;
+  citySnow.mat = null;
+  citySnow.caps.length = 0;
+  citySnow.cover = 0;
   const CY = "#22d3ee", PK = "#ec4899", IN = "#6366f1";
   const DARK = "#151d36", DARKER = "#0e1530", ROAD = "#0d142c";
 
@@ -373,6 +386,34 @@ export function build(ctx) {
   db(0, -0.5, 12.6, 31, 0.05, 1.7, ROAD);       // near-side cross street
   db(16.5, -0.5, -0.4, 1.9, 0.055, 26, ROAD);    // right-side avenue (reaches the near street)
   db(-12.9, -0.5, 0.85, 1.7, 0.055, 23.5, ROAD); // west street: completes the grid around the board
+  // Town snow cover: caps over every rooftop (the cityBlocks entries above)
+  // plus thin blankets over the streets. citylife.js eases `cover` from the
+  // weather's snowCover field; the mesh renders at count 0 when cover is 0.
+  {
+    const caps = [];
+    for (const b of cityBlocks.list) {
+      if (b.kind === 2) caps.push({ x: b.x, y: -0.5 + b.h, z: b.z, sx: b.w, sz: b.w });
+      else caps.push({ x: b.bx, y: b.by + b.sy / 2, z: b.bz, sx: b.sx, sz: b.sz });
+    }
+    const streets = [[5.5, -16.1, 2.3, 13.8], [0, -10.9, 43, 1.7], [0, 12.6, 31, 1.7], [16.5, -0.4, 1.9, 26], [-12.9, 0.85, 1.7, 23.5]];
+    for (const [rx, rz, rw, rd] of streets) caps.push({ x: rx, y: -0.44, z: rz, sx: rw + 0.5, sz: rd + 0.5 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: "#e9f1fa", roughness: 0.9, metalness: 0.02, emissive: "#dce9f7", emissiveIntensity: 0, transparent: true, opacity: 0 });
+    decorMats.push(snowMat);
+    const snowMesh = new THREE.InstancedMesh(box, snowMat, caps.length);
+    snowMesh.frustumCulled = false;
+    snowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    snowMesh.count = 0;
+    // Zero-scale seed: a stray visibility toggle can never show unit cubes.
+    dummy.position.set(0, -50, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(0.001, 0.001, 0.001);
+    dummy.updateMatrix();
+    for (let i = 0; i < caps.length; i++) snowMesh.setMatrixAt(i, dummy.matrix);
+    decorGroup.add(snowMesh);
+    citySnow.mesh = snowMesh;
+    citySnow.mat = snowMat;
+    citySnow.caps = caps;
+  }
   const dashes = [];
   for (let z2 = -10.2; z2 > -22.4; z2 -= 1.5) dashes.push([5.5, z2, 0.16, 0.75]);
   for (let x2 = -20.5; x2 <= 20.5; x2 += 1.7) dashes.push([x2, -10.9, 0.8, 0.16]);

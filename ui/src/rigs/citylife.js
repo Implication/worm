@@ -5,7 +5,7 @@
 // re-ignite, slow dark pulses and a sickly color shift — all gated on the
 // weather's brokenCity flag, allocation-free per frame, and springing back
 // to the EXACT decor baseline when the weather changes away.
-import { CITY, cityFlicker, cityHazards, cityState, cityWindows } from '../decor/cyber.js';
+import { CITY, cityFlicker, cityHazards, citySnow, cityState, cityWindows } from '../decor/cyber.js';
 import { WEATHER_REGISTRY } from '../data.js';
 
 export function createCityLife(THREE, ctx) {
@@ -233,6 +233,60 @@ export function createCityLife(THREE, ctx) {
       }
       eerieApplied = false;
     }
+    // ---- Town snow accumulation (SNOW dusting → SNOWSTORM blanket) ----
+    // citySnow.caps holds the rooftop/street base transforms built by
+    // decor/cyber.js; cover eases toward WEATHER_REGISTRY.snowCover and the
+    // mesh renders at count 0 when it hits 0, so clearing the weather leaves
+    // no trace. Rebuilds mid-snow snap (no pop) via the gen counter.
+    let snowGen = -1;
+    const SNOW_DUST = new THREE.Color("#cdd9e8");
+    const SNOW_BLANKET = new THREE.Color("#f4f8fd");
+    function writeSnowCaps() {
+      const mesh = citySnow.mesh;
+      if (!mesh) return;
+      const cover = citySnow.cover;
+      const thick = 0.03 + cover * 0.13;
+      const caps = citySnow.caps;
+      for (let i = 0; i < caps.length; i++) {
+        const c = caps[i];
+        dummy.position.set(c.x, c.y + thick / 2 - 0.015, c.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(c.sx + 0.07, thick, c.sz + 0.07);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      const m = citySnow.mat;
+      m.opacity = Math.min(1, cover * 1.25);
+      m.emissiveIntensity = 0.04 + cover * 0.22;
+      m.color.lerpColors(SNOW_DUST, SNOW_BLANKET, cover);
+    }
+    function updateTownSnow(dt) {
+      const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+      const target = w.snowCover || 0;
+      if (citySnow.gen !== snowGen) {
+        snowGen = citySnow.gen;
+        citySnow.cover = target;   // rebuild during snow: snap, no pop
+        if (citySnow.mesh) writeSnowCaps();
+      }
+      const mesh = citySnow.mesh;
+      if (!mesh) return;
+      if (Math.abs(citySnow.cover - target) > 0.002) {
+        citySnow.cover += (target - citySnow.cover) * (1 - Math.exp(-dt * 1.8));
+        writeSnowCaps();
+      }
+      const show = citySnow.cover > 0.02;
+      mesh.count = show ? citySnow.caps.length : 0;
+      // Exact-baseline springback: once fully melted, reset the material to
+      // its build-time values so nothing leaks into the next snowfall.
+      if (!show && target === 0 && citySnow.cover > 0) {
+        citySnow.cover = 0;
+        const m = citySnow.mat;
+        m.opacity = 0;
+        m.emissiveIntensity = 0;
+        m.color.set("#e9f1fa");
+      }
+    }
     function updateEerieCity(ts) {
       // Decor rebuild (theme switch) hands us fresh baseline meshes; nothing
       // to restore and stale refs must be dropped.
@@ -381,6 +435,9 @@ export function createCityLife(THREE, ctx) {
       if (eerie) updateEerieCity(ts);
       else if (eerieApplied) restoreCityWindows();
 
+      // Town snow accumulation rides the same CYBER gate + springback rules.
+      updateTownSnow(dt);
+
       // Pedestrians: patrol, duck through doors, reappear at the far end.
       for (let i = 0; i < PED_N; i++) {
         const st = pedState[i], seg = st.seg;
@@ -459,6 +516,8 @@ export function createCityLife(THREE, ctx) {
       windows,
       dropped: eerieDropped,
       deadSigns: eerieDead,
+      snowCover: +citySnow.cover.toFixed(3),
+      snowCaps: citySnow.mesh ? citySnow.mesh.count : 0,
       gen: cityWindows.gen,
     };
   }
