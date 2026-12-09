@@ -396,7 +396,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             p.y += p.v * rainSpeed * dt;
             p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
             p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
-            if (p.y > 12.5) { weatherFx.onSettle(p.x, p.z, w); p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+            if (p.y > 12.5) { p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; weatherFx.onSettle(p.x, p.z, w); }
           } else {
             p.y -= p.v * rainSpeed * dt;
             if (snow) {
