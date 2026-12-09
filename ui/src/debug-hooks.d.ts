@@ -11,4 +11,11 @@ interface Window {
   __wormHead?: () => { x: number, y: number };
   __stepWorm?: (n?: number) => void;
   __stepWeather?: (n?: number, dt?: number) => void;
+  __sandboxToggle?: (on?: boolean) => any;
+  __sandboxState?: () => any;
+  __stepSandbox?: (n?: number) => any;
+  __sandboxDriveThroughSolid?: (maxSteps?: number) => any;
+  __stuckState?: () => any;
+  __stuckCorpus?: () => string;
+  __stuckCorpusClear?: () => void;
 }

@@ -156,6 +156,39 @@ const ALL_THEMES = Object.keys(THEME_REGISTRY);
 // reading these exactly as before.
 const THEME_PALETTES = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.palette]));
 const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.atmosphere]));
+// ---------------------------------------------------------------------------
+// Sandbox mode registries.
+//   SANDBOX_THEMES — themes allowed to run the infinite chunked world.
+//     Phase 1 gates this to CYBER only: other themes' decor/rigs are
+//     origin-locked and break under a roaming head.
+//   SANDBOX_SKINS  — the per-theme ground/skin template the renderer reads
+//     instead of hardcoding one theme's styling, so a per-theme sandbox look
+//     is a data change, not a code change:
+//       checkerDim — darker checker-tile multiplier for the ground grid
+//       traceTile  — occasional glowing "circuit trace" tile color (null: none)
+//       solidDim   — ground shading multiplier under district blocks
+//       blockTint  — district-block color scale
+//       glowProps  — true: pylons/studs render as unlit neon; false: they
+//                    render as plain lit blocks (same collision footprint —
+//                    skins never change the world, only its look)
+//       headLight  — extra ground-light intensity riding with the worm
+//       phase      — phase-through treatment for worm segments standing on
+//                    phase-zone cells (solid blocks / cell-occupying props):
+//                    mode "glitch" = CYBER glitch-hologram (additive core +
+//                    wireframe shell + voxel-shard scatter, 60ms digital-
+//                    stutter flicker); mode "fade" = plain translucency.
+//                    color/wire/shard tints, base opacities, flicker rate,
+//                    scale jitter, shard count, body-segment dim while phased
+//     Themes without an entry fall back to SANDBOX_SKINS.DEFAULT (plain).
+// ---------------------------------------------------------------------------
+const SANDBOX_THEMES = ["CYBER"];
+const SANDBOX_SKINS = {
+  CYBER: { checkerDim: 0.78, traceTile: "#155e75", solidDim: 0.62, blockTint: 1.0, glowProps: true, headLight: 3.5,
+    phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
+  DEFAULT: { checkerDim: 0.88, traceTile: null, solidDim: 0.55, blockTint: 0.85, glowProps: false, headLight: 0,
+    phase: { mode: "fade", color: "#e2e8f0", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
+};
+function sandboxSkin(themeId) { return SANDBOX_SKINS[themeId] || SANDBOX_SKINS.DEFAULT; }
 
 // Reactive mood palettes: while a reactive event holds, the renderer blends
 // the active theme's look toward one of these (per-channel lerp, k 0..1) so
@@ -337,4 +370,4 @@ const WORLD_CUES = [
   [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
 ];
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_THEMES, SANDBOX_SKINS, sandboxSkin };

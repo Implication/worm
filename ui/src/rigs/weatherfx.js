@@ -8,6 +8,7 @@
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
 import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY } from "../data.js";
+import { cellAt, SAND_HALF } from "../sandbox.js";
 
 const GROUND_N = COLS * ROWS;
 const FLASH_MAX = 36;    // pooled ground glow flashes
@@ -144,6 +145,20 @@ export function createWeatherFx(THREE, ctx) {
     return 0.55 + (1.05 + j * 0.15) / 2;   // matches the renderer's rock draw
   }
 
+  // Sandbox terrain surface at cell (gx, gz): solid block top or the streamed
+  // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02).
+  function sandboxSurface(gx, gz) {
+    const c = cellAt(game.seed, gx, gz);
+    return c.solid ? 0.88 + c.variant * 0.45 : 0;
+  }
+
+  // True when cell (gx, gz) lies inside the streamed terrain window around
+  // the head — outside it there is no rendered surface to light up.
+  function inSandWindow(gx, gz) {
+    const head = game.worm && game.worm[0];
+    return !!head && Math.abs(gx - head.x) <= SAND_HALF && Math.abs(gz - head.y) <= SAND_HALF;
+  }
+
   function spawnFlash(x, y, z, power) {
     const f = flashState[flashCursor];
     flashCursor = (flashCursor + 1) % FLASH_MAX;
@@ -172,6 +187,20 @@ export function createWeatherFx(THREE, ctx) {
     stats.landings++;
     if (w !== lastW) rebuildColors(w);
     const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
+    if (game.sandbox) {
+      // Sandbox: the surface is the streamed terrain, not the arena board.
+      // Residue decals are grid-indexed to the arena and stay off here — the
+      // material sheen (RESIDUE_SHEEN on matSand) carries the wet read.
+      // Outside the window there is no rendered ground: skip the glows.
+      if (!inSandWindow(gx, gz)) return;
+      const surfY = sandboxSurface(gx, gz);
+      if (w.splash && !w.flash && flashBudget > 0 && Math.random() < 0.55) {
+        flashBudget--;
+        spawnFlash(wx, surfY + 0.05, wz);
+      }
+      if (w.meteor && Math.random() < 0.7) spawnEmber(wx, surfY + 0.08, wz, 1.6 + Math.random() * 1.2, 1);
+      return;
+    }
     const onBoard = gx >= 0 && gx < COLS && gz >= 0 && gz < ROWS;
     let surfY = -0.5;               // off-board: the horizon plane
     if (onBoard) {
@@ -211,16 +240,24 @@ export function createWeatherFx(THREE, ctx) {
   function onSettle(wx, wz, w) {
     if (w.residue !== "ember") return;
     if (w !== lastW) rebuildColors(w);
+    if (game.sandbox) {
+      // No board clamping in sandbox — settle where the ember actually is,
+      // on the terrain surface, and only inside the rendered window.
+      const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
+      if (!inSandWindow(gx, gz)) return;
+      if (Math.random() < 0.55) spawnEmber(wx, sandboxSurface(gx, gz) + 0.08, wz, 1.3 + Math.random() * 1.4, 0);
+      return;
+    }
     const gx = Math.min(COLS - 1, Math.max(0, Math.round(wx + cx)));
     const gz = Math.min(ROWS - 1, Math.max(0, Math.round(wz + cz)));
     if (Math.random() < 0.55) spawnEmber(gx - cx, 0.08, gz - cz, 1.3 + Math.random() * 1.4, 0);
   }
 
-  // Arena lightning strike (called by the renderer exactly when it fires the
-  // global flash spike, so bolt + scene-wide light-up are synced). The impact
-  // point is a random board cell — the bolt hits the world, not the worm —
-  // and fires a strong ground glow flash AT the impact, tying the landing
-  // light to the bolt itself.
+  // Lightning strike (called by the renderer exactly when it fires the global
+  // flash spike, so bolt + scene-wide light-up are synced). The impact point
+  // is a random board cell in the arena — or a point near the head in
+  // sandbox — the bolt hits the world, not the worm — and fires a strong
+  // ground glow flash AT the impact, tying the landing light to the bolt.
   function fireBolt() {
     const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
     if (!w.flash) return;
@@ -232,12 +269,23 @@ export function createWeatherFx(THREE, ctx) {
     // CYBER, orange on VOLCANO, green on MATRIX...), lifted toward white.
     const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
     boltCol.set(w.rainColor || pal.head || "#22d3ee").lerp(cWhite, 0.45);
-    const gx = (Math.random() * COLS) | 0, gz = (Math.random() * ROWS) | 0;
-    const ix = gx - cx, iz = gz - cz;
-    let surfY = 0;
-    const rocks = game.rocks;
-    for (let r = 0; r < rocks.length; r++) {
-      if (rocks[r].x === gx && rocks[r].y === gz) { surfY = rockTop(rocks[r]); break; }
+    let ix, iz, surfY = 0;
+    if (game.sandbox) {
+      // Sandbox: strike near the head, not at the old arena board — the
+      // storm belongs to the world the worm is exploring.
+      const head = game.worm && game.worm[0];
+      if (!head) return;
+      const gx = head.x + (((Math.random() * 41) | 0) - 20);
+      const gz = head.y + (((Math.random() * 41) | 0) - 20);
+      ix = gx - cx; iz = gz - cz;
+      surfY = sandboxSurface(gx, gz);
+    } else {
+      const gx = (Math.random() * COLS) | 0, gz = (Math.random() * ROWS) | 0;
+      ix = gx - cx; iz = gz - cz;
+      const rocks = game.rocks;
+      for (let r = 0; r < rocks.length; r++) {
+        if (rocks[r].x === gx && rocks[r].y === gz) { surfY = rockTop(rocks[r]); break; }
+      }
     }
     const topY = 12.5 + Math.random() * 1.5;
     const nMain = 9 + ((Math.random() * 3) | 0);

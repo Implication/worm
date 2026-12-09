@@ -710,5 +710,5 @@ export function createHurricaneStorm(THREE, ctx) {
     group.removeFromParent();
   }
 
-  return { group, mats, update, debug, dispose, placeTwister, get active() { return active; } };
+  return { group, mats, update, debug, dispose, placeTwister, get twisters() { return twState; }, get active() { return active; } };
 }
