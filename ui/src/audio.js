@@ -49,6 +49,7 @@ const sfx = {
   ready: false,
   rig: null,          // { cfg, bus, inst, uiSynth, noise, nodes[] }
   rigTheme: "",
+  _lastEat: 0,
 
   async init() {
     this.Tone = await loadToneScript(AUDIO_CDN_SOURCES);
@@ -138,6 +139,13 @@ const sfx = {
 
   play(name, opts = {}) {
     if (!sfxEnabled) return;
+    // Rate-limit the eat ping-pong: at LLM/turbo step rates the worm outruns
+    // the voice tail and overlapping eats smear into noise.
+    if (name === "eat") {
+      const now = performance.now();
+      if (now - this._lastEat < 160) return;
+      this._lastEat = now;
+    }
     try {
       if (this.ready && this.rig) {
         if (this.Tone.context.state === "suspended") this.Tone.start();
@@ -197,12 +205,18 @@ const sfx = {
       case "theme": {
         // Chord built from the theme's own scale — the world announces itself.
         const notes = [this.note(base, scale[0]), this.note(base, scale[2 % scale.length]), this.note(base, scale[4 % scale.length])];
-        if (typeof rig.inst.triggerAttackRelease === "function") {
+        // Sustaining voices can't take overlapping monophonic notes: the
+        // collided releases leave a held drone under the eat run. Give them a
+        // short arpeggio whose notes never overlap; non-sustaining rigs (pluck,
+        // membrane, zero-sustain synths) keep the full chord.
+        const sustains = ((rig.inst.envelope && rig.inst.envelope.sustain) || 0) > 0.05;
+        if (sustains) {
+          notes.forEach((n, i) => this.fire(rig.inst, n, 0.14, 0.02 + i * 0.17));
+        } else if (typeof rig.inst.triggerAttackRelease === "function") {
           try { rig.inst.triggerAttackRelease(notes, 0.5); }
           catch (e) {
-            // Monophonic rigs reject note arrays, and the failed attempt already
-            // consumed the current time base — a same-time re-fire throws again
-            // and leaves the envelope stuck on (loud drone). Stagger forward.
+            // Monophonic rigs reject note arrays; re-fire staggered forward so
+            // the failed attempt's consumed time base can't strand the envelope.
             notes.forEach((n, i) => this.fire(rig.inst, n, 0.5, 0.05 + i * 0.07));
           }
         } else {
