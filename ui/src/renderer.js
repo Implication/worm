@@ -1,6 +1,7 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, sandboxSkin } from './data.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF } from './sandbox.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
@@ -173,6 +174,191 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       rocks.count = 0;
       scene.add(rocks);
 
+      // ---- Sandbox: streaming chunked terrain (CYBER district skins) -------
+      // The arena ground/walls/rocks are a fixed board. The sandbox world is
+      // infinite, so a head-centered window of voxel tiles streams with the
+      // worm. Chunk payloads come from sandbox.js (pure hashes, bounded
+      // in/out cache); this block only instances what the stream holds.
+      const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
+      const SAND_BLOCK_MAX = 1200;
+      const SAND_GLOW_MAX = 640;
+      const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
+      const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+      const sandGround = new THREE.InstancedMesh(box, matSand, SAND_N);
+      sandGround.receiveShadow = true;
+      sandGround.frustumCulled = false;
+      sandGround.visible = false;
+      const sandBlocks = new THREE.InstancedMesh(box, matSand, SAND_BLOCK_MAX);
+      sandBlocks.castShadow = true;
+      sandBlocks.receiveShadow = true;
+      sandBlocks.frustumCulled = false;
+      sandBlocks.visible = false;
+      sandBlocks.count = 0;
+      const sandGlow = new THREE.InstancedMesh(box, matSandGlow, SAND_GLOW_MAX);
+      sandGlow.frustumCulled = false;
+      sandGlow.visible = false;
+      sandGlow.count = 0;
+      scene.add(sandGround, sandBlocks, sandGlow);
+      const sandCA = new THREE.Color(), sandCB = new THREE.Color();
+      const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
+      let sandStream = null, sandSeed = NaN;
+      let sandOX = 1e9, sandOY = 1e9;   // window origin = head cell at last rebuild
+      let appliedSandbox = false;
+
+      function ensureSandStream() {
+        if (!sandStream || sandSeed !== game.seed) {
+          sandStream = createChunkStream(game.seed, 4);
+          sandSeed = game.seed;
+          sandOX = 1e9; sandOY = 1e9;
+        }
+      }
+
+      // Re-instance the whole window when the head crosses a cell boundary.
+      // Colors key off ABSOLUTE cell hashes, so the district pattern is stable
+      // in world space — the window slides, the world doesn't.
+      function rebuildSandWindow(hx, hy) {
+        ensureSandStream();
+        const x0 = hx - SAND_HALF, y0 = hy - SAND_HALF;
+        // The ground/skin template is per-theme data (SANDBOX_SKINS in
+        // data.js): CYBER's neon-grid treatment today, plain fallback for any
+        // theme enabled later. Skins change looks only — collision comes from
+        // sandbox.js no matter the skin.
+        const skin = sandboxSkin(game.env.theme);
+        const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        sandCA.set(cpal.grid);
+        sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
+        let gi = 0;
+        for (let y = y0; y < y0 + SAND_WIN; y++) {
+          for (let x = x0; x < x0 + SAND_WIN; x++) {
+            dummy.position.set(x - cx, -0.25, y - cz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.96, 0.5, 0.96);
+            dummy.updateMatrix();
+            sandGround.setMatrixAt(gi, dummy.matrix);
+            tmpColor.copy(((x + y) & 1) ? sandCB : sandCA);
+            const hsh = hashCell(game.seed, x, y);
+            if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
+            else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
+            if (cellAt(game.seed, x, y).solid) tmpColor.multiplyScalar(skin.solidDim);
+            sandGround.setColorAt(gi, tmpColor);
+            gi++;
+          }
+        }
+        sandGround.count = SAND_N;
+        sandGround.instanceMatrix.needsUpdate = true;
+        if (sandGround.instanceColor) sandGround.instanceColor.needsUpdate = true;
+
+        // District blocks + decor props, instanced from the cached chunks.
+        let bi = 0, pi = 0;
+        for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
+          for (let ly = 0; ly < CHUNK; ly++) {
+            for (let lx = 0; lx < CHUNK; lx++) {
+              const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
+              if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
+              const i = ly * CHUNK + lx;
+              if (ch.solid[i]) {
+                if (bi >= SAND_BLOCK_MAX) continue;
+                const v = ch.variant[i];
+                const h = 0.9 + v * 0.45;
+                const w = 0.86 + (v & 1) * 0.06;
+                dummy.position.set(x - cx, h / 2 - 0.02, y - cz);
+                dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
+                dummy.scale.set(w, h, w);
+                dummy.updateMatrix();
+                sandBlocks.setMatrixAt(bi, dummy.matrix);
+                if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+                else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
+                sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
+                bi++;
+              } else if (ch.props[i]) {
+                const kind = ch.props[i];
+                const hh = ch.propH[i] / 255;
+                if (kind === 3) {
+                  // Low slab decor (shares the standard-material block mesh).
+                  if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, 0.21, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.7, 0.42, 0.7);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint));
+                    bi++;
+                  }
+                } else if (skin.glowProps && pi < SAND_GLOW_MAX) {
+                  // Neon pylon / floor stud: unlit glow props (glow skins).
+                  const isPylon = kind === 1;
+                  const ph = isPylon ? 1.5 + hh * 1.3 : 0.22;
+                  const pw = isPylon ? 0.16 : 0.3;
+                  dummy.position.set(x - cx, ph / 2 - 0.02, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(pw, ph, pw);
+                  dummy.updateMatrix();
+                  sandGlow.setMatrixAt(pi, dummy.matrix);
+                  sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
+                  sandGlow.setColorAt(pi, sandGlowC);
+                  pi++;
+                } else if (bi < SAND_BLOCK_MAX) {
+                  // Plain (non-glow) skin: pylons/studs render as lit dark
+                  // blocks — same collision footprint, no neon.
+                  const isPylon = kind === 1;
+                  const ph = isPylon ? 1.2 + hh * 1.0 : 0.18;
+                  const pw = isPylon ? 0.24 : 0.34;
+                  dummy.position.set(x - cx, ph / 2 - 0.02, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(pw, ph, pw);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  sandBlocks.setColorAt(bi, tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45));
+                  bi++;
+                }
+              }
+            }
+          }
+        }
+        sandBlocks.count = bi;
+        sandGlow.count = pi;
+        sandBlocks.instanceMatrix.needsUpdate = true;
+        if (sandBlocks.instanceColor) sandBlocks.instanceColor.needsUpdate = true;
+        sandGlow.instanceMatrix.needsUpdate = true;
+        if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
+        sandOX = hx; sandOY = hy;
+      }
+
+      function updateSandbox() {
+        const hCell = game.worm[0];
+        if (!hCell) return;
+        ensureSandStream();
+        sandStream.ensure(hCell.x, hCell.y);
+        if (hCell.x !== sandOX || hCell.y !== sandOY) rebuildSandWindow(hCell.x, hCell.y);
+      }
+
+      // Flip arena <-> sandbox visibility. World anchors (sun + shadow camera,
+      // horizon, weather volume, sky deck, origin-locked district decor) re-
+      // home to the head in sandbox and back to the board in arena.
+      function applySandboxMode(on) {
+        ground.visible = !on;
+        walls.visible = !on && game.env.walls === "SOLID";
+        decorGroup.visible = !on;
+        sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
+        if (on) {
+          ensureSandStream();
+          sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
+        } else {
+          sandStream = null; sandSeed = NaN;
+          sun.position.set(11, 19, 8);
+          sun.target.position.set(0, 0, 0);
+          horizon.position.x = 0; horizon.position.z = 0;
+          skyClouds.group.position.set(0, 0, 0);
+          weatherWX = 0; weatherWZ = 0;
+        }
+        // District sky deck: skyline backdrop furniture — hidden in sandbox.
+        // Re-homed to the head, its dark fog-immune slabs (r 68-104) ring the
+        // streamed-terrain edge as a dark band at the world's boundary.
+        skyClouds.group.visible = !on;
+        // Rain volume/count are sandbox-aware — recompute on toggle.
+        applyWeatherLook();
+      }
+
       // Worm: instanced body segments + separate head mesh (eyes are children,
       // so the head yaws as one piece). BODY_MAX covers any reachable score.
       const BODY_MAX = 512;
@@ -197,6 +383,142 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const headSpot = new THREE.SpotLight(0xf0e0b8, 0, 17, 0.3, 0.55, 1.5);
       headSpot.castShadow = false;
       scene.add(headSpot, headSpot.target);
+
+      // ---- Phase-through effect (sandbox): pooled hologram ghosts ----------
+      // Segments standing on phase-zone cells (solid district blocks +
+      // cell-occupying props) render a themed phase state instead of the
+      // worm colliding: CYBER = glitch-hologram (additive core + wireframe
+      // shell + voxel-shard scatter with 60ms digital-stutter flicker),
+      // DEFAULT = simple translucency. All treatment comes from
+      // SANDBOX_SKINS[theme].phase (data.js) — future themes are a data
+      // change. Pooled (PHASE_MAX ghosts x PHASE_SHARDS shards), animated
+      // from integer hashes of (time quantum, segment): zero per-frame
+      // allocations. Movement itself never blocks — see game.js stepGame.
+      const PHASE_MAX = 8, PHASE_SHARDS = 3;
+      const phasePool = [];
+      const phaseIdx = [];                   // segment indices in phase-zone cells (pooled)
+      const phaseFlag = new Uint8Array(BODY_MAX + 128); // per-segment flags for the body loop
+      const phaseCells = [];                 // debug: reused {x,y} per phased segment
+      const phaseCellObjs = [];
+      for (let i = 0; i < PHASE_MAX; i++) phaseCellObjs.push({ x: 0, y: 0 });
+      const phaseTintC = new THREE.Color();
+      let phaseCfg = sandboxSkin(game.env.theme).phase;
+      let phaseGhostCount = 0;
+      let phaseSkinKey = "";
+      {
+        const coreGeo = new THREE.BoxGeometry(1.16, 1.16, 1.16);
+        const wireGeo = new THREE.BoxGeometry(1.3, 1.3, 1.3);
+        const shardGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+        const mkMat = (opacity, wire) => new THREE.MeshBasicMaterial({
+          color: 0x22d3ee, transparent: true, opacity,
+          wireframe: !!wire, blending: wire ? THREE.NormalBlending : THREE.AdditiveBlending,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        for (let g = 0; g < PHASE_MAX; g++) {
+          const core = new THREE.Mesh(coreGeo, mkMat(0.4, false));
+          const wire = new THREE.Mesh(wireGeo, mkMat(0.7, true));
+          core.renderOrder = 3; wire.renderOrder = 4;
+          core.visible = wire.visible = false;
+          scene.add(core, wire);
+          const shards = [];
+          for (let s = 0; s < PHASE_SHARDS; s++) {
+            const m = new THREE.Mesh(shardGeo, mkMat(0.8, false));
+            m.renderOrder = 5;
+            m.visible = false;
+            scene.add(m);
+            shards.push(m);
+          }
+          phasePool.push({ core, wire, shards });
+        }
+      }
+
+      function applyPhaseSkinIfNeeded() {
+        const key = game.env.theme;
+        if (key === phaseSkinKey) return;
+        phaseSkinKey = key;
+        const ph = sandboxSkin(key).phase;
+        for (const g of phasePool) {
+          g.core.material.color.set(ph.color);
+          g.wire.material.color.set(ph.wire || ph.color);
+          for (const s of g.shards) s.material.color.set(ph.shard || ph.color);
+        }
+      }
+
+      // Phase-zone membership for the frame: fills phaseIdx / phaseFlag /
+      // phaseCells (all pooled). Pure world read — safe between frames, so
+      // sandboxDebug()/probes always see fresh state.
+      function refreshPhaseFlags() {
+        phaseCfg = sandboxSkin(game.env.theme).phase;
+        phaseTintC.set(phaseCfg.color);
+        phaseFlag.fill(0);
+        phaseIdx.length = 0;
+        phaseCells.length = 0;
+        if (!game.sandbox) return;
+        phasingSegments(game.seed, game.worm, phaseIdx);
+        for (let k = 0; k < phaseIdx.length; k++) {
+          const i = phaseIdx[k];
+          if (i < phaseFlag.length) phaseFlag[i] = 1;
+          if (phaseCells.length < PHASE_MAX) {
+            const c = phaseCellObjs[phaseCells.length];
+            const seg = game.worm[i];
+            c.x = seg.x; c.y = seg.y;
+            phaseCells.push(c);
+          }
+        }
+      }
+
+      // Animate the pooled ghosts over the phased segments. Call AFTER the
+      // worm placement loop so segPos is fresh for this frame.
+      function updatePhaseGhosts(ts) {
+        applyPhaseSkinIfNeeded();
+        const ph = phaseCfg;
+        const glitchy = ph.flickerHz > 0;
+        phaseGhostCount = 0;
+        for (let g = 0; g < PHASE_MAX; g++) {
+          const e = phasePool[g];
+          const i = game.sandbox ? phaseIdx[g] : -1;
+          const sp = i >= 0 ? segPos[i] : null;
+          if (i < 0 || !sp) {
+            e.core.visible = false; e.wire.visible = false;
+            for (const s of e.shards) s.visible = false;
+            continue;
+          }
+          // 60ms digital-stutter quantum: hash-driven flicker, no randomness
+          const q = Math.floor(ts / 60);
+          const n1 = hashCell(0x9e3779b1, q, i);
+          const flick = (n1 % 1000) / 1000;
+          const hit = glitchy && flick > 0.9; // occasional hard glitch
+          const jit = glitchy ? (flick - 0.5) * 2 * ph.jitter : 0;
+          const base = i === 0 ? 1.02 : 0.9; // head shell rides a touch larger
+          const sc = base * (1 + jit + (hit ? 0.22 : 0));
+          const jx = hit ? (((n1 >>> 8) % 7) - 3) * 0.035 : 0;
+          const jz = hit ? (((n1 >>> 12) % 7) - 3) * 0.035 : 0;
+          const gy = i === 0 ? 0.475 : 0.42;
+          e.core.visible = true;
+          e.core.position.set(sp.x + jx, gy, sp.z + jz);
+          e.core.scale.set(sc, sc, sc);
+          e.core.material.opacity = ph.coreOpacity * (glitchy ? 0.55 + 0.45 * flick : 1);
+          e.wire.visible = ph.wireOpacity > 0;
+          e.wire.position.set(sp.x + jx, gy, sp.z + jz);
+          e.wire.scale.set(sc * 1.05, sc * 1.05, sc * 1.05);
+          e.wire.rotation.y = glitchy ? (q % 6) * 0.09 : 0; // scanline shimmer spin
+          e.wire.material.opacity = ph.wireOpacity * (glitchy ? (hit ? 0.3 : 0.6 + 0.4 * flick) : 1);
+          // voxel-shard scatter trailing off the segment
+          for (let s = 0; s < e.shards.length; s++) {
+            const m = e.shards[s];
+            if (ph.shards > s) {
+              const n2 = hashCell(0x5f3a7c11, q * 3 + s, i);
+              const ang = ((n2 % 360) / 360) * Math.PI * 2 + q * 0.13;
+              const rad = 0.4 + ((n2 >>> 9) % 100) / 100 * 0.55 + (hit ? 0.35 : 0);
+              m.visible = true;
+              m.position.set(sp.x + Math.cos(ang) * rad, 0.3 + ((n2 >>> 17) % 100) / 100 * 0.55, sp.z + Math.sin(ang) * rad);
+              m.scale.setScalar(0.7 + ((n2 >>> 5) % 100) / 90);
+              m.material.opacity = 0.45 + 0.55 * flick;
+            } else m.visible = false;
+          }
+          phaseGhostCount++;
+        }
+      }
 
       // Expressive pixel face: sclera + pupils that track the nearest fruit,
       // periodic blinks, a chew cycle while eating, and a dizzy dead face.
@@ -291,6 +613,45 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         glows.push(s);
       }
 
+      // Tornado-fruit interaction (pooled). A twister near a fruit shakes it
+      // in place; in sandbox a twister close enough catches the fruit,
+      // spirals it up the funnel and drops it at a fresh spot near the worm.
+      // Arena twisters stay outside the board, so only the shake fires there.
+      const FRUIT_SHAKE_R = 3.5, FRUIT_CARRY_R = 2.2, FRUIT_CARRY_MAX = 12;
+      const carryState = Array.from({ length: FRUIT_CARRY_MAX }, () => ({
+        on: false, food: null, tw: null, t: 0, dur: 0, ang: 0, R: 0,
+      }));
+      function startCarry(f, tw, fx, fz, d) {
+        for (const c of carryState) {
+          if (c.on) continue;
+          c.on = true; c.food = f; c.tw = tw; c.t = 0;
+          c.dur = 2.1 + Math.random() * 1.3;
+          c.ang = Math.atan2(fz - tw.z, fx - tw.x);
+          c.R = Math.max(0.9, d);
+          return c;
+        }
+        return null;
+      }
+      function dropCarried(c, tw) {
+        const f = c.food;
+        let wx = tw.x, wz = tw.z;
+        const headW = segPos[0];
+        if (headW && game.sandbox) {
+          for (let t = 0; t < 24; t++) {
+            const ang = Math.random() * Math.PI * 2;
+            const r = 3 + Math.random() * 9;
+            const gx = Math.round(headW.x + Math.cos(ang) * r + cx);
+            const gy = Math.round(headW.z + Math.sin(ang) * r + cz);
+            if (cellBlocked(game.seed, gx, gy)) continue;
+            wx = gx - cx; wz = gy - cz;
+            break;
+          }
+        }
+        f.x = Math.round(wx + cx);
+        f.y = Math.round(wz + cz);
+        c.on = false; c.food = null;
+      }
+
       // Voxel-dust particle pool (eat + death bursts). Dead slots render at
       // scale 0 so the instance count stays constant.
       const DUST_MAX = 240;
@@ -331,7 +692,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // storm flashes and an edge vignette. Driven by WEATHER_REGISTRY via
       // game.env.weather (client-side only; the WASI director contract is
       // unchanged).
-      const RAIN_MAX = 200;
+      const RAIN_BASE = 200;   // arena drop budget at rain=1.0
+      const RAIN_MAX = 600;    // pool capacity: sandbox spreads precipitation over ~3.4x the area (the streamed window) and scales the count x3 to keep on-screen density arena-like
       const matRain = new THREE.MeshBasicMaterial({ color: 0xbcd7ff, transparent: true, opacity: 0.5 });
       const rain = new THREE.InstancedMesh(box, matRain, RAIN_MAX);
       rain.frustumCulled = false;
@@ -438,6 +800,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         }
         pocketFlakes.instanceMatrix.needsUpdate = true;
       }
+      // Weather/mote volume origin (world x/z): 0 in the arena; follows the
+      // head in sandbox so motes stream with the worm instead of being left
+      // behind over the void. Rain rides cam.target (follows the head).
+      let weatherWX = 0, weatherWZ = 0;
       let appliedWeather = "";
       let baseFog = 0.016, curAtm = null;
       const vignetteEl = document.getElementById("weather-vignette");
@@ -464,7 +830,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       function applyWeatherLook() {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         appliedWeather = game.env.weather;
-        rainCount = Math.round((w.rain || 0) * RAIN_MAX);
+        rainCount = Math.min(RAIN_MAX, Math.round((w.rain || 0) * RAIN_BASE * (game.sandbox ? 3 : 1)));
         rain.count = rainCount;
         rainSpeed = w.speed || (w.snow ? 1.15 : 6 + 5 * (w.rain || 0));
         matRain.color.set(w.rainColor || (w.snow ? "#ffffff" : "#bcd7ff"));
@@ -516,6 +882,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matHorizon.roughness = sd ? sd.horizon : 1;
         matHorizon.metalness = sd ? sd.hMetal : 0;
         for (const m of decorMats) m.roughness = sd ? sd.decor : 0.85;
+        // Sandbox terrain gets the same wet response as the arena ground.
+        matSand.roughness = sd ? sd.rough : 0.9;
+        matSand.metalness = sd ? sd.metal : 0.05;
         // Registry decorFog (EERIE) lets distance fog reach the decor so far
         // towers loom as silhouettes; SNOW/SNOWSTORM keep it off so the
         // skyline stays sharp against the black night.
@@ -639,7 +1008,11 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // follows the head near the board, or free-roam pans) and sized past
         // the board edges so rain visibly reaches toward the horizon.
         const rcx = cam.target.x, rcz = cam.target.z;
-        const halfX = COLS / 2 + 9, halfZ = ROWS / 2 + 7;
+        // Sandbox: cover the whole streamed terrain window so precipitation
+        // never stops at an arena-sized rectangular edge hanging in mid-world
+        // (Dusk review). Arena keeps the board + margin sizing.
+        const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
+        const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
         for (let i = 0; i < rainCount; i++) {
           const p = rainState[i];
           if (rise) {
@@ -740,7 +1113,13 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // slow shared shimmer. Allocation-free (shared dummy, no literals).
       function updatePockets(dt, ts) {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-        const on = !!w.pockets && game.env.theme === "CYBER";
+        // Pocket cones are city-landmark lighting: hide them with the district
+        // once the sandbox worm roams past the origin board (same 40-unit
+        // rule the decor rig and city life use) so they never float over the
+        // streamed void.
+        const nearOrigin = !game.sandbox || !game.worm.length ||
+          Math.hypot(game.worm[0].x - cx, game.worm[0].y - cz) < 40;
+        const on = !!w.pockets && game.env.theme === "CYBER" && nearOrigin;
         if (pocketGroup.visible !== on) pocketGroup.visible = on;
         if (!on) return;
         const n = pocketState.length;
@@ -784,9 +1163,16 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       let panDX = 0, panDY = 0;
       const panRight = new THREE.Vector3(), panUp = new THREE.Vector3();
       const clampTarget = () => {
-        const lx = COLS / 2 + 14, lz = ROWS / 2 + 14;
-        cam.target.x = Math.max(-lx, Math.min(lx, cam.target.x));
-        cam.target.z = Math.max(-lz, Math.min(lz, cam.target.z));
+        if (game.sandbox && segPos[0]) {
+          // Infinite world: free-pan stays tethered near the roaming head.
+          const lx = 40;
+          cam.target.x = Math.max(segPos[0].x - lx, Math.min(segPos[0].x + lx, cam.target.x));
+          cam.target.z = Math.max(segPos[0].z - lx, Math.min(segPos[0].z + lx, cam.target.z));
+        } else {
+          const lx = COLS / 2 + 14, lz = ROWS / 2 + 14;
+          cam.target.x = Math.max(-lx, Math.min(lx, cam.target.x));
+          cam.target.z = Math.max(-lz, Math.min(lz, cam.target.z));
+        }
         cam.target.y = Math.max(0.4, Math.min(10, cam.target.y));
       };
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -972,7 +1358,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // Meshes and per-frame animation for CYBER live in modules; the renderer
       // owns the shared box/dummy/tmpColor and passes them in as ctx.
       const cyberRig = createCyberRig(THREE, { box, dummy, scene, game, cx, cz, head, BODY_MAX });
-      const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor });
+      const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
@@ -1027,7 +1413,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matAppleLite.color.set(pal.food).lerp(WHITE, 0.45);
         matAppleLite.emissive.set(pal.food);
         glowMat.color.set(pal.food);
-        walls.visible = game.env.walls === "SOLID";
+        walls.visible = !game.sandbox && game.env.walls === "SOLID";
         const isCyber = game.env.theme === "CYBER";
         cyberRig.group.visible = isCyber;
         cyberRig.headRig.visible = isCyber;
@@ -1072,7 +1458,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         }
         dustDirty = true;
         // Big bursts (eat / death) kick off a floor ripple; sparks don't.
-        if (power >= 0.9) ripples.push({ x: gx, y: gy, t: performance.now() });
+        // (Arena floor only — the sandbox window has no trail/ripple field.)
+        if (power >= 0.9 && !game.sandbox) ripples.push({ x: gx, y: gy, t: performance.now() });
       }
 
       function death(seg) {
@@ -1173,27 +1560,29 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           if (moteMode === "rain") {
             m.y -= (3.2 + m.scale * 12) * dt;
             m.x += Math.sin(ts * 0.001 + m.phase) * 0.15 * dt;
-            if (m.y < 0.1) { m.y = 7 + Math.random() * 3; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+            if (m.y < 0.1) { m.y = 7 + Math.random() * 3; m.x = weatherWX + (Math.random() - 0.5) * COLS; m.z = weatherWZ + (Math.random() - 0.5) * ROWS; }
           } else if (moteMode === "pollen") {
             m.y += m.vy * 0.5 * dt;
             m.x += Math.sin(ts * 0.0008 + m.phase) * 0.4 * dt;
             m.z += Math.cos(ts * 0.0007 + m.phase * 1.3) * 0.4 * dt;
-            if (m.y > 5.5) { m.y = 0.2; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+            if (m.y > 5.5) { m.y = 0.2; m.x = weatherWX + (Math.random() - 0.5) * COLS; m.z = weatherWZ + (Math.random() - 0.5) * ROWS; }
           } else if (moteMode === "embers") {
             m.y += (0.7 + m.vy) * dt;
             m.x += Math.sin(ts * 0.002 + m.phase) * 0.6 * dt;
-            if (m.y > 4.5) { m.y = 0.15; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+            if (m.y > 4.5) { m.y = 0.15; m.x = weatherWX + (Math.random() - 0.5) * COLS; m.z = weatherWZ + (Math.random() - 0.5) * ROWS; }
           } else if (moteMode === "snow") {
             m.y -= (0.5 + m.scale * 6) * dt;
             m.x += Math.sin(ts * 0.0012 + m.phase) * 0.5 * dt;
             m.z += Math.cos(ts * 0.0009 + m.phase * 1.3) * 0.35 * dt;
-            if (m.y < 0.1) { m.y = 6 + Math.random() * 3; m.x = (Math.random() - 0.5) * COLS; m.z = (Math.random() - 0.5) * ROWS; }
+            if (m.y < 0.1) { m.y = 6 + Math.random() * 3; m.x = weatherWX + (Math.random() - 0.5) * COLS; m.z = weatherWZ + (Math.random() - 0.5) * ROWS; }
           } else {
             m.x += m.vx * dt;
             m.y += Math.sin(ts * 0.001 + m.phase) * 0.25 * dt;
             m.z += m.vz * dt;
-            if (Math.abs(m.x) > COLS / 2) m.vx *= -1;
-            if (Math.abs(m.z) > ROWS / 2) m.vz *= -1;
+            if (m.x - weatherWX > COLS / 2) { m.x = weatherWX + COLS / 2; m.vx *= -1; }
+            else if (m.x - weatherWX < -COLS / 2) { m.x = weatherWX - COLS / 2; m.vx *= -1; }
+            if (m.z - weatherWZ > ROWS / 2) { m.z = weatherWZ + ROWS / 2; m.vz *= -1; }
+            else if (m.z - weatherWZ < -ROWS / 2) { m.z = weatherWZ - ROWS / 2; m.vz *= -1; }
             m.y = Math.max(0.25, Math.min(5, m.y));
           }
           const flick = moteMode === "embers" ? 0.7 + 0.3 * Math.sin(ts * 0.02 + m.phase * 7) : 1;
@@ -1220,6 +1609,26 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
         if (game.env.weather !== appliedWeather) applyWeatherLook();
+        // Sandbox mode: flip arena<->sandbox visibility on toggle, stream the
+        // chunk window around the head, and re-home the world anchors (sun +
+        // shadow camera, horizon, weather volume, sky deck) to the head.
+        const sandOn = !!game.sandbox;
+        if (sandOn !== appliedSandbox) { appliedSandbox = sandOn; applySandboxMode(sandOn); }
+        if (sandOn) {
+          updateSandbox();
+          if (segPos[0]) {
+            weatherWX = segPos[0].x; weatherWZ = segPos[0].z;
+            sun.position.set(segPos[0].x + 11, 19, segPos[0].z + 8);
+            sun.target.position.set(segPos[0].x, 0, segPos[0].z);
+            horizon.position.x = segPos[0].x;
+            horizon.position.z = segPos[0].z;
+            skyClouds.group.position.set(segPos[0].x, 0, segPos[0].z);
+            // The origin-locked district decor only reads as a district near
+            // spawn; farther out it would float over empty streamed terrain.
+            const hCell = game.worm[0];
+            decorGroup.visible = !hCell || Math.hypot(hCell.x - cx, hCell.y - cz) < 40;
+          }
+        }
         const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
         let pal = themePal;
@@ -1247,79 +1656,83 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
         // Occupancy for per-block ambient occlusion: occupants darken their own
         // tile plus the four neighbors (Minecraft-style smooth contact shading).
-        occ.fill(0);
-        const mark = (x, y, v) => {
-          if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return;
-          const i = y * COLS + x;
-          if (v > occ[i]) occ[i] = v;
-        };
-        const markAll = (list) => {
-          for (const o of list) {
-            mark(o.x, o.y, 2);
-            mark(o.x + 1, o.y, 1); mark(o.x - 1, o.y, 1);
-            mark(o.x, o.y + 1, 1); mark(o.x, o.y - 1, 1);
-          }
-        };
-        markAll(game.rocks);
-        markAll(game.foods);
-        markAll(game.worm);
-
-        // CYBER reactive floor: decay the trail field, deposit under the head,
-        // expand eat/death ripples as square wavefronts.
+        // Arena-only: the sandbox ground window shades itself at rebuild time.
         const isCyber = game.env.theme === "CYBER";
-        if (isCyber) {
-          const decay = Math.exp(-dt / 0.22);
-          for (let i = 0; i < GROUND_N; i++) trailEnergy[i] = trailEnergy[i] > 0.004 ? trailEnergy[i] * decay : 0;
-          if (game.worm.length) {
-            const h0 = game.worm[0];
-            if (h0.x >= 0 && h0.x < COLS && h0.y >= 0 && h0.y < ROWS) trailEnergy[h0.y * COLS + h0.x] = 1;
-          }
-          for (let r = ripples.length - 1; r >= 0; r--) {
-            const rp = ripples[r];
-            const rad = (ts - rp.t) / 90;
-            if (rad > 5) { ripples.splice(r, 1); continue; }
-            const ring = Math.max(1, Math.floor(rad));
-            for (let dy = -ring; dy <= ring; dy++) {
-              for (let dx = -ring; dx <= ring; dx++) {
-                if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                const gx = rp.x + dx, gy = rp.y + dy;
-                if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
-                const e = 1 - rad / 5;
-                if (e > trailEnergy[gy * COLS + gx]) trailEnergy[gy * COLS + gx] = e;
+        if (!sandOn) {
+          occ.fill(0);
+          const mark = (x, y, v) => {
+            if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return;
+            const i = y * COLS + x;
+            if (v > occ[i]) occ[i] = v;
+          };
+          const markAll = (list) => {
+            for (const o of list) {
+              mark(o.x, o.y, 2);
+              mark(o.x + 1, o.y, 1); mark(o.x - 1, o.y, 1);
+              mark(o.x, o.y + 1, 1); mark(o.x, o.y - 1, 1);
+            }
+          };
+          markAll(game.rocks);
+          markAll(game.foods);
+          markAll(game.worm);
+
+          // CYBER reactive floor: decay the trail field, deposit under the head,
+          // expand eat/death ripples as square wavefronts.
+          if (isCyber) {
+            const decay = Math.exp(-dt / 0.22);
+            for (let i = 0; i < GROUND_N; i++) trailEnergy[i] = trailEnergy[i] > 0.004 ? trailEnergy[i] * decay : 0;
+            if (game.worm.length) {
+              const h0 = game.worm[0];
+              if (h0.x >= 0 && h0.x < COLS && h0.y >= 0 && h0.y < ROWS) trailEnergy[h0.y * COLS + h0.x] = 1;
+            }
+            for (let r = ripples.length - 1; r >= 0; r--) {
+              const rp = ripples[r];
+              const rad = (ts - rp.t) / 90;
+              if (rad > 5) { ripples.splice(r, 1); continue; }
+              const ring = Math.max(1, Math.floor(rad));
+              for (let dy = -ring; dy <= ring; dy++) {
+                for (let dx = -ring; dx <= ring; dx++) {
+                  if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+                  const gx = rp.x + dx, gy = rp.y + dy;
+                  if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+                  const e = 1 - rad / 5;
+                  if (e > trailEnergy[gy * COLS + gx]) trailEnergy[gy * COLS + gx] = e;
+                }
               }
             }
           }
-        }
 
-        for (let y = 0; y < ROWS; y++) {
-          for (let x = 0; x < COLS; x++) {
-            const i = y * COLS + x;
-            tmpColor.copy(((x + y) & 1) ? gridB : gridA);
-            const o = occ[i];
-            if (o === 2) tmpColor.multiplyScalar(0.62);
-            else if (o === 1) tmpColor.multiplyScalar(0.85);
-            if (isCyber) {
-              // Circuit traces + grates baked into the tile hash, plus the
-              // worm's fading neon trail (hot near the head, cool as it dies).
-              const hsh = ((x * 73856093) ^ (y * 19349663)) >>> 0;
-              if ((hsh & 15) === 0) tmpColor.lerp(cyberTrace, 0.3);
-              else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
-              const te = trailEnergy[i];
-              if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
+          for (let y = 0; y < ROWS; y++) {
+            for (let x = 0; x < COLS; x++) {
+              const i = y * COLS + x;
+              tmpColor.copy(((x + y) & 1) ? gridB : gridA);
+              const o = occ[i];
+              if (o === 2) tmpColor.multiplyScalar(0.62);
+              else if (o === 1) tmpColor.multiplyScalar(0.85);
+              if (isCyber) {
+                // Circuit traces + grates baked into the tile hash, plus the
+                // worm's fading neon trail (hot near the head, cool as it dies).
+                const hsh = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+                if ((hsh & 15) === 0) tmpColor.lerp(cyberTrace, 0.3);
+                else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
+                const te = trailEnergy[i];
+                if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
+              }
+              // Melt the outermost tiles toward the horizon color so the field
+              // reads as an island in an open world rather than a boxed board.
+              const edge = Math.min(x, COLS - 1 - x, y, ROWS - 1 - y);
+              if (edge < 2) tmpColor.lerp(matHorizon.color, edge === 0 ? 0.55 : 0.25);
+              ground.setColorAt(i, tmpColor);
             }
-            // Melt the outermost tiles toward the horizon color so the field
-            // reads as an island in an open world rather than a boxed board.
-            const edge = Math.min(x, COLS - 1 - x, y, ROWS - 1 - y);
-            if (edge < 2) tmpColor.lerp(matHorizon.color, edge === 0 ? 0.55 : 0.25);
-            ground.setColorAt(i, tmpColor);
           }
+          ground.instanceColor.needsUpdate = true;
         }
-        ground.instanceColor.needsUpdate = true;
 
         // Worm: smooth-glide segments (snap on wrap teleport / reset).
         const n = game.worm.length;
         const glide = 1 - Math.exp(-dt * 16);
         let bodyCount = 0;
+        refreshPhaseFlags(); // phase-zone membership for this frame (pooled)
         for (let i = 0; i < n; i++) {
           const seg = game.worm[i];
           const tx = seg.x - cx, tz = seg.y - cz;
@@ -1372,7 +1785,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             updateFace(ts, dt);
           } else if (bodyCount < BODY_MAX) {
             const t = i / Math.max(1, n - 1);
-            const s = 0.84 - 0.3 * t;
+            const phased = !!phaseFlag[i];
+            const s = (0.84 - 0.3 * t) * (phased ? 0.88 : 1); // phase shrink reads as dissolving
             dummy.position.set(sp.x, s * 0.5, sp.z);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(s, s, s);
@@ -1381,6 +1795,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             tmpColor.set(pal.body).multiplyScalar(1 - 0.45 * t);
             // Animatronic pass: bruised tarnish over the glossy palette.
             if (wormEerie) tmpColor.lerp(EERIE_BODY_MUD, 0.82);
+            if (phased) tmpColor.lerp(phaseTintC, 0.55).multiplyScalar(phaseCfg.bodyDim);
             body.setColorAt(bodyCount, tmpColor);
             bodyCount++;
           }
@@ -1388,6 +1803,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         body.count = bodyCount;
         body.instanceMatrix.needsUpdate = true;
         if (body.instanceColor) body.instanceColor.needsUpdate = true;
+        // Phase-through ghosts ride the segments just placed (segPos fresh).
+        updatePhaseGhosts(ts);
 
         // Neural-link spine: pulsing energy strip along the worm's back.
         if (isCyber && bodyCount > 0) {
@@ -1460,10 +1877,23 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matBody.emissiveIntensity = glowBase.body + far * 0.28;
         matApple.emissiveIntensity = glowBase.apple * (1 + far * 1.3);
         matAppleLite.emissiveIntensity = glowBase.lite * (1 + far * 0.9);
-        headLight.intensity = glowBase.light + far * (wormEerie ? 2.5 : 9);
+        // Skin-tied ground light: glow themes (CYBER) pool light around the
+        // roaming worm in sandbox; plain-skin themes stay unlit. EERIE dims
+        // the far boost (chiaroscuro) but the sandbox pool still applies.
+        headLight.intensity = glowBase.light + far * (wormEerie ? 2.5 : 9) + (game.sandbox ? sandboxSkin(game.env.theme).headLight : 0);
 
         // Fruit: registry-shaped voxel clusters (bob + spin + halo) rendered
         // through the per-role InstancedMeshes.
+        const tws = hurricane.active ? hurricane.twisters : null;
+        if (tws) {
+          // Retire carries whose fruit was eaten/removed mid-carry.
+          for (const c of carryState) {
+            if (c.on && game.foods.indexOf(c.food) === -1) { c.on = false; c.food = null; }
+          }
+        } else {
+          // Rig went inactive (weather/theme change): release everything.
+          for (const c of carryState) { c.on = false; c.food = null; }
+        }
         const roleCount = {};
         let fruitCount = 0;
         for (const f of game.foods) {
@@ -1472,8 +1902,45 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           const pulse = 1 + Math.sin(ts * 0.006 + f.phase) * 0.12;
           const spin = ts * 0.0012 + f.phase;
           const cosS = Math.cos(spin), sinS = Math.sin(spin);
-          const fx = f.x - cx, fz = f.y - cz;
-          const fy = Math.sin(ts * 0.004 + f.phase) * 0.05;
+          let fx = f.x - cx, fz = f.y - cz;
+          let fy = Math.sin(ts * 0.004 + f.phase) * 0.05;
+          // Tornado interaction: shake near a twister; sandbox twisters close
+          // enough catch the fruit and carry it up the funnel to a new spot.
+          let carried = null;
+          if (tws) {
+            for (const c of carryState) if (c.on && c.food === f) { carried = c; break; }
+            if (!carried && game.sandbox) {
+              for (let ti = 0; ti < tws.length; ti++) {
+                const tw = tws[ti];
+                const d = Math.hypot(fx - tw.x, fz - tw.z);
+                if (d < FRUIT_CARRY_R) { carried = startCarry(f, tw, fx, fz, d); break; }
+              }
+            }
+            if (carried) {
+              const tw = carried.tw;
+              const p = Math.min(1, carried.t / carried.dur);
+              const ca = carried.ang + tw.spin * 2.2;
+              const cR = carried.R * (1 - p * 0.6) + 0.35;
+              fx = tw.x + Math.cos(ca) * cR;
+              fz = tw.z + Math.sin(ca) * cR;
+              fy = Math.pow(Math.sin(p * Math.PI), 0.7) * tw.h * 0.55 + 0.1;
+              carried.t += dt;
+              if (carried.t >= carried.dur) { dropCarried(carried, tw); carried = null; }
+            } else {
+              let shake = 0;
+              for (let ti = 0; ti < tws.length; ti++) {
+                const tw = tws[ti];
+                const d = Math.hypot(fx - tw.x, fz - tw.z);
+                if (d < FRUIT_SHAKE_R) shake = Math.max(shake, 1 - d / FRUIT_SHAKE_R);
+              }
+              if (shake > 0) {
+                const j = shake * 0.16;
+                fx += Math.sin(ts * 0.02 + f.phase * 7.3) * j;
+                fz += Math.cos(ts * 0.023 + f.phase * 5.1) * j;
+                fy += Math.sin(ts * 0.031 + f.phase * 3.7) * j * 0.5;
+              }
+            }
+          }
           for (const [sx, sy, sz, ox, oy, oz, role] of parts) {
             const m = roleMeshes[role];
             const slot = roleCount[role] || 0;
@@ -1543,7 +2010,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             strobeLight.intensity = 0;
           }
         }
-        skyClouds.update(dt, ts, weatherFlash);
+        // District sky deck stays behind in sandbox (see applySandboxMode):
+        // re-homed to the head it reads as a dark ring at the world's edge.
+        if (!game.sandbox) skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
 
         // Camera: smooth follow on the head + decaying death shake. The follow
@@ -1551,11 +2020,16 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // into empty space; distance widens on narrow viewports to keep the
         // whole diorama framed. Free-roam detaches the camera from the worm.
         if (n > 0 && segPos[0] && !cam.free) {
-          const clampX = COLS / 2 - 5, clampZ = ROWS / 2 - 3.5;
-          tmpVec.set(
-            Math.max(-clampX, Math.min(clampX, segPos[0].x)),
-            0.4,
-            Math.max(-clampZ, Math.min(clampZ, segPos[0].z)));
+          if (sandOn) {
+            // Infinite world: follow the head anywhere — no board clamp.
+            tmpVec.set(segPos[0].x, 0.4, segPos[0].z);
+          } else {
+            const clampX = COLS / 2 - 5, clampZ = ROWS / 2 - 3.5;
+            tmpVec.set(
+              Math.max(-clampX, Math.min(clampX, segPos[0].x)),
+              0.4,
+              Math.max(-clampZ, Math.min(clampZ, segPos[0].z)));
+          }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 3.2));
         }
         // Free-roam pan: shift the target along the camera's screen plane.
@@ -1584,7 +2058,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         pocketConeGeo.dispose();
@@ -1628,6 +2102,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get reticleCount() { return cyberRig.reticles.count; },
         get portalsVisible() { return cyberRig.portalGroup.visible; },
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
+        get fruitCarried() { let c = 0; for (const e of carryState) if (e.on) c++; return c; },
         weatherFxDebug: () => weatherFx.debug(),
         // EERIE broken-city probe: windows dropping/surging + signs dead.
         cityFxDebug: () => cityLife.debug(),
@@ -1676,6 +2151,26 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           return moodId;
         },
         get mood() { return { id: moodId, k: +moodK.toFixed(3) }; },
+        // Sandbox observability (HUD stats + headless probes).
+        sandboxDebug() {
+          const h = game.worm[0] || null;
+          refreshPhaseFlags(); // always-fresh phase state for probes/HUD
+          return {
+            on: !!game.sandbox,
+            seed: game.seed,
+            head: h ? { x: h.x, y: h.y } : null,
+            chunks: sandStream ? sandStream.stats() : null,
+            window: SAND_WIN,
+            blocks: sandBlocks.count,
+            props: sandGlow.count,
+            wallsVisible: walls.visible,
+            groundVisible: ground.visible,
+            phasing: phaseIdx.length,
+            phaseMode: sandboxSkin(game.env.theme).phase.mode,
+            phaseCells: phaseCells,
+            ghostsVisible: phaseGhostCount,
+          };
+        },
       };
     }
 

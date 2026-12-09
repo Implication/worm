@@ -56,6 +56,9 @@
     .w-btn-primary:hover { background: color-mix(in srgb, var(--w-accent) 80%, #ffffff); }
     .w-btn-warn { background: #f59e0b; border-color: #f59e0b; color: #1c1207; }
     .w-btn-warn:hover { background: #fbbf24; }
+    .w-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.35); }
+    .w-btn:disabled:hover { background: color-mix(in srgb, var(--w-text) 9%, transparent); }
+    .w-btn:disabled:active { transform: none; }
 
     .wc-btn { padding: 2px 8px; border-radius: 6px; font-size: 11px; font-family: 'JetBrains Mono', monospace; border: 1px solid var(--w-border); color: var(--w-dim); background: transparent; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
     .wc-btn:hover { background: color-mix(in srgb, var(--w-text) 10%, transparent); color: var(--w-text); }
@@ -393,6 +396,28 @@
                     <span class="w-rowlabel">Weather</span>
                     <!-- weather buttons injected from WEATHER_REGISTRY -->
                   </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section data-collapsible-section="sandbox" data-collapsible-section-label="Sandbox World">
+            <div class="w-sec-head">
+              <h3 class="w-head text-xs tx-strong">Sandbox World</h3>
+              <button id="collapse-sec-sandbox" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-sandbox-body" title="Collapse Sandbox World">▾</button>
+            </div>
+            <div class="w-sec-body" id="sec-sandbox-body">
+              <div class="w-sec-inner">
+                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+                  <button id="btn-sandbox" type="button" class="w-btn w-full">Sandbox: Off</button>
+                  <div id="sandbox-theme-hint" class="text-[11px] font-mono" style="color:#f59e0b;min-height:14px"></div>
+                  <div class="flex items-center gap-2">
+                    <label class="w-rowlabel" for="sandbox-seed">Seed</label>
+                    <input id="sandbox-seed" type="number" value="1337" class="w-inset px-2 py-1 text-xs tx font-mono" style="width:110px" />
+                    <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
+                  </div>
+                  <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
+                  <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in a themed glitch-hologram phase. CYBER-only for now; skins + phase treatment are per-theme data (SANDBOX_SKINS in data.js).</p>
                 </div>
               </div>
             </div>

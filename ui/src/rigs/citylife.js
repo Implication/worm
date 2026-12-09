@@ -9,7 +9,7 @@ import { CITY, cityBlocks, cityDead, cityFlicker, cityHazards, citySnow, citySta
 import { WEATHER_REGISTRY } from '../data.js';
 
 export function createCityLife(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
     // ---- CYBER city life: monorail trains, sky traffic, hover drones ----
     // Persistent rigs gated to the CYBER theme (count/visible = 0 elsewhere),
     // same pattern as the fireworks rig. Layout lives in CITY above.
@@ -580,7 +580,14 @@ export function createCityLife(THREE, ctx) {
     }
 
     function updateCityLife(dt, ts) {
-      const on = game.env.theme === "CYBER";
+      // Sandbox: the city is a fixed landmark around the origin board. It
+      // stays visible near spawn (the district you launched from) but hides
+      // once the worm roams far enough that it would float over the void.
+      let nearOrigin = true;
+      if (game.sandbox && game.worm.length) {
+        nearOrigin = Math.hypot(game.worm[0].x - cx, game.worm[0].y - cz) < 40;
+      }
+      const on = game.env.theme === "CYBER" && nearOrigin;
       const wEnv = WEATHER_REGISTRY[game.env.weather];
       const eerie = on && !!(wEnv && wEnv.brokenCity);
       trainA.visible = trainB.visible = on;

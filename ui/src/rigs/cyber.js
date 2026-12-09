@@ -23,13 +23,24 @@ export function createCyberRig(THREE, ctx) {
     const steamState = Array.from({ length: STEAM_MAX }, (_, i) => ({
       vent: STEAM_VENTS[i % STEAM_VENTS.length], t: Math.random(), rate: 0.28 + Math.random() * 0.2,
     }));
+    // Sandbox: the vents are street-corner props around the origin board, so
+    // they re-anchor to a smoothed offset that follows the roaming head.
+    let steamOX = 0, steamOZ = 0;
     function updateSteam(dt) {
+      let tx = 0, tz = 0;
+      if (game.sandbox && game.worm.length) {
+        tx = game.worm[0].x - cx;
+        tz = game.worm[0].y - cz;
+      }
+      const kAnchor = Math.min(1, dt * 5);
+      steamOX += (tx - steamOX) * kAnchor;
+      steamOZ += (tz - steamOZ) * kAnchor;
       for (let i = 0; i < STEAM_MAX; i++) {
         const p = steamState[i];
         p.t += dt * p.rate;
         if (p.t > 1) p.t -= 1;
         const k = p.t;
-        dummy.position.set(p.vent[0] + Math.sin(k * 7 + i) * 0.35 * k, 0.15 + k * 3.4, p.vent[1] + Math.cos(k * 5 + i) * 0.3 * k);
+        dummy.position.set(p.vent[0] * 0.8 + steamOX + Math.sin(k * 7 + i) * 0.35 * k, 0.15 + k * 3.4, p.vent[1] * 0.8 + steamOZ + Math.cos(k * 5 + i) * 0.3 * k);
         dummy.rotation.set(0, k * 2, 0);
         const s = 0.18 + k * 0.5;
         dummy.scale.set(s, s * 0.8, s);
@@ -143,7 +154,8 @@ export function createCyberRig(THREE, ctx) {
     function updateCyberRig(dt, ts) {
       if (!cyber.group.visible) return;
       updateSteam(dt);
-      portalGroup.visible = game.env.walls === "WRAP";
+      // Sandbox has no wrap edges, so the portal emitters stay hidden.
+      portalGroup.visible = game.env.walls === "WRAP" && !game.sandbox;
       if (portalGroup.visible) {
         for (const s of scans) {
           const k = Math.sin(ts * 0.0009 + s.phase);

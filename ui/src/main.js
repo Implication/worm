@@ -1,10 +1,11 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox } from './game.js';
+import { cellSolid, SAFE_RADIUS } from './sandbox.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
@@ -55,6 +56,7 @@ function syncWorldUI() {
       b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
     });
   });
+  syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
 }
 
 // Theme and weather buttons are generated from the registries, so a new
@@ -156,6 +158,12 @@ function applyWorld(patch, showFeedback = true) {
     if (hint) patch = { ...patch, weather: hint };
   }
   game.env = { ...game.env, ...patch };
+  // Sandbox is CYBER-only (phase 1 gate): leaving CYBER while sandbox is on
+  // cleanly restores arena mode. Non-CYBER themes never run sandbox paths.
+  if (game.sandbox && prevTheme !== game.env.theme && !SANDBOX_THEMES.includes(game.env.theme)) {
+    setSandbox(false);
+    if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: "off", seed: game.seed, reason: "theme-gate" } });
+  }
   if (prevObs !== game.env.obstacles) spawnRocks();
   syncFoodCount();
   syncWorldUI();
@@ -336,6 +344,60 @@ document.getElementById("btn-clouds").addEventListener("click", () => {
 });
 syncCloudsBtn();
 
+// ---- Sandbox mode: infinite chunked world (phase 1: CYBER district skins).
+// Default OFF — the arena stays the default. The event bus remains the
+// integration point: toggling emits a {source:"sandbox"} event; the world
+// modules (sandbox.js / game.js) never import the bus or cluster logic.
+// Phase-1 gate: the infinite world only ships for CYBER (other themes' decor
+// and rigs are origin-locked and break under a roaming head). The toggle is
+// disabled elsewhere; switching theme away from CYBER auto-restores arena.
+function sandboxAllowed() { return SANDBOX_THEMES.includes(game.env.theme); }
+// Phase-through: sandbox movement never blocks on terrain — solid cells are
+// phased (renderer glitch-hologram effect). Probes verify phase state via
+// sandboxDebug().phasing / .phaseCells (renderer-side, pooled).
+function sandboxSeedValue() {
+  const v = parseInt(/** @type {HTMLInputElement} */ (document.getElementById("sandbox-seed")).value, 10);
+  return Number.isFinite(v) ? v : game.seed;
+}
+function syncSandboxBtn() {
+  const b = /** @type {HTMLButtonElement} */ (document.getElementById("btn-sandbox"));
+  const rb = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-sandbox-seed"));
+  const hint = document.getElementById("sandbox-theme-hint");
+  const allowed = sandboxAllowed();
+  b.disabled = !allowed;
+  if (rb) rb.disabled = !allowed;
+  b.textContent = game.sandbox ? "Sandbox: On" : "Sandbox: Off";
+  b.className = game.sandbox ? "w-btn w-btn-primary w-full" : "w-btn w-full";
+  if (hint) hint.textContent = allowed ? "" : "CYBER only — switch theme to CYBER to enable";
+}
+function updateSandboxStats() {
+  const el = document.getElementById("sandbox-stats");
+  if (!el) return;
+  if (!game.sandbox) { el.textContent = "arena mode — fixed walled board"; return; }
+  const d = voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null;
+  if (!d) { el.textContent = `seed ${game.seed} — 2D fallback viewport`; return; }
+  const ch = d.chunks || { loaded: 0, generated: 0, evicted: 0 };
+  el.textContent = `seed ${d.seed} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
+}
+function applySandbox(on, seed) {
+  const res = setSandbox(on, seed);
+  syncSandboxBtn();
+  updateSandboxStats();
+  sfx.play("ui");
+  if (res.blocked) {
+    // Theme gate refused the switch (non-CYBER theme): arena stays as-is.
+    showToast("Sandbox is CYBER-only — switch the theme to CYBER first");
+    return res;
+  }
+  showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
+  if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: res.on ? "on" : "off", seed: res.seed } });
+  return res;
+}
+document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
+document.getElementById("btn-sandbox-seed").addEventListener("click", () => applySandbox(game.sandbox, sandboxSeedValue()));
+setInterval(updateSandboxStats, 600);
+syncSandboxBtn();
+
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
   game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
   applyEnvironmentPrompt(true);
@@ -404,6 +466,7 @@ window.__voxelDebug = () => ({
   headGlow: voxel3D ? voxel3D.headGlow : null,
   headColor: voxel3D ? "#" + voxel3D.headColorHex : null,
   foodGlow: voxel3D ? voxel3D.foodGlow : null,
+  fruitCarried: voxel3D ? voxel3D.fruitCarried : null,
   headLight: voxel3D ? voxel3D.headLightI : null,
   fog: voxel3D ? "#" + voxel3D.scene.fog.color.getHexString() : null,
   clearColor: voxel3D ? voxel3D.clearColorHex : null,
@@ -419,6 +482,7 @@ window.__voxelDebug = () => ({
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
   sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
+  sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
   wormLen: game.worm.length,
   foods: game.foods.length,
   score: game.score,
@@ -458,6 +522,99 @@ window.onload = async () => {
   // Deterministic step pump: headless virtual time starves rAF, so probes
   // drive stepGame() synchronously instead of waiting on frames.
   window.__stepWorm = (n = 1) => { for (let i = 0; i < n; i++) stepGame(); };
+  // Sandbox probes: toggle + state JSON + synchronous step/render pump.
+  // rAF never fires under --virtual-time-budget, so headless drivers pump
+  // stepGame() + voxel3D.render() directly through __stepSandbox(n).
+  window.__sandboxToggle = (on) => {
+    applySandbox(on === undefined ? !game.sandbox : !!on, sandboxSeedValue());
+    return window.__sandboxState();
+  };
+  window.__sandboxState = () => ({
+    on: game.sandbox,
+    seed: game.seed,
+    theme: game.env.theme,
+    allowed: sandboxAllowed(),
+    head: game.worm[0] ? { x: game.worm[0].x, y: game.worm[0].y } : null,
+    score: game.score,
+    foods: game.foods.length,
+    mode: rendererMode,
+    sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
+  });
+  window.__stepSandbox = (n = 1) => {
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) {
+      stepGame();
+      if (rendererMode === "3d" && voxel3D) voxel3D.render(t0 + i * 16.7, 1 / 60);
+    }
+    return window.__sandboxState();
+  };
+  // Directed phase-through proof (review verification): drive the head
+  // straight at the nearest solid cell with the pilot off. The worm must GLIDE
+  // THROUGH it — head advances past, never stalls — while the renderer's phase
+  // state is active on the segments inside, and clears once they exit.
+  window.__sandboxDriveThroughSolid = (maxSteps = 96) => {
+    if (!game.sandbox) return { error: "sandbox is off" };
+    const head0 = { ...game.worm[0] };
+    let target = null;
+    for (let r = SAFE_RADIUS + 1; r <= 30 && !target; r++) {
+      for (let dx = -r; dx <= r && !target; dx++) {
+        for (let dy = -r; dy <= r && !target; dy++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          if (cellSolid(game.seed, head0.x + dx, head0.y + dy)) { target = { x: head0.x + dx, y: head0.y + dy }; }
+        }
+      }
+    }
+    if (!target) return { error: "no solid cell found near head" };
+    const wasAi = game.aiMode;
+    game.aiMode = false;
+    const dbg = () => (voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null);
+    const targetPhasing = (d) => !!(d && d.phaseCells && d.phaseCells.some((c) => c.x === target.x && c.y === target.y));
+    let entered = false, passedThrough = false, maxStall = 0, stallRun = 0;
+    let phaseWhileInside = 0, phaseAfterExit = 0, gameOver = false;
+    let prev = { ...head0 }, steps = 0;
+    for (; steps < maxSteps; steps++) {
+      const h = game.worm[0];
+      const dx = target.x - h.x, dy = target.y - h.y;
+      // Greedy Manhattan steering that never reverses into the neck: the
+      // movement layer rejects reversals, so a naive "always face the target"
+      // driver stalls when the target sits behind the head. Once the head is
+      // past the target, keep the current heading (steering back would
+      // oscillate around the cell instead of exiting it).
+      if (!passedThrough) {
+        let best = 0, bestScore = -1e9;
+        for (let d = 0; d < 4; d++) {
+          if (d === (game.dirIdx + 2) % 4) continue; // reverse excluded
+          const vx = d === 0 ? 1 : d === 2 ? -1 : 0;
+          const vy = d === 1 ? 1 : d === 3 ? -1 : 0;
+          const score = -Math.abs(dx - vx) - Math.abs(dy - vy);
+          if (score > bestScore) { bestScore = score; best = d; }
+        }
+        game.pendingDir = best;
+      }
+      stepGame();
+      if (game.gameOver) { gameOver = true; break; }
+      const nh = game.worm[0];
+      const onTarget = nh.x === target.x && nh.y === target.y;
+      if (onTarget) entered = true;
+      if (entered && !onTarget) passedThrough = true;
+      const moved = !(nh.x === prev.x && nh.y === prev.y);
+      stallRun = moved ? 0 : stallRun + 1;
+      if (stallRun > maxStall) maxStall = stallRun;
+      // renderer phase state sampled every step (sandboxDebug is pure)
+      const d = dbg();
+      const inside = game.worm.some((s) => s.x === target.x && s.y === target.y);
+      if (inside && targetPhasing(d)) phaseWhileInside++;
+      if (passedThrough && !inside && targetPhasing(d)) phaseAfterExit++; // must stay 0
+      prev = { ...nh };
+      if (passedThrough && !inside) break; // glided through and clear of the cell
+    }
+    game.aiMode = wasAi;
+    return {
+      target, headStart: head0, headEnd: { ...game.worm[0] }, steps,
+      enteredSolidCell: entered, passedThrough, maxStall, gameOver,
+      phaseStepsWhileInside: phaseWhileInside, phaseAfterExit,
+    };
+  };
   await pickRenderer();
   resizeCanvas();
   syncWorldUI();
