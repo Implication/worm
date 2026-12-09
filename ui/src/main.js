@@ -4,8 +4,10 @@ import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES } from './data
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame } from './game.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
+import { initReactive } from './reactive.js';
+import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -241,6 +243,67 @@ document.getElementById("btn-sound").addEventListener("click", () => {
   if (sfxOn) sfx.play("ui");
 });
 
+// Reactive world: bus-driven scene reactions (CYBER-first), default OFF.
+// Pulse fires demo events so the lane is visible before the cluster source lands.
+const PULSE_CYCLE = ["critical", "warn", "info"];
+let pulseIdx = 0;
+document.getElementById("btn-reactive").addEventListener("click", () => {
+  const on = !window.__reactiveState().enabled;
+  window.__reactiveToggle(on);
+  const btn = document.getElementById("btn-reactive");
+  btn.textContent = on ? "Reactive: On" : "Reactive: Off";
+  btn.classList.toggle("w-btn-primary", on);
+  if (on) sfx.play("ui");
+});
+document.getElementById("btn-pulse").addEventListener("click", () => {
+  const severity = PULSE_CYCLE[pulseIdx % PULSE_CYCLE.length];
+  pulseIdx += 1;
+  window.__fireEvent({ source: "demo", severity, payload: { note: "test pulse" } });
+  if (!window.__reactiveState().enabled) {
+    showToast("Reactive is off — enable it and pulse again");
+  } else {
+    sfx.play("ui");
+  }
+});
+
+// Engine source selector: which local model drives the worm. "All" sums
+// both engines' in-flight workers (the default).
+const ENGINE_IDS = ["halogen", "vllm", "all"];
+function markEngine(id) {
+  for (const e of ENGINE_IDS) {
+    const b = document.querySelector(`#llm-engine [data-engine="${e}"]`);
+    if (b) b.classList.toggle("w-btn-primary", e === id);
+  }
+}
+document.getElementById("llm-engine").addEventListener("click", (ev) => {
+  const target = ev.target;
+  const btn = target instanceof Element ? target.closest("[data-engine]") : null;
+  if (!(btn instanceof HTMLElement)) return;
+  setLlmEngine(btn.dataset.engine);
+  markEngine(btn.dataset.engine);
+  sfx.play("ui");
+});
+markEngine("all");
+
+// LLM drive: the worm moves with local inference load — frozen when idle,
+// faster and more chaotic as workers pile up. Separate from the reactive
+// toggle: this drives MOVEMENT, Reactive drives the visual storm.
+let llmOn = false;
+document.getElementById("btn-llm").addEventListener("click", () => {
+  llmOn = !llmOn;
+  setLlmEnabled(llmOn);
+  const btn = document.getElementById("btn-llm");
+  btn.textContent = llmOn ? "LLM: On" : "LLM: Off";
+  btn.classList.toggle("w-btn-primary", llmOn);
+  if (llmOn) {
+    sfx.play("ui");
+    const rs = window.__reactiveState ? window.__reactiveState() : null;
+    showToast(rs && rs.enabled
+      ? "LLM drive on — the worm moves with halogen load"
+      : "LLM drive on — enable Reactive to see load storms too");
+  }
+});
+
 function syncFreeCamBtn() {
   const b = document.getElementById("btn-freecam");
   const on = !!(voxel3D && voxel3D.freeCam);
@@ -331,6 +394,7 @@ window.__voxelDebug = () => ({
   reticleCount: voxel3D ? voxel3D.reticleCount : 0,
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
+  mood: voxel3D ? voxel3D.mood : null,
   wormLen: game.worm.length,
   foods: game.foods.length,
   score: game.score,
@@ -344,6 +408,18 @@ window.onload = async () => {
   initCollapsibles();
   initSectionCollapsibles();
   sfx.init();
+  initReactive();
+  // Debug/test hooks for the LLM drive lane.
+  window.__llmToggle = () => document.getElementById("btn-llm").click();
+  window.__llmEngine = (id) => {
+    const b = document.querySelector(`#llm-engine [data-engine="${id}"]`);
+    if (b instanceof HTMLElement) b.click();
+  };
+  window.__llmState = llmState;
+  window.__wormHead = () => ({ ...game.worm[0] });
+  // Deterministic step pump: headless virtual time starves rAF, so probes
+  // drive stepGame() synchronously instead of waiting on frames.
+  window.__stepWorm = (n = 1) => { for (let i = 0; i < n; i++) stepGame(); };
   await pickRenderer();
   resizeCanvas();
   syncWorldUI();

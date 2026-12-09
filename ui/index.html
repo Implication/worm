@@ -218,6 +218,14 @@
               <p class="text-xs tx-dim">Type naturally — the WASI model reshapes the arena live.</p>
             </div>
             <div class="flex items-center gap-2">
+              <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
+              <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
+              <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load (halogen + vLLM) — frozen when idle, faster + more chaotic with more workers">LLM: Off</button>
+              <span id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
+                <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
+                <button type="button" data-engine="vllm" class="w-btn" title="Drive from vLLM (port 8100) only">vLLM</button>
+                <button type="button" data-engine="all" class="w-btn" title="Sum of both local models">All</button>
+              </span>
               <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
                 <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
                 <span>Live</span>

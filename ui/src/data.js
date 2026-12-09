@@ -156,6 +156,26 @@ const ALL_THEMES = Object.keys(THEME_REGISTRY);
 // reading these exactly as before.
 const THEME_PALETTES = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.palette]));
 const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.atmosphere]));
+
+// Reactive mood palettes: while a reactive event holds, the renderer blends
+// the active theme's look toward one of these (per-channel lerp, k 0..1) so
+// the whole world shifts color instead of only adding weather. THINKING =
+// violet "cogitation", STRAINED = hot ember, INFERNO = red alert. Keys not
+// listed (motes, glow, weatherHint) pass through from the theme untouched.
+const MOODS = {
+  THINKING: {
+    palette: { bg: "#0b0217", grid: "#210a3e", head: "#a78bfa", body: "#7c3aed", food: "#d946ef", rock: "#3b2a52", border: "#8b5cf6" },
+    atmosphere: { sun: "#c4b5fd", sunI: 1.05, amb: "#2a1650", ambI: 0.66, fill: "#7c3aed", fillI: 0.34 },
+  },
+  STRAINED: {
+    palette: { bg: "#170402", grid: "#39110a", head: "#fbbf24", body: "#ea580c", food: "#f97316", rock: "#4a2c1a", border: "#dc2626" },
+    atmosphere: { sun: "#fdba74", sunI: 1.10, amb: "#3a1206", ambI: 0.62, fill: "#ea580c", fillI: 0.32 },
+  },
+  INFERNO: {
+    palette: { bg: "#190000", grid: "#3f0505", head: "#fde047", body: "#dc2626", food: "#ff6b6b", rock: "#451a1a", border: "#ff2d2d" },
+    atmosphere: { sun: "#fca5a5", sunI: 1.15, amb: "#450a0a", ambI: 0.60, fill: "#dc2626", fillI: 0.36 },
+  },
+};
 // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
 const FRUIT_SHAPES = {
   apple:  [[0.52, 0.48, 0.52, 0, 0.30, 0, "food"], [0.30, 0.22, 0.30, 0.06, 0.58, 0.02, "lite"], [0.08, 0.18, 0.08, -0.02, 0.70, 0, "stem"], [0.18, 0.06, 0.12, 0.14, 0.68, 0, "leaf"]],
@@ -286,4 +306,4 @@ const WORLD_CUES = [
   [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
 ];
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES };
