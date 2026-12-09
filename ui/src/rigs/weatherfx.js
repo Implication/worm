@@ -1,15 +1,17 @@
-// Weather particle physics: landing splashes + ground residue/accumulation.
-// Pooled and capped — splash droplets, transient ember glow spots, and one
-// residue decal per ground cell (thin voxel layers on ground/rock top faces)
-// that decay over ~30-60s so the city recovers. Driven by WEATHER_REGISTRY
-// fields: residue ("wet"|"snow"|"lava"|"ash"|"petals"|"scorch"|"ember"),
-// splash (boolean), meteor/ember settle hooks. No per-frame allocations in
-// the hot path: all state lives in preallocated typed arrays / object pools.
+// Weather particle physics: landing ground-glow flashes + ground residue.
+// Landings light up the surface like the worm's platform-hit floor ripple:
+// a quick additive glow patch at the impact point that expands and fades —
+// no flying droplets. Pooled and capped: one residue decal per ground cell
+// (thin voxel layers on ground/rock top faces) decaying over ~30-60s so the
+// city recovers. Driven by WEATHER_REGISTRY fields: residue
+// ("wet"|"snow"|"lava"|"ash"|"petals"|"scorch"|"ember"), splash (boolean),
+// meteor/ember settle hooks. No per-frame allocations in the hot path: all
+// state lives in preallocated typed arrays / object pools.
 import { COLS, ROWS, THEME_PALETTES } from "../data.js";
 
 const GROUND_N = COLS * ROWS;
-const SPLASH_MAX = 72;    // pooled droplets
-const EMBER_MAX = 28;     // pooled transient glow spots
+const FLASH_MAX = 36;    // pooled ground glow flashes
+const EMBER_MAX = 28;    // pooled transient glow spots
 const RES_CAP = GROUND_N; // matte decals: at most one per cell
 
 // Residue kind ids (0 = empty).
@@ -18,6 +20,10 @@ const TYPE_BY_NAME = { wet: T_WET, snow: T_SNOW, lava: T_LAVA, ash: T_ASH, petal
 const TYPE_NAME = ["", "wet", "snow", "lava", "ash", "petals", "scorch"];
 // Decay lifetimes in seconds (~30-60s window; snow lingers, scorch longest).
 const LIFE = [0, 34, 52, 44, 40, 36, 58];
+// Ground-flash tint per residue kind — same "surface lights up and fades"
+// read as the worm's platform-hit ripple, tinted per weather (rain = cool
+// blue-white, snow = soft white, lava = orange, …). Index 0 = fallback.
+const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8d4", "#ff7a2f"];
 
 export function createWeatherFx(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
@@ -37,12 +43,17 @@ export function createWeatherFx(THREE, ctx) {
   glow.count = 0;
   scene.add(glow);
 
-  const matSplash = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, toneMapped: false });
-  const splash = new THREE.InstancedMesh(box, matSplash, SPLASH_MAX);
-  splash.frustumCulled = false;
-  splash.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  splash.count = 0;
-  scene.add(splash);
+  // Landing flashes: flat additive quads hugging the surface — the ground
+  // itself lights up (same read as the eat/death floor ripple), expanding
+  // and fading instead of throwing particles into the air.
+  const matFlash = new THREE.MeshBasicMaterial({
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const flash = new THREE.InstancedMesh(box, matFlash, FLASH_MAX);
+  flash.frustumCulled = false;
+  flash.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  flash.count = 0;
+  scene.add(flash);
 
   // ---- Residue field (one decal slot per ground cell) ------------------
   const resKind = new Uint8Array(GROUND_N);
@@ -54,18 +65,20 @@ export function createWeatherFx(THREE, ctx) {
   const emberState = Array.from({ length: EMBER_MAX }, () => ({ alive: false, x: 0, y: 0, z: 0, life: 0, maxLife: 1, phase: 0, ci: 0 }));
   let emberCursor = 0;
 
-  // ---- Splash droplets --------------------------------------------------
-  const splashState = Array.from({ length: SPLASH_MAX }, () => ({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 0.06, ci: 0 }));
-  let splashCursor = 0;
-  let splashBudget = 0;   // bursts allowed per frame (rate limiter)
+  // ---- Ground glow flashes ----------------------------------------------
+  const flashState = Array.from({ length: FLASH_MAX }, () => ({ alive: false, x: 0, y: 0, z: 0, life: 0, maxLife: 1, size: 1 }));
+  let flashCursor = 0;
+  let flashBudget = 0;   // flashes allowed per frame (rate limiter)
 
-  // Live particle palette, rebuilt only when the weather entry changes.
+  // Active flash tint + power, rebuilt only when the weather entry changes.
   let lastW = null;
-  let fxColors = [new THREE.Color("#bcd7ff")];
+  const flashCol = new THREE.Color("#bcd7ff");
+  let flashPower = 1;
   function rebuildColors(w) {
     lastW = w;
-    const base = w.rainColor || "#bcd7ff";
-    fxColors = [new THREE.Color(base), new THREE.Color(w.meteor ? "#ff7a2f" : base)];
+    const t = TYPE_BY_NAME[w.residue] || 0;
+    flashCol.set(FLASH_HEX[t] || (w.meteor ? "#ff7a2f" : w.rainColor || "#bcd7ff"));
+    flashPower = w.meteor ? 1.5 : (w.snow ? 0.65 : 1);
   }
 
   // Precomputed residue colors (no string parsing in the hot path).
@@ -78,26 +91,21 @@ export function createWeatherFx(THREE, ctx) {
   const cLavaCold = new THREE.Color("#3b0d02"), cLavaHot = new THREE.Color("#ff8a3c");
   const cEmber = new THREE.Color("#fbbf24"), cEmberHot = new THREE.Color("#ff7a2f");
 
-  const stats = { landings: 0, splashes: 0, deposits: 0, ignitions: 0 };
+  const stats = { landings: 0, flashes: 0, deposits: 0, ignitions: 0 };
 
   function rockTop(rk) {
     const j = ((rk.x * 31 + rk.y * 17) % 7) / 7;
     return 0.55 + (1.05 + j * 0.15) / 2;   // matches the renderer's rock draw
   }
 
-  function spawnSplash(x, y, z, power, ci) {
-    const s = splashState[splashCursor];
-    splashCursor = (splashCursor + 1) % SPLASH_MAX;
-    const ang = Math.random() * Math.PI * 2;
-    const lat = (0.4 + Math.random() * 0.8) * power;
-    s.alive = true;
-    s.x = x; s.y = y; s.z = z;
-    s.vx = Math.cos(ang) * lat;
-    s.vz = Math.sin(ang) * lat;
-    s.vy = (1.1 + Math.random() * 1.3) * power;
-    s.maxLife = s.life = 0.26 + Math.random() * 0.22;
-    s.size = 0.05 + Math.random() * 0.045;
-    s.ci = ci;
+  function spawnFlash(x, y, z) {
+    const f = flashState[flashCursor];
+    flashCursor = (flashCursor + 1) % FLASH_MAX;
+    f.alive = true;
+    f.x = x; f.y = y; f.z = z;
+    f.maxLife = f.life = 0.3 + Math.random() * 0.18;
+    f.size = (0.55 + Math.random() * 0.25) * flashPower;
+    stats.flashes++;
   }
 
   function spawnEmber(x, y, z, life, ci) {
@@ -139,13 +147,10 @@ export function createWeatherFx(THREE, ctx) {
         stats.deposits++;
       }
     }
-    // Landing splash (rate-limited bursts; meteors hit harder).
-    if (w.splash && splashBudget > 0 && Math.random() < 0.5) {
-      splashBudget--;
-      const n = w.meteor ? 5 : 3;
-      const power = w.meteor ? 1.5 : (w.snow ? 0.7 : 1);
-      for (let k = 0; k < n; k++) spawnSplash(wx, surfY + 0.05, wz, power, w.meteor && k === 0 ? 1 : 0);
-      stats.splashes++;
+    // Ground light-up at the impact point (rate-limited; meteors hit harder).
+    if (w.splash && flashBudget > 0 && Math.random() < 0.55) {
+      flashBudget--;
+      spawnFlash(wx, surfY + 0.05, wz);
     }
     // Meteor impacts also leave a brief ember glow on the scorch.
     if (w.meteor && Math.random() < 0.7) spawnEmber(wx, surfY + 0.08, wz, 1.6 + Math.random() * 1.2, 1);
@@ -164,7 +169,7 @@ export function createWeatherFx(THREE, ctx) {
 
   // ---- Per-frame update --------------------------------------------------
   function update(dt, ts) {
-    splashBudget = 4;
+    flashBudget = 5;
 
     // Residue decay.
     if (activeRes) {
@@ -261,39 +266,39 @@ export function createWeatherFx(THREE, ctx) {
       gi++;
     }
 
-    // Splash droplets: gravity + shrink.
-    let si = 0;
-    for (let s = 0; s < SPLASH_MAX; s++) {
-      const p = splashState[s];
+    // Ground glow flashes: expand + fade flat on the surface (additive quads,
+    // brightness decays quadratically — a quick light-up, then gone, matching
+    // the floor ripple's energy decay).
+    let fi = 0;
+    for (let f = 0; f < FLASH_MAX; f++) {
+      const p = flashState[f];
       if (!p.alive) continue;
       p.life -= dt;
-      if (p.life <= 0 || p.y < -0.6) { p.alive = false; continue; }
-      p.vy -= 13 * dt;
-      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-      const k = p.life / p.maxLife;
-      const sc = p.size * (0.35 + 0.65 * k);
-      tmpColor.copy(fxColors[p.ci] || fxColors[0]);
+      if (p.life <= 0) { p.alive = false; continue; }
+      const k = p.life / p.maxLife;          // 1 at impact → 0 at fade-out
+      const sc = p.size * (1.75 - k * 1.15); // patch grows as it dims
       dummy.position.set(p.x, p.y, p.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(sc, sc, sc);
+      dummy.scale.set(sc, 0.02, sc);
       dummy.updateMatrix();
-      splash.setMatrixAt(si, dummy.matrix);
-      splash.setColorAt(si, tmpColor);
-      si++;
+      flash.setMatrixAt(fi, dummy.matrix);
+      tmpColor.copy(flashCol).multiplyScalar(k * k * 0.9);
+      flash.setColorAt(fi, tmpColor);
+      fi++;
     }
 
     matte.count = mi;
     glow.count = gi;
-    splash.count = si;
+    flash.count = fi;
     if (mi) { matte.instanceMatrix.needsUpdate = true; if (matte.instanceColor) matte.instanceColor.needsUpdate = true; }
     if (gi) { glow.instanceMatrix.needsUpdate = true; if (glow.instanceColor) glow.instanceColor.needsUpdate = true; }
-    if (si) { splash.instanceMatrix.needsUpdate = true; if (splash.instanceColor) splash.instanceColor.needsUpdate = true; }
+    if (fi) { flash.instanceMatrix.needsUpdate = true; if (flash.instanceColor) flash.instanceColor.needsUpdate = true; }
   }
 
   // ---- Debug snapshot (probe-only; allocation is fine outside hot path) --
   function debug() {
     const byType = { wet: 0, snow: 0, lava: 0, ash: 0, petals: 0, scorch: 0 };
-    let residue = 0, emberAlive = 0, splashAlive = 0;
+    let residue = 0, emberAlive = 0, flashAlive = 0;
     for (let i = 0; i < GROUND_N; i++) {
       const k = resKind[i];
       if (!k || resAmt[i] <= 0.015) continue;
@@ -301,13 +306,13 @@ export function createWeatherFx(THREE, ctx) {
       byType[TYPE_NAME[k]]++;
     }
     for (const e of emberState) if (e.alive) emberAlive++;
-    for (const p of splashState) if (p.alive) splashAlive++;
+    for (const p of flashState) if (p.alive) flashAlive++;
     return {
-      residue, byType, emberAlive, splashAlive,
-      landings: stats.landings, splashes: stats.splashes,
+      residue, byType, emberAlive, flashAlive,
+      landings: stats.landings, flashes: stats.flashes,
       deposits: stats.deposits, ignitions: stats.ignitions,
     };
   }
 
-  return { update, onLand, onSettle, debug, mats: [matMatte, matGlow, matSplash] };
+  return { update, onLand, onSettle, debug, mats: [matMatte, matGlow, matFlash] };
 }
