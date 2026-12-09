@@ -25,10 +25,11 @@ const UI: &str = include_str!("../ui/index.html");
 /// renderer works".
 const RENDERER_GLUE: &str = include_str!("../ui/renderer/worm_renderer.js");
 const RENDERER_WASM: &[u8] = include_bytes!("../ui/renderer/worm_renderer_bg.wasm");
-/// The original 2D client, kept for side-by-side comparison at `/legacy`.
+/// The original 2D client — legacy v1, kept for side-by-side comparison at `/legacy`.
 const LEGACY_UI: &str = include_str!("../ui/legacy.html");
-/// Rust/wgpu voxel renderer host page (WIP) — served at /rust while the
-/// catalogue port lands on this engine.
+/// Legacy v2 exhibit host page — Rust/wgpu renderer with its sky, cloud-genera
+/// and aura FX passes, kept for side-by-side comparison at /rust like /legacy
+/// (v1); the product client is ui/index.html.
 const RUST_UI: &str = include_str!("../ui/rust.html");
 /// Bundled ES-module client (esbuild; see ui/package.json). Embedded at
 /// compile time so the scratch image needs no static file layer. Rebuild
@@ -150,8 +151,8 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                     "GET /healthz     liveness",
                     "GET /llm-status  inference activity proxy — ?engine=halogen|vllm|all (default all)",
                     "GET /api         this page",
-                    "GET /legacy      the original 2D client",
-                    "GET /rust        Rust/wgpu voxel renderer (WIP port)",
+                    "GET /legacy      legacy v1 — the original 2D client",
+                    "GET /rust        legacy v2 — Rust/wgpu voxel renderer (sky, cloud genera, aura FX)",
                     "GET /renderer/worm_renderer.js      wasm-bindgen glue for the Rust renderer",
                     "GET /renderer/worm_renderer_bg.wasm the Rust renderer wasm module",
                     "GET /api/meta    model card",

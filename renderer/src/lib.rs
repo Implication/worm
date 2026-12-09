@@ -18,6 +18,8 @@
 
 mod catalog;
 mod cues;
+#[allow(dead_code)] // consumed by render.rs (wasm32-only); host builds compile it for its tests
+mod fx;
 mod game;
 #[allow(dead_code)] // consumed by net.rs (wasm32-only); host builds compile it for its tests
 mod json;

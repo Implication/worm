@@ -3,8 +3,10 @@
 //! One instanced draw call renders the whole diorama: every cube (floor,
 //! grid lines, border walls, rocks, food, worm segments, eyes, particles) is
 //! an *instance* of a single unit-cube mesh, transformed and colored per
-//! instance on the CPU. A second, blended pass draws soft contact-shadow
-//! blobs under every raised cube. Lighting is directional + hemisphere
+//! instance on the CPU. Additional passes draw a fullscreen sky gradient,
+//! soft contact-shadow blobs, and the cosmetic soft-FX layer (cloud genera,
+//! atmosphere weather, worm auras, scene specials — see `fx`). Lighting is
+//! directional + hemisphere
 //! ambient + distance fog, all in linear light; the sRGB surface format
 //! encodes on present.
 //!
@@ -22,6 +24,8 @@
 //!   is a `Range<u32>`.
 //! - Descriptors are generic over `Label<'a> = Option<&'a str>`.
 
+use crate::catalog;
+use crate::fx;
 use crate::game::{Game, DIRS};
 use crate::math::{look_at, mul as mat_mul, perspective};
 use crate::palette::Palette;
@@ -35,22 +39,42 @@ use wgpu::*;
 pub const MAX_CUBES: usize = 3072;
 pub const MAX_SHADOWS: usize = 512;
 
-const INSTANCE_FLOATS: usize = 12; // pos(3) emissive | scale(3) alpha | color(3) pad
+const INSTANCE_FLOATS: usize = 12; // pos(3) emissive | scale(3) alpha | color(3) glow/pad
 const SHADOW_FLOATS: usize = 8; // cx cz rx rz alpha pad pad pad
-const UNIFORM_FLOATS: usize = 40; // view_proj(16) cam(3) light(3) lcolor(3) amb(3) fog(3) dens time pad
+// Uniform blocks are vec4-only: every member is 16-byte aligned, so the CPU
+// float packing matches naga's struct layout exactly (vec3 members would not).
+const UNIFORM_FLOATS: usize = 40; // view_proj(16) cam(4) light(4) lcolor(4) amb(4) fog(4) dens+time(4)
+const SKY_UNIFORM_FLOATS: usize = 32; // cam basis(3x4) sky colors(3x4) stars aurora time(4)
 
 const SHADER: &str = r#"
 struct Uniforms {
   view_proj: mat4x4<f32>,
-  cam_pos: vec3<f32>,
-  light_dir: vec3<f32>,
-  light_color: vec3<f32>,
-  ambient: vec3<f32>,
-  fog_color: vec3<f32>,
-  fog_density: f32,
-  time: f32,
+  cam_pos: vec4<f32>,
+  light_dir: vec4<f32>,
+  light_color: vec4<f32>,
+  ambient: vec4<f32>,
+  fog_color: vec4<f32>,
+  // x = fog density, y = time (seconds).
+  fog_time: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> uni: Uniforms;
+
+// Sky pass uniforms (vec4-only layout).
+struct SkyUniforms {
+  cam_right: vec4<f32>,   // xyz basis; w unused
+  cam_up: vec4<f32>,      // xyz basis; w = tan(fov_y / 2)
+  cam_fwd: vec4<f32>,     // xyz basis; w = aspect
+  sky_top: vec4<f32>,     // rgb zenith
+  sky_horizon: vec4<f32>, // rgb horizon
+  sky_stars: vec4<f32>,   // x = star amount 0..1
+  sky_aurora: vec4<f32>,  // rgb + w = amount
+  sky_time: vec4<f32>,    // x = time (seconds)
+};
+@group(0) @binding(1) var<uniform> sky_u: SkyUniforms;
+
+fn hash13(p: vec3<f32>) -> f32 {
+  return fract(sin(dot(p, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+}
 
 // ---------------------------------------------------------------- cubes ----
 struct CubeVOut {
@@ -82,18 +106,18 @@ fn vs_cube(
 @fragment
 fn fs_cube(in: CubeVOut) -> @location(0) vec4<f32> {
   let n = normalize(in.normal);
-  let ndl = max(dot(n, normalize(uni.light_dir)), 0.0);
+  let ndl = max(dot(n, normalize(uni.light_dir.xyz)), 0.0);
   // Hemisphere ambient: sky-lit from above, dimmer from below.
   let hemi = 0.62 + 0.38 * n.y;
-  let lit = uni.ambient * hemi + uni.light_color * ndl;
+  let lit = uni.ambient.xyz * hemi + uni.light_color.xyz * ndl;
   var rgb = in.color * lit;
   // Emissive instances (food, grid, eyes) blend toward a hot version of
   // their albedo — cheap "bloom" without a post pass.
   rgb = mix(rgb, in.color * 1.25 + vec3<f32>(0.06), in.emissive);
   // Distance fog toward the theme's fog color.
-  let dist = distance(in.world, uni.cam_pos);
-  let fog = clamp(1.0 - exp(-uni.fog_density * dist), 0.0, 1.0);
-  rgb = mix(rgb, uni.fog_color, fog);
+  let dist = distance(in.world, uni.cam_pos.xyz);
+  let fog = clamp(1.0 - exp(-uni.fog_time.x * dist), 0.0, 1.0);
+  rgb = mix(rgb, uni.fog_color.xyz, fog);
   return vec4<f32>(rgb, 1.0);
 }
 
@@ -124,6 +148,113 @@ fn fs_quad(in: ShadowVOut) -> @location(0) vec4<f32> {
   let d = length(in.uv);
   let soft = 1.0 - smoothstep(0.25, 1.0, d);
   return vec4<f32>(vec3<f32>(0.0), in.alpha * soft);
+}
+
+// ------------------------------------------------------------------- sky ----
+struct SkyVOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) vid: u32) -> SkyVOut {
+  // Fullscreen triangle: (-1,-1) (3,-1) (-1,3).
+  let tri = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>(3.0, -1.0),
+    vec2<f32>(-1.0, 3.0)
+  );
+  var out: SkyVOut;
+  out.clip = vec4<f32>(tri[vid], 0.0, 1.0);
+  out.ndc = tri[vid];
+  return out;
+}
+
+@fragment
+fn fs_sky(in: SkyVOut) -> @location(0) vec4<f32> {
+  let tan_fov = sky_u.cam_up.w;
+  let ray = normalize(
+    sky_u.cam_fwd.xyz
+      + sky_u.cam_right.xyz * (in.ndc.x * tan_fov * sky_u.cam_fwd.w)
+      + sky_u.cam_up.xyz * (in.ndc.y * tan_fov)
+  );
+  // Vertical gradient: horizon glow into a deeper zenith.
+  var col = mix(sky_u.sky_horizon.xyz, sky_u.sky_top.xyz, smoothstep(-0.05, 0.55, ray.y));
+  // Below the horizon: fade into ground haze so board and sky meet softly.
+  col = mix(col * 0.42, col, smoothstep(-0.4, -0.02, ray.y));
+  // Sun/moon glow around the light direction.
+  let sd = max(dot(ray, normalize(uni.light_dir.xyz)), 0.0);
+  col += uni.light_color.xyz * (pow(sd, 90.0) * 0.30 + pow(sd, 8.0) * 0.05);
+  // Stars: hashed cells on the ray sphere, twinkling, above the horizon only.
+  if (sky_u.sky_stars.x > 0.003 && ray.y > 0.0) {
+    let sp = ray * 140.0;
+    let cell = floor(sp);
+    let fr = sp - cell - 0.5;
+    let hh = hash13(cell);
+    let tw = 0.65 + 0.35 * sin(sky_u.sky_time.x * (2.0 + hh * 5.0) + hh * 90.0);
+    let s = (1.0 - smoothstep(0.0, 0.12, length(fr))) * step(0.90, hh) * tw;
+    col += vec3<f32>(0.85, 0.92, 1.0) * s * sky_u.sky_stars.x * 2.2 * smoothstep(0.0, 0.22, ray.y);
+  }
+  // Aurora curtains: drifting sine bands high in the sky.
+  if (sky_u.sky_aurora.w > 0.003) {
+    let t = sky_u.sky_time.x;
+    let w = sin(ray.x * 5.0 + t * 0.35 + sin(ray.z * 3.0 - t * 0.22) * 1.8);
+    let curtain = smoothstep(0.55, 1.0, w)
+      * smoothstep(0.02, 0.30, ray.y)
+      * (1.0 - smoothstep(0.45, 0.85, ray.y));
+    col += sky_u.sky_aurora.xyz * curtain * sky_u.sky_aurora.w * 0.55;
+  }
+  return vec4<f32>(col, 1.0);
+}
+
+// ------------------------------------------------------------------ soft ----
+// Clouds, weather particles, auras and scene specials: same instance layout
+// as cubes, drawn premultiplied (alpha over, glow added), no depth write.
+struct SoftVOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) normal: vec3<f32>,
+  @location(1) world: vec3<f32>,
+  @location(2) color: vec3<f32>,
+  @location(3) emissive: f32,
+  @location(4) alpha: f32,
+  @location(5) glow: f32,
+};
+
+@vertex
+fn vs_soft(
+  @location(0) corner: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) pos_em: vec4<f32>,
+  @location(3) scale_a: vec4<f32>,
+  @location(4) color: vec4<f32>,
+) -> SoftVOut {
+  var out: SoftVOut;
+  let world = corner * scale_a.xyz + pos_em.xyz;
+  out.clip = uni.view_proj * vec4<f32>(world, 1.0);
+  out.normal = normal;
+  out.world = world;
+  out.color = color.rgb;
+  out.emissive = pos_em.w;
+  out.alpha = scale_a.w;
+  out.glow = color.w;
+  return out;
+}
+
+@fragment
+fn fs_soft(in: SoftVOut) -> @location(0) vec4<f32> {
+  let n = normalize(in.normal);
+  let ndl = max(dot(n, normalize(uni.light_dir.xyz)), 0.0);
+  let hemi = 0.62 + 0.38 * n.y;
+  let lit = uni.ambient.xyz * hemi + uni.light_color.xyz * ndl;
+  var rgb = in.color * lit;
+  rgb = mix(rgb, in.color * 1.3 + vec3<f32>(0.08), in.emissive);
+  let dist = distance(in.world, uni.cam_pos.xyz);
+  let fog = clamp(1.0 - exp(-uni.fog_time.x * dist), 0.0, 1.0);
+  rgb = mix(rgb, uni.fog_color.xyz, fog);
+  // Additive glow (fireflies, embers, meteors, aurora bands), fog-attenuated.
+  rgb += in.color * in.glow * (1.0 - fog);
+  let a = clamp(in.alpha, 0.0, 1.0);
+  return vec4<f32>(rgb * a, a);
 }
 "#;
 
@@ -184,7 +315,10 @@ pub fn cell_to_world(x: i32, y: i32) -> (f32, f32) {
 pub struct Frame {
     pub cubes: Vec<[f32; 12]>,
     pub shadows: Vec<[f32; 8]>,
+    /// Soft-pass instances (clouds + weather + aura + specials), fx.rs layout.
+    pub soft: Vec<[f32; 12]>,
     pub uniforms: [f32; UNIFORM_FLOATS],
+    pub sky_uniforms: [f32; SKY_UNIFORM_FLOATS],
     pub clear: [f32; 3],
 }
 
@@ -215,14 +349,29 @@ fn scale_color(c: [f32; 3], k: f32) -> [f32; 3] {
     [c[0] * k, c[1] * k, c[2] * k]
 }
 
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm3(v: [f32; 3]) -> [f32; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
 /// Build one frame from the game state. `shake` (0..1) jitters the camera for
 /// the death impact; `time_s` drives food bob/pulse.
 pub fn build_frame(game: &Game, pal: &Palette, shake: f32, time_s: f32, aspect: f32) -> Frame {
     let mut cubes: Vec<[f32; 12]> = Vec::with_capacity(512);
     let mut shadows: Vec<[f32; 8]> = Vec::with_capacity(96);
 
-    // --- floor slab (slightly lighter than the void) ---
-    let floor = scale_color(pal.grid, 0.42);
+    // --- floor slab (slightly lighter than the void; scene ground_mul tints) ---
+    let scene = catalog::scene(game.env.scene.as_str());
+    let gm = scene.ground_mul;
+    let floor = scale_color(pal.grid, 0.42 * gm);
     push_cube(
         &mut cubes,
         [0.0, -0.06, 0.0],
@@ -234,11 +383,11 @@ pub fn build_frame(game: &Game, pal: &Palette, shake: f32, time_s: f32, aspect: 
     // --- grid lines (Tron look; emissive so they read on dark themes) ---
     for c in 0..=crate::game::COLS {
         let x = c as f32 - 11.0;
-        push_cube(&mut cubes, [x, 0.004, 0.0], [0.012, 0.004, 8.0], pal.grid, 0.45);
+        push_cube(&mut cubes, [x, 0.004, 0.0], [0.012, 0.004, 8.0], scale_color(pal.grid, gm), 0.45);
     }
     for r in 0..=crate::game::ROWS {
         let z = r as f32 - 8.0;
-        push_cube(&mut cubes, [0.0, 0.004, z], [11.0, 0.004, 0.012], pal.grid, 0.45);
+        push_cube(&mut cubes, [0.0, 0.004, z], [11.0, 0.004, 0.012], scale_color(pal.grid, gm), 0.45);
     }
 
     // --- border walls ---
@@ -303,6 +452,21 @@ pub fn build_frame(game: &Game, pal: &Palette, shake: f32, time_s: f32, aspect: 
         push_cube(&mut cubes, p.pos, [s, s, s], p.color, 0.35);
     }
 
+    // --- cosmetic FX: clouds, weather, aura, scene specials (fx.rs) ---
+    let theme = catalog::theme(game.env.theme.as_str());
+    let atmos = catalog::atmosphere(game.env.atmosphere.as_str());
+    let cloud = catalog::cloud(game.env.clouds.as_str());
+    let time_def = catalog::time(game.env.time.as_str());
+    let mut soft: Vec<[f32; 12]> = Vec::with_capacity(256);
+    fx::fill_clouds(cloud, time_s, &mut soft);
+    fx::fill_weather(atmos, time_s, &mut soft);
+    if let Some(head_seg) = game.worm.first() {
+        let (hx, hz) = cell_to_world(head_seg.x, head_seg.y);
+        let head = [hx, 0.45, hz];
+        fx::fill_aura(&theme.aura, head, time_s, &mut soft);
+        fx::fill_specials(scene, head, time_s, &mut soft);
+    }
+
     // --- camera + uniforms ---
     let jitter = |seed: f32| (time_s * 57.0 + seed).sin() * 0.35 * shake;
     let eye = [jitter(0.0), 14.5 + jitter(1.7) * 0.6, 17.0 + jitter(3.1)];
@@ -311,20 +475,42 @@ pub fn build_frame(game: &Game, pal: &Palette, shake: f32, time_s: f32, aspect: 
     let proj = perspective(44.0f32.to_radians(), aspect, 1.0, 80.0);
     let vp = mat_mul(&proj, &view);
 
+    // Camera basis for the fullscreen sky pass.
+    let fwd = norm3([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
+    let right = norm3(cross3(fwd, [0.0, 1.0, 0.0]));
+    let up = cross3(right, fwd);
+    let tan_fov = (22.0f32).to_radians().tan();
+
     let mut uniforms = [0.0f32; UNIFORM_FLOATS];
     uniforms[0..16].copy_from_slice(&vp);
-    uniforms[16..19].copy_from_slice(&eye);
-    uniforms[19..22].copy_from_slice(&pal.light_dir);
-    uniforms[22..25].copy_from_slice(&scale_color(pal.light_color, 1.25));
-    uniforms[25..28].copy_from_slice(&scale_color(pal.ambient, 1.1));
-    uniforms[28..31].copy_from_slice(&pal.fog);
-    uniforms[31] = pal.fog_density;
-    uniforms[32] = time_s;
+    uniforms[16..20].copy_from_slice(&[eye[0], eye[1], eye[2], 0.0]);
+    uniforms[20..24].copy_from_slice(&[pal.light_dir[0], pal.light_dir[1], pal.light_dir[2], 0.0]);
+    let lc = scale_color(pal.light_color, 1.25);
+    uniforms[24..28].copy_from_slice(&[lc[0], lc[1], lc[2], 0.0]);
+    let amb = scale_color(pal.ambient, 1.1);
+    uniforms[28..32].copy_from_slice(&[amb[0], amb[1], amb[2], 0.0]);
+    uniforms[32..36].copy_from_slice(&[pal.fog[0], pal.fog[1], pal.fog[2], 0.0]);
+    uniforms[36] = pal.fog_density;
+    uniforms[37] = time_s;
+
+    let sky = fx::resolve_sky(time_def, atmos, cloud, scene, pal);
+    let mut sky_u = [0.0f32; SKY_UNIFORM_FLOATS];
+    sky_u[0..4].copy_from_slice(&[right[0], right[1], right[2], 0.0]);
+    sky_u[4..8].copy_from_slice(&[up[0], up[1], up[2], tan_fov]);
+    sky_u[8..12].copy_from_slice(&[fwd[0], fwd[1], fwd[2], aspect]);
+    sky_u[12..16].copy_from_slice(&[sky.top[0], sky.top[1], sky.top[2], 0.0]);
+    sky_u[16..20].copy_from_slice(&[sky.horizon[0], sky.horizon[1], sky.horizon[2], 0.0]);
+    sky_u[20] = sky.stars;
+    sky_u[24..27].copy_from_slice(&sky.aurora);
+    sky_u[27] = sky.aurora_amt;
+    sky_u[28] = time_s;
 
     Frame {
         cubes,
         shadows,
+        soft,
         uniforms,
+        sky_uniforms: sky_u,
         clear: pal.bg,
     }
 }
@@ -342,6 +528,8 @@ pub struct Gpu {
     height: u32,
     pipeline_cubes: RenderPipeline,
     pipeline_shadows: RenderPipeline,
+    pipeline_sky: RenderPipeline,
+    pipeline_soft: RenderPipeline,
     bind_group: BindGroup,
     mesh_buf: Buffer,
     mesh_idx_buf: Buffer,
@@ -349,7 +537,9 @@ pub struct Gpu {
     quad_idx_buf: Buffer,
     cube_inst_buf: Buffer,
     shadow_inst_buf: Buffer,
+    soft_inst_buf: Buffer,
     uniform_buf: Buffer,
+    sky_uniform_buf: Buffer,
     depth_tex: Texture,
     depth_view: TextureView,
     /// "WebGPU" or "WebGL2" — shown in the engine pill.
@@ -504,16 +694,28 @@ impl Gpu {
 
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("uniform layout"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let uniform_buf = device.create_buffer(&BufferDescriptor {
@@ -524,18 +726,34 @@ impl Gpu {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let sky_uniform_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("sky uniforms"),
+            size: (SKY_UNIFORM_FLOATS * 4) as BufferAddress,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("uniform group"),
             layout: &bind_group_layout,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::Buffer(BufferBinding {
-                    buffer: &uniform_buf,
-                    offset: 0,
-                    size: None,
-                }),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::Buffer(BufferBinding {
+                        buffer: &uniform_buf,
+                        offset: 0,
+                        size: None,
+                    }),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Buffer(BufferBinding {
+                        buffer: &sky_uniform_buf,
+                        offset: 0,
+                        size: None,
+                    }),
+                },
+            ],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -592,6 +810,12 @@ impl Gpu {
             label: Some("shadow instances"),
             size: (MAX_SHADOWS * SHADOW_FLOATS * 4) as BufferAddress,
             // COPY_DST: rewritten every frame via queue.write_buffer.
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let soft_inst_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("soft fx instances"),
+            size: (fx::MAX_FX * INSTANCE_FLOATS * 4) as BufferAddress,
             usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -757,6 +981,126 @@ impl Gpu {
             cache: None,
         });
 
+        // Fullscreen sky: no vertex/index buffers, drawn first, depth test
+        // off (it paints the clear color region behind everything).
+        let pipeline_sky = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs_sky"),
+                compilation_options: PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs_sky"),
+                compilation_options: PipelineCompilationOptions::default(),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        // Soft FX: premultiplied alpha over, additive glow folded into rgb.
+        // Depth-tested against the cubes but never written, so overlapping
+        // particles blend instead of z-fighting.
+        let pipeline_soft = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("soft fx"),
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs_soft"),
+                compilation_options: PipelineCompilationOptions::default(),
+                buffers: &[
+                    Some(VertexBufferLayout {
+                        array_stride: 24,
+                        step_mode: VertexStepMode::Vertex,
+                        attributes: &[
+                            VertexAttribute {
+                                format: VertexFormat::Float32x3,
+                                offset: 0,
+                                shader_location: 0,
+                            },
+                            VertexAttribute {
+                                format: VertexFormat::Float32x3,
+                                offset: 12,
+                                shader_location: 1,
+                            },
+                        ],
+                    }),
+                    Some(VertexBufferLayout {
+                        array_stride: (INSTANCE_FLOATS * 4) as u64,
+                        step_mode: VertexStepMode::Instance,
+                        attributes: &[
+                            VertexAttribute {
+                                format: VertexFormat::Float32x4,
+                                offset: 0,
+                                shader_location: 2,
+                            },
+                            VertexAttribute {
+                                format: VertexFormat::Float32x4,
+                                offset: 16,
+                                shader_location: 3,
+                            },
+                            VertexAttribute {
+                                format: VertexFormat::Float32x4,
+                                offset: 32,
+                                shader_location: 4,
+                            },
+                        ],
+                    }),
+                ],
+            },
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Less),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs_soft"),
+                compilation_options: PipelineCompilationOptions::default(),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState {
+                        color: BlendComponent {
+                            src_factor: BlendFactor::One,
+                            dst_factor: BlendFactor::OneMinusSrcAlpha,
+                            operation: BlendOperation::Add,
+                        },
+                        alpha: BlendComponent {
+                            src_factor: BlendFactor::One,
+                            dst_factor: BlendFactor::OneMinusSrcAlpha,
+                            operation: BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Ok(Gpu {
             surface,
             device,
@@ -768,6 +1112,8 @@ impl Gpu {
             height,
             pipeline_cubes,
             pipeline_shadows,
+            pipeline_sky,
+            pipeline_soft,
             bind_group,
             mesh_buf,
             mesh_idx_buf,
@@ -775,7 +1121,9 @@ impl Gpu {
             quad_idx_buf,
             cube_inst_buf,
             shadow_inst_buf,
+            soft_inst_buf,
             uniform_buf,
+            sky_uniform_buf,
             depth_tex,
             depth_view,
             backend_name,
@@ -848,6 +1196,13 @@ impl Gpu {
         self.queue
             .write_buffer(&self.cube_inst_buf, 0, &cube_bytes);
 
+        let mut sky_bytes = Vec::with_capacity(SKY_UNIFORM_FLOATS * 4);
+        for f in frame.sky_uniforms {
+            sky_bytes.extend_from_slice(&f.to_le_bytes());
+        }
+        self.queue
+            .write_buffer(&self.sky_uniform_buf, 0, &sky_bytes);
+
         let mut shadow_bytes = Vec::with_capacity(frame.shadows.len() * SHADOW_FLOATS * 4);
         for inst in &frame.shadows {
             for f in inst {
@@ -856,6 +1211,15 @@ impl Gpu {
         }
         self.queue
             .write_buffer(&self.shadow_inst_buf, 0, &shadow_bytes);
+
+        let mut soft_bytes = Vec::with_capacity(frame.soft.len() * INSTANCE_FLOATS * 4);
+        for inst in &frame.soft {
+            for f in inst {
+                soft_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        self.queue
+            .write_buffer(&self.soft_inst_buf, 0, &soft_bytes);
 
         let clear = frame.clear;
         let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor {
@@ -893,6 +1257,11 @@ impl Gpu {
 
             pass.set_bind_group(0, &self.bind_group, &[]);
 
+            // Sky gradient covers the whole target (clear color is its
+            // fallback), so it goes first with depth writes off.
+            pass.set_pipeline(&self.pipeline_sky);
+            pass.draw(0..3, 0..1);
+
             if !frame.cubes.is_empty() {
                 pass.set_pipeline(&self.pipeline_cubes);
                 pass.set_vertex_buffer(0, self.mesh_buf.slice(..));
@@ -906,6 +1275,14 @@ impl Gpu {
                 pass.set_vertex_buffer(1, self.shadow_inst_buf.slice(..));
                 pass.set_index_buffer(self.quad_idx_buf.slice(..), IndexFormat::Uint16);
                 pass.draw_indexed(0..6, 0, 0..frame.shadows.len() as u32);
+            }
+            // Soft FX last: clouds/weather/aura/specials blend over the board.
+            if !frame.soft.is_empty() {
+                pass.set_pipeline(&self.pipeline_soft);
+                pass.set_vertex_buffer(0, self.mesh_buf.slice(..));
+                pass.set_vertex_buffer(1, self.soft_inst_buf.slice(..));
+                pass.set_index_buffer(self.mesh_idx_buf.slice(..), IndexFormat::Uint16);
+                pass.draw_indexed(0..36, 0, 0..frame.soft.len() as u32);
             }
         }
         self.queue.submit(Some(encoder.finish()));
