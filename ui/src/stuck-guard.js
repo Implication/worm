@@ -27,9 +27,11 @@
 // Pure module: no DOM at import time (localStorage is feature-detected and
 // quota-guarded), no Math.random — headless repro via __stepWorm(n) stays
 // deterministic. Unit tests: ui/test/stuck-guard.test.mjs.
+import { DIRS } from "./data.js";
 
 /** @typedef {{ x: number, y: number }} Pt */
 /** @typedef {(head: Pt, dir: number, steps: number) => boolean} BlockedFn */
+/** @typedef {(head: Pt, dir: number) => number} AreaFn */
 
 /**
  * Detection + escape tunables.
@@ -98,17 +100,36 @@ function openSpace(head, dir, blocked, maxRun) {
   return score;
 }
 
+// worm#58 scoring weights, strictly ordered: an immediately lethal cell
+// dominates everything (LETHAL_PENALTY), fruit alignment dominates open
+// space (FRUIT_WEIGHT 100 > maxRun 6 and > the game's flood-fill cap 48), so
+// escape steers at the nearest fruit among safe candidates — straight through
+// phaseable matter, which the lethal-only `blocked` probe reads as open — and
+// uses open area only to break alignment ties.
+const LETHAL_PENALTY = 1000;
+const FRUIT_WEIGHT = 100;
+
 // Escape candidates: right turn, left turn, straight — NEVER the reversal
 // (dir+2): the cell opposite the heading is body[1], so reversing is always
 // fatal. First max wins in this fixed order (deterministic, no RNG).
-function pickEscapeDir(head, dirIdx, blocked, maxRun) {
+//
+// `target` (nearest fruit) and `area` (bounded self-body flood-fill score,
+// higher = more open) are optional worm#58 inputs; without them the score
+// degenerates to the legacy open-space scan, behavior-identical.
+function pickEscapeDir(head, dirIdx, blocked, maxRun, target, areaFn) {
   const candidates = [(dirIdx + 1) % 4, (dirIdx + 3) % 4, dirIdx];
   let best = candidates[0];
-  let bestScore = -1;
+  let bestScore = -Infinity;
   for (const d of candidates) {
-    const s = openSpace(head, d, blocked, maxRun);
-    if (s > bestScore) {
-      bestScore = s;
+    let score = 0;
+    if (blocked(head, d, 1)) score -= LETHAL_PENALTY;
+    if (target) {
+      const np = { x: head.x + DIRS[d].x, y: head.y + DIRS[d].y };
+      score += (manhattan(head, target) - manhattan(np, target)) * FRUIT_WEIGHT;
+    }
+    score += areaFn ? areaFn(head, d) : openSpace(head, d, blocked, maxRun);
+    if (score > bestScore) {
+      bestScore = score;
       best = d;
     }
   }
@@ -170,9 +191,13 @@ function clearCorpus() {
 
 /**
  * @typedef {object} StuckGuard
- * @property {(input: { head: Pt, dirIdx: number, sensors: number[] | null, blocked: BlockedFn }) => { dir: number | null, stuck: boolean, escaping: boolean, trigger: string | null }} tick
+ * @property {(input: { head: Pt, dirIdx: number, sensors: number[] | null, blocked: BlockedFn, target?: Pt | null, area?: AreaFn | null }) => { dir: number | null, stuck: boolean, escaping: boolean, trigger: string | null }} tick
  *   One game step, called BEFORE movement after the driver chose a heading.
- *   Returns an override `dir` (assign it to the heading) when escaping, else null.
+ *   `blocked` must report LETHAL matter only (worm#58: phaseable terrain is
+ *   move-through, so escape probes read it as open). `target` (nearest fruit)
+ *   and `area` (bounded flood-fill open-area score) enable phase-aware escape
+ *   steering. Returns an override `dir` (assign it to the heading) when
+ *   escaping, else null.
  * @property {(head?: Pt | null) => void} onFruit  Fruit eaten — progress signal.
  * @property {(head?: Pt | null) => void} onDeath  Run ended in death.
  * @property {(head?: Pt | null) => void} onReset  Run reset (mode switch, manual reset).
@@ -293,12 +318,23 @@ export function createStuckGuard(opts = {}) {
     }
 
     // 1) Escaping: hold the escape heading ("hold it until progress
-    // resumes"). Re-pick only if the held path just became blocked — and
-    // candidates stay relative to the held heading, never a reversal.
+    // resumes"). worm#58 phase-aware mode: with a `target`, re-steer at the
+    // fruit EVERY tick — lethal-aware, never a reversal, bounded-area
+    // tie-break — so the escape tracks the target straight through phaseable
+    // matter instead of circling it (greedy Manhattan: every held step cuts
+    // the distance to the fruit by 1). Without a target, the legacy rule:
+    // re-pick only if the held path just became blocked. Candidates stay
+    // relative to the held heading either way.
     if (s.escaping) {
       s.escapeTicksLeft--;
       let dir = s.escapeDir;
-      if (input.blocked(input.head, dir, 1)) {
+      if (input.target) {
+        const nd = pickEscapeDir(input.head, s.escapeDir, input.blocked, o.maxRun, input.target, input.area);
+        if (nd !== dir) {
+          dir = s.escapeDir = nd;
+          if (s.episode) s.episode.escapes.push({ tick: s.ticks, dir, repick: true });
+        }
+      } else if (input.blocked(input.head, dir, 1)) {
         dir = pickEscapeDir(input.head, s.escapeDir, input.blocked, o.maxRun);
         s.escapeDir = dir;
         if (s.episode) s.episode.escapes.push({ tick: s.ticks, dir, repick: true });
@@ -323,7 +359,7 @@ export function createStuckGuard(opts = {}) {
         openEpisode(trigger, input, disp);
         s.episodesThisRun++;
       }
-      const dir = pickEscapeDir(input.head, input.dirIdx, input.blocked, o.maxRun);
+      const dir = pickEscapeDir(input.head, input.dirIdx, input.blocked, o.maxRun, input.target, input.area);
       s.escaping = true;
       s.escapeDir = dir;
       s.escapeTicksLeft = o.escapeTicks;
