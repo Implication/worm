@@ -8,13 +8,26 @@ export const CITY = {
 export const cityFlicker = [];          // {m, base, sp, ph} billboard materials
 export const cityHazards = [];          // {m, base, sp, ph} amber hazard strobes
 export const cityState = { beaconMat: null };  // pulsing antenna-tip material
+// EERIE dead-ables: static emissive sign/band/glyph materials (no per-frame
+// writer) that the broken-grid pass kills under brokenCity weather and
+// restores to their build-time emissiveIntensity on weather change. Deduped
+// by material — dmat() can share one material across several panels.
+/** @type {{ m: any, base: number, ph: number, grid?: { mode: number, t: number } }[]} */
+export const cityDead = [];
+const cityDeadSeen = new Set();
+function regDead(mesh, ei) {
+  const m = mesh.material;
+  if (cityDeadSeen.has(m)) return;
+  cityDeadSeen.add(m);
+  cityDead.push({ m, base: ei, ph: 0.7 + cityDead.length * 1.61 });
+}
 // Per-instance color snapshots of every window InstancedMesh, for the EERIE
 // broken-city rig (src/rigs/cyber.js reads it via citylife.js). Base colors
 // are copied at build time so the rig can flicker/drop/surge windows in
 // eerie mode and restore the EXACT baseline when the weather changes away —
 // no persistent visual state. `gen` bumps on every decor rebuild so the rig
 // discards stale mesh references. Visual only.
-/** @type {{ gen: number, meshes: { mesh: any, base: Float32Array, count: number }[] }} */
+/** @type {{ gen: number, meshes: { mesh: any, base: Float32Array, count: number, grid?: { n: number, mode: Uint8Array, t: Float32Array } }[] }} */
 export const cityWindows = { gen: 0, meshes: [] };
 // Instanced city blocks the CYBER hurricane rig can shake when a mini
 // tornado passes close by (Dusk: tornadoes going THROUGH buildings "which
@@ -43,6 +56,8 @@ export function build(ctx) {
   cityFlicker.length = 0;
   cityHazards.length = 0;
   cityState.beaconMat = null;
+  cityDead.length = 0;
+  cityDeadSeen.clear();
   cityWindows.gen++;
   cityWindows.meshes.length = 0;
   cityBlocks.gen++;
@@ -281,6 +296,7 @@ export function build(ctx) {
   for (const [rx, rz, rh, c, ei, flick] of holoSigns) {
     const panel = db(rx, -0.5 + rh, rz, 0.9, 0.5, 0.12, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0052, ph: 2.9 });
+    else regDead(panel, ei);
   }
 
   // Far-district ad screens: mid-height emissive panels standing in the
@@ -293,7 +309,8 @@ export function build(ctx) {
     db(ax + 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
     const panel = db(ax, 1.0, az, 2.6, 1.4, 0.14, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0046, ph: 4.2 });
-    db(ax, 1.35, az + 0.09, 1.7, 0.34, 0.06, "#f8fafc", "#f8fafc", 1.9);
+    else regDead(panel, ei);
+    regDead(db(ax, 1.35, az + 0.09, 1.7, 0.34, 0.06, "#f8fafc", "#f8fafc", 1.9), 1.9);
   }
 
   // Mid ring: the original seven towers plus three new blocks closing
@@ -301,10 +318,13 @@ export function build(ctx) {
   // Billboard towers stay polished; the quiet ones take the wear pass.
   for (let ti = 0; ti < towers.length; ti++) {
     const [x, z, w, h] = towers[ti];
+    const bandCY = db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5);
+    const bandPK = db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5);
+    regDead(bandCY, 1.5); regDead(bandPK, 1.5);
     const parts = [
       db(x, -0.5, z, w, h, w, DARK),
-      db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5),
-      db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5),
+      bandCY,
+      bandPK,
     ];
     const tip = db(x, -0.5 + h + 0.3, z, 0.3, 0.6, 0.3, PK, PK, 2.2);
     cityState.beaconMat = tip.material;
@@ -350,9 +370,10 @@ export function build(ctx) {
     const wide = Math.abs(nx) >= Math.abs(nz);
     const panel = db(px, yb, pz, wide ? 0.14 : 1.15, ph, wide ? 1.15 : 0.14, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.004 + ti * 0.0013, ph: ti * 1.7 });
+    else regDead(panel, ei);
     for (let k = 0; k < 3; k++) {  // glyph strips stacked down the face
-      db(px + nx * 0.1, yb + ph * (0.2 + k * 0.27), pz + nz * 0.1,
-         wide ? 0.06 : 0.55, 0.3, wide ? 0.55 : 0.06, "#f8fafc", "#f8fafc", 1.9);
+      regDead(db(px + nx * 0.1, yb + ph * (0.2 + k * 0.27), pz + nz * 0.1,
+         wide ? 0.06 : 0.55, 0.3, wide ? 0.55 : 0.06, "#f8fafc", "#f8fafc", 1.9), 1.9);
     }
   }
 
@@ -365,17 +386,18 @@ export function build(ctx) {
     for (let r2 = 0; r2 < 3; r2++) for (let c2 = 0; c2 < 2; c2++) {
       const on = (r2 + c2) % 2 === 0;
       const off = (c2 - 0.5) * 0.52;
-      db(bx + (wide ? 0 : off), 1.1 + r2 * 0.52, bz + (wide ? off : 0),
+      const cell = db(bx + (wide ? 0 : off), 1.1 + r2 * 0.52, bz + (wide ? off : 0),
          wide ? 0.1 : 0.5, 0.5, wide ? 0.5 : 0.1,
          on ? CY : "#101830", on ? CY : undefined, on ? 1.6 : 0);
+      if (on) regDead(cell, 1.6);
     }
   }
 
   // Skybridges linking the back-row towers, under-glow included.
   db(-10.75, 5.0, -19.25, 5.3, 0.34, 0.9, DARK);
-  db(-10.75, 4.86, -19.25, 5.3, 0.1, 0.94, CY, CY, 1.2);
+  regDead(db(-10.75, 4.86, -19.25, 5.3, 0.1, 0.94, CY, CY, 1.2), 1.2);
   db(16.5, 4.2, -14.5, 4.4, 0.34, 0.9, DARK);
-  db(16.5, 4.06, -14.5, 4.4, 0.1, 0.94, PK, PK, 1.2);
+  regDead(db(16.5, 4.06, -14.5, 4.4, 0.1, 0.94, PK, PK, 1.2), 1.2);
 
   // Street level: avenue from the board's back edge to the torii +
   // cross street, light dashes instanced into one draw call. The

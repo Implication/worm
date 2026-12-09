@@ -1,11 +1,11 @@
 // CYBER city life: monorail trains, sky + ground traffic, hover drones,
 // beacon pulse and billboard flicker. Layout from decor/cyber.js.
 // Also carries the EERIE "broken city" treatment (Dusk: "horror version of
-// cyberpunk"): erratic window dropout/surge, neon signs that die then
-// re-ignite, slow dark pulses and a sickly color shift — all gated on the
-// weather's brokenCity flag, allocation-free per frame, and springing back
-// to the EXACT decor baseline when the weather changes away.
-import { CITY, cityFlicker, cityHazards, citySnow, cityState, cityWindows } from '../decor/cyber.js';
+// cyberpunk"): a broken-power-grid state machine — long dead stretches,
+// harsh ballast sputters, surge arcs, static-panel deaths, rooftop spark
+// shorts — gated on the weather's brokenCity flag, allocation-free per
+// frame, springing back to the EXACT decor baseline on weather change.
+import { CITY, cityBlocks, cityDead, cityFlicker, cityHazards, citySnow, cityState, cityWindows } from '../decor/cyber.js';
 import { WEATHER_REGISTRY } from '../data.js';
 
 export function createCityLife(THREE, ctx) {
@@ -203,27 +203,90 @@ export function createCityLife(THREE, ctx) {
 
     // ---- EERIE "broken city" treatment ---------------------------------
     // Dusk: eerie should turn the whole cybertown into "a horror version of
-    // cyberpunk" with "way more of a 'broken effects' on the city itself".
-    // Gated on WEATHER_REGISTRY.brokenCity (EERIE) + CYBER theme. Everything
-    // is computed from the decor baseline per frame — no persistent visual
-    // state — so switching weather away springs back to EXACT baseline:
-    //   - windows: per-window hash phases drive erratic dropout (near-black),
-    //     surge (overbright) and nervous flicker, plus a slow dark pulse that
-    //     sweeps buildings in and out, and a sickly green color shift;
-    //   - neon signs (cityFlicker materials): die for stretches, then
-    //     re-ignite with an overbright surge;
-    //   - hazard strobes: long dead stretches.
-    // Per-frame hot path writes straight into the instanced color arrays —
-    // zero allocations. `eerieApplied` guarantees the one-shot restore.
+    // cyberpunk" — a BROKEN POWER GRID, not disco blinking (the old smooth
+    // sine flicker was rejected: "rhythmic blinking over a normal city").
+    // Gated on WEATHER_REGISTRY.brokenCity + CYBER theme. Per-window/sign/
+    // lamp STATE MACHINES run long dead stretches (70-85% fully dark), harsh
+    // irregular ballast sputters, and rare overbright surge arcs that snap
+    // back to black; the old flicker survives only as sub-effect envelopes
+    // inside the sputter/surge states. Allocation-free per frame; switching
+    // weather away restores the EXACT decor baseline (window colors one-shot,
+    // sign/hazard intensities recomputed from base every frame, static-panel
+    // intensities restored one-shot).
     let eerieGen = -1;          // cityWindows.gen last synced
     let eerieApplied = false;   // modified colors currently on the meshes
-    let eerieDropped = 0;       // debug: windows dropped/surging this frame
-    let eerieDead = 0;          // debug: neon signs dead this frame
+    let eerieDropped = 0;       // debug: windows sputtering/surging this frame
+    let eerieDead = 0;          // debug: windows/signs fully dead this frame
+    let brownAt = 0, brownUntil = 0;   // district brownout scheduling
     const winHash = (i) => {
       const h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);
       return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
     };
-    // One-shot springback: rewrite the exact decor baseline colors.
+    // Broken-grid state machine: 0=dead (long), 1=sputter (harsh 2-4 frame
+    // ballast stutter), 2=surge arc (overbright, snaps to black), 3=weak
+    // (emergency glow, stepped hum). Timers in seconds; Math.random fires
+    // only on transitions (cold path) so per-frame cost stays flat.
+    const GRID_DEAD = 0, GRID_SPUTTER = 1, GRID_SURGE = 2, GRID_WEAK = 3;
+    function gridSeed(st) {
+      const h = Math.random();
+      st.mode = h < 0.7 ? GRID_DEAD : h < 0.88 ? GRID_WEAK : h < 0.97 ? GRID_SPUTTER : GRID_SURGE;
+      st.t = 0.05 + Math.random() * 4;
+      return st;
+    }
+    function gridStep(st, dt) {
+      st.t -= dt;
+      if (st.t > 0) return st.mode;
+      const r = Math.random();
+      if (st.mode === GRID_DEAD) {
+        if (r < 0.12) { st.mode = GRID_SPUTTER; st.t = 0.09 + Math.random() * 0.3; }
+        else if (r < 0.18) { st.mode = GRID_SURGE; st.t = 0.06 + Math.random() * 0.12; }
+        else if (r < 0.4) { st.mode = GRID_WEAK; st.t = 1.4 + Math.random() * 3.6; }
+        else st.t = 1.3 + Math.random() * 5.0;               // stay dead (long)
+      } else if (st.mode === GRID_SPUTTER) {
+        st.mode = Math.random() < 0.42 ? GRID_WEAK : GRID_DEAD;
+        st.t = st.mode === GRID_WEAK ? 0.7 + Math.random() * 2.6 : 1.1 + Math.random() * 4.2;
+      } else if (st.mode === GRID_SURGE) {
+        st.mode = GRID_DEAD; st.t = 2.4 + Math.random() * 7.0;  // snap back to black
+      } else {                                                  // WEAK
+        if (r < 0.16) { st.mode = GRID_SPUTTER; st.t = 0.08 + Math.random() * 0.26; }
+        else if (r < 0.21) { st.mode = GRID_SURGE; st.t = 0.06 + Math.random() * 0.1; }
+        else if (r < 0.55) st.t = 1.0 + Math.random() * 3.2;    // keep humming
+        else { st.mode = GRID_DEAD; st.t = 1.4 + Math.random() * 4.6; }
+      }
+      return st.mode;
+    }
+    // Per-frame brightness for a grid state — stepped hashes only, never a
+    // smooth sine. seed decorrelates neighbours so nothing blinks in rhythm.
+    function gridGain(mode, ts, seed) {
+      if (mode === GRID_DEAD) return 0.02;
+      if (mode === GRID_SURGE) {
+        const s = ((ts * 0.06 + seed * 17) | 0) & 1;   // 2-step arc waver
+        return s ? 2.6 : 1.7;
+      }
+      if (mode === GRID_SPUTTER) {
+        const s = ((ts * 0.022 + seed * 29) | 0) & 3;  // harsh 4-step stutter
+        return s === 1 ? 1.15 : s === 3 ? 0.85 : 0.06;
+      }
+      return 0.16 + 0.2 * winHash((seed * 131 + ((ts * 0.011) | 0)) | 0);  // stepped hum
+    }
+    // Short-circuit sparks: brief additive bursts popping off dying rooftops
+    // when the grid shorts. Fixed pool, zero per-frame allocation.
+    const SPARK_N = 28;
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xffd9a0, transparent: true, opacity: 0.95,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    });
+    const sparks = new THREE.InstancedMesh(box, sparkMat, SPARK_N);
+    sparks.frustumCulled = false;
+    sparks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    sparks.count = 0;
+    scene.add(sparks);
+    const sparkState = Array.from({ length: SPARK_N }, () => ({
+      alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1,
+    }));
+    let sparkAt = 0.6;
+    // One-shot springback: rewrite the exact decor baseline colors + static
+    // panel intensities, and kill the spark pool.
     function restoreCityWindows() {
       for (const e of cityWindows.meshes) {
         const arr = e.mesh.instanceColor && e.mesh.instanceColor.array;
@@ -231,6 +294,10 @@ export function createCityLife(THREE, ctx) {
         arr.set(e.base);
         e.mesh.instanceColor.needsUpdate = true;
       }
+      for (const d of cityDead) d.m.emissiveIntensity = d.base;
+      for (let i = 0; i < SPARK_N; i++) sparkState[i].alive = false;
+      sparks.count = 0;
+      sparks.instanceMatrix.needsUpdate = true;
       eerieApplied = false;
     }
     // ---- Town snow accumulation (SNOW dusting → SNOWSTORM blanket) ----
@@ -287,11 +354,15 @@ export function createCityLife(THREE, ctx) {
         m.color.set("#e9f1fa");
       }
     }
-    function updateEerieCity(ts) {
+    function updateEerieCity(dt, ts) {
       // Decor rebuild (theme switch) hands us fresh baseline meshes; nothing
       // to restore and stale refs must be dropped.
       if (cityWindows.gen !== eerieGen) { eerieGen = cityWindows.gen; eerieApplied = false; }
       let dropped = 0, dead = 0;
+      // District brownout: rare whole-grid sag paired with the vignette
+      // dread pulse + crimson strobe. Irregular — never rhythmic.
+      if (ts > brownAt) { brownUntil = ts + 600 + Math.random() * 1500; brownAt = ts + 8000 + Math.random() * 15000; }
+      const brown = ts < brownUntil ? 0.4 : 1;
       // Sickly color temperature: pull cyan/pink/indigo toward gangrenous
       // green-yellow so the whole skyline reads wrong.
       const SR = 0.78, SG = 1.0, SB = 0.82;
@@ -299,17 +370,41 @@ export function createCityLife(THREE, ctx) {
         const ic = e.mesh.instanceColor;
         if (!ic) continue;
         const arr = ic.array, base = e.base, n = e.count;
+        if (!e.grid || e.grid.n !== n) {
+          // Seed distribution: mostly dead from the first frame (no pop-in).
+          const mode = new Uint8Array(n), t = new Float32Array(n);
+          for (let i = 0; i < n; i++) {
+            const h = winHash(i * 3 + 11);
+            mode[i] = h < 0.68 ? GRID_DEAD : h < 0.86 ? GRID_WEAK : h < 0.96 ? GRID_SPUTTER : GRID_SURGE;
+            t[i] = 0.05 + h * 5;
+          }
+          e.grid = { n, mode, t };
+        }
+        const { mode, t } = e.grid;
         for (let i = 0; i < n; i++) {
-          const h = winHash(i);
-          // Erratic per-window stutter: fast nervous sine decides dropouts
-          // (s > 0.90) and surges (s < -0.96); between events the window
-          // breathes at 0.72..1.0 instead of steady glow.
-          const s = Math.sin(ts * (0.0016 + h * 0.0034) + h * 41.7);
-          let g = 0.72 + 0.28 * Math.sin(ts * 0.011 + h * 97.3);
-          if (s > 0.9) { g *= 0.04; dropped++; }          // window dies
-          else if (s < -0.96) { g *= 1.9; dropped++; }    // overbright surge
-          // Slow dark pulse sweeping the district (per-window phase offset).
-          g *= 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(ts * 0.00042 + h * 6.283));
+          t[i] -= dt;
+          if (t[i] <= 0) {
+            const r = Math.random(), m0 = mode[i];
+            if (m0 === GRID_DEAD) {
+              if (r < 0.12) { mode[i] = GRID_SPUTTER; t[i] = 0.09 + Math.random() * 0.3; }
+              else if (r < 0.18) { mode[i] = GRID_SURGE; t[i] = 0.06 + Math.random() * 0.12; }
+              else if (r < 0.4) { mode[i] = GRID_WEAK; t[i] = 1.4 + Math.random() * 3.6; }
+              else t[i] = 1.3 + Math.random() * 5.0;
+            } else if (m0 === GRID_SPUTTER) {
+              mode[i] = Math.random() < 0.42 ? GRID_WEAK : GRID_DEAD;
+              t[i] = mode[i] === GRID_WEAK ? 0.7 + Math.random() * 2.6 : 1.1 + Math.random() * 4.2;
+            } else if (m0 === GRID_SURGE) {
+              mode[i] = GRID_DEAD; t[i] = 2.4 + Math.random() * 7.0;
+            } else {
+              if (r < 0.16) { mode[i] = GRID_SPUTTER; t[i] = 0.08 + Math.random() * 0.26; }
+              else if (r < 0.21) { mode[i] = GRID_SURGE; t[i] = 0.06 + Math.random() * 0.1; }
+              else if (r < 0.55) t[i] = 1.0 + Math.random() * 3.2;
+              else { mode[i] = GRID_DEAD; t[i] = 1.4 + Math.random() * 4.6; }
+            }
+          }
+          const m = mode[i];
+          const g = gridGain(m, ts, winHash(i * 7 + 5)) * brown;
+          if (m === GRID_DEAD) dead++; else if (g > 0.5) dropped++;
           const j = i * 3;
           arr[j] = base[j] * g * SR;
           arr[j + 1] = base[j + 1] * g * SG;
@@ -318,15 +413,71 @@ export function createCityLife(THREE, ctx) {
         ic.needsUpdate = true;
       }
       eerieApplied = true;
-      // Neon signs: die for stretches, re-ignite with a surge. cityFlicker
-      // materials are recomputed from f.base every frame by the normal
-      // loop below — the eerie modifier rides on top and vanishes when the
-      // weather changes (no persistent state).
+      // Neon signs / holo panels: the normal loop rewrites intensities from
+      // base every frame — the grid state machine rides on top and vanishes
+      // when the weather changes (no persistent state).
       for (const f of cityFlicker) {
-        const d = Math.sin(ts * 0.0011 + f.ph * 3.1);
-        if (d > 0.8) { f.m.emissiveIntensity *= 0.04; dead++; }
-        else if (d > 0.7) f.m.emissiveIntensity *= 2.1;   // re-ignite surge
+        if (!f.grid) gridSeed(f.grid = { mode: 0, t: 0 });
+        const m = gridStep(f.grid, dt);
+        const g = gridGain(m, ts, f.ph * 13);
+        f.m.emissiveIntensity *= m === GRID_DEAD ? 0.03 : g;
+        if (m === GRID_DEAD) dead++; else if (g > 0.5) dropped++;
       }
+      // Hazard strobes: long dead stretches with rare sputter bursts.
+      for (const h of cityHazards) {
+        if (!h.grid) gridSeed(h.grid = { mode: 0, t: 0 });
+        const m = gridStep(h.grid, dt);
+        const g = gridGain(m, ts, h.ph * 7);
+        h.m.emissiveIntensity *= m === GRID_DEAD ? 0.05 : g;
+        if (m === GRID_DEAD) dead++; else if (g > 0.5) dropped++;
+      }
+      // Static sign/band/glyph panels (no per-frame writer): killed by the
+      // same state machine, restored one-shot in restoreCityWindows().
+      for (const d of cityDead) {
+        if (!d.grid) gridSeed(d.grid = { mode: 0, t: 0 });
+        const m = gridStep(d.grid, dt);
+        const g = gridGain(m, ts, d.ph * 11);
+        d.m.emissiveIntensity = d.base * (m === GRID_DEAD ? 0.03 : g);
+        if (m === GRID_DEAD) dead++; else if (g > 0.5) dropped++;
+      }
+      // Short-circuit spark bursts popping off dying rooftops.
+      sparkAt -= dt;
+      if (sparkAt <= 0 && cityBlocks.list.length) {
+        sparkAt = 0.5 + Math.random() * 1.8;
+        const e = cityBlocks.list[(Math.random() * cityBlocks.list.length) | 0];
+        const nn = 3 + ((Math.random() * 4) | 0);
+        for (let k = 0; k < nn; k++) {
+          let s = null;
+          for (let pi = 0; pi < SPARK_N; pi++) { const p = sparkState[pi]; if (!p.alive) { s = p; break; } }
+          if (!s) break;
+          s.alive = true;
+          s.x = e.x + (Math.random() - 0.5) * e.w * 0.6;
+          s.y = -0.5 + e.h + 0.15 + Math.random() * 0.25;
+          s.z = e.z + (Math.random() - 0.5) * e.w * 0.6;
+          s.vx = (Math.random() - 0.5) * 1.7;
+          s.vy = 0.7 + Math.random() * 1.7;
+          s.vz = (Math.random() - 0.5) * 1.7;
+          s.max = s.life = 0.18 + Math.random() * 0.3;
+        }
+      }
+      let sc = 0;
+      for (let i = 0; i < SPARK_N; i++) {
+        const s = sparkState[i];
+        if (!s.alive) continue;
+        s.vy -= 6.5 * dt;
+        s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+        s.life -= dt;
+        if (s.life <= 0 || s.y < -0.4) { s.alive = false; continue; }
+        const k = s.life / s.max;
+        const ss = 0.03 + 0.05 * k;
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(ss, ss, ss);
+        dummy.updateMatrix();
+        sparks.setMatrixAt(sc++, dummy.matrix);
+      }
+      sparks.count = sc;
+      sparks.instanceMatrix.needsUpdate = true;
       eerieDropped = dropped;
       eerieDead = dead;
     }
@@ -432,7 +583,7 @@ export function createCityLife(THREE, ctx) {
       // the weather changes away — no persistent visual state either way.
       const wEnv = WEATHER_REGISTRY[game.env.weather];
       const eerie = !!(wEnv && wEnv.brokenCity);
-      if (eerie) updateEerieCity(ts);
+      if (eerie) updateEerieCity(dt, ts);
       else if (eerieApplied) restoreCityWindows();
 
       // Town snow accumulation rides the same CYBER gate + springback rules.
@@ -527,6 +678,6 @@ export function createCityLife(THREE, ctx) {
     debug,
     mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, trainBodyMat, trainWinMat,
       trainRoofMat, trainDarkMat, trainHeadMat, carMat, canopyMat, thrusterMat,
-      gcarMat, pedMat, pedHeadMat, ...droneMats],
+      gcarMat, pedMat, pedHeadMat, sparkMat, ...droneMats],
   };
 }
