@@ -34,6 +34,12 @@ const RUST_UI: &str = include_str!("../ui/rust.html");
 /// compile time so the scratch image needs no static file layer. Rebuild
 /// with `npm --prefix ui run build` before `cargo build`.
 const UI_BUNDLE: &str = include_str!("../ui/dist/bundle.js");
+/// Upstream for /llm-status: halogen's Prometheus metrics. The browser can't
+/// poll it directly (no CORS headers, and the game page is https so an
+/// http:// endpoint would be mixed-content blocked), so the component fetches
+/// it server-side — allowed via allowed_outbound_hosts in spin.toml — and
+/// reduces it to the gauges the client's LLM-reactive mode needs.
+const LLM_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8731/metrics";
 /// Director head names + value strings — the /api/director and /api/meta wire
 /// contract; must match the renderer's world_axis! enums exactly.
 const HEADS: [(&str, &[&str]); 9] = [
@@ -103,6 +109,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             html(&with_banner(UI))
         }
         ("GET", "/healthz") => json(200, serde_json::json!({"status": "ok", "app": "worm-lab-spin"})),
+        ("GET", "/llm-status") => llm_status().await,
         ("GET", "/api") => {
             stats::bump(&stats::HTML);
             html(API_PAGE)
@@ -138,6 +145,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "endpoints": [
                     "GET /            game UI — theme-driven voxel client",
                     "GET /healthz     liveness",
+                    "GET /llm-status  halogen activity proxy (LLM-reactive mode)",
                     "GET /api         this page",
                     "GET /legacy      the original 2D client",
                     "GET /rust        Rust/wgpu voxel renderer (WIP port)",
@@ -275,6 +283,46 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 </ul>
 <p><a href="/">back to the game</a></p>
 "#;
+
+/// First numeric value on a `name value` metrics line. The name must be
+/// followed by a space or `{` so e.g. "requests_processing" never matches a
+/// longer "requests_processing_total". None of the gauges we read carry
+/// labels, so the value is simply the first whitespace-separated token.
+fn metric_value(text: &str, name: &str) -> Option<f64> {
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix(name) else { continue };
+        if !rest.starts_with(' ') && !rest.starts_with('{') { continue; }
+        if let Some(v) = rest.trim_start().split_whitespace().next() {
+            if let Ok(f) = v.parse::<f64>() { return Some(f); }
+        }
+    }
+    None
+}
+
+/// Same-origin proxy for halogen activity: {workers, deferred, kv_waiting,
+/// busy_for, engine_up}. Unreachable upstream degrades to {ok:false} — the
+/// client keeps its current behavior rather than punishing the game for a
+/// telemetry failure.
+async fn llm_status() -> anyhow::Result<WasipResponse> {
+    let value = match spin_sdk::http::get(LLM_METRICS_URL).await {
+        Ok(resp) => match resp.into_body().collect().await {
+            Ok(collected) => {
+                let text = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
+                serde_json::json!({
+                    "ok": true,
+                    "workers": metric_value(&text, "llamacpp:requests_processing").unwrap_or(0.0),
+                    "deferred": metric_value(&text, "llamacpp:requests_deferred").unwrap_or(0.0),
+                    "kv_waiting": metric_value(&text, "halogen:kv_pool_waiting_for_room").unwrap_or(0.0),
+                    "busy_for": metric_value(&text, "halogen:busy_for_seconds").unwrap_or(0.0),
+                    "engine_up": metric_value(&text, "halogen:engine_up").unwrap_or(0.0),
+                })
+            }
+            Err(e) => serde_json::json!({"ok": false, "error": format!("body: {e:?}")}),
+        },
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:?}")}),
+    };
+    json(200, value)
+}
 
 fn director_patch(text: &str) -> serde_json::Value {
     let idx = brains::director(text);

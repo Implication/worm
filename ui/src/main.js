@@ -4,9 +4,10 @@ import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES } from './data
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame } from './game.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
+import { setLlmEnabled, llmState } from './llm-source.js';
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -239,6 +240,25 @@ document.getElementById("btn-pulse").addEventListener("click", () => {
   }
 });
 
+// LLM drive: the worm moves with halogen inference load — frozen when idle,
+// faster and more chaotic as workers pile up. Separate from the reactive
+// toggle: this drives MOVEMENT, Reactive drives the visual storm.
+let llmOn = false;
+document.getElementById("btn-llm").addEventListener("click", () => {
+  llmOn = !llmOn;
+  setLlmEnabled(llmOn);
+  const btn = document.getElementById("btn-llm");
+  btn.textContent = llmOn ? "LLM: On" : "LLM: Off";
+  btn.classList.toggle("w-btn-primary", llmOn);
+  if (llmOn) {
+    sfx.play("ui");
+    const rs = window.__reactiveState ? window.__reactiveState() : null;
+    showToast(rs && rs.enabled
+      ? "LLM drive on — the worm moves with halogen load"
+      : "LLM drive on — enable Reactive to see load storms too");
+  }
+});
+
 function syncFreeCamBtn() {
   const b = document.getElementById("btn-freecam");
   const on = !!(voxel3D && voxel3D.freeCam);
@@ -343,6 +363,13 @@ window.onload = async () => {
   initCollapsibles();
   sfx.init();
   initReactive();
+  // Debug/test hooks for the LLM drive lane.
+  window.__llmToggle = () => document.getElementById("btn-llm").click();
+  window.__llmState = llmState;
+  window.__wormHead = () => ({ ...game.worm[0] });
+  // Deterministic step pump: headless virtual time starves rAF, so probes
+  // drive stepGame() synchronously instead of waiting on frames.
+  window.__stepWorm = (n = 1) => { for (let i = 0; i < n; i++) stepGame(); };
   await pickRenderer();
   resizeCanvas();
   syncWorldUI();

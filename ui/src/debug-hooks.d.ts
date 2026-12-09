@@ -1,8 +1,12 @@
-// Window debug hooks installed by eventbus.js / reactive.js (declared here
-// because types/globals.d.ts is owned by the app shell).
+// Window debug hooks installed by eventbus.js / reactive.js / main.js
+// (declared here because types/globals.d.ts is owned by the app shell).
 interface Window {
   __fireEvent?: (evt: Record<string, any>) => any;
   __eventLog?: () => any[];
   __reactiveToggle?: (on: boolean) => any;
   __reactiveState?: () => any;
+  __llmToggle?: () => any;
+  __llmState?: () => any;
+  __wormHead?: () => { x: number, y: number };
+  __stepWorm?: (n?: number) => void;
 }
