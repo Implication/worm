@@ -68,7 +68,7 @@ function sandboxFoodSpot(head) {
     const r = 3 + Math.random() * 9;
     const x = head.x + Math.round(Math.cos(ang) * r);
     const y = head.y + Math.round(Math.sin(ang) * r);
-    if (cellBlocked(game.seed, x, y)) continue; // never spawn food under a block/pylon/slab
+    if (isPhaseable({ x, y })) continue; // never spawn food under a block/pylon/slab (phase zone)
     if (isOccupied(x, y)) continue;
     return { x, y };
   }
@@ -195,11 +195,44 @@ function hitsBody(x, y) {
   return false;
 }
 
+// ---- LETHAL vs PHASEABLE matter (worm#58) --------------------------------
+// Two domains, deliberately separate (issue #58's sensor/phase split-brain):
+//
+// LETHAL — kills on contact, and is the ONLY thing the escape probe reports:
+//   sandbox: self-body only (terrain is phase-through);
+//   arena:   bounds walls, rocks, self-body.
+// PHASEABLE — the sandbox cellBlocked zone (district blocks, neon pylons,
+//   low slabs). Movement phases straight through it and sensors keep reading
+//   it as danger on purpose (the pilot's avoidance reflexes are intentional —
+//   issue #58 red herring: do NOT add hard terrain collision), but escapes
+//   must be free to steer THROUGH it toward fruit.
+//
+// isDanger is the SENSOR domain (lethal + phaseable); isLethal is the
+// COLLISION/ESCAPE domain (lethal only). Movement and the stuck guard use
+// isLethal; computeSensors keeps isDanger unchanged.
+function isLethal(pos) {
+  if (!game.sandbox) {
+    if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
+    if (game.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+  }
+  return hitsBody(pos.x, pos.y);
+}
+
+// Phaseable matter: the sandbox cellBlocked zone (solid district blocks plus
+// cell-occupying pylons/slabs). Always false in the arena (no phase terrain).
+function isPhaseable(pos) {
+  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y);
+}
+
 function isDanger(pos) {
   if (game.sandbox) {
     // Infinite world: no bounds, no wrap, no arena rocks. Terrain solidity
     // comes from the pure world function, so sensor reads are correct even
     // for cells whose chunk was never streamed in (or was evicted).
+    // SENSOR domain (worm#58): phaseable terrain reads as danger HERE on
+    // purpose — the pilot's avoidance reflexes fight phase-through reality
+    // and that friction is exactly what the stuck guard exists to catch.
+    // Movement and escape headings use isLethal, never this.
     if (cellSolid(game.seed, pos.x, pos.y)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
@@ -208,15 +241,57 @@ function isDanger(pos) {
   return hitsBody(pos.x, pos.y);
 }
 
-// Open-space probe for the stuck guard (worm#45): is the cell `steps` ahead of
-// `head` in direction `dIdx` blocked (bounds/rocks/body)? Reuses nextPos so
-// WRAP/SOLID coordinate rules stay defined in exactly one place. In sandbox
-// isDanger reads the pure terrain function, so the probe matches AI sensor
-// truth — phase-through solids count as blocked for escape-heading choice.
+// Lethal-only probe for the stuck guard (worm#45, phase-aware since worm#58):
+// is the cell `steps` ahead of `head` in direction `dIdx` LETHAL (bounds/
+// rocks/body)? Reuses nextPos so WRAP/SOLID coordinate rules stay defined in
+// exactly one place. Phaseable matter is deliberately NOT reported: movement
+// phases through it, so escape headings stay free to punch straight through
+// phase-zone blocks toward the fruit — the old isDanger-reading probe treated
+// them as hard walls and made the guard circle terrain it could move through.
 function blockedAhead(head, dIdx, steps) {
   let p = head;
   for (let i = 0; i < steps; i++) p = nextPos(p, dIdx);
-  return isDanger(p);
+  return isLethal(p);
+}
+
+// Bounded self-body flood-fill (worm#58): how much NON-LETHAL space is
+// reachable from the cell ahead of `head` in direction `dIdx`? BFS over
+// lethal-free cells (phaseable terrain included — the worm moves through it),
+// capped at FLOOD_CAP cells so the score stays cheap during escapes. A
+// heading that coils into the worm's own body (or a pocket) reaches far less
+// area; the guard uses the score only to break fruit-alignment ties (its
+// FRUIT_WEIGHT dominates any capped area value).
+const FLOOD_CAP = 48;
+function openArea(head, dIdx) {
+  const start = nextPos(head, dIdx);
+  if (isLethal(start)) return 0;
+  const seen = new Set([`${start.x},${start.y}`]);
+  const queue = [start];
+  let reached = 0;
+  while (queue.length > 0 && reached < FLOOD_CAP) {
+    const p = queue.shift();
+    reached++;
+    for (let d = 0; d < 4; d++) {
+      const np = nextPos(p, d);
+      const k = `${np.x},${np.y}`;
+      if (seen.has(k) || isLethal(np)) continue;
+      seen.add(k);
+      queue.push(np);
+    }
+  }
+  return reached;
+}
+
+// Nearest fruit to `head` (Manhattan), or null when the field is empty. Feeds
+// the stuck guard's phase-aware escape steering (worm#58) and the sensors.
+function nearestFood(head) {
+  let best = null;
+  let bestDist = 1e9;
+  for (const f of game.foods) {
+    const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
+    if (d < bestDist) { bestDist = d; best = { x: f.x, y: f.y }; }
+  }
+  return best;
 }
 
 function computeSensors() {
@@ -230,12 +305,7 @@ function computeSensors() {
   const dangerR = isDanger(nextPos(head, dR)) ? 1 : 0;
 
   // Nearest food
-  let target = game.foods[0] || { x: 10, y: 8 };
-  let bestDist = 1e9;
-  for (const f of game.foods) {
-    const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
-    if (d < bestDist) { bestDist = d; target = f; }
-  }
+  const target = nearestFood(head) || { x: 10, y: 8 };
   const dx = target.x - head.x;
   const dy = target.y - head.y;
   // Project onto local heading frame (forward dot, right dot)
@@ -335,29 +405,34 @@ function stepGame() {
   // Stuck guard (worm#45), AI runs only: the pilot is stateless over the
   // 8-sensor contract and cannot see "I am going in circles" — with sandbox
   // phase-through terrain its danger-avoidance fights reality and the worm
-  // wedges into oscillation. Detect no-fruit / no-displacement wedges here
-  // (after the driver and chaos have chosen, before movement), force the
-  // most-open heading and hold it until progress resumes. Every episode is
-  // captured into the training corpus.
+  // wedges into oscillation. Detect no-fruit / no-displacement / state-
+  // recurrence wedges here (after the driver and chaos have chosen, before
+  // movement), force an escape heading and hold it until progress resumes.
+  // Since worm#58 the guard also steers: `blocked` reports LETHAL matter
+  // only (phaseable terrain reads open — escapes punch through it), `target`
+  // is the nearest fruit (held escapes re-steer at it every tick) and `area`
+  // is the bounded self-body flood-fill score (coils rank low). Every episode
+  // is captured into the training corpus.
   if (game.aiMode && game.stuck) {
     const verdict = game.stuck.tick({
       head: game.worm[0],
       dirIdx: game.dirIdx,
       sensors,
       blocked: blockedAhead,
+      target: nearestFood(game.worm[0]),
+      area: openArea,
     });
     if (verdict.dir !== null) game.dirIdx = verdict.dir;
   }
 
   // Movement. Sandbox: terrain is phase-THROUGH — the worm glides straight
   // over solid cells and the renderer sells it with a themed glitch-hologram
-  // phase effect (SANDBOX_SKINS.phase); only self-collision kills,
-  // classic-snake style. Sensors (isDanger/computeSensors) still read
-  // cellSolid unchanged — the AI sees solids, it just phases through them.
+  // phase effect (SANDBOX_SKINS.phase); only LETHAL matter kills (sandbox:
+  // self-body; arena: bounds/rocks/body — see isLethal), classic-snake style.
+  // Sensors (isDanger/computeSensors) still read cellSolid unchanged — the
+  // AI sees solids, it just phases through them.
   const next = nextPos(game.worm[0], game.dirIdx);
-  if (game.sandbox) {
-    if (hitsBody(next.x, next.y)) { killWorm(); return; }
-  } else if (isDanger(next)) { killWorm(); return; }
+  if (isLethal(next)) { killWorm(); return; }
 
   game.worm.unshift(next);
   const fIdx = game.foods.findIndex(f => f.x === next.x && f.y === next.y);
