@@ -10,16 +10,18 @@
 //   2. Huge orbiting debris field around the funnel — dark steel slabs and
 //      neon data shards at wizard scale, plus glitching "data shard" boxes
 //      that teleport and flash (cybernetic storm identity).
-//   3. 2-4 baby cyber-twisters roaming the mid-ground environment ring
-//      (r=18..60 around the origin, never inside the arena bounds): compact
-//      rotating dust vortices kicking up dull rock debris, plain and natural
-//      — no emissive/neon at twister scale (Dusk review: the jagged neon
-//      read badly small). The cyber identity lives on the big tornado only.
-//      VISUAL ONLY — gameplay, movement, sensors and structures are never
-//      touched; nothing can be knocked over.
-//   4. Street-level wind streaks swirling cyclonically around the board,
-//      gust-modulated, so the wind feels physical at ground level.
-// The rig owns its own light particle systems; the shared precipitation
+//   3. 6-8 baby tornadoes scattered around the city ring (r=18..60 around
+//      the origin, never inside the arena bounds |x|<=11, |z|<=8): mini
+//      versions of the big funnel's stacked/segmented construction — varied
+//      heights/widths (tall+thin and short+wide), varied segment counts, a
+//      few slightly tilted — each kicking up spiralling rock debris. PLAIN
+//      dull rock per Dusk's retraction: no emissive, no neon, no jagged
+//      glowing lines at twister scale. The cyber identity lives on the big
+//      tornado only. VISUAL ONLY — gameplay/sensors/structures untouched.
+//      (Dusk round 3: the neon blue/pink wind-streak system was REMOVED —
+//      "color lines of shit ... get rid of those ... more baby tornado
+//      versions of the big tornado".)
+// The rig owns its own particle systems; the shared precipitation
 // particle code in renderer.js is untouched.
 
 // Funnel constants: placed far out on the horizon (outside the cloud deck
@@ -31,14 +33,19 @@ const TORN_R0 = 3.2, TORN_R1 = 15.5;
 const TORN_RINGS = [2, 5, 8, 11, 13];       // segment indices carrying a neon edge ring
 const DEBRIS_N = 72;
 const SHARD_N = 24;
-const TWISTERS = 3;
-const TW_SEGS = 7;
-const TW_DEB_PER = 16;
-const STREAK_N = 56;
+const TWISTERS = 7;
+const MAX_TW_SEGS = 11;
+const TW_DEB_PER = 12;
 // Twisters live OUT in the environment: a mid-ground ring r=18..60 around the
 // origin (near/around the tornado's zone), never inside the arena bounds
-// (|x| <= COLS/2 = 11, |z| <= ROWS/2 = 8). Waypoints are ring samples.
+// (|x| <= 11, |z| <= 8). Scattered spots — four in the forward arc that the
+// default camera looks through (bearing ~232°, same side as the big tornado),
+// three further around the ring for depth when orbiting.
 const TW_RING_IN = 18, TW_RING_OUT = 60;
+const TW_SPOTS = [
+  { a: 3.75, r: 26 }, { a: 3.98, r: 34 }, { a: 4.19, r: 45 }, { a: 4.40, r: 55 },
+  { a: 2.10, r: 30 }, { a: 2.90, r: 42 }, { a: 5.40, r: 38 },
+];
 // Dull rock/dust palette for the baby twisters — plain and natural, no
 // emissive, no neon (the cyber identity lives on the big horizon tornado).
 const ROCK = ["#4b5563", "#3f4756", "#57534e", "#44403c"];
@@ -76,13 +83,9 @@ export function createHurricaneStorm(THREE, ctx) {
   const twDebMat = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 0.95, metalness: 0.0, fog: false,
   });
-  const streakMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.3,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  const mats = [funnelMat, ringMat, debrisMat, shardMat, twFunnelMat, twDebMat, streakMat];
+  const mats = [funnelMat, ringMat, debrisMat, shardMat, twFunnelMat, twDebMat];
 
-  // ---- instanced meshes (7 draw calls total) --------------------------------
+  // ---- instanced meshes (6 draw calls total) --------------------------------
   const funnel = new THREE.InstancedMesh(unitCyl, funnelMat, TORN_SEGS);
   funnel.frustumCulled = false;
   funnel.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -105,7 +108,7 @@ export function createHurricaneStorm(THREE, ctx) {
   shards.renderOrder = 3;
   group.add(shards);
 
-  const twFunnel = new THREE.InstancedMesh(unitCyl, twFunnelMat, TWISTERS * TW_SEGS);
+  const twFunnel = new THREE.InstancedMesh(unitCyl, twFunnelMat, TWISTERS * MAX_TW_SEGS);
   twFunnel.frustumCulled = false;
   twFunnel.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(twFunnel);
@@ -115,12 +118,6 @@ export function createHurricaneStorm(THREE, ctx) {
   twDeb.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   twDeb.renderOrder = 4;
   group.add(twDeb);
-
-  const streaks = new THREE.InstancedMesh(box, streakMat, STREAK_N);
-  streaks.frustumCulled = false;
-  streaks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  streaks.renderOrder = 5;
-  group.add(streaks);
 
   // ---- static per-instance colors (set once; never touched per frame) ------
   for (let i = 0; i < DEBRIS_N; i++) {
@@ -145,11 +142,6 @@ export function createHurricaneStorm(THREE, ctx) {
     twDeb.setColorAt(i, tmpColor);
   }
   if (twDeb.instanceColor) twDeb.instanceColor.needsUpdate = true;
-  for (let i = 0; i < STREAK_N; i++) {
-    tmpColor.set(i % 4 === 3 ? "#ec4899" : i % 2 ? "#67e8f9" : "#22d3ee");
-    streaks.setColorAt(i, tmpColor);
-  }
-  if (streaks.instanceColor) streaks.instanceColor.needsUpdate = true;
 
   // ---- dynamic state (pre-allocated; update() never allocates) -------------
   const segState = Array.from({ length: TORN_SEGS }, (_, i) => {
@@ -190,43 +182,71 @@ export function createHurricaneStorm(THREE, ctx) {
   }
   for (const s of shardState) { respawnShard(s); s.t = Math.random() * s.life; }
 
-  // Twisters roam in POLAR coordinates inside the annulus r=18..60 around the
-  // origin — mid-ground environment, never inside the arena bounds
+  // Baby tornadoes roam in POLAR coordinates inside the annulus r=18..60
+  // around the origin — mid-ground environment, never inside the arena bounds
   // (|x| <= 11, |z| <= 8). Polar motion guarantees r >= TW_RING_IN at all
   // times (straight-line waypoints could chord through the arena interior),
   // so max(|x|,|z|) >= 18/√2 ≈ 12.7 > 11 always holds.
-  const twState = Array.from({ length: TWISTERS }, (_, i) => ({
-    a: (i / TWISTERS) * Math.PI * 2 + Math.random() * 0.8,
-    r: TW_RING_IN + Math.random() * (TW_RING_OUT - TW_RING_IN),
-    da: (0.02 + Math.random() * 0.05) * (i % 2 ? 1 : -1),
-    dr: (Math.random() - 0.5) * 0.8,
-    retarget: 1 + Math.random() * 2,
-    x: 0, z: 0, spin: Math.random() * Math.PI * 2,
-  }));
+  // Each twister is a mini version of the big funnel's stacked/segmented
+  // construction: per-twister profile (segment count, height, radii, tilt)
+  // precomputed once — no clones, no per-frame allocations.
+  const TW_PROFILES = [
+    { segs: 9, h: 8.5, r0: 0.50, r1: 2.2, tilt: 0.00, spin: 1.6 },  // tall + thin
+    { segs: 6, h: 4.2, r0: 0.70, r1: 2.9, tilt: 0.18, spin: 2.2 },  // short + wide, tilted
+    { segs: 11, h: 9.5, r0: 0.40, r1: 1.7, tilt: -0.12, spin: 1.3 }, // tallest, thin, leaned
+    { segs: 7, h: 5.5, r0: 0.60, r1: 2.4, tilt: 0.00, spin: 1.9 },
+    { segs: 5, h: 3.4, r0: 0.80, r1: 2.6, tilt: 0.22, spin: 2.6 },  // stubby, tilted
+    { segs: 8, h: 7.0, r0: 0.50, r1: 2.0, tilt: 0.00, spin: 1.7 },
+    { segs: 10, h: 8.0, r0: 0.45, r1: 1.9, tilt: -0.20, spin: 1.4 }, // tall, leaned the other way
+  ];
+  const twState = Array.from({ length: TWISTERS }, (_, i) => {
+    const spot = TW_SPOTS[i % TW_SPOTS.length];
+    const p = TW_PROFILES[i % TW_PROFILES.length];
+    const segH = p.h / p.segs;
+    // Precompute the stepped funnel (same construction as the big tornado:
+    // radius eases from r0 to r1 along the height).
+    const segR = new Float32Array(MAX_TW_SEGS);
+    const segY = new Float32Array(MAX_TW_SEGS);
+    for (let si = 0; si < p.segs; si++) {
+      const t = si / (p.segs - 1);
+      segR[si] = p.r0 + (p.r1 - p.r0) * Math.pow(t, 0.85);
+      segY[si] = segH * (si + 0.5);
+    }
+    return {
+      a: spot.a, r: spot.r,
+      da: (0.015 + Math.random() * 0.03) * (i % 2 ? 1 : -1),
+      dr: (Math.random() - 0.5) * 0.5,
+      retarget: 1 + Math.random() * 2,
+      x: 0, z: 0, spin: Math.random() * Math.PI * 2,
+      segs: p.segs, h: p.h, segH, tilt: p.tilt, spinRate: p.spin,
+      segR, segY,
+    };
+  });
   function retargetTwister(tw) {
-    tw.da = (0.02 + Math.random() * 0.05) * (Math.random() < 0.5 ? 1 : -1);
-    tw.dr = (Math.random() - 0.5) * 0.8;
-    tw.retarget = 2.5 + Math.random() * 3;
+    tw.da = (0.015 + Math.random() * 0.03) * (Math.random() < 0.5 ? 1 : -1);
+    tw.dr = (Math.random() - 0.5) * 0.5;
+    tw.retarget = 3 + Math.random() * 4;
   }
   for (const tw of twState) {
     tw.x = Math.cos(tw.a) * tw.r;
     tw.z = Math.sin(tw.a) * tw.r;
   }
 
-  const twDebState = Array.from({ length: TWISTERS * TW_DEB_PER }, () => ({
-    a: Math.random() * Math.PI * 2, R: 0.35 + Math.random() * 0.95,
-    y: Math.random() * 1.9, rise: 0.4 + Math.random() * 0.7,
-    w: 2.2 + Math.random() * 2.4,
-  }));
-
-  const streakState = Array.from({ length: STREAK_N }, (_, i) => ({
-    a: Math.random() * Math.PI * 2,
-    R: 2 + Math.random() * 13,
-    y: 0.12 + Math.random() * 1.3,
-    w: 0.4 + Math.random() * 0.7,
-    len: 0.7 + Math.random() * 1.5,
-    phase: Math.random() * Math.PI * 2,
-  }));
+  // Debris kick-up per twister: orbit radius and rise ceiling scale with the
+  // twister's own size so tall thin vortices throw higher, wider ones wider.
+  const twDebState = Array.from({ length: TWISTERS * TW_DEB_PER }, (_, idx) => {
+    const tw = twState[idx % TWISTERS];
+    const baseR = tw.segR[tw.segs - 1];
+    return {
+      a: Math.random() * Math.PI * 2,
+      R: baseR * (0.7 + Math.random() * 1.3),
+      y: Math.random() * tw.h * 0.35,
+      yMax: tw.h * (0.35 + Math.random() * 0.35),
+      rise: 0.5 + Math.random() * 0.9 + tw.h * 0.05,
+      w: 1.8 + Math.random() * 2.2,
+      sc: 0.07 + Math.random() * 0.07 + tw.h * 0.006,
+    };
+  });
 
   let active = false;
 
@@ -238,7 +258,7 @@ export function createHurricaneStorm(THREE, ctx) {
     const t = ts * 0.001;
     const f = flash > 0.01 ? flash : 0;
 
-    // Global cyclonic gust envelope — drives streaks + debris swirl.
+    // Global cyclonic gust envelope — drives debris swirl + twister drift.
     const gust = 1 + 0.45 * Math.sin(t * 0.7) + 0.25 * Math.sin(t * 2.3 + 1.7);
 
     // ---- distant tornado: stepped funnel + sway + counter-rotation --------
@@ -306,10 +326,13 @@ export function createHurricaneStorm(THREE, ctx) {
     shards.instanceMatrix.needsUpdate = true;
     shardMat.opacity = 0.55 + f * 0.4;
 
-    // ---- baby twisters roaming the environment ring (polar, r >= 18) ------
+    // ---- baby tornadoes roaming the environment ring (polar, r >= 18) ------
+    // Same stacked/segmented construction as the big funnel, at city scale:
+    // stepped radii, per-segment counter-spin, gentle sway and a fixed lean
+    // per twister. Plain dull rock — no emissive, no neon (Dusk retraction).
     for (let ti = 0; ti < TWISTERS; ti++) {
       const tw = twState[ti];
-      tw.spin += dt * 9;
+      tw.spin += dt * tw.spinRate * 4.5;
       tw.retarget -= dt;
       if (tw.retarget <= 0) retargetTwister(tw);
       tw.a += tw.da * dt * (0.8 + 0.4 * gust);
@@ -318,32 +341,35 @@ export function createHurricaneStorm(THREE, ctx) {
       else if (tw.r > TW_RING_OUT) { tw.r = TW_RING_OUT; tw.dr = -Math.abs(tw.dr); }
       tw.x = Math.cos(tw.a) * tw.r;
       tw.z = Math.sin(tw.a) * tw.r;
-      const tilt = Math.sin(t * 1.3 + ti * 2.1) * 0.08;
-      for (let si = 0; si < TW_SEGS; si++) {
-        const r = 0.24 + si * 0.15;
+      // Lean grows with height (fixed direction per twister) + slow sway.
+      const leanX = Math.cos(tw.spin * 0.05) * tw.tilt;
+      const leanZ = Math.sin(tw.spin * 0.05) * tw.tilt;
+      for (let si = 0; si < tw.segs; si++) {
+        const sway = 0.035 * si;
         dummy.position.set(
-          tw.x + Math.sin(tw.spin + si * 0.9) * 0.05 * si + tilt * si * 0.3,
-          0.14 + si * 0.24,
-          tw.z + Math.cos(tw.spin + si * 0.9) * 0.05 * si);
-        dummy.rotation.set(tilt, tw.spin * (1.7 - si * 0.12), 0);
-        dummy.scale.set(r, 0.27, r);
+          tw.x + Math.sin(tw.spin + si * 0.9) * sway + leanX * tw.segY[si],
+          tw.segY[si],
+          tw.z + Math.cos(tw.spin + si * 0.9) * sway + leanZ * tw.segY[si]);
+        dummy.rotation.set(0, tw.spin * (1.7 - si * 0.09) * (si % 2 ? 1 : -1), 0);
+        dummy.scale.set(tw.segR[si], tw.segH * 1.05, tw.segR[si]);
         dummy.updateMatrix();
-        twFunnel.setMatrixAt(ti * TW_SEGS + si, dummy.matrix);
+        twFunnel.setMatrixAt(ti * MAX_TW_SEGS + si, dummy.matrix);
       }
       // Kicked-up rock debris spiralling up around the vortex (plain dust,
-      // no glow — see Dusk review note at the top of this file).
+      // no glow — see Dusk review note at the top of this file). Ceiling and
+      // spread scale with the twister's own height/width.
       for (let di = 0; di < TW_DEB_PER; di++) {
         const p = twDebState[ti * TW_DEB_PER + di];
         p.a += p.w * gust * dt;
         p.y += p.rise * dt;
-        if (p.y > 2.1) { p.y = 0.08; p.R = 0.35 + Math.random() * 0.95; }
-        const spread = 1 + p.y * 0.35;
+        if (p.y > p.yMax) { p.y = 0.06 + Math.random() * 0.2; p.R = tw.segR[tw.segs - 1] * (0.7 + Math.random() * 1.3); }
+        const spread = 1 + (p.y / tw.h) * 0.5;
         dummy.position.set(
           tw.x + Math.cos(p.a) * p.R * spread,
           p.y,
           tw.z + Math.sin(p.a) * p.R * spread);
         dummy.rotation.set(0, p.a, 0);
-        const sc = 0.09 + 0.05 * Math.sin(t * 6 + di);
+        const sc = p.sc * (0.85 + 0.25 * Math.sin(t * 6 + di));
         dummy.scale.set(sc, sc, sc);
         dummy.updateMatrix();
         twDeb.setMatrixAt(ti * TW_DEB_PER + di, dummy.matrix);
@@ -351,20 +377,6 @@ export function createHurricaneStorm(THREE, ctx) {
     }
     twFunnel.instanceMatrix.needsUpdate = true;
     twDeb.instanceMatrix.needsUpdate = true;
-
-    // ---- street-level wind streaks (cyclonic swirl, gust-modulated) --------
-    for (let i = 0; i < STREAK_N; i++) {
-      const s = streakState[i];
-      s.a += s.w * gust * dt;
-      const R = s.R + Math.sin(t * 0.9 + s.phase) * 1.6;
-      dummy.position.set(Math.cos(s.a) * R, s.y + Math.sin(t * 1.7 + s.phase) * 0.12, Math.sin(s.a) * R);
-      dummy.rotation.set(0, -s.a, 0);   // tangential to the swirl
-      dummy.scale.set(s.len * (0.8 + 0.4 * gust), 0.045, 0.07);
-      dummy.updateMatrix();
-      streaks.setMatrixAt(i, dummy.matrix);
-    }
-    streaks.instanceMatrix.needsUpdate = true;
-    streakMat.opacity = 0.22 + 0.1 * gust * 0.5 + f * 0.2;
   }
 
   function debug() {
@@ -374,7 +386,9 @@ export function createHurricaneStorm(THREE, ctx) {
       tornadoSegs: TORN_SEGS, rings: TORN_RINGS.length,
       debris: DEBRIS_N, shards: SHARD_N,
       twisters: TWISTERS, twisterDebris: TWISTERS * TW_DEB_PER,
-      streaks: STREAK_N,
+      // Wind-streak particle system REMOVED per Dusk round-3 review
+      // ("color lines of shit ... get rid of those"). Assert streaks === 0.
+      streaks: 0,
       twRingIn: TW_RING_IN, twRingOut: TW_RING_OUT,
       // Twister material audit (Dusk review: no emissive/neon at twister
       // scale). funnelMat stays MeshStandardMaterial with emissive 0x000000;
@@ -384,14 +398,28 @@ export function createHurricaneStorm(THREE, ctx) {
       twDebAdditive: twDebMat.blending === THREE.AdditiveBlending,
       twDebTransparent: !!twDebMat.transparent,
       twFunnelColor: "#" + twFunnelMat.color.getHexString(),
-      twisterPos: [], tornadoTop: null, onScreen: 0,
+      twisterPos: [], twisterProfiles: [], twisterOnScreen: 0,
+      tornadoTop: null, onScreen: 0,
     };
-    for (const tw of twState) out.twisterPos.push([+tw.x.toFixed(2), +tw.z.toFixed(2)]);
+    for (const tw of twState) {
+      out.twisterPos.push([+tw.x.toFixed(2), +tw.z.toFixed(2)]);
+      const rec = { segs: tw.segs, h: tw.h, tilt: tw.tilt, r: +tw.r.toFixed(1) };
+      if (ctx.camera) {
+        const pv = new THREE.Vector3(tw.x, tw.h * 0.5, tw.z).project(ctx.camera);
+        rec.ndc = [+pv.x.toFixed(2), +pv.y.toFixed(2)];
+      }
+      out.twisterProfiles.push(rec);
+    }
     const v = new THREE.Vector3(TORN_POS.x, TORN_H * 0.5, TORN_POS.z);
     out.tornadoTop = [+TORN_POS.x, +TORN_H, +TORN_POS.z];
     if (ctx.camera) {
       v.project(ctx.camera);
       if (v.x >= -1 && v.x <= 1 && v.y >= -1 && v.z < 1) out.onScreen++;
+      // Count twisters visible from the current camera (mid-funnel height).
+      for (const tw of twState) {
+        v.set(tw.x, tw.h * 0.5, tw.z).project(ctx.camera);
+        if (v.x >= -1 && v.x <= 1 && v.y >= -1 && v.z < 1) out.twisterOnScreen++;
+      }
     }
     return out;
   }
