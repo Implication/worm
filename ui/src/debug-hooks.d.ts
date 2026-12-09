@@ -15,4 +15,7 @@ interface Window {
   __sandboxState?: () => any;
   __stepSandbox?: (n?: number) => any;
   __sandboxDriveThroughSolid?: (maxSteps?: number) => any;
+  __stuckState?: () => any;
+  __stuckCorpus?: () => string;
+  __stuckCorpusClear?: () => void;
 }

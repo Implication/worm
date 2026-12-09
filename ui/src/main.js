@@ -6,6 +6,7 @@ import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox } from './game.js';
 import { cellSolid, SAFE_RADIUS } from './sandbox.js';
+import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
@@ -501,6 +502,14 @@ window.__voxelStep = (n = 1, dt = 1 / 60) => {
 // Weather-physics step pump: the same synchronous render advance (rAF never
 // fires under --virtual-time-budget probes), named for weather drivers.
 window.__stepWeather = (n = 1, dt = 1 / 60) => { window.__voxelStep(n, dt); };
+
+// Stuck-guard hooks (worm#45): headless wedge repro + training-corpus export.
+// __stuckState() reports live detector state (ticksSinceFruit, window
+// displacement, escaping/cooldown); __stuckCorpus() returns JSONL — one stuck
+// episode per line (schema + training-pair conversion: train/stuck-corpus.md).
+window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
+window.__stuckCorpus = () => corpusJSONL();
+window.__stuckCorpusClear = () => { clearCorpus(); };
 
 // Boot
 window.onload = async () => {

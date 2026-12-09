@@ -2,6 +2,7 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, SANDBOX_THEMES } from './data.js';
 import { cellSolid, cellBlocked, propAt } from './sandbox.js';
 import { runPilotStep } from './pilot.js';
+import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
 
@@ -30,6 +31,9 @@ const game = {
   // inference work in flight, speedMul divides the step interval, chaos =
   // per-step probability of an erratic 90° turn.
   llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number } | null} */ (null),
+  // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
+  // Recreated per run in resetGame(); owns the stuck-episode training corpus.
+  stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -118,6 +122,12 @@ function syncFoodCount() {
 }
 
 function resetGame() {
+  // Stuck guard (worm#45): fold any open stuck episode into the corpus, then
+  // start the new run with a fresh detector. World tag marks the lane —
+  // infinite sandbox world vs bounded arena — and the sandbox seed rides
+  // along so corpus episodes stay reproducible.
+  if (game.stuck) game.stuck.onReset(game.worm[0] || null);
+  game.stuck = createStuckGuard({ world: game.sandbox ? "sandbox" : "arena", seed: game.sandbox ? game.seed : null });
   if (game.sandbox) {
     // Infinite world: spawn at the origin (inside the deterministic safe
     // zone from sandbox.js) heading right.
@@ -198,6 +208,17 @@ function isDanger(pos) {
   return hitsBody(pos.x, pos.y);
 }
 
+// Open-space probe for the stuck guard (worm#45): is the cell `steps` ahead of
+// `head` in direction `dIdx` blocked (bounds/rocks/body)? Reuses nextPos so
+// WRAP/SOLID coordinate rules stay defined in exactly one place. In sandbox
+// isDanger reads the pure terrain function, so the probe matches AI sensor
+// truth — phase-through solids count as blocked for escape-heading choice.
+function blockedAhead(head, dIdx, steps) {
+  let p = head;
+  for (let i = 0; i < steps; i++) p = nextPos(p, dIdx);
+  return isDanger(p);
+}
+
 function computeSensors() {
   const head = game.worm[0];
   const dS = game.dirIdx;
@@ -252,6 +273,7 @@ function spawnBurst(gx, gy, color) {
 function killWorm() {
   sfx.play("death");
   if (rendererMode === "3d" && voxel3D) voxel3D.death(game.worm[0]);
+  if (game.stuck) game.stuck.onDeath(game.worm[0]);
   if (game.aiMode) {
     // Auto-respawn smoothly in AI mode so the page always stays alive!
     resetGame();
@@ -267,8 +289,9 @@ function stepGame() {
   // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
   if (game.llmDrive && game.llmDrive.frozen) return;
 
+  let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
-    const sensors = computeSensors();
+    sensors = computeSensors();
     const { action, probs } = runPilotStep(sensors);
     if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
     else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
@@ -309,6 +332,23 @@ function stepGame() {
     }
   }
 
+  // Stuck guard (worm#45), AI runs only: the pilot is stateless over the
+  // 8-sensor contract and cannot see "I am going in circles" — with sandbox
+  // phase-through terrain its danger-avoidance fights reality and the worm
+  // wedges into oscillation. Detect no-fruit / no-displacement wedges here
+  // (after the driver and chaos have chosen, before movement), force the
+  // most-open heading and hold it until progress resumes. Every episode is
+  // captured into the training corpus.
+  if (game.aiMode && game.stuck) {
+    const verdict = game.stuck.tick({
+      head: game.worm[0],
+      dirIdx: game.dirIdx,
+      sensors,
+      blocked: blockedAhead,
+    });
+    if (verdict.dir !== null) game.dirIdx = verdict.dir;
+  }
+
   // Movement. Sandbox: terrain is phase-THROUGH — the worm glides straight
   // over solid cells and the renderer sells it with a themed glitch-hologram
   // phase effect (SANDBOX_SKINS.phase); only self-collision kills,
@@ -326,6 +366,7 @@ function stepGame() {
     spawnBurst(next.x, next.y, pal.food);
     if (rendererMode === "3d" && voxel3D) voxel3D.chew();
     game.foods.splice(fIdx, 1);
+    if (game.stuck) game.stuck.onFruit(next);
     game.score += 10;
     if (game.score > game.best) game.best = game.score;
     document.getElementById("score-val").textContent = String(game.score);
