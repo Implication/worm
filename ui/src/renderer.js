@@ -220,6 +220,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // worst-case part count of any FRUIT_SHAPES entry times the food cap.
       const matAppleLite = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.05, emissiveIntensity: 0.35 });
       const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
+      // Apple-stem material kept separate from matStem (pumpkin head) so the
+      // fruit haze treatment never touches the worm (Dusk: fruit only).
+      const matAppleStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
       const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
       const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
       const matChrome = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.28, metalness: 0.7 });
@@ -231,7 +234,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       pumpkinStem.visible = false;
       head.add(pumpkinStem);
       const roleMeshes = {};
-      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold, chrome: matChrome })) {
+      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matAppleStem, leaf: matLeaf, gold: matGold, chrome: matChrome })) {
         let maxParts = 1;
         for (const shape of Object.values(FRUIT_SHAPES)) {
           let n = 0;
@@ -441,7 +444,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         for (const m of [matHead, matBody, matSclera, matPupil, matMouth]) {
           if (m.fog !== wormFog) { m.fog = wormFog; m.needsUpdate = true; }
         }
-        for (const m of [matApple, matAppleLite, matStem, matLeaf, matGold]) {
+        for (const m of [matApple, matAppleLite, matAppleStem, matLeaf, matGold]) {
           if (m.fog !== fruitFog) { m.fog = fruitFog; m.needsUpdate = true; }
         }
       }
@@ -1186,7 +1189,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         scleraGeo.dispose();
