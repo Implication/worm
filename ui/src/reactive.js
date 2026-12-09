@@ -49,6 +49,15 @@ export function initReactive(opts = {}) {
     const v = vox();
     if (v && v.scene && v.scene.fog && baseline.fog) v.scene.fog.color.set(baseline.fog);
     baseline = null;
+    syncFrame();
+  }
+
+  // The renderer applies weather looks (rain count, fog density) inside its
+  // rAF-driven render(); headless/probe environments may not tick rAF, so
+  // push one frame here to make the reaction observable immediately.
+  function syncFrame() {
+    const v = vox();
+    if (v && v.render) v.render(performance.now(), 1 / 60);
   }
 
   function react(evt) {
@@ -65,6 +74,7 @@ export function initReactive(opts = {}) {
       const head = g.worm[0];
       v.burst(head.x, head.y, r.burstColor, r.burst, 1.2);
     }
+    syncFrame();
     reactions++;
   }
 
