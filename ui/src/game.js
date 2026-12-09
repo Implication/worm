@@ -1,6 +1,7 @@
 // Live worm game engine: state, ticks, spawning, wrap logic.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT } from './data.js';
 import { runPilotStep } from './pilot.js';
+import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
 
@@ -25,6 +26,9 @@ const game = {
   // inference work in flight, speedMul divides the step interval, chaos =
   // per-step probability of an erratic 90° turn.
   llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number } | null} */ (null),
+  // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
+  // Recreated per run in resetGame(); owns the stuck-episode training corpus.
+  stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -81,6 +85,11 @@ function syncFoodCount() {
 }
 
 function resetGame() {
+  // Stuck guard (worm#45): fold any open stuck episode into the corpus, then
+  // start the new run with a fresh detector. world is "arena" on this lane;
+  // the sandbox branch (#43) reports "sandbox" from its own resetGame.
+  if (game.stuck) game.stuck.onReset(game.worm[0] || null);
+  game.stuck = createStuckGuard({ world: "arena" });
   game.worm = [
     { x: 10, y: 8 },
     { x: 9, y: 8 },
@@ -119,6 +128,15 @@ function isDanger(pos) {
     if (game.worm[i].x === pos.x && game.worm[i].y === pos.y) return true;
   }
   return false;
+}
+
+// Open-space probe for the stuck guard (worm#45): is the cell `steps` ahead of
+// `head` in direction `dIdx` blocked (bounds/rocks/body)? Reuses nextPos so
+// WRAP/SOLID coordinate rules stay defined in exactly one place.
+function blockedAhead(head, dIdx, steps) {
+  let p = head;
+  for (let i = 0; i < steps; i++) p = nextPos(p, dIdx);
+  return isDanger(p);
 }
 
 function computeSensors() {
@@ -169,8 +187,9 @@ function stepGame() {
   // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
   if (game.llmDrive && game.llmDrive.frozen) return;
 
+  let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
-    const sensors = computeSensors();
+    sensors = computeSensors();
     const { action, probs } = runPilotStep(sensors);
     if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
     else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
@@ -199,10 +218,28 @@ function stepGame() {
     game.dirIdx = (game.dirIdx + (Math.random() < 0.5 ? 1 : 3)) % 4;
   }
 
+  // Stuck guard (worm#45), AI runs only: the pilot is stateless over the
+  // 8-sensor contract and cannot see "I am going in circles" — with sandbox
+  // phase-through terrain its danger-avoidance fights reality and the worm
+  // wedges into oscillation. Detect no-fruit / no-displacement wedges here
+  // (after the driver and chaos have chosen, before movement), force the
+  // most-open heading and hold it until progress resumes. Every episode is
+  // captured into the training corpus.
+  if (game.aiMode && game.stuck) {
+    const verdict = game.stuck.tick({
+      head: game.worm[0],
+      dirIdx: game.dirIdx,
+      sensors,
+      blocked: blockedAhead,
+    });
+    if (verdict.dir !== null) game.dirIdx = verdict.dir;
+  }
+
   const next = nextPos(game.worm[0], game.dirIdx);
   if (isDanger(next)) {
     sfx.play("death");
     if (rendererMode === "3d" && voxel3D) voxel3D.death(game.worm[0]);
+    if (game.stuck) game.stuck.onDeath(game.worm[0]);
     if (game.aiMode) {
       // Auto-respawn smoothly in AI mode so the page always stays alive!
       resetGame();
@@ -221,6 +258,7 @@ function stepGame() {
     spawnBurst(next.x, next.y, pal.food);
     if (rendererMode === "3d" && voxel3D) voxel3D.chew();
     game.foods.splice(fIdx, 1);
+    if (game.stuck) game.stuck.onFruit(next);
     game.score += 10;
     if (game.score > game.best) game.best = game.score;
     document.getElementById("score-val").textContent = String(game.score);

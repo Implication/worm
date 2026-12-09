@@ -11,4 +11,7 @@ interface Window {
   __wormHead?: () => { x: number, y: number };
   __stepWorm?: (n?: number) => void;
   __stepWeather?: (n?: number, dt?: number) => void;
+  __stuckState?: () => any;
+  __stuckCorpus?: () => string;
+  __stuckCorpusClear?: () => void;
 }
