@@ -442,7 +442,7 @@ export function build(ctx) {
   for (let x2 = -14.5; x2 <= 14.5; x2 += 1.7) dashes.push([x2, 12.6, 0.8, 0.16]);
   for (let z2 = -9.6; z2 <= 11.8; z2 += 1.6) dashes.push([16.5, z2, 0.16, 0.75]);
   for (let z2 = -10.2; z2 <= 11.9; z2 += 1.6) dashes.push([-12.9, z2, 0.16, 0.75]);
-  const dashMat = new THREE.MeshBasicMaterial({ color: CY, fog: false });
+  const dashMat = new THREE.MeshBasicMaterial({ color: CY, fog: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   decorMats.push(dashMat);
   const dashMesh = new THREE.InstancedMesh(box, dashMat, dashes.length);
   dashMesh.frustumCulled = false;
@@ -587,7 +587,7 @@ export function build(ctx) {
     [7.2, -9.7, 0.55, 0.4, "#0c3d4d"],
     [16.5, -19.5, 1.7, 1.1, "#1c2a63"],     // light spill under the garage
   ];
-  const pudMat = new THREE.MeshBasicMaterial({ fog: false });
+  const pudMat = new THREE.MeshBasicMaterial({ fog: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   decorMats.push(pudMat);
   const pudMesh = new THREE.InstancedMesh(box, pudMat, puddles.length);
   pudMesh.frustumCulled = false;

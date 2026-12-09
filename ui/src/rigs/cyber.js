@@ -83,6 +83,7 @@ export function createCyberRig(THREE, ctx) {
     const reticleMat = new THREE.MeshBasicMaterial({
       color: 0x22d3ee, fog: false, transparent: true, opacity: 0.45,
       blending: THREE.AdditiveBlending, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     });
     cyber.mats.push(reticleMat);
     const reticles = new THREE.InstancedMesh(box, reticleMat, RET_MAX);
