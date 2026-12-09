@@ -300,6 +300,103 @@ export function createCityLife(THREE, ctx) {
       sparks.instanceMatrix.needsUpdate = true;
       eerieApplied = false;
     }
+    // ---- EERIE derelict city life: stalled monorail, abandoned traffic,
+    // watching drones. Material colors restore one-shot when the weather
+    // (or theme) leaves; motion/counts recompute every frame, so there is
+    // no persistent state.
+    const DRONE_BASE = droneMats.map((m) => m.color.clone());
+    const TRAIN_HEAD_BASE = new THREE.Color("#fef9c3");
+    const TRAIN_WIN_BASE = new THREE.Color("#dff6ff");
+    const TRAIN_HEAD_DEAD = new THREE.Color("#2a2410");
+    const TRAIN_WIN_DIM = new THREE.Color("#39423a");
+    const DRONE_WARN = [new THREE.Color("#f43f5e"), new THREE.Color("#f59e0b"), new THREE.Color("#ef4444")];
+    const DRONE_DARK = new THREE.Color("#1a0d05");
+    let derelictApplied = false;
+    const trainState = [{ ph: 0, mode: 0, t: 2 }, { ph: 0.7, mode: 0, t: 5 }];
+    const droneState = DRONE_POS.map(() => ({ t: 1 + Math.random() * 5, jt: 0, jx: 0, jz: 0 }));
+    function restoreDerelict() {
+      trainHeadMat.color.copy(TRAIN_HEAD_BASE);
+      trainWinMat.color.copy(TRAIN_WIN_BASE);
+      for (let i = 0; i < drones.length; i++) drones[i].material.color.copy(DRONE_BASE[i]);
+      derelictApplied = false;
+    }
+    // ---- EERIE building distortion: subtle crooked leans, slumps and
+    // misaligned offsets + rare micro-shudder jolts. Reads the same
+    // cityBlocks entries the hurricane rig drives (EERIE/HURRICANE are
+    // mutually exclusive weathers, so no write contention); every touched
+    // block is rewritten to its exact recorded rest transform on weather
+    // change. Amplitudes stay sub-decimeter so the static window decals
+    // never visibly detach.
+    let distortGen = -1, distortApplied = false;
+    const DIST_MAX = 128;
+    const distJoltT = new Float32Array(DIST_MAX);
+    const distJoltA = new Float32Array(DIST_MAX);
+    function updateEerieDistort(dt, ts) {
+      const list = cityBlocks.list;
+      if (cityBlocks.gen !== distortGen) {
+        distortGen = cityBlocks.gen;
+        distortApplied = false;
+        for (let i = 0; i < DIST_MAX; i++) { distJoltT[i] = 1 + Math.random() * 9; distJoltA[i] = 0; }
+      }
+      const n = Math.min(list.length, DIST_MAX);
+      let blockDirty = false, ring2Dirty = false;
+      for (let i = 0; i < n; i++) {
+        const e = list[i];
+        const h1 = winHash(i * 31 + 7), h2 = winHash(i * 57 + 13), h3 = winHash(i * 91 + 29);
+        // Micro-shudder jolts: rare, fast-decaying structural groans.
+        distJoltT[i] -= dt;
+        if (distJoltT[i] <= 0) { distJoltT[i] = 3 + Math.random() * 14; distJoltA[i] = 1; }
+        distJoltA[i] *= Math.exp(-dt * 9);
+        const jt = Math.sin(ts * 0.12 + i * 2.7) * 0.035 * distJoltA[i];
+        const leanX = (h1 - 0.5) * 0.07;
+        const leanZ = (h2 - 0.5) * 0.07;
+        const sink = h3 < 0.4 ? h3 * 0.35 : 0;
+        const offX = (h2 - 0.5) * 0.2 + jt;
+        const offZ = (h1 - 0.5) * 0.2;
+        if (e.kind === 2) {
+          for (let pi = 0; pi < e.parts.length; pi++) {
+            const m = e.parts[pi], bs = e.base[pi];
+            m.position.set(bs[0] + offX, bs[1] - sink, bs[2] + offZ);
+          }
+        } else {
+          const mesh = e.kind === 0 ? cityBlocks.meshBlock : cityBlocks.meshRing2;
+          dummy.position.set(e.bx + offX, e.by - sink, e.bz + offZ);
+          dummy.rotation.set(leanX + jt * 0.3, (h3 - 0.5) * 0.06, leanZ);
+          dummy.scale.set(e.sx, e.sy, e.sz);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(e.idx, dummy.matrix);
+          if (e.kind === 0) blockDirty = true; else ring2Dirty = true;
+        }
+      }
+      if (blockDirty && cityBlocks.meshBlock) cityBlocks.meshBlock.instanceMatrix.needsUpdate = true;
+      if (ring2Dirty && cityBlocks.meshRing2) cityBlocks.meshRing2.instanceMatrix.needsUpdate = true;
+      distortApplied = true;
+    }
+    function restoreEerieDistort() {
+      const list = cityBlocks.list;
+      const n = Math.min(list.length, DIST_MAX);
+      let blockDirty = false, ring2Dirty = false;
+      for (let i = 0; i < n; i++) {
+        const e = list[i];
+        if (e.kind === 2) {
+          for (let pi = 0; pi < e.parts.length; pi++) {
+            const m = e.parts[pi], bs = e.base[pi];
+            m.position.set(bs[0], bs[1], bs[2]);
+          }
+        } else {
+          const mesh = e.kind === 0 ? cityBlocks.meshBlock : cityBlocks.meshRing2;
+          dummy.position.set(e.bx, e.by, e.bz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(e.sx, e.sy, e.sz);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(e.idx, dummy.matrix);
+          if (e.kind === 0) blockDirty = true; else ring2Dirty = true;
+        }
+      }
+      if (blockDirty && cityBlocks.meshBlock) cityBlocks.meshBlock.instanceMatrix.needsUpdate = true;
+      if (ring2Dirty && cityBlocks.meshRing2) cityBlocks.meshRing2.instanceMatrix.needsUpdate = true;
+      distortApplied = false;
+    }
     // ---- Town snow accumulation (SNOW dusting → SNOWSTORM blanket) ----
     // citySnow.caps holds the rooftop/street base transforms built by
     // decor/cyber.js; cover eases toward WEATHER_REGISTRY.snowCover and the
@@ -484,28 +581,61 @@ export function createCityLife(THREE, ctx) {
 
     function updateCityLife(dt, ts) {
       const on = game.env.theme === "CYBER";
-      trainA.visible = trailA.visible = trainB.visible = trailB.visible = on;
-      cars.count = on ? CAR_N : 0;
-      canopies.count = on ? CAR_N : 0;
-      thrusters.count = on ? CAR_N : 0;
-      fins.count = on ? CAR_N : 0;
-      gcars.count = on ? GCAR_N : 0;
+      const wEnv = WEATHER_REGISTRY[game.env.weather];
+      const eerie = on && !!(wEnv && wEnv.brokenCity);
+      trainA.visible = trainB.visible = on;
+      trailA.visible = trailB.visible = on && !eerie;  // dead trains leave no light trails
+      cars.count = on ? (eerie ? 2 : CAR_N) : 0;      // abandoned hovercars
+      canopies.count = cars.count;
+      thrusters.count = eerie ? 0 : cars.count;        // dead engines
+      fins.count = cars.count;
+      gcars.count = on && !eerie ? GCAR_N : 0;         // streets emptied
       pedBodies.count = on ? PED_TOTAL : 0;
       pedHeads.count = on ? PED_TOTAL : 0;
       for (const d of drones) d.visible = on;
-      if (!on) return;
+      if (!on) {
+        if (derelictApplied) restoreDerelict();
+        return;
+      }
 
       // Trains ping-pong along their chords so the wrap never pops on screen.
+      // EERIE: stalled on the tracks — frozen between rare lurching bursts,
+      // position quantized into mechanical steps, headlights sputtering and
+      // interior bands half-dead.
       const a = CITY.trackA, b = CITY.trackB;
-      const kA = (ts * 0.00011) % 2, triA = kA < 1 ? kA : 2 - kA;
-      trainA.position.set(a.x0 + triA * (a.x1 - a.x0), a.y, a.z);
-      trailA.position.set(trainA.position.x - 4.4 * (kA < 1 ? 1 : -1), a.y, a.z);
-      const kB = (ts * 0.00009 + 0.7) % 2, triB = kB < 1 ? kB : 2 - kB;
-      trainB.position.set(b.x, b.y, b.z0 + triB * (b.z1 - b.z0));
-      trailB.position.set(b.x, b.y, trainB.position.z - 4.4 * (kB < 1 ? 1 : -1));
+      if (eerie) {
+        for (let ti = 0; ti < 2; ti++) {
+          const st = trainState[ti];
+          st.t -= dt;
+          if (st.t <= 0) {
+            st.mode = st.mode === 0 ? 1 : 0;
+            st.t = st.mode === 1 ? 0.45 + Math.random() * 0.5 : 3.5 + Math.random() * 7;
+          }
+          if (st.mode === 1) st.ph = (st.ph + dt * 0.55) % 2;
+        }
+        const kA = trainState[0].ph, triA = kA < 1 ? kA : 2 - kA;
+        const qA = Math.floor(triA * 24) / 24;   // mechanical step quantization
+        trainA.position.set(a.x0 + qA * (a.x1 - a.x0), a.y, a.z);
+        const kB = trainState[1].ph, triB = kB < 1 ? kB : 2 - kB;
+        const qB = Math.floor(triB * 24) / 24;
+        trainB.position.set(b.x, b.y, b.z0 + qB * (b.z1 - b.z0));
+        // Dying headlights: stepped sputter between lit and burnt-out.
+        trainHeadMat.color.copy((((ts * 0.023) | 0) % 4) === 0 ? TRAIN_HEAD_DEAD : TRAIN_HEAD_BASE);
+        // Half-dead interior window bands.
+        trainWinMat.color.copy((((ts * 0.011) | 0) % 5) === 0 ? TRAIN_HEAD_DEAD : TRAIN_WIN_DIM);
+        derelictApplied = true;
+      } else {
+        const kA = (ts * 0.00011) % 2, triA = kA < 1 ? kA : 2 - kA;
+        trainA.position.set(a.x0 + triA * (a.x1 - a.x0), a.y, a.z);
+        trailA.position.set(trainA.position.x - 4.4 * (kA < 1 ? 1 : -1), a.y, a.z);
+        const kB = (ts * 0.00009 + 0.7) % 2, triB = kB < 1 ? kB : 2 - kB;
+        trainB.position.set(b.x, b.y, b.z0 + triB * (b.z1 - b.z0));
+        trailB.position.set(b.x, b.y, trainB.position.z - 4.4 * (kB < 1 ? 1 : -1));
+      }
 
       // Sky traffic: constant-speed lanes, wrapped at the span ends.
-      for (let i = 0; i < CAR_N; i++) {
+      // EERIE: the few remaining hovercars hang abandoned — frozen matrices.
+      if (!eerie) for (let i = 0; i < CAR_N; i++) {
         const st = carState[i], ln = CAR_LANES[st.lane];
         st.s += ln.speed * ln.dir * dt;
         if (st.s > ln.span) st.s = -ln.span;
@@ -535,7 +665,8 @@ export function createCityLife(THREE, ctx) {
       fins.instanceMatrix.needsUpdate = true;
 
       // Ground traffic wraps at its lane bounds so cars stay on pavement.
-      for (let i = 0; i < GCAR_N; i++) {
+      // EERIE: streets emptied (count 0 above) — nothing to advance.
+      if (!eerie) for (let i = 0; i < GCAR_N; i++) {
         const st = gcarState[i], ln = GCAR_LANES[st.lane];
         st.s += ln.speed * ln.dir * dt;
         if (st.s > ln.hi) st.s = ln.lo;
@@ -553,15 +684,35 @@ export function createCityLife(THREE, ctx) {
       }
       gcars.instanceMatrix.needsUpdate = true;
 
-      // Hover drones: gentle bob + occasional blink-off.
+      // Hover drones: gentle bob + occasional blink-off. EERIE: hanging
+      // motionless like they're watching the arena, then twitching/spasming
+      // with red-amber warning lights.
       for (let i = 0; i < drones.length; i++) {
         const d = drones[i], ph = i * 2.1;
-        d.position.y = DRONE_POS[i][1] + Math.sin(ts * 0.0016 + ph) * 0.22;
-        d.visible = Math.sin(ts * 0.004 + ph * 3.7) > -0.62;
+        if (eerie) {
+          const st = droneState[i];
+          st.t -= dt;
+          if (st.t <= 0) {
+            st.t = 1.6 + Math.random() * 6;
+            st.jt = 0.09;
+            st.jx = (Math.random() - 0.5) * 0.55;
+            st.jz = (Math.random() - 0.5) * 0.55;
+          }
+          st.jt -= dt;
+          const j = st.jt > 0 ? 1 : 0;
+          d.position.set(DRONE_POS[i][0] + st.jx * j, DRONE_POS[i][1], DRONE_POS[i][2] + st.jz * j);
+          const ws = ((ts * 0.019 + i * 37) | 0) % 5;
+          d.material.color.copy(ws === 0 ? DRONE_DARK : DRONE_WARN[i]);
+          derelictApplied = true;
+        } else {
+          d.position.set(DRONE_POS[i][0], DRONE_POS[i][1] + Math.sin(ts * 0.0016 + ph) * 0.22, DRONE_POS[i][2]);
+          d.visible = Math.sin(ts * 0.004 + ph * 3.7) > -0.62;
+        }
       }
 
-      // Beacon pulse + billboard flicker with rare cut-outs.
-      if (cityState.beaconMat) cityState.beaconMat.emissiveIntensity = 1.5 + 1.4 * Math.pow(Math.max(0, Math.sin(ts * 0.0028)), 3);
+      // Beacon pulse + billboard flicker with rare cut-outs. EERIE: the
+      // rooftop beacon dies to an ember.
+      if (cityState.beaconMat) cityState.beaconMat.emissiveIntensity = eerie ? 0.06 : 1.5 + 1.4 * Math.pow(Math.max(0, Math.sin(ts * 0.0028)), 3);
       for (const f of cityFlicker) {
         let v = f.base * (0.82 + 0.18 * Math.sin(ts * f.sp + f.ph));
         if (Math.sin(ts * 0.0009 + f.ph * 5.1) > 0.985) v *= 0.25;
@@ -581,10 +732,14 @@ export function createCityLife(THREE, ctx) {
       // neon death/surge modifiers multiply the just-written intensities;
       // those reset every frame, and window colors restore in one shot when
       // the weather changes away — no persistent visual state either way.
-      const wEnv = WEATHER_REGISTRY[game.env.weather];
-      const eerie = !!(wEnv && wEnv.brokenCity);
-      if (eerie) updateEerieCity(dt, ts);
-      else if (eerieApplied) restoreCityWindows();
+      if (eerie) {
+        updateEerieCity(dt, ts);
+        updateEerieDistort(dt, ts);
+      } else {
+        if (eerieApplied) restoreCityWindows();
+        if (distortApplied) restoreEerieDistort();
+        if (derelictApplied) restoreDerelict();
+      }
 
       // Town snow accumulation rides the same CYBER gate + springback rules.
       updateTownSnow(dt);
@@ -594,7 +749,7 @@ export function createCityLife(THREE, ctx) {
         const st = pedState[i], seg = st.seg;
         let sc = 1;
         if (st.state === 0) {
-          st.s += st.speed * st.dir * dt;
+          st.s += st.speed * st.dir * dt * (eerie ? 0.12 : 1);  // EERIE: uncanny shambling
           if (st.s > seg.hi) { st.s = seg.hi; st.dir = -1; }
           if (st.s < seg.lo) { st.s = seg.lo; st.dir = 1; }
           st.cool -= dt;
@@ -619,7 +774,7 @@ export function createCityLife(THREE, ctx) {
           sc = Math.min(1, st.t);
           if (st.t >= 1) { st.state = 0; st.cool = 2.5; }
         }
-        const bob = st.state === 0 ? Math.abs(Math.sin(st.s * 5 + st.phase)) * 0.045 : 0;
+        const bob = st.state === 0 ? Math.abs(Math.sin(st.s * 5 + st.phase)) * (eerie ? 0.015 : 0.045) : 0;
         const y = -0.5 + 0.13 * sc + bob;
         if (seg.axis === "z") dummy.position.set(seg.off, y, st.s);
         else dummy.position.set(st.s, y, seg.off);
@@ -636,7 +791,7 @@ export function createCityLife(THREE, ctx) {
       // bob — no doors up here, they just work their hobbies.
       for (let i = 0; i < RPED_N; i++) {
         const st = rpedState[i], seg = st.spot;
-        st.s += st.speed * st.dir * dt;
+        st.s += st.speed * st.dir * dt * (eerie ? 0.1 : 1);
         if (st.s > seg.hi) { st.s = seg.hi; st.dir = -1; }
         if (st.s < seg.lo) { st.s = seg.lo; st.dir = 1; }
         const bob = Math.abs(Math.sin(st.s * 6 + st.phase)) * 0.04;
@@ -670,6 +825,8 @@ export function createCityLife(THREE, ctx) {
       snowCover: +citySnow.cover.toFixed(3),
       snowCaps: citySnow.mesh ? citySnow.mesh.count : 0,
       gen: cityWindows.gen,
+      distort: distortApplied,
+      derelict: derelictApplied,
     };
   }
 
