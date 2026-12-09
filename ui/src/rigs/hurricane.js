@@ -8,17 +8,19 @@
 //      slow sway and counter-rotating segments. fog:false so it reads
 //      massive across the storm fog instead of dissolving into it.
 //   2. Huge orbiting debris field around the funnel — dark steel slabs and
-//      neon data shards atWizard scale, plus glitching "data shard" boxes
+//      neon data shards at wizard scale, plus glitching "data shard" boxes
 //      that teleport and flash (cybernetic storm identity).
-//   3. 2-4 baby cyber-twisters wandering the city streets: compact rotating
-//      debris vortices kicking up glowing particles, occasionally brushing
-//      past the building ring. VISUAL ONLY — gameplay, movement, sensors and
-//      structures are never touched; nothing can be knocked over.
+//   3. 2-4 baby cyber-twisters roaming the mid-ground environment ring
+//      (r=18..60 around the origin, never inside the arena bounds): compact
+//      rotating dust vortices kicking up dull rock debris, plain and natural
+//      — no emissive/neon at twister scale (Dusk review: the jagged neon
+//      read badly small). The cyber identity lives on the big tornado only.
+//      VISUAL ONLY — gameplay, movement, sensors and structures are never
+//      touched; nothing can be knocked over.
 //   4. Street-level wind streaks swirling cyclonically around the board,
 //      gust-modulated, so the wind feels physical at ground level.
 // The rig owns its own light particle systems; the shared precipitation
 // particle code in renderer.js is untouched.
-import { COLS, ROWS } from '../data.js';
 
 // Funnel constants: placed far out on the horizon (outside the cloud deck
 // band r 68-104 it punches through the storm clouds, which reads correct).
@@ -33,9 +35,13 @@ const TWISTERS = 3;
 const TW_SEGS = 7;
 const TW_DEB_PER = 16;
 const STREAK_N = 56;
-// Street-corner waypoints just inside/at the building ring so twisters
-// "brush past" decor without any gameplay interaction.
-const BRUSH_POINTS = [[-12.5, -4], [12.5, 3.5], [1.5, -9], [-4, 8.5], [13, -6.5]];
+// Twisters live OUT in the environment: a mid-ground ring r=18..60 around the
+// origin (near/around the tornado's zone), never inside the arena bounds
+// (|x| <= COLS/2 = 11, |z| <= ROWS/2 = 8). Waypoints are ring samples.
+const TW_RING_IN = 18, TW_RING_OUT = 60;
+// Dull rock/dust palette for the baby twisters — plain and natural, no
+// emissive, no neon (the cyber identity lives on the big horizon tornado).
+const ROCK = ["#4b5563", "#3f4756", "#57534e", "#44403c"];
 const NEON = ["#22d3ee", "#ec4899", "#a5b4fc", "#67e8f9"];
 const STEEL = ["#131c33", "#1e293b", "#0b1226"];
 
@@ -65,12 +71,10 @@ export function createHurricaneStorm(THREE, ctx) {
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const twFunnelMat = new THREE.MeshStandardMaterial({
-    color: 0x101a33, roughness: 0.85, metalness: 0.2, flatShading: true,
-    emissive: 0x155e75, emissiveIntensity: 0.5, fog: false,
+    color: 0x4b5563, roughness: 0.95, metalness: 0.0, flatShading: true, fog: false,
   });
-  const twDebMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.85,
-    blending: THREE.AdditiveBlending, depthWrite: false,
+  const twDebMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.95, metalness: 0.0, fog: false,
   });
   const streakMat = new THREE.MeshBasicMaterial({
     color: 0xffffff, fog: false, transparent: true, opacity: 0.3,
@@ -137,7 +141,7 @@ export function createHurricaneStorm(THREE, ctx) {
   }
   if (shards.instanceColor) shards.instanceColor.needsUpdate = true;
   for (let i = 0; i < TWISTERS * TW_DEB_PER; i++) {
-    tmpColor.set(NEON[i % NEON.length]);
+    tmpColor.set(ROCK[i % ROCK.length]);
     twDeb.setColorAt(i, tmpColor);
   }
   if (twDeb.instanceColor) twDeb.instanceColor.needsUpdate = true;
@@ -186,23 +190,28 @@ export function createHurricaneStorm(THREE, ctx) {
   }
   for (const s of shardState) { respawnShard(s); s.t = Math.random() * s.life; }
 
+  // Twisters roam in POLAR coordinates inside the annulus r=18..60 around the
+  // origin — mid-ground environment, never inside the arena bounds
+  // (|x| <= 11, |z| <= 8). Polar motion guarantees r >= TW_RING_IN at all
+  // times (straight-line waypoints could chord through the arena interior),
+  // so max(|x|,|z|) >= 18/√2 ≈ 12.7 > 11 always holds.
   const twState = Array.from({ length: TWISTERS }, (_, i) => ({
-    x: (Math.random() - 0.5) * (COLS - 6), z: (Math.random() - 0.5) * (ROWS - 5),
-    tx: 0, tz: 0, retarget: 0, speed: 1.1 + Math.random() * 0.8,
-    spin: Math.random() * Math.PI * 2, brush: false,
+    a: (i / TWISTERS) * Math.PI * 2 + Math.random() * 0.8,
+    r: TW_RING_IN + Math.random() * (TW_RING_OUT - TW_RING_IN),
+    da: (0.02 + Math.random() * 0.05) * (i % 2 ? 1 : -1),
+    dr: (Math.random() - 0.5) * 0.8,
+    retarget: 1 + Math.random() * 2,
+    x: 0, z: 0, spin: Math.random() * Math.PI * 2,
   }));
   function retargetTwister(tw) {
-    if (Math.random() < 0.3) {
-      const b = BRUSH_POINTS[(Math.random() * BRUSH_POINTS.length) | 0];
-      tw.tx = b[0]; tw.tz = b[1]; tw.brush = true;
-    } else {
-      tw.tx = (Math.random() - 0.5) * (COLS - 4);
-      tw.tz = (Math.random() - 0.5) * (ROWS - 4);
-      tw.brush = false;
-    }
+    tw.da = (0.02 + Math.random() * 0.05) * (Math.random() < 0.5 ? 1 : -1);
+    tw.dr = (Math.random() - 0.5) * 0.8;
     tw.retarget = 2.5 + Math.random() * 3;
   }
-  for (const tw of twState) { retargetTwister(tw); tw.retarget = 0.5 + Math.random() * 2; }
+  for (const tw of twState) {
+    tw.x = Math.cos(tw.a) * tw.r;
+    tw.z = Math.sin(tw.a) * tw.r;
+  }
 
   const twDebState = Array.from({ length: TWISTERS * TW_DEB_PER }, () => ({
     a: Math.random() * Math.PI * 2, R: 0.35 + Math.random() * 0.95,
@@ -297,18 +306,18 @@ export function createHurricaneStorm(THREE, ctx) {
     shards.instanceMatrix.needsUpdate = true;
     shardMat.opacity = 0.55 + f * 0.4;
 
-    // ---- baby cyber-twisters wandering the streets -------------------------
+    // ---- baby twisters roaming the environment ring (polar, r >= 18) ------
     for (let ti = 0; ti < TWISTERS; ti++) {
       const tw = twState[ti];
       tw.spin += dt * 9;
       tw.retarget -= dt;
-      const dx = tw.tx - tw.x, dz = tw.tz - tw.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 0.6 || tw.retarget <= 0) retargetTwister(tw);
-      else {
-        tw.x += (dx / dist) * tw.speed * dt;
-        tw.z += (dz / dist) * tw.speed * dt;
-      }
+      if (tw.retarget <= 0) retargetTwister(tw);
+      tw.a += tw.da * dt * (0.8 + 0.4 * gust);
+      tw.r += tw.dr * dt;
+      if (tw.r < TW_RING_IN) { tw.r = TW_RING_IN; tw.dr = Math.abs(tw.dr); }
+      else if (tw.r > TW_RING_OUT) { tw.r = TW_RING_OUT; tw.dr = -Math.abs(tw.dr); }
+      tw.x = Math.cos(tw.a) * tw.r;
+      tw.z = Math.sin(tw.a) * tw.r;
       const tilt = Math.sin(t * 1.3 + ti * 2.1) * 0.08;
       for (let si = 0; si < TW_SEGS; si++) {
         const r = 0.24 + si * 0.15;
@@ -321,7 +330,8 @@ export function createHurricaneStorm(THREE, ctx) {
         dummy.updateMatrix();
         twFunnel.setMatrixAt(ti * TW_SEGS + si, dummy.matrix);
       }
-      // Kicked-up glowing debris spiralling up around the vortex.
+      // Kicked-up rock debris spiralling up around the vortex (plain dust,
+      // no glow — see Dusk review note at the top of this file).
       for (let di = 0; di < TW_DEB_PER; di++) {
         const p = twDebState[ti * TW_DEB_PER + di];
         p.a += p.w * gust * dt;
@@ -365,6 +375,15 @@ export function createHurricaneStorm(THREE, ctx) {
       debris: DEBRIS_N, shards: SHARD_N,
       twisters: TWISTERS, twisterDebris: TWISTERS * TW_DEB_PER,
       streaks: STREAK_N,
+      twRingIn: TW_RING_IN, twRingOut: TW_RING_OUT,
+      // Twister material audit (Dusk review: no emissive/neon at twister
+      // scale). funnelMat stays MeshStandardMaterial with emissive 0x000000;
+      // twDebMat is plain MeshStandardMaterial, NOT additive blending.
+      twFunnelEmissive: "#" + twFunnelMat.emissive.getHexString(),
+      twFunnelEmissiveI: twFunnelMat.emissiveIntensity,
+      twDebAdditive: twDebMat.blending === THREE.AdditiveBlending,
+      twDebTransparent: !!twDebMat.transparent,
+      twFunnelColor: "#" + twFunnelMat.color.getHexString(),
       twisterPos: [], tornadoTop: null, onScreen: 0,
     };
     for (const tw of twState) out.twisterPos.push([+tw.x.toFixed(2), +tw.z.toFixed(2)]);
