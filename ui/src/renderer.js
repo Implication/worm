@@ -574,6 +574,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
+      window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem("worm-clouds") !== "0"); } catch (e) { /* private mode */ }

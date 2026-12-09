@@ -21,8 +21,13 @@
 //      (Dusk round 3: the neon blue/pink wind-streak system was REMOVED —
 //      "color lines of shit ... get rid of those ... more baby tornado
 //      versions of the big tornado".)
+//   4. Building reaction: city blocks within a twister's reach shudder and
+//      shed tinted base dust, then spring back to their exact rest transform
+//      (Dusk round 4: tornadoes going THROUGH buildings "which doesn't make
+//      sense to see"). Registry: cityBlocks in decor/cyber.js.
 // The rig owns its own particle systems; the shared precipitation
 // particle code in renderer.js is untouched.
+import { cityBlocks } from "../decor/cyber.js";
 
 // Funnel constants: placed far out on the horizon (outside the cloud deck
 // band r 68-104 it punches through the storm clouds, which reads correct).
@@ -51,6 +56,19 @@ const TW_SPOTS = [
 const ROCK = ["#4b5563", "#3f4756", "#57534e", "#44403c"];
 const NEON = ["#22d3ee", "#ec4899", "#a5b4fc", "#67e8f9"];
 const STEEL = ["#131c33", "#1e293b", "#0b1226"];
+// ---- Building reaction (Dusk: tornadoes going THROUGH buildings) ----------
+// cityBlocks (decor/cyber.js) registers every CYBER city block; when a baby
+// twister passes close by, the block shudders (sub-decimeter jitter + a
+// whisper of lean, amplitude proportional to closeness) and kicks up dust
+// tinted with the block's own base color. Fast attack, slow spring release;
+// every block springs back to its EXACT rest transform on deactivate, so
+// nothing is ever left mid-wobble across weather changes. Visual only.
+const BLD_MAX = 96;        // pool size; the registry holds 70 blocks
+const BLD_REACH = 3.5;     // wobble range from the building edge (Dusk: ~2-4 units)
+const BLD_PUSH_GAP = 1.6;  // path-skirt gap: twisters deflect off edges, not through
+const BLD_SHAKE_CAP = 10;  // hard cap on simultaneous reactors
+const BLD_DUST = 56;       // base-dust mote pool
+const BLD_DUST_PER = 5;    // motes per shaking building
 
 export function createHurricaneStorm(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor } = ctx;
@@ -83,9 +101,12 @@ export function createHurricaneStorm(THREE, ctx) {
   const twDebMat = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 0.95, metalness: 0.0, fog: false,
   });
-  const mats = [funnelMat, ringMat, debrisMat, shardMat, twFunnelMat, twDebMat];
+  const bldDustMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.95, metalness: 0.0, fog: false,
+  });
+  const mats = [funnelMat, ringMat, debrisMat, shardMat, twFunnelMat, twDebMat, bldDustMat];
 
-  // ---- instanced meshes (6 draw calls total) --------------------------------
+  // ---- instanced meshes (7 draw calls total) --------------------------------
   const funnel = new THREE.InstancedMesh(unitCyl, funnelMat, TORN_SEGS);
   funnel.frustumCulled = false;
   funnel.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -118,6 +139,25 @@ export function createHurricaneStorm(THREE, ctx) {
   twDeb.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   twDeb.renderOrder = 4;
   group.add(twDeb);
+
+  // Building-base dust: one instanced draw, motes assigned to shaking
+  // buildings on the fly (tinted with each block's own base color).
+  const bldDust = new THREE.InstancedMesh(box, bldDustMat, BLD_DUST);
+  bldDust.frustumCulled = false;
+  bldDust.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  group.add(bldDust);
+  // Start every mote hidden (zero scale, parked below the world) so the
+  // InstancedMesh never flashes unit cubes at the origin before first use.
+  dummy.position.set(0, -999, 0);
+  dummy.rotation.set(0, 0, 0);
+  dummy.scale.setScalar(0);
+  dummy.updateMatrix();
+  for (let i = 0; i < BLD_DUST; i++) {
+    bldDust.setMatrixAt(i, dummy.matrix);
+    bldDust.setColorAt(i, tmpColor.set("#9fb0c8"));
+  }
+  bldDust.instanceMatrix.needsUpdate = true;
+  if (bldDust.instanceColor) bldDust.instanceColor.needsUpdate = true;
 
   // ---- static per-instance colors (set once; never touched per frame) ------
   for (let i = 0; i < DEBRIS_N; i++) {
@@ -248,10 +288,72 @@ export function createHurricaneStorm(THREE, ctx) {
     };
   });
 
+  // ---- building reaction state (pooled; rebuilt only on decor gen change) --
+  const bAmp = new Float32Array(BLD_MAX);      // current wobble amplitude 0..1
+  const bPh = new Float32Array(BLD_MAX);       // per-building jitter phase
+  const bDirty = new Uint8Array(BLD_MAX);      // non-rest transform written
+  const bDustCount = new Int32Array(BLD_MAX);  // motes assigned per building
+  let bGenSeen = -1;                           // cityBlocks.gen this state belongs to
+  let bCount = 0;                              // active registry length
+  let shakeDirtyCount = 0;                     // blocks mid-wobble right now
+  let lastShakeMax = 0, lastShakeCount = 0, lastDustActive = 0;  // debug mirrors
+  const bldDustState = Array.from({ length: BLD_DUST }, () => ({
+    b: -1, a: 0, R: 0, y: 0, yMax: 1, rise: 0, w: 0, sc: 0,
+  }));
+  const dustTint = new THREE.Color("#9fb0c8"); // slate lightener for dark block colors
+
+  // Probe hook (same spirit as window.__forceBolt): pin a twister at a world
+  // position so headless probes can drive a deterministic close pass. Pinned
+  // means retarget is pushed to infinity — the twister holds station until
+  // moved again or the rig deactivates.
+  function placeTwister(i, x, z) {
+    const tw = twState[i];
+    if (!tw) return false;
+    tw.a = Math.atan2(z, x);
+    tw.r = Math.min(TW_RING_OUT, Math.max(TW_RING_IN, Math.hypot(x, z)));
+    tw.x = Math.cos(tw.a) * tw.r;
+    tw.z = Math.sin(tw.a) * tw.r;
+    tw.da = 0; tw.dr = 0;
+    tw.retarget = 1e9;
+    return true;
+  }
+
+  // Spring every shaken building back to its exact rest transform. Called on
+  // deactivate and on dispose so nothing is ever left mid-wobble.
+  function restoreAll() {
+    for (let i = 0; i < bCount; i++) {
+      if (!bDirty[i]) continue;
+      const e = cityBlocks.list[i];
+      if (!e) continue;
+      if (e.kind === 2) {
+        for (let pi = 0; pi < e.parts.length; pi++) {
+          const m = e.parts[pi], bs = e.base[pi];
+          m.position.set(bs[0], bs[1], bs[2]);
+          m.rotation.set(0, 0, 0);
+        }
+      } else {
+        const mesh = e.kind === 0 ? cityBlocks.meshBlock : cityBlocks.meshRing2;
+        dummy.position.set(e.bx, e.by, e.bz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(e.sx, e.sy, e.sz);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(e.idx, dummy.matrix);
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+      bAmp[i] = 0;
+      bDirty[i] = 0;
+    }
+    shakeDirtyCount = 0;
+    lastShakeMax = 0; lastShakeCount = 0; lastDustActive = 0;
+    for (const p of bldDustState) p.b = -1;
+  }
+
   let active = false;
 
   function update(dt, ts, flash) {
-    active = game.env.theme === "CYBER" && game.env.weather === "HURRICANE";
+    const nowActive = game.env.theme === "CYBER" && game.env.weather === "HURRICANE";
+    if (!nowActive && active) restoreAll();  // spring everything back before going dark
+    active = nowActive;
     group.visible = active;
     if (!active) return;
 
@@ -377,6 +479,170 @@ export function createHurricaneStorm(THREE, ctx) {
     }
     twFunnel.instanceMatrix.needsUpdate = true;
     twDeb.instanceMatrix.needsUpdate = true;
+
+    // ---- building reaction: wobble + base dust + path skirt ----------------
+    // Dusk: tornadoes going THROUGH buildings "which doesn't make sense to
+    // see". Any city block within BLD_REACH of a twister shudders — small
+    // positional jitter plus a whisper of lean, amplitude proportional to
+    // closeness — and sheds dust tinted with the block's own base color.
+    // Pooled state, capped reactor count, zero per-frame allocation.
+    const list = cityBlocks.list;
+    if (cityBlocks.gen !== bGenSeen) {
+      // Decor rebuilt (theme round-trip): stale meshes are gone, fresh ones
+      // sit at their rest transforms — reset state, no restore needed.
+      bGenSeen = cityBlocks.gen;
+      bCount = Math.min(list.length, BLD_MAX);
+      bAmp.fill(0); bDirty.fill(0); bDustCount.fill(0);
+      for (let i = 0; i < BLD_MAX; i++) bPh[i] = (i * 2.3999632) % 6.2832;
+      for (const p of bldDustState) p.b = -1;
+      shakeDirtyCount = 0;
+    }
+    // Path skirt (cheap polish): when drift would carry a twister into a
+    // building, nudge it along the edge instead. Position-only push — the
+    // twister loop's r-clamp still owns the arena invariant next frame.
+    for (let ti = 0; ti < TWISTERS; ti++) {
+      const tw = twState[ti];
+      let near = -1, nd = BLD_PUSH_GAP;
+      for (let i = 0; i < bCount; i++) {
+        const e = list[i];
+        const d = Math.hypot(tw.x - e.x, tw.z - e.z) - e.w * 0.5;
+        if (d < nd) { nd = d; near = i; }
+      }
+      if (near < 0) continue;
+      const e = list[near];
+      const dx = tw.x - e.x, dz = tw.z - e.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      const kick = (BLD_PUSH_GAP - nd) * 2.2 * dt;
+      const nx = dx / dist, nz = dz / dist;
+      const ca = Math.cos(tw.a), sa = Math.sin(tw.a);
+      tw.r += (nx * ca + nz * sa) * kick;
+      tw.a += (-nx * sa + nz * ca) * kick / Math.max(tw.r, 1);
+    }
+    // Wobble pass: amplitude eases toward the proximity target — fast attack
+    // (wind hits), slow spring release (settles back). At zero the written
+    // transform IS the rest transform (every jitter term vanishes), then the
+    // dirty flag clears: full recovery, provably.
+    let nShake = 0, maxAmp = 0, shakeCount = 0;
+    let blockDirty = false, ring2Dirty = false;
+    for (let i = 0; i < bCount; i++) {
+      const e = list[i];
+      const hw = e.w * 0.5;
+      let tgt = 0;
+      for (let ti = 0; ti < TWISTERS; ti++) {
+        const tw = twState[ti];
+        const d = Math.hypot(tw.x - e.x, tw.z - e.z) - hw;
+        if (d < BLD_REACH) {
+          const q = 1 - Math.max(0, d) / BLD_REACH;
+          if (q > tgt) tgt = q;
+        }
+      }
+      if (tgt > 0) {
+        if (nShake >= BLD_SHAKE_CAP) tgt = 0;
+        else nShake++;
+      }
+      const a0 = bAmp[i];
+      let a1 = a0 + (tgt - a0) * Math.min(1, dt * (tgt > a0 ? 7 : 2.4));
+      if (a1 < 0.004) a1 = 0;
+      if (a1 === 0 && !bDirty[i]) continue;  // at rest, nothing written yet
+      const ph = bPh[i];
+      const hf = 1 + e.h * 0.04;             // taller blocks shudder more
+      const jx = Math.sin(t * 34 + ph) * 0.075 * a1 * hf;
+      const jz = Math.cos(t * 29 + ph * 1.3) * 0.075 * a1 * hf;
+      const jy = Math.sin(t * 41 + ph * 0.6) * 0.02 * a1;
+      const tilt = Math.sin(t * 26 + ph * 0.7) * 0.018 * a1;
+      if (e.kind === 2) {
+        // Mesh-group block: jitter the parts around their recorded rests.
+        for (let pi = 0; pi < e.parts.length; pi++) {
+          const m = e.parts[pi], bs = e.base[pi];
+          m.position.set(bs[0] + jx, bs[1] + jy, bs[2] + jz);
+        }
+      } else {
+        // Instanced block: rewrite just this instance's matrix.
+        const mesh = e.kind === 0 ? cityBlocks.meshBlock : cityBlocks.meshRing2;
+        dummy.position.set(e.bx + jx, e.by + jy, e.bz + jz);
+        dummy.rotation.set(tilt * 0.6, 0, tilt);
+        dummy.scale.set(e.sx, e.sy, e.sz);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(e.idx, dummy.matrix);
+        if (e.kind === 0) blockDirty = true; else ring2Dirty = true;
+      }
+      if (a1 === 0) {
+        if (bDirty[i]) { bDirty[i] = 0; shakeDirtyCount--; }
+      } else if (!bDirty[i]) { bDirty[i] = 1; shakeDirtyCount++; }
+      bAmp[i] = a1;
+      if (a1 > 0.05) shakeCount++;
+      if (a1 > maxAmp) maxAmp = a1;
+    }
+    if (blockDirty) cityBlocks.meshBlock.instanceMatrix.needsUpdate = true;
+    if (ring2Dirty) cityBlocks.meshRing2.instanceMatrix.needsUpdate = true;
+    lastShakeMax = maxAmp;
+    lastShakeCount = shakeCount;
+    // Base dust: motes orbit each shaking block's feet, tinted with the
+    // block's own color lightened toward slate (dark navy would vanish at
+    // night otherwise). Assign above 0.12 amp, release below 0.06 — the
+    // hysteresis stops mote flicker at the threshold.
+    bDustCount.fill(0);
+    for (let s = 0; s < BLD_DUST; s++) {
+      const p = bldDustState[s];
+      if (p.b >= 0) {
+        if (bAmp[p.b] <= 0.06) p.b = -1;      // block settled — release
+        else bDustCount[p.b]++;
+      }
+    }
+    let colorDirty = false, dustActive = 0, dustCursor = 0;
+    for (let i = 0; i < bCount; i++) {
+      if (bAmp[i] <= 0.12) continue;
+      while (bDustCount[i] < BLD_DUST_PER) {
+        let slot = -1;
+        for (let k = 0; k < BLD_DUST; k++) {
+          const s = (dustCursor + k) % BLD_DUST;
+          if (bldDustState[s].b < 0) { slot = s; dustCursor = (s + 1) % BLD_DUST; break; }
+        }
+        if (slot < 0) break;                  // pool exhausted — fine
+        const p = bldDustState[slot];
+        const e = list[i];
+        p.b = i;
+        p.a = Math.random() * Math.PI * 2;
+        p.R = Math.max(e.w, 1) * (0.55 + Math.random() * 0.5);
+        p.y = 0.05 + Math.random() * 0.3;
+        p.yMax = 0.9 + e.h * 0.07 + Math.random() * 0.5;
+        p.rise = 0.4 + Math.random() * 0.7;
+        p.w = (2.2 + Math.random() * 2.6) * (Math.random() < 0.5 ? 1 : -1);
+        p.sc = 0.07 + Math.random() * 0.09;
+        tmpColor.set(e.c).lerp(dustTint, 0.55);
+        bldDust.setColorAt(slot, tmpColor);
+        colorDirty = true;
+        bDustCount[i]++;
+      }
+    }
+    for (let s = 0; s < BLD_DUST; s++) {
+      const p = bldDustState[s];
+      if (p.b < 0) {
+        dummy.position.set(0, -999, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(0);
+        dummy.updateMatrix();
+        bldDust.setMatrixAt(s, dummy.matrix);
+        continue;
+      }
+      const e = list[p.b];
+      p.a += p.w * gust * dt;
+      p.y += p.rise * dt;
+      if (p.y > p.yMax) {
+        p.y = 0.05 + Math.random() * 0.25;
+        p.R = Math.max(e.w, 1) * (0.55 + Math.random() * 0.5);
+      }
+      const fade = Math.min(1, bAmp[p.b] * 3) * (1 - 0.45 * (p.y / p.yMax));
+      dummy.position.set(e.x + Math.cos(p.a) * p.R, p.y, e.z + Math.sin(p.a) * p.R);
+      dummy.rotation.set(0, p.a, 0);
+      dummy.scale.setScalar(p.sc * fade);
+      dummy.updateMatrix();
+      bldDust.setMatrixAt(s, dummy.matrix);
+      dustActive++;
+    }
+    bldDust.instanceMatrix.needsUpdate = true;
+    if (colorDirty && bldDust.instanceColor) bldDust.instanceColor.needsUpdate = true;
+    lastDustActive = dustActive;
   }
 
   function debug() {
@@ -400,6 +666,13 @@ export function createHurricaneStorm(THREE, ctx) {
       twFunnelColor: "#" + twFunnelMat.color.getHexString(),
       twisterPos: [], twisterProfiles: [], twisterOnScreen: 0,
       tornadoTop: null, onScreen: 0,
+      // Building reaction (Dusk round 4): wobble + dust state for probes.
+      buildings: bCount,
+      shakeCount: lastShakeCount,
+      shakeMax: +lastShakeMax.toFixed(3),
+      shakeDirty: shakeDirtyCount,
+      bldDust: lastDustActive,
+      shakeList: [], bldList: [],
     };
     for (const tw of twState) {
       out.twisterPos.push([+tw.x.toFixed(2), +tw.z.toFixed(2)]);
@@ -421,13 +694,21 @@ export function createHurricaneStorm(THREE, ctx) {
         if (v.x >= -1 && v.x <= 1 && v.y >= -1 && v.z < 1) out.twisterOnScreen++;
       }
     }
+    for (let i = 0; i < bCount && out.shakeList.length < 12; i++) {
+      if (bAmp[i] > 0.05) out.shakeList.push([i, +bAmp[i].toFixed(2)]);
+    }
+    for (let i = 0; i < bCount; i++) {
+      const e = cityBlocks.list[i];
+      out.bldList.push([+e.x.toFixed(1), +e.z.toFixed(1), +e.w.toFixed(1), +e.h.toFixed(1), e.kind]);
+    }
     return out;
   }
 
   function dispose() {
+    restoreAll();
     for (const g of geos) g.dispose();
     group.removeFromParent();
   }
 
-  return { group, mats, update, debug, dispose, get active() { return active; } };
+  return { group, mats, update, debug, dispose, placeTwister, get active() { return active; } };
 }
