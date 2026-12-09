@@ -1,5 +1,6 @@
 // Synthesized SFX — tone.js rig per theme, raw WebAudio fallback.
 import { THEME_REGISTRY, WEATHER_REGISTRY } from './data.js';
+import { SYNTH_PROFILES, EAT_RECIPE } from './audio-profiles.js';
 import { game } from './game.js';
 
 let audioCtx = null;
@@ -102,27 +103,9 @@ const sfx = {
     const T = this.Tone;
     // Soft-leaning voices throughout: low level, gentle envelopes, no
     // piercing highs — the pilot world should feel chill, not harsh.
-    switch (kind) {
-      case "musicbox": // CHRISTMAS/VALENTINE: bright short-decay tine sparkle
-        return new T.FMSynth({ harmonicity: 4.2, modulationIndex: 12, envelope: { attack: 0.002, decay: 0.28, sustain: 0, release: 0.4 }, volume: -17 });
-      case "eerie":    // HALLOWEEN: dark subharmonic organ bloom — moody, never a scare sting
-        return new T.FMSynth({ harmonicity: 0.5, modulationIndex: 2, envelope: { attack: 0.06, decay: 0.5, sustain: 0.25, release: 0.9 }, volume: -18 });
-      case "gong":     // LUNAR: deep metallic bloom with a long tail
-        return new T.FMSynth({ harmonicity: 2.7, modulationIndex: 16, envelope: { attack: 0.004, decay: 1.1, sustain: 0, release: 1.2 }, volume: -15 });
-      case "square":   // MATRIX: soft digital blips
-        return new T.Synth({ oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 });
-      case "pluck":    // GARDEN: marimba/harp plucks
-        return new T.PluckSynth({ attackNoise: 0.2, dampening: 2000, release: 1.2, volume: -11 });
-      case "membrane": // VOLCANO: deep thuds
-        return new T.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.002, decay: 0.34, sustain: 0.01, release: 0.35 }, volume: -10 });
-      case "bell":     // ARCTIC: crystalline FM bells
-        return new T.FMSynth({ harmonicity: 3, modulationIndex: 8, envelope: { attack: 0.004, decay: 0.5, sustain: 0, release: 0.6 }, volume: -16 });
-      case "warm":     // DUSK: soft AM pad-plucks
-        return new T.AMSynth({ harmonicity: 2, envelope: { attack: 0.02, decay: 0.25, sustain: 0.35, release: 0.55 }, volume: -13 });
-      case "fat":
-      default:         // CYBER: mellow filtered lead
-        return new T.MonoSynth({ oscillator: { type: "triangle" }, detune: 6, envelope: { attack: 0.008, decay: 0.16, sustain: 0.18, release: 0.28 }, filterEnvelope: { attack: 0.008, decay: 0.22, sustain: 0.4, release: 0.28, baseFrequency: 150, octave: 1.8 }, volume: -14 });
-    }
+    // Params are golden-locked in audio-profiles.js (test/audio-golden).
+    const p = SYNTH_PROFILES[kind] || SYNTH_PROFILES.fat;
+    return new T[p.class](p.params);
   },
 
   note(base, deg) { return this.Tone.Frequency(base).transpose(deg).toNote(); },
@@ -143,7 +126,7 @@ const sfx = {
     // the voice tail and overlapping eats smear into noise.
     if (name === "eat") {
       const now = performance.now();
-      if (now - this._lastEat < 160) return;
+      if (now - this._lastEat < EAT_RECIPE.throttleMs) return;
       this._lastEat = now;
     }
     try {
@@ -169,7 +152,7 @@ const sfx = {
         const cycle = scale.length * 2;
         const pos = step % cycle;
         const idx = pos < scale.length ? pos : cycle - 1 - pos;
-        this.fire(rig.inst, this.note(base, scale[idx]), 0.16, 0, 0.85);
+        this.fire(rig.inst, this.note(base, scale[idx]), EAT_RECIPE.noteDur, 0, EAT_RECIPE.vel);
         break;
       }
       case "death": {
