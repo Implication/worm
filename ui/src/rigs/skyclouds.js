@@ -7,15 +7,17 @@
 import { THEME_PALETTES, WEATHER_REGISTRY } from '../data.js';
 
 // deck: n clouds, y/r bands, angular speed (rad/s), opacity, palette tint mix,
-// darkness. The decks sit LOW (y 3.5-12, r 34-62): the isometric play camera
-// crops everything above ~18° below horizontal at the default 41° elevation,
-// so tall clouds would never be seen. A horizon-hugging bank weaves through
-// the ring2/ring3 towers and landmark bases (hazy depth at any angle) and
-// reads as a full cloud bank when the player orbits down toward the skyline.
+// darkness. The decks ride OUT (r >= 68 after the hurricane swirl swing) and
+// low (y 4-13.5): the tallest structure anywhere in the district — ring3 haze
+// blocks included — tops out near r 58, so a bank out here hugs the horizon
+// without a single slab intersecting the skyline. The old r 34-62 band wove
+// straight through the ring2/ring3 towers and the landmark bases. The whole
+// rig is CYBER-gated (group.visible) and honors the HUD clouds toggle; other
+// themes run cloud-free for now.
 const DECKS = [
-  { n: 14, y: [3.5, 6.5], r: [34, 44], spd: 0.014, op: 0.95, mix: 0.45, dark: 1.50 },
-  { n: 16, y: [6.0, 9.5], r: [40, 52], spd: 0.010, op: 0.88, mix: 0.32, dark: 1.40 },
-  { n: 18, y: [8.5, 12.0], r: [46, 62], spd: 0.006, op: 0.72, mix: 0.28, dark: 1.35 },
+  { n: 14, y: [4.0, 7.0], r: [68, 80], spd: 0.014, op: 0.95, mix: 0.45, dark: 1.50 },
+  { n: 16, y: [6.5, 10.0], r: [76, 92], spd: 0.010, op: 0.88, mix: 0.32, dark: 1.40 },
+  { n: 18, y: [9.0, 13.5], r: [86, 104], spd: 0.006, op: 0.72, mix: 0.28, dark: 1.35 },
 ];
 const STREAK_N = 7;
 const DR_N = 56;          // cyberpunk data-rain columns
@@ -74,8 +76,8 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   for (let i = 0; i < STREAK_N; i++) {
     streaks.push({
       a: Math.random() * Math.PI * 2,
-      r: 36 + Math.random() * 22,
-      y: 7 + Math.random() * 6,
+      r: 58 + Math.random() * 28,
+      y: 8.5 + Math.random() * 6,
       sx: 6 + Math.random() * 7,
       spd: 0.04 + Math.random() * 0.03,
       phase: Math.random() * Math.PI * 2,
@@ -84,7 +86,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   const dataCols = [];
   for (let i = 0; i < DR_N; i++) {
     const a = Math.random() * Math.PI * 2;
-    const r = 28 + Math.random() * 34;
+    const r = 60 + Math.random() * 32;
     dataCols.push({
       x: Math.cos(a) * r, z: Math.sin(a) * r,
       y: 0.5 + Math.random() * 9.5,
@@ -160,7 +162,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   streakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   streakMesh.frustumCulled = false;
   streakMesh.renderOrder = 3;
-  streakMesh.visible = false;
   group.add(streakMesh);
   // Beacon masts + warning lights on ~1/3 of the clouds: the cybernetic
   // "these are structures, not weather" read.
@@ -189,6 +190,10 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
 
   // ---- look state: recomputed when theme or weather changes
   let lookKey = "";
+  // HUD toggle (renderer persists the preference). The rig is CYBER-gated
+  // on top of this: other themes never draw clouds, toggle or no toggle.
+  let cloudsEnabled = true;
+  function setCloudsEnabled(v) { cloudsEnabled = !!v; }
   const baseBody = DECKS.map(() => new THREE.Color());
   const glowTints = clouds.map(() => new THREE.Color());
   let baseGlowOp = 0.15, baseCrownOp = 0.45, speedMul = 1, sinkY = 0;
@@ -291,6 +296,10 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   }
 
   function update(dt, ts, flash) {
+    // CYBER-only rig + user toggle: hide the whole group and skip the work
+    // (lookKey goes stale, so re-enabling re-tints on the next frame).
+    group.visible = game.env.theme === "CYBER" && cloudsEnabled;
+    if (!group.visible) return;
     const key = game.env.theme + "|" + game.env.weather;
     if (key !== lookKey) applyLook();
     const f = flash > 0.01 ? flash : 0;
@@ -305,7 +314,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     }
     glowMat.opacity = baseGlowOp + f * 0.55 + boltFlash * 0.4;
     crownMat.opacity = baseCrownOp + f * 0.4 + boltFlash * 0.35;
-    streakMesh.visible = game.env.theme === "CYBER";
     dataMesh.visible = dataRainVis;
 
     // Tangential drift + gentle bob; slab offsets ride the cloud's yaw.
@@ -443,6 +451,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       cloudCount: clouds.length, beaconCount: beaconClouds.length,
       drama, flashWeather,
       boltsActive: bolts.filter(b => b.active).length,
+      cloudsEnabled, groupVisible: group.visible,
       crownColors: [], onScreen: 0, total: clouds.length,
     };
     const v = new THREE.Vector3();
@@ -460,6 +469,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
 
   return {
     group, mats: [...bodyMats, glowMat, crownMat, streakMat, mastMat, beaconMat, boltMat, dataMat],
-    update, debug, forceBolt: spawnBolt,
+    update, debug, forceBolt: spawnBolt, setCloudsEnabled,
+    get cloudsEnabled() { return cloudsEnabled; },
   };
 }

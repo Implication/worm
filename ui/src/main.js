@@ -316,6 +316,26 @@ document.getElementById("btn-freecam").addEventListener("click", () => {
   syncFreeCamBtn();
 });
 
+// Cloud-bank toggle (CYBER-only rig; the renderer gates the theme regardless).
+// Persisted under the same key the renderer reads at init.
+function cloudsPref() {
+  try { return localStorage.getItem("worm-clouds") !== "0"; } catch (e) { return true; }
+}
+function syncCloudsBtn() {
+  const b = document.getElementById("btn-clouds");
+  const on = cloudsPref();
+  b.textContent = on ? "Clouds: On" : "Clouds: Off";
+  b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+document.getElementById("btn-clouds").addEventListener("click", () => {
+  sfx.play("ui");
+  const on = !cloudsPref();
+  try { localStorage.setItem("worm-clouds", on ? "1" : "0"); } catch (e) { /* private mode */ }
+  if (voxel3D) voxel3D.setClouds(on);
+  syncCloudsBtn();
+});
+syncCloudsBtn();
+
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
   game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
   applyEnvironmentPrompt(true);
@@ -374,6 +394,7 @@ window.__voxelDebug = () => ({
   shake: voxel3D ? voxel3D.shake : 0,
   freeCam: voxel3D ? voxel3D.freeCam : null,
   camDist: voxel3D ? +voxel3D.camDist.toFixed(2) : null,
+  cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
   walls: game.env.walls,
@@ -399,6 +420,16 @@ window.__voxelDebug = () => ({
   foods: game.foods.length,
   score: game.score,
 });
+
+// Synchronous frame pump for headless probes: rAF never fires under
+// --dump-dom virtual time, so drivers call this to advance the renderer
+// deterministically between assertions (render only — no game stepping).
+window.__voxelStep = (n = 1) => {
+  const t0 = performance.now();
+  for (let i = 0; i < n; i++) {
+    if (rendererMode === "3d" && voxel3D) voxel3D.render(t0 + i * 16.7, 1 / 60);
+  }
+};
 
 // Boot
 window.onload = async () => {
