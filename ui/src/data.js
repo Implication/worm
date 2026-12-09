@@ -237,10 +237,16 @@ const WEATHER_REGISTRY = {
   HURRICANE: { rain: 1.0, fogMul: 1.9, vignette: 0.34, flash: true, sound: "rumble", rainColor: "#8aa0b8", speed: 12, residue: "wet", splash: true },
   FOG: { rain: 0, fogMul: 3.8, vignette: 0.54, sound: "air", dark: true },
   WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2, residue: "wet", splash: true, sheen: true },
-  // EERIE: horror-cyberpunk. fogMul kept modest (2.9, was 4.2) so the CYBER
-  // town is actually visible through the murk — the horror comes from the
-  // brokenCity rig (window dropout/surge, dead neon, dark pulses), not fog.
-  EERIE: { rain: 0, fogMul: 2.9, vignette: 0.55, dim: true, sound: "air", brokenCity: true },
+  // EERIE: horror-cyberpunk (Dusk: FNAF/Poppy Playtime — a dying, trapped-in
+  // it town). Registry tints ride the SNOW pass's applySceneColors blend:
+  // fogColor/clearColor toward dead industrial green-black, lightTint toward
+  // cold dead fluorescent green-grey, fillTint toward bruised rust/sodium,
+  // decorFog makes the towers loom as half-swallowed silhouettes, lightMul
+  // crushes ambient/sun into chiaroscuro, and the brokenCity rig (citylife)
+  // runs the dead-power-grid state machine + animatronic worm pass.
+  EERIE: { rain: 0, fogMul: 3.3, vignette: 0.78, dim: true, sound: "air", brokenCity: true,
+    fogColor: "#060908", colorBlend: 0.88, lightTint: "#4d5a45", lightBlend: 0.82,
+    fillTint: "#7a4a1e", fillBlend: 0.8, lightMul: 0.26, decorFog: true },
   // SNOW/SNOWSTORM carry a cool-white lighting/fog profile: fogColor+colorBlend
   // lerp the fog/clear colors, lightTint+lightBlend the ambient/sun, fillTint+
   // fillBlend suppress the magenta fill. snowCover (0..1) drives the town
