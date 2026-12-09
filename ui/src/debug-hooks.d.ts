@@ -6,6 +6,7 @@ interface Window {
   __reactiveToggle?: (on: boolean) => any;
   __reactiveState?: () => any;
   __llmToggle?: () => any;
+  __llmEngine?: (id: string) => any;
   __llmState?: () => any;
   __wormHead?: () => { x: number, y: number };
   __stepWorm?: (n?: number) => void;

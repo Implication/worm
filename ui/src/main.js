@@ -7,7 +7,7 @@ import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame } from './game.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
-import { setLlmEnabled, llmState } from './llm-source.js';
+import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -240,7 +240,26 @@ document.getElementById("btn-pulse").addEventListener("click", () => {
   }
 });
 
-// LLM drive: the worm moves with halogen inference load — frozen when idle,
+// Engine source selector: which local model drives the worm. "All" sums
+// both engines' in-flight workers (the default).
+const ENGINE_IDS = ["halogen", "vllm", "all"];
+function markEngine(id) {
+  for (const e of ENGINE_IDS) {
+    const b = document.querySelector(`#llm-engine [data-engine="${e}"]`);
+    if (b) b.classList.toggle("w-btn-primary", e === id);
+  }
+}
+document.getElementById("llm-engine").addEventListener("click", (ev) => {
+  const target = ev.target;
+  const btn = target instanceof Element ? target.closest("[data-engine]") : null;
+  if (!(btn instanceof HTMLElement)) return;
+  setLlmEngine(btn.dataset.engine);
+  markEngine(btn.dataset.engine);
+  sfx.play("ui");
+});
+markEngine("all");
+
+// LLM drive: the worm moves with local inference load — frozen when idle,
 // faster and more chaotic as workers pile up. Separate from the reactive
 // toggle: this drives MOVEMENT, Reactive drives the visual storm.
 let llmOn = false;
@@ -365,6 +384,10 @@ window.onload = async () => {
   initReactive();
   // Debug/test hooks for the LLM drive lane.
   window.__llmToggle = () => document.getElementById("btn-llm").click();
+  window.__llmEngine = (id) => {
+    const b = document.querySelector(`#llm-engine [data-engine="${id}"]`);
+    if (b instanceof HTMLElement) b.click();
+  };
   window.__llmState = llmState;
   window.__wormHead = () => ({ ...game.worm[0] });
   // Deterministic step pump: headless virtual time starves rAF, so probes
