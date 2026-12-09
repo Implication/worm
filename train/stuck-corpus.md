@@ -59,7 +59,7 @@ __stuckCorpusClear()    // drop the corpus buffer + localStorage mirror
 | `seed` | int \| null | run seed when the harness supplies one |
 | `startedAt` | epoch ms | wall clock (diagnostic only — not a training input) |
 | `startedAtTick` | int | guard tick when the episode opened |
-| `trigger` | `"fruit"` \| `"displacement"` | which signal fired (displacement wins when both) |
+| `trigger` | `"fruit"` \| `"displacement"` \| `"recurrence"` | which signal fired (displacement > recurrence > fruit when several are over; recurrence = exact state repeat, worm#58) |
 | `ticksSinceFruitAtStart` | int | |
 | `dispAtStart` | int \| null | window displacement at open; null before the window is valid |
 | `startHead` | `{x, y}` | head cell at open |
