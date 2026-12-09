@@ -8,6 +8,27 @@ export const CITY = {
 export const cityFlicker = [];          // {m, base, sp, ph} billboard materials
 export const cityHazards = [];          // {m, base, sp, ph} amber hazard strobes
 export const cityState = { beaconMat: null };  // pulsing antenna-tip material
+// EERIE dead-ables: static emissive sign/band/glyph materials (no per-frame
+// writer) that the broken-grid pass kills under brokenCity weather and
+// restores to their build-time emissiveIntensity on weather change. Deduped
+// by material — dmat() can share one material across several panels.
+/** @type {{ m: any, base: number, ph: number, grid?: { mode: number, t: number } }[]} */
+export const cityDead = [];
+const cityDeadSeen = new Set();
+function regDead(mesh, ei) {
+  const m = mesh.material;
+  if (cityDeadSeen.has(m)) return;
+  cityDeadSeen.add(m);
+  cityDead.push({ m, base: ei, ph: 0.7 + cityDead.length * 1.61 });
+}
+// Per-instance color snapshots of every window InstancedMesh, for the EERIE
+// broken-city rig (src/rigs/cyber.js reads it via citylife.js). Base colors
+// are copied at build time so the rig can flicker/drop/surge windows in
+// eerie mode and restore the EXACT baseline when the weather changes away —
+// no persistent visual state. `gen` bumps on every decor rebuild so the rig
+// discards stale mesh references. Visual only.
+/** @type {{ gen: number, meshes: { mesh: any, base: Float32Array, count: number, grid?: { n: number, mode: Uint8Array, t: Float32Array } }[] }} */
+export const cityWindows = { gen: 0, meshes: [] };
 // Instanced city blocks the CYBER hurricane rig can shake when a mini
 // tornado passes close by (Dusk: tornadoes going THROUGH buildings "which
 // doesn't make sense to see"). Filled by build() below; the rig reads it
@@ -21,16 +42,33 @@ export const cityState = { beaconMat: null };  // pulsing antenna-tip material
 // c = the block's own base color, reused to tint reaction dust.
 /** @type {{ gen: number, list: any[], meshBlock: any, meshRing2: any }} */
 export const cityBlocks = { gen: 0, list: [], meshBlock: null, meshRing2: null };
+// Town snow cover (SNOW/SNOWSTORM): one instanced mesh of caps over every
+// CYBER rooftop plus thin blankets over the streets, built from the same
+// cityBlocks coordinates + road list. `cover` (0..1) is eased by citylife.js
+// from WEATHER_REGISTRY.snowCover — light dusting in SNOW, heavy white
+// blanket in SNOWSTORM — and the mesh renders at count 0 when cover hits 0,
+// so switching weather away leaves no trace. `gen` bumps per decor rebuild.
+/** @type {{ gen: number, mesh: any, mat: any, caps: { x: number, y: number, z: number, sx: number, sz: number }[], cover: number }} */
+export const citySnow = { gen: 0, mesh: null, mat: null, caps: [], cover: 0 };
 
 export function build(ctx) {
   const { db, THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
   cityFlicker.length = 0;
   cityHazards.length = 0;
   cityState.beaconMat = null;
+  cityDead.length = 0;
+  cityDeadSeen.clear();
+  cityWindows.gen++;
+  cityWindows.meshes.length = 0;
   cityBlocks.gen++;
   cityBlocks.list.length = 0;
   cityBlocks.meshBlock = null;
   cityBlocks.meshRing2 = null;
+  citySnow.gen++;
+  citySnow.mesh = null;
+  citySnow.mat = null;
+  citySnow.caps.length = 0;
+  citySnow.cover = 0;
   const CY = "#22d3ee", PK = "#ec4899", IN = "#6366f1";
   const DARK = "#151d36", DARKER = "#0e1530", ROAD = "#0d142c";
 
@@ -204,6 +242,11 @@ export function build(ctx) {
       winMesh.setColorAt(i2, tmpColor.set(c));
     });
     decorGroup.add(winMesh);
+    // EERIE broken-city rig: snapshot the baseline instance colors so the
+    // flicker treatment can spring back to EXACTLY these on weather change.
+    const base = new Float32Array(wins.length * 3);
+    if (winMesh.instanceColor) base.set(winMesh.instanceColor.array);
+    cityWindows.meshes.push({ mesh: winMesh, base, count: wins.length });
   }
 
   // Low-rise clusters and the far ring render as two instanced draws;
@@ -253,6 +296,7 @@ export function build(ctx) {
   for (const [rx, rz, rh, c, ei, flick] of holoSigns) {
     const panel = db(rx, -0.5 + rh, rz, 0.9, 0.5, 0.12, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0052, ph: 2.9 });
+    else regDead(panel, ei);
   }
 
   // Far-district ad screens: mid-height emissive panels standing in the
@@ -265,7 +309,8 @@ export function build(ctx) {
     db(ax + 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
     const panel = db(ax, 1.0, az, 2.6, 1.4, 0.14, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0046, ph: 4.2 });
-    db(ax, 1.35, az + 0.09, 1.7, 0.34, 0.06, "#f8fafc", "#f8fafc", 1.9);
+    else regDead(panel, ei);
+    regDead(db(ax, 1.35, az + 0.09, 1.7, 0.34, 0.06, "#f8fafc", "#f8fafc", 1.9), 1.9);
   }
 
   // Mid ring: the original seven towers plus three new blocks closing
@@ -273,10 +318,13 @@ export function build(ctx) {
   // Billboard towers stay polished; the quiet ones take the wear pass.
   for (let ti = 0; ti < towers.length; ti++) {
     const [x, z, w, h] = towers[ti];
+    const bandCY = db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5);
+    const bandPK = db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5);
+    regDead(bandCY, 1.5); regDead(bandPK, 1.5);
     const parts = [
       db(x, -0.5, z, w, h, w, DARK),
-      db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5),
-      db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5),
+      bandCY,
+      bandPK,
     ];
     const tip = db(x, -0.5 + h + 0.3, z, 0.3, 0.6, 0.3, PK, PK, 2.2);
     cityState.beaconMat = tip.material;
@@ -322,9 +370,10 @@ export function build(ctx) {
     const wide = Math.abs(nx) >= Math.abs(nz);
     const panel = db(px, yb, pz, wide ? 0.14 : 1.15, ph, wide ? 1.15 : 0.14, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.004 + ti * 0.0013, ph: ti * 1.7 });
+    else regDead(panel, ei);
     for (let k = 0; k < 3; k++) {  // glyph strips stacked down the face
-      db(px + nx * 0.1, yb + ph * (0.2 + k * 0.27), pz + nz * 0.1,
-         wide ? 0.06 : 0.55, 0.3, wide ? 0.55 : 0.06, "#f8fafc", "#f8fafc", 1.9);
+      regDead(db(px + nx * 0.1, yb + ph * (0.2 + k * 0.27), pz + nz * 0.1,
+         wide ? 0.06 : 0.55, 0.3, wide ? 0.55 : 0.06, "#f8fafc", "#f8fafc", 1.9), 1.9);
     }
   }
 
@@ -337,17 +386,18 @@ export function build(ctx) {
     for (let r2 = 0; r2 < 3; r2++) for (let c2 = 0; c2 < 2; c2++) {
       const on = (r2 + c2) % 2 === 0;
       const off = (c2 - 0.5) * 0.52;
-      db(bx + (wide ? 0 : off), 1.1 + r2 * 0.52, bz + (wide ? off : 0),
+      const cell = db(bx + (wide ? 0 : off), 1.1 + r2 * 0.52, bz + (wide ? off : 0),
          wide ? 0.1 : 0.5, 0.5, wide ? 0.5 : 0.1,
          on ? CY : "#101830", on ? CY : undefined, on ? 1.6 : 0);
+      if (on) regDead(cell, 1.6);
     }
   }
 
   // Skybridges linking the back-row towers, under-glow included.
   db(-10.75, 5.0, -19.25, 5.3, 0.34, 0.9, DARK);
-  db(-10.75, 4.86, -19.25, 5.3, 0.1, 0.94, CY, CY, 1.2);
+  regDead(db(-10.75, 4.86, -19.25, 5.3, 0.1, 0.94, CY, CY, 1.2), 1.2);
   db(16.5, 4.2, -14.5, 4.4, 0.34, 0.9, DARK);
-  db(16.5, 4.06, -14.5, 4.4, 0.1, 0.94, PK, PK, 1.2);
+  regDead(db(16.5, 4.06, -14.5, 4.4, 0.1, 0.94, PK, PK, 1.2), 1.2);
 
   // Street level: avenue from the board's back edge to the torii +
   // cross street, light dashes instanced into one draw call. The
@@ -358,6 +408,34 @@ export function build(ctx) {
   db(0, -0.5, 12.6, 31, 0.05, 1.7, ROAD);       // near-side cross street
   db(16.5, -0.5, -0.4, 1.9, 0.055, 26, ROAD);    // right-side avenue (reaches the near street)
   db(-12.9, -0.5, 0.85, 1.7, 0.055, 23.5, ROAD); // west street: completes the grid around the board
+  // Town snow cover: caps over every rooftop (the cityBlocks entries above)
+  // plus thin blankets over the streets. citylife.js eases `cover` from the
+  // weather's snowCover field; the mesh renders at count 0 when cover is 0.
+  {
+    const caps = [];
+    for (const b of cityBlocks.list) {
+      if (b.kind === 2) caps.push({ x: b.x, y: -0.5 + b.h, z: b.z, sx: b.w, sz: b.w });
+      else caps.push({ x: b.bx, y: b.by + b.sy / 2, z: b.bz, sx: b.sx, sz: b.sz });
+    }
+    const streets = [[5.5, -16.1, 2.3, 13.8], [0, -10.9, 43, 1.7], [0, 12.6, 31, 1.7], [16.5, -0.4, 1.9, 26], [-12.9, 0.85, 1.7, 23.5]];
+    for (const [rx, rz, rw, rd] of streets) caps.push({ x: rx, y: -0.44, z: rz, sx: rw + 0.5, sz: rd + 0.5 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: "#e9f1fa", roughness: 0.9, metalness: 0.02, emissive: "#dce9f7", emissiveIntensity: 0, transparent: true, opacity: 0 });
+    decorMats.push(snowMat);
+    const snowMesh = new THREE.InstancedMesh(box, snowMat, caps.length);
+    snowMesh.frustumCulled = false;
+    snowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    snowMesh.count = 0;
+    // Zero-scale seed: a stray visibility toggle can never show unit cubes.
+    dummy.position.set(0, -50, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(0.001, 0.001, 0.001);
+    dummy.updateMatrix();
+    for (let i = 0; i < caps.length; i++) snowMesh.setMatrixAt(i, dummy.matrix);
+    decorGroup.add(snowMesh);
+    citySnow.mesh = snowMesh;
+    citySnow.mat = snowMat;
+    citySnow.caps = caps;
+  }
   const dashes = [];
   for (let z2 = -10.2; z2 > -22.4; z2 -= 1.5) dashes.push([5.5, z2, 0.16, 0.75]);
   for (let x2 = -20.5; x2 <= 20.5; x2 += 1.7) dashes.push([x2, -10.9, 0.8, 0.16]);
@@ -1181,6 +1259,12 @@ export function build(ctx) {
     rwinMesh.setColorAt(i, tmpColor.set(c));
   });
   decorGroup.add(rwinMesh);
+  // EERIE broken-city snapshot (same contract as winMesh above).
+  {
+    const base = new Float32Array(rwin.length * 3);
+    if (rwinMesh.instanceColor) base.set(rwinMesh.instanceColor.array);
+    cityWindows.meshes.push({ mesh: rwinMesh, base, count: rwin.length });
+  }
 
   // Landmark accents: crown rings, mast tips, the holo-ring platform's
   // light column + hovering cube ring, skyway running lights.

@@ -30,7 +30,7 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 // Per-residue-kind brightness gain from carry (index = kind id). Wet sheen
 // patches are dark by nature and need the most lift; lava puddles are
 // self-luminous (glow mesh) and scorch marks stay as-is.
-const CARRY_GAIN = [0, 0.55, 0.18, 0, 0.3, 0.3, 0];
+const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
 export function createWeatherFx(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
@@ -122,13 +122,15 @@ export function createWeatherFx(THREE, ctx) {
     lastW = w;
     const t = TYPE_BY_NAME[w.residue] || 0;
     flashCol.set(FLASH_HEX[t] || (w.meteor ? "#ff7a2f" : w.rainColor || "#bcd7ff"));
-    flashPower = w.meteor ? 1.5 : (w.snow ? 0.65 : 1);
+    flashPower = w.meteor ? 1.5 : (w.snow ? 0.9 : 1);
   }
 
   // Precomputed residue colors (no string parsing in the hot path).
   const gridCol = new THREE.Color("#161e38");
   let lastGrid = "";
-  const cSnowHi = new THREE.Color("#f8fafc"), cSnowLo = new THREE.Color("#c7d7ee");
+  // Snow residue reads bright white (Dusk: snow should reflect its whiteness
+  // in the lighting) — near-white hi + cool-white lo instead of grey-blue.
+  const cSnowHi = new THREE.Color("#ffffff"), cSnowLo = new THREE.Color("#dce9f9");
   const cAsh = new THREE.Color("#9ca3af");
   const cPetal = new THREE.Color("#f9a8d4"), cPetalHi = new THREE.Color("#fdf2f8");
   const cScorch = new THREE.Color("#191310");
