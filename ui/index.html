@@ -67,6 +67,22 @@
 
     #weather-vignette { background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.9) 100%); opacity: 0; transition: opacity 0.8s ease; z-index: 5; }
 
+    /* EERIE dread overlay: heavier claustrophobic vignette + faint CRT
+       scanlines, irregular steps() brownout flicker (broken power grid). */
+    #weather-vignette.dread::after {
+      content: ""; position: absolute; inset: 0;
+      background:
+        repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0px, rgba(0, 0, 0, 0.16) 1px, transparent 1px, transparent 3px),
+        radial-gradient(ellipse at center, transparent 26%, rgba(3, 5, 4, 0.92) 100%);
+      animation: eerie-dread 8.7s steps(1, end) infinite;
+    }
+    @keyframes eerie-dread {
+      0% { opacity: 0.62; } 6% { opacity: 0.95; } 8% { opacity: 0.45; } 12% { opacity: 0.88; }
+      21% { opacity: 0.58; } 29% { opacity: 1; } 30% { opacity: 0.35; } 33% { opacity: 0.92; }
+      46% { opacity: 0.66; } 54% { opacity: 0.9; } 55% { opacity: 0.42; } 57% { opacity: 0.85; }
+      70% { opacity: 1; } 71% { opacity: 0.5; } 73% { opacity: 0.9; } 87% { opacity: 0.6; } 100% { opacity: 0.78; }
+    }
+
     /* ---- Collapsible HUD panels (generic: data-collapsible + w-min-btn) ---- */
     .w-min-btn { padding: 2px 9px; border-radius: 8px; font-size: 11px; line-height: 1.4; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-text) 8%, transparent); color: var(--w-dim); cursor: pointer; }
     .w-min-btn:hover { color: var(--w-text); background: color-mix(in srgb, var(--w-text) 16%, transparent); }

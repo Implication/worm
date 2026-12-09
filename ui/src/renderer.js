@@ -85,6 +85,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const wetFill = new THREE.DirectionalLight(0x9fc9e8, 0);
       wetFill.position.set(7, 9, 15);
       scene.add(ambient, sun, fillLight, wetFill, sun.target, wetFill.target);
+      // EERIE emergency strobe: rare deep-crimson wash across the whole
+      // board — the town's last emergency lighting shorting out. Intensity
+      // 0 unless brokenCity weather is active; timing fully irregular.
+      const strobeLight = new THREE.DirectionalLight(0x8a1220, 0);
+      strobeLight.position.set(-7, 15, 10);
+      scene.add(strobeLight, strobeLight.target);
 
       // One InstancedMesh per block class (one draw call each). Materials stay
       // white where per-instance colors carry the palette (ground/rocks/body/
@@ -363,7 +369,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           spd: 0.7 + Math.random() * 0.6, phase: Math.random() * Math.PI * 2,
         });
       }
-      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, wetFillI = 0;
+      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, fillMul = 1, wetFillI = 0;
+      // EERIE emergency strobe: rare deep-crimson wash timer (brokenCity only).
+      let strobeOn = false, strobeEnv = 0, nextStrobeAt = 0;
       // Vegas lit-snow pockets (SNOW/SNOWSTORM, CYBER): localized hotspots at
       // landmark spots — an upward cool-white light cone plus dense bright
       // artificial snow falling inside it onto the street below. Glowing
@@ -446,13 +454,27 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         scene.fog.density = baseFog * (w.fogMul || 1);
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
-        if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
+        if (vignetteEl) {
+          vignetteEl.style.opacity = String(w.vignette || 0);
+          // Horror overlay layer: heavier claustrophobic vignette + faint CRT
+          // scanlines with irregular steps() brownout flicker (CSS-only dread
+          // pulse). The class is removed the instant the weather leaves.
+          vignetteEl.classList.toggle("dread", !!w.brokenCity);
+        }
         // FOG (dark): dim the light rig so the heavy murk reads oppressive;
         // the creature-glow beacon keeps the board playable regardless.
         // SNOW/SNOWSTORM (bright): lift the town's light rig so the snow
         // gleams icy-white against the dark city — the sky itself stays
         // locked pitch-black (Dusk: "Vegas at night" dark winter).
-        lightMul = w.dark ? 0.5 : (w.bright ? 1.35 : 1);
+        // Registry lightMul (EERIE 0.26) crushes ambient/sun into deep
+        // chiaroscuro; weathers without it keep the dark/bright defaults.
+        // fillMul sags the district fill only when lightMul is explicit, so
+        // every other weather keeps the exact applyMoodColors baseline.
+        lightMul = w.lightMul != null ? w.lightMul : (w.dark ? 0.5 : (w.bright ? 1.35 : 1));
+        fillMul = w.lightMul != null ? w.lightMul : 1;
+        strobeOn = !!w.brokenCity;
+        strobeEnv = 0;
+        nextStrobeAt = 0;
         // Surface treatment (sheen): data-driven per residue kind from
         // RESIDUE_SHEEN above — rain/storm/hurricane get the full wet-haze
         // response, lava rain the same treatment tinted toward lava orange,
@@ -1402,9 +1424,24 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
           ambient.intensity = curAtm.ambI * lightMul * (1 + 2.8 * f);
           sun.intensity = curAtm.sunI * lightMul * (1 + 1.2 * f);
+          // EERIE: the district fill sags with the grid crush (fillMul < 1
+          // only when the registry sets an explicit lightMul).
+          if (fillMul !== 1) fillLight.intensity = curAtm.fillI * fillMul;
           // Carry fill rides the flash too: bolt strikes lift the far
           // (non-magenta) side along with the rest of the scene.
           wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
+          // Rare deep-crimson emergency wash (brokenCity): irregular timer,
+          // fast exponential decay — a short strobe pulse, never rhythmic.
+          if (strobeOn) {
+            if (ts > nextStrobeAt) {
+              strobeEnv = 1;
+              nextStrobeAt = ts + 5200 + Math.random() * 9800;
+            }
+            strobeEnv *= Math.exp(-dt * 5.5);
+            strobeLight.intensity = strobeEnv * 2.6;
+          } else if (strobeLight.intensity !== 0) {
+            strobeLight.intensity = 0;
+          }
         }
         skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
