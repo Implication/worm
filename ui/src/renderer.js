@@ -176,10 +176,13 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       // ---- Sandbox: streaming chunked terrain (CYBER district skins) -------
       // The arena ground/walls/rocks are a fixed board. The sandbox world is
-      // infinite, so a head-centered window of voxel tiles streams with the
-      // worm. Chunk payloads come from sandbox.js (pure hashes, bounded
-      // in/out cache); this block only instances what the stream holds.
+      // infinite, so a CAMERA-CENTERED window of voxel tiles streams with the
+      // view (issue #57): Free Cam panning streams terrain under the camera
+      // and the world no longer drifts with the worm. Chunk payloads come
+      // from sandbox.js (pure hashes, bounded in/out cache); this block only
+      // instances what the stream holds.
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
+      const SAND_TAPER = 7;                 // outer cells whose tiles/blocks dissolve into the horizon (issue #57)
       const SAND_BLOCK_MAX = 1200;
       const SAND_GLOW_MAX = 640;
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
@@ -202,20 +205,23 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
       let sandStream = null, sandSeed = NaN;
-      let sandOX = 1e9, sandOY = 1e9;   // window origin = head cell at last rebuild
+      let sandOX = 1e9, sandOY = 1e9;   // window origin = camera-focus cell at last rebuild
       let appliedSandbox = false;
 
       function ensureSandStream() {
         if (!sandStream || sandSeed !== game.seed) {
-          sandStream = createChunkStream(game.seed, 4);
+          // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
+          // cells from the focus chunk needs chunks fcx-5..fcx+5).
+          sandStream = createChunkStream(game.seed, 5);
           sandSeed = game.seed;
           sandOX = 1e9; sandOY = 1e9;
         }
       }
 
-      // Re-instance the whole window when the head crosses a cell boundary.
-      // Colors key off ABSOLUTE cell hashes, so the district pattern is stable
-      // in world space — the window slides, the world doesn't.
+      // Re-instance the whole window when the camera focus crosses a cell
+      // boundary. Colors key off ABSOLUTE cell hashes, so the district
+      // pattern is stable in world space — the window slides, the world
+      // doesn't.
       function rebuildSandWindow(hx, hy) {
         ensureSandStream();
         const x0 = hx - SAND_HALF, y0 = hy - SAND_HALF;
@@ -230,9 +236,18 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         let gi = 0;
         for (let y = y0; y < y0 + SAND_WIN; y++) {
           for (let x = x0; x < x0 + SAND_WIN; x++) {
-            dummy.position.set(x - cx, -0.25, y - cz);
+            // Issue #57: dissolve the window border. Chebyshev distance from
+            // the window edge, smoothstepped over the outer SAND_TAPER cells:
+            // tiles shrink, darken, and melt into the horizon-plane colour so
+            // the streamed ground reads as terrain fading into fog — never as
+            // a rectangular slab edge (scene fog alone is too weak out there).
+            const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
+            let taper = 1;
+            if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+            const shrink = 0.3 + 0.7 * taper;
+            dummy.position.set(x - cx, -0.25 * shrink, y - cz);   // tile top stays at y=0; taper opens gaps, not a cliff
             dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.96, 0.5, 0.96);
+            dummy.scale.set(0.96 * shrink, 0.5 * shrink, 0.96 * shrink);
             dummy.updateMatrix();
             sandGround.setMatrixAt(gi, dummy.matrix);
             tmpColor.copy(((x + y) & 1) ? sandCB : sandCA);
@@ -240,6 +255,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
             else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
             if (cellAt(game.seed, x, y).solid) tmpColor.multiplyScalar(skin.solidDim);
+            if (taper < 1) {
+              tmpColor.multiplyScalar(0.35 + 0.65 * taper);
+              tmpColor.lerp(matHorizon.color, 1 - taper);
+            }
             sandGround.setColorAt(gi, tmpColor);
             gi++;
           }
@@ -256,18 +275,26 @@ import { createWeatherFx } from './rigs/weatherfx.js';
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
               if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
               const i = ly * CHUNK + lx;
+              // Issue #57 edge dissolve (same curve as the ground tiles):
+              // skyline blocks/props shrink + melt into the horizon at the
+              // window border, or they'd silhouette the rectangular edge.
+              const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
+              let taper = 1;
+              if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+              const shrink = 0.3 + 0.7 * taper;
               if (ch.solid[i]) {
                 if (bi >= SAND_BLOCK_MAX) continue;
                 const v = ch.variant[i];
-                const h = 0.9 + v * 0.45;
-                const w = 0.86 + (v & 1) * 0.06;
-                dummy.position.set(x - cx, h / 2 - 0.02, y - cz);
+                const h = (0.9 + v * 0.45) * shrink;
+                const w = (0.86 + (v & 1) * 0.06) * shrink;
+                dummy.position.set(x - cx, h / 2 - 0.02, y - cz);   // base anchored
                 dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
                 dummy.scale.set(w, h, w);
                 dummy.updateMatrix();
                 sandBlocks.setMatrixAt(bi, dummy.matrix);
                 if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
                 else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
+                if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
                 sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
                 bi++;
               } else if (ch.props[i]) {
@@ -276,39 +303,45 @@ import { createWeatherFx } from './rigs/weatherfx.js';
                 if (kind === 3) {
                   // Low slab decor (shares the standard-material block mesh).
                   if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.21, y - cz);
+                    dummy.position.set(x - cx, 0.21 * shrink, y - cz);
                     dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.7, 0.42, 0.7);
+                    dummy.scale.set(0.7 * shrink, 0.42 * shrink, 0.7 * shrink);
                     dummy.updateMatrix();
                     sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint));
+                    tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint);
+                    if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                    sandBlocks.setColorAt(bi, tmpColor);
                     bi++;
                   }
                 } else if (skin.glowProps && pi < SAND_GLOW_MAX) {
                   // Neon pylon / floor stud: unlit glow props (glow skins).
                   const isPylon = kind === 1;
-                  const ph = isPylon ? 1.5 + hh * 1.3 : 0.22;
-                  const pw = isPylon ? 0.16 : 0.3;
+                  const ph = (isPylon ? 1.5 + hh * 1.3 : 0.22) * shrink;
+                  const pw = (isPylon ? 0.16 : 0.3) * shrink;
                   dummy.position.set(x - cx, ph / 2 - 0.02, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandGlow.setMatrixAt(pi, dummy.matrix);
                   sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
+                  // Fog-immune neon: dissolve via colour (no fog lever out here).
+                  if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
                   pi++;
                 } else if (bi < SAND_BLOCK_MAX) {
                   // Plain (non-glow) skin: pylons/studs render as lit dark
                   // blocks — same collision footprint, no neon.
                   const isPylon = kind === 1;
-                  const ph = isPylon ? 1.2 + hh * 1.0 : 0.18;
-                  const pw = isPylon ? 0.24 : 0.34;
+                  const ph = (isPylon ? 1.2 + hh * 1.0 : 0.18) * shrink;
+                  const pw = (isPylon ? 0.24 : 0.34) * shrink;
                   dummy.position.set(x - cx, ph / 2 - 0.02, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandBlocks.setMatrixAt(bi, dummy.matrix);
-                  sandBlocks.setColorAt(bi, tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45));
+                  tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45);
+                  if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                  sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
                 }
               }
@@ -325,16 +358,20 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       }
 
       function updateSandbox() {
-        const hCell = game.worm[0];
-        if (!hCell) return;
         ensureSandStream();
-        sandStream.ensure(hCell.x, hCell.y);
-        if (hCell.x !== sandOX || hCell.y !== sandOY) rebuildSandWindow(hCell.x, hCell.y);
+        // Issue #57: the window streams around the CAMERA focus, not the worm
+        // head — Free Cam panning streams terrain under the camera and the
+        // world stops drifting with the snake. In follow mode cam.target
+        // trails the head, so normal play looks the same as before.
+        const fx = Math.round(cam.target.x + cx);
+        const fz = Math.round(cam.target.z + cz);
+        sandStream.ensure(fx, fz);
+        if (fx !== sandOX || fz !== sandOY) rebuildSandWindow(fx, fz);
       }
 
       // Flip arena <-> sandbox visibility. World anchors (sun + shadow camera,
       // horizon, weather volume, sky deck, origin-locked district decor) re-
-      // home to the head in sandbox and back to the board in arena.
+      // home to the camera focus in sandbox and back to the board in arena.
       function applySandboxMode(on) {
         ground.visible = !on;
         walls.visible = !on && game.env.walls === "SOLID";
@@ -359,8 +396,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           weatherWX = 0; weatherWZ = 0;
         }
         // District sky deck: skyline backdrop furniture — hidden in sandbox.
-        // Re-homed to the head, its dark fog-immune slabs (r 68-104) ring the
-        // streamed-terrain edge as a dark band at the world's boundary.
+        // Re-homed to the camera focus, its dark fog-immune slabs (r 68-104)
+        // ring the streamed-terrain edge as a dark band at the world's
+        // boundary.
         skyClouds.group.visible = !on;
         // Rain volume/count are sandbox-aware — recompute on toggle.
         applyWeatherLook();
@@ -1376,7 +1414,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
       // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
-      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz });
+      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam });
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
@@ -1622,24 +1660,25 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
         if (game.env.weather !== appliedWeather) applyWeatherLook();
         // Sandbox mode: flip arena<->sandbox visibility on toggle, stream the
-        // chunk window around the head, and re-home the world anchors (sun +
-        // shadow camera, horizon, weather volume, sky deck) to the head.
+        // chunk window around the CAMERA focus (issue #57), and re-home the
+        // world anchors (sun + shadow camera, horizon, weather volume, sky
+        // deck) to the camera too — in follow mode the focus trails the head
+        // so play looks unchanged; Free Cam pans keep light/shadow/weather
+        // aligned with the streamed view instead of dragging along the worm.
         const sandOn = !!game.sandbox;
         if (sandOn !== appliedSandbox) { appliedSandbox = sandOn; applySandboxMode(sandOn); }
         if (sandOn) {
           updateSandbox();
-          if (segPos[0]) {
-            weatherWX = segPos[0].x; weatherWZ = segPos[0].z;
-            sun.position.set(segPos[0].x + 11, 19, segPos[0].z + 8);
-            sun.target.position.set(segPos[0].x, 0, segPos[0].z);
-            horizon.position.x = segPos[0].x;
-            horizon.position.z = segPos[0].z;
-            skyClouds.group.position.set(segPos[0].x, 0, segPos[0].z);
-            // The origin-locked district decor only reads as a district near
-            // spawn; farther out it would float over empty streamed terrain.
-            const hCell = game.worm[0];
-            decorGroup.visible = !hCell || Math.hypot(hCell.x - cx, hCell.y - cz) < 40;
-          }
+          weatherWX = cam.target.x; weatherWZ = cam.target.z;
+          sun.position.set(cam.target.x + 11, 19, cam.target.z + 8);
+          sun.target.position.set(cam.target.x, 0, cam.target.z);
+          horizon.position.x = cam.target.x;
+          horizon.position.z = cam.target.z;
+          skyClouds.group.position.set(cam.target.x, 0, cam.target.z);
+          // The origin-locked district decor only reads as a district near
+          // spawn; farther out it would float over empty streamed terrain.
+          const hCell = game.worm[0];
+          decorGroup.visible = !hCell || Math.hypot(hCell.x - cx, hCell.y - cz) < 40;
         }
         const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
@@ -2023,7 +2062,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           }
         }
         // District sky deck stays behind in sandbox (see applySandboxMode):
-        // re-homed to the head it reads as a dark ring at the world's edge.
+        // re-homed to the camera focus it reads as a dark ring at the world's
+        // edge.
         if (!game.sandbox) skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
 
@@ -2173,6 +2213,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             head: h ? { x: h.x, y: h.y } : null,
             chunks: sandStream ? sandStream.stats() : null,
             window: SAND_WIN,
+            origin: { x: sandOX, y: sandOY },   // streamed-window centre cell (camera focus, issue #57)
             blocks: sandBlocks.count,
             props: sandGlow.count,
             wallsVisible: walls.visible,
