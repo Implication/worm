@@ -104,6 +104,32 @@ function initCollapsibles() {
     collapseState[key](stored === "1");
   });
 }
+
+// Side-panel sections: same w-min-btn toggle + persistence as panels, but the
+// header row stays and only the body shrinks. Opt in with the attribute on a
+// <section> + a button with id collapse-sec-<name> and a body with id
+// sec-<name>-body.
+function initSectionCollapsibles() {
+  document.querySelectorAll("[data-collapsible-section]").forEach((/** @type {HTMLElement} */ el) => {
+    const key = "sec-" + el.dataset.collapsibleSection;
+    const label = el.dataset.collapsibleSectionLabel || key;
+    const btn = document.getElementById("collapse-" + key);
+    const body = document.getElementById(key + "-body");
+    collapseState[key] = (c) => {
+      el.classList.toggle("w-sec-collapsed", c);
+      if (body) body.inert = c;
+      if (btn) {
+        btn.setAttribute("aria-expanded", String(!c));
+        btn.textContent = c ? "▸" : "▾";
+        btn.title = (c ? "Expand " : "Collapse ") + label;
+      }
+    };
+    if (btn) btn.addEventListener("click", () => setCollapsed(key, !el.classList.contains("w-sec-collapsed")));
+    let stored = null;
+    try { stored = localStorage.getItem("worm-collapsed-" + key); } catch (e) {}
+    collapseState[key](stored === "1");
+  });
+}
 function renderHeard(hits, muted) {
   const el = document.getElementById("heard-chips");
   if (!hits.length) {
@@ -316,6 +342,7 @@ window.onload = async () => {
   /** @type {HTMLTextAreaElement} */ (document.getElementById("env-editor")).value = "cyberpunk neon turbo with a feast of apples and wrap walls";
   buildWorldControls();
   initCollapsibles();
+  initSectionCollapsibles();
   sfx.init();
   await pickRenderer();
   resizeCanvas();
