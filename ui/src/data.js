@@ -224,7 +224,12 @@ const FRUIT_SHAPES = {
 // accumulation, "lava" cooling puddles, "ash" dusting, "petals" specks,
 // "scorch" impact marks, "ember" transient ignition glow); sheen makes
 // ground/decor read wet-reflective (WETFOG); dark dims the lights and
-// thickens the murk (FOG). Adding weather = adding one entry here.
+// thickens the murk (FOG); bright lifts the whole light rig so the scene
+// reads bright-white like a snow day (SNOW/SNOWSTORM — Dusk: snow's
+// whiteness should reflect in the LIGHTING, not just fog/particles);
+// wind/gust drive the blizzard slant in the renderer's snow branch
+// (SNOWSTORM). brokenCity flags the EERIE horror-cyberpunk town rig.
+// Adding weather = adding one entry here.
 const WEATHER_REGISTRY = {
   CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
   RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell", residue: "wet", splash: true },
@@ -233,8 +238,8 @@ const WEATHER_REGISTRY = {
   FOG: { rain: 0, fogMul: 3.8, vignette: 0.54, sound: "air", dark: true },
   WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2, residue: "wet", splash: true, sheen: true },
   EERIE: { rain: 0, fogMul: 4.2, vignette: 0.55, dim: true, sound: "air" },
-  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, sound: "shimmer", residue: "snow", splash: true },
-  SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, sound: "rumble", speed: 3.4, residue: "snow", splash: true },
+  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true },
+  SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: true },
   LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
   EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true, residue: "ember" },
   PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9, residue: "petals", splash: true },

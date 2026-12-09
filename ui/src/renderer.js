@@ -336,7 +336,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const RESIDUE_SHEEN = {
         wet:    { rough: 0.30, metal: 0.35, horizon: 0.45, hMetal: 0.25, decor: 0.35, fill: "#9fc9e8", fillI: 0.34 },
         lava:   { rough: 0.38, metal: 0.28, horizon: 0.50, hMetal: 0.20, decor: 0.42, emissive: "#ff6a2a", eIntensity: 0.15, fill: "#ff8a4c", fillI: 0.26 },
-        snow:   { rough: 0.58, metal: 0.10, horizon: 0.70, hMetal: 0.06, decor: 0.62, fill: "#cfe3f5", fillI: 0.22 },
+        snow:   { rough: 0.58, metal: 0.10, horizon: 0.70, hMetal: 0.06, decor: 0.62, emissive: "#dce9f7", eIntensity: 0.11, fill: "#e8f2fc", fillI: 0.50 },
         ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
         petals: { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#e8c9d8", fillI: 0.14 },
       };
@@ -356,7 +356,11 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
         // FOG (dark): dim the light rig so the heavy murk reads oppressive;
         // the creature-glow beacon keeps the board playable regardless.
-        lightMul = w.dark ? 0.5 : 1;
+        // SNOW/SNOWSTORM (bright): lift the whole rig a touch so the scene
+        // reads bright-white like a snow day — snow's whiteness reflects in
+        // the LIGHTING, not just fog and flakes (Dusk: "make it distinct
+        // from rain" without particle spam).
+        lightMul = w.dark ? 0.5 : (w.bright ? 1.35 : 1);
         // Surface treatment (sheen): data-driven per residue kind from
         // RESIDUE_SHEEN above — rain/storm/hurricane get the full wet-haze
         // response, lava rain the same treatment tinted toward lava orange,
@@ -471,6 +475,14 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           } else {
             p.y -= p.v * rainSpeed * dt;
             if (snow) {
+              const wind = w.wind || 0;
+              if (wind) {
+                // Blizzard: constant slant plus gusting horizontal drive from
+                // layered sines — wind-driven motion, not more particles.
+                const g = Math.sin(ts * 0.0007 + p.phase) * 0.5 + Math.sin(ts * 0.0023 + p.phase * 2.7) * 0.5;
+                p.x += wind * (0.62 + 0.38 * g) * dt;
+                p.z += wind * 0.34 * g * dt;
+              }
               p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
               p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
             } else if (meteor) {
