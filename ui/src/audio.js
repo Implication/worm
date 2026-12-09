@@ -198,7 +198,13 @@ const sfx = {
         // Chord built from the theme's own scale — the world announces itself.
         const notes = [this.note(base, scale[0]), this.note(base, scale[2 % scale.length]), this.note(base, scale[4 % scale.length])];
         if (typeof rig.inst.triggerAttackRelease === "function") {
-          try { rig.inst.triggerAttackRelease(notes, 0.5); } catch (e) { this.fire(rig.inst, notes[0], 0.5); }
+          try { rig.inst.triggerAttackRelease(notes, 0.5); }
+          catch (e) {
+            // Monophonic rigs reject note arrays, and the failed attempt already
+            // consumed the current time base — a same-time re-fire throws again
+            // and leaves the envelope stuck on (loud drone). Stagger forward.
+            notes.forEach((n, i) => this.fire(rig.inst, n, 0.5, 0.05 + i * 0.07));
+          }
         } else {
           this.fire(rig.inst, notes[0], 0.5);
         }

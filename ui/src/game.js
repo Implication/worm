@@ -21,6 +21,10 @@ const game = {
   allowIo: true,
   lastTick: 0,
   rafId: null,
+  // LLM drive (set by llm-source.js when the LLM toggle is on): frozen = no
+  // inference work in flight, speedMul divides the step interval, chaos =
+  // per-step probability of an erratic 90° turn.
+  llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number } | null} */ (null),
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -162,6 +166,8 @@ function spawnBurst(gx, gy, color) {
 
 function stepGame() {
   if (game.paused || game.gameOver) return;
+  // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
+  if (game.llmDrive && game.llmDrive.frozen) return;
 
   if (game.aiMode) {
     const sensors = computeSensors();
@@ -185,6 +191,12 @@ function stepGame() {
       game.dirIdx = game.pendingDir;
     }
     game.pendingDir = null;
+  }
+
+  // LLM chaos: heavier inference load → more erratic 90° turns on top of the
+  // pilot's (or manual) direction. Never a reversal, so it can't insta-kill.
+  if (game.llmDrive && game.llmDrive.chaos > 0 && Math.random() < game.llmDrive.chaos) {
+    game.dirIdx = (game.dirIdx + (Math.random() < 0.5 ? 1 : 3)) % 4;
   }
 
   const next = nextPos(game.worm[0], game.dirIdx);
@@ -304,7 +316,11 @@ function drawGame(ts = 0) {
 
 let lastFrameTs = 0;
 function gameLoop(ts) {
-  const interval = SPEED_MS[game.env.speed] || 95;
+  let interval = SPEED_MS[game.env.speed] || 95;
+  // LLM mode: inference load drives step rate (more workers = faster worm).
+  if (game.llmDrive && game.llmDrive.speedMul > 1) {
+    interval = Math.max(28, interval / game.llmDrive.speedMul);
+  }
   if (ts - game.lastTick >= interval) {
     game.lastTick = ts;
     stepGame();
@@ -316,4 +332,4 @@ function gameLoop(ts) {
   game.rafId = requestAnimationFrame(gameLoop);
 }
 
-export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount };
+export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame };

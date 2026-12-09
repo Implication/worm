@@ -34,6 +34,15 @@ const RUST_UI: &str = include_str!("../ui/rust.html");
 /// compile time so the scratch image needs no static file layer. Rebuild
 /// with `npm --prefix ui run build` before `cargo build`.
 const UI_BUNDLE: &str = include_str!("../ui/dist/bundle.js");
+/// Upstreams for /llm-status: Prometheus metrics from Dusk's two local
+/// inference engines. The browser can't poll them directly (no CORS headers,
+/// and the game page is https so an http:// endpoint would be mixed-content
+/// blocked), so the component fetches them server-side — allowed via
+/// allowed_outbound_hosts in spin.toml — and reduces them to the gauges the
+/// client's LLM-reactive mode needs. ?engine=halogen|vllm|all picks which
+/// model drives the worm; "all" (the default) sums in-flight workers.
+const HALOGEN_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8731/metrics";
+const VLLM_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8100/metrics";
 /// Director head names + value strings — the /api/director and /api/meta wire
 /// contract; must match the renderer's world_axis! enums exactly.
 const HEADS: [(&str, &[&str]); 9] = [
@@ -103,6 +112,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             html(&with_banner(UI))
         }
         ("GET", "/healthz") => json(200, serde_json::json!({"status": "ok", "app": "worm-lab-spin"})),
+        ("GET", "/llm-status") => llm_status(engine_of(req.uri().query())).await,
         ("GET", "/api") => {
             stats::bump(&stats::HTML);
             html(API_PAGE)
@@ -138,6 +148,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "endpoints": [
                     "GET /            game UI — theme-driven voxel client",
                     "GET /healthz     liveness",
+                    "GET /llm-status  inference activity proxy — ?engine=halogen|vllm|all (default all)",
                     "GET /api         this page",
                     "GET /legacy      the original 2D client",
                     "GET /rust        Rust/wgpu voxel renderer (WIP port)",
@@ -275,6 +286,117 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 </ul>
 <p><a href="/">back to the game</a></p>
 "#;
+
+/// First numeric value on a `name value` metrics line. The name must be
+/// followed by a space or `{` so e.g. "requests_processing" never matches a
+/// longer "requests_processing_total". None of the gauges we read carry
+/// labels, so the value is simply the first whitespace-separated token.
+fn metric_value(text: &str, name: &str) -> Option<f64> {
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix(name) else { continue };
+        if !rest.starts_with(' ') && !rest.starts_with('{') { continue; }
+        if let Some(v) = rest.trim_start().split_whitespace().next() {
+            if let Ok(f) = v.parse::<f64>() { return Some(f); }
+        }
+    }
+    None
+}
+
+/// Sum of every series whose metric name matches exactly, labels included.
+/// vLLM exports per-model gauges like
+/// `vllm:num_requests_running{model_name="..."}`; the value is the LAST
+/// whitespace-separated token (Prometheus layout: name labels value).
+fn metric_sum(text: &str, name: &str) -> f64 {
+    let mut total = 0.0;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix(name) else { continue };
+        if !rest.starts_with(' ') && !rest.starts_with('{') { continue; }
+        if let Some(v) = rest.trim_start().split_whitespace().next_back() {
+            if let Ok(f) = v.parse::<f64>() { total += f; }
+        }
+    }
+    total
+}
+
+async fn fetch_metrics(url: &str) -> anyhow::Result<String> {
+    let resp = spin_sdk::http::get(url).await?;
+    let collected = resp.into_body().collect().await?;
+    Ok(String::from_utf8_lossy(&collected.to_bytes()).into_owned())
+}
+
+fn halogen_gauges(text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "workers": metric_value(text, "llamacpp:requests_processing").unwrap_or(0.0),
+        "deferred": metric_value(text, "llamacpp:requests_deferred").unwrap_or(0.0),
+        "kv_waiting": metric_value(text, "halogen:kv_pool_waiting_for_room").unwrap_or(0.0),
+        "busy_for": metric_value(text, "halogen:busy_for_seconds").unwrap_or(0.0),
+        "engine_up": metric_value(text, "halogen:engine_up").unwrap_or(0.0),
+    })
+}
+
+fn vllm_gauges(text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        // Metrics scraped => the server is serving => engine up (vLLM has no
+        // engine_up gauge; a dead engine simply fails the fetch).
+        "engine_up": 1.0,
+        "workers": metric_sum(text, "vllm:num_requests_running"),
+        "deferred": metric_sum(text, "vllm:num_requests_waiting"),
+    })
+}
+
+/// Which engine source the client asked for. Unknown/missing -> "all"
+/// (fail open to both local models rather than silently freezing the worm).
+fn engine_of(query: Option<&str>) -> &'static str {
+    for part in query.unwrap_or("").split('&') {
+        if let Some(v) = part.strip_prefix("engine=") {
+            if v == "halogen" { return "halogen"; }
+            if v == "vllm" { return "vllm"; }
+        }
+    }
+    "all"
+}
+
+/// Same-origin proxy for inference activity: {ok, engine, workers, deferred,
+/// kv_waiting, busy_for, engine_up, sources}. engine=halogen|vllm|all.
+/// Unreachable upstreams degrade to {ok:false} for that source — the client
+/// keeps its current behavior rather than punishing the game for a telemetry
+/// failure.
+async fn llm_status(engine: &str) -> anyhow::Result<WasipResponse> {
+    let halogen_text = if engine != "vllm" { fetch_metrics(HALOGEN_METRICS_URL).await.ok() } else { None };
+    let vllm_text = if engine != "halogen" { fetch_metrics(VLLM_METRICS_URL).await.ok() } else { None };
+    let halogen = halogen_text.as_deref().map(halogen_gauges)
+        .unwrap_or_else(|| serde_json::json!({"ok": false}));
+    let vllm = vllm_text.as_deref().map(vllm_gauges)
+        .unwrap_or_else(|| serde_json::json!({"ok": false}));
+
+    let num = |v: &serde_json::Value, key: &str| v.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let is_ok = |v: &serde_json::Value| v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+
+    let value = match engine {
+        "halogen" => halogen.clone(),
+        "vllm" => vllm.clone(),
+        _ => serde_json::json!({
+            "ok": is_ok(&halogen) || is_ok(&vllm),
+            "workers": num(&halogen, "workers") + num(&vllm, "workers"),
+            "deferred": num(&halogen, "deferred") + num(&vllm, "deferred"),
+            "kv_waiting": num(&halogen, "kv_waiting"),
+            "busy_for": num(&halogen, "busy_for"),
+            // Either engine breathing counts as alive — the worm only needs
+            // a pulse from one model to keep moving.
+            "engine_up": if num(&halogen, "engine_up") > 0.0 || is_ok(&vllm) { 1.0 } else { 0.0 },
+        }),
+    };
+
+    let mut map = match value {
+        serde_json::Value::Object(m) => m,
+        other => serde_json::json!({ "value": other }).as_object().cloned().unwrap_or_default(),
+    };
+    map.insert("engine".to_string(), serde_json::json!(engine));
+    map.insert("sources".to_string(), serde_json::json!({ "halogen": halogen, "vllm": vllm }));
+    json(200, serde_json::Value::Object(map))
+}
 
 fn director_patch(text: &str) -> serde_json::Value {
     let idx = brains::director(text);
