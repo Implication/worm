@@ -10,4 +10,5 @@ interface Window {
   __llmState?: () => any;
   __wormHead?: () => { x: number, y: number };
   __stepWorm?: (n?: number) => void;
+  __stepWeather?: (n?: number) => void;
 }

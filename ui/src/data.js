@@ -219,24 +219,29 @@ const FRUIT_SHAPES = {
 // streaks; rainColor tints the streaks (lava rain, embers, meteors…);
 // rise flips particles upward (ember fall, fireflies); speed overrides the
 // fall/rise rate; glow raises opacity for luminous particles.
-// Adding weather = adding one entry here.
+// Physics layer (src/rigs/weatherfx.js): splash enables landing bursts;
+// residue names the ground mark particles leave ("wet" sheen, "snow"
+// accumulation, "lava" cooling puddles, "ash" dusting, "petals" specks,
+// "scorch" impact marks, "ember" transient ignition glow); sheen makes
+// ground/decor read wet-reflective (WETFOG); dark dims the lights and
+// thickens the murk (FOG). Adding weather = adding one entry here.
 const WEATHER_REGISTRY = {
   CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
-  RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell" },
-  STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true, sound: "rumble" },
-  HURRICANE: { rain: 1.0, fogMul: 1.9, vignette: 0.34, flash: true, sound: "rumble", rainColor: "#8aa0b8", speed: 12 },
-  FOG: { rain: 0, fogMul: 3.4, vignette: 0.48, sound: "air" },
-  WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2 },
+  RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell", residue: "wet", splash: true },
+  STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true, sound: "rumble", residue: "wet", splash: true },
+  HURRICANE: { rain: 1.0, fogMul: 1.9, vignette: 0.34, flash: true, sound: "rumble", rainColor: "#8aa0b8", speed: 12, residue: "wet", splash: true },
+  FOG: { rain: 0, fogMul: 3.8, vignette: 0.54, sound: "air", dark: true },
+  WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2, residue: "wet", splash: true, sheen: true },
   EERIE: { rain: 0, fogMul: 4.2, vignette: 0.55, dim: true, sound: "air" },
-  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, sound: "shimmer" },
-  SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, sound: "rumble", speed: 3.4 },
-  LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true },
-  EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true },
-  PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9 },
-  FIREFLIES: { rain: 0.4, fogMul: 1.0, vignette: 0, sound: "shimmer", rainColor: "#fde047", rise: true, speed: 0.5, glow: true },
+  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, sound: "shimmer", residue: "snow", splash: true },
+  SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, sound: "rumble", speed: 3.4, residue: "snow", splash: true },
+  LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
+  EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true, residue: "ember" },
+  PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9, residue: "petals", splash: true },
+  FIREFLIES: { rain: 0.4, fogMul: 1.0, vignette: 0, sound: "shimmer", rainColor: "#fde047", rise: true, speed: 0.5, glow: true, residue: "ember" },
   AURORA:      { rain: 0.25, fogMul: 1.05, vignette: 0.05, sound: "shimmer", rainColor: "#34d399", rise: true, speed: 0.4, glow: true },
-  METEORS: { rain: 0.22, fogMul: 1.0, vignette: 0.04, sound: "swell", rainColor: "#ff7a2f", speed: 12, glow: true, meteor: true },
-  ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8 },
+  METEORS: { rain: 0.22, fogMul: 1.0, vignette: 0.04, sound: "swell", rainColor: "#ff7a2f", speed: 12, glow: true, meteor: true, residue: "scorch", splash: true },
+  ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8, residue: "ash", splash: true },
 };
 
 const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };

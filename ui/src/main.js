@@ -415,6 +415,7 @@ window.__voxelDebug = () => ({
   reticleCount: voxel3D ? voxel3D.reticleCount : 0,
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
+  weatherFx: voxel3D ? voxel3D.weatherFxDebug() : null,
   mood: voxel3D ? voxel3D.mood : null,
   wormLen: game.worm.length,
   foods: game.foods.length,
@@ -430,6 +431,10 @@ window.__voxelStep = (n = 1) => {
     if (rendererMode === "3d" && voxel3D) voxel3D.render(t0 + i * 16.7, 1 / 60);
   }
 };
+
+// Weather-physics step pump: the same synchronous render advance (rAF never
+// fires under --virtual-time-budget probes), named for weather drivers.
+window.__stepWeather = (n = 1) => { window.__voxelStep(n); };
 
 // Boot
 window.onload = async () => {

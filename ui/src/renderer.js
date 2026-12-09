@@ -9,6 +9,7 @@ import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
+import { createWeatherFx } from './rigs/weatherfx.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -308,7 +309,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
           v: 0.75 + Math.random() * 0.5, phase: Math.random() * Math.PI * 2,
         });
       }
-      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0;
+      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1;
       let appliedWeather = "";
       let baseFog = 0.016, curAtm = null;
       const vignetteEl = document.getElementById("weather-vignette");
@@ -326,6 +327,18 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
         if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
+        // FOG (dark): dim the light rig so the heavy murk reads oppressive;
+        // the creature-glow beacon keeps the board playable regardless.
+        lightMul = w.dark ? 0.5 : 1;
+        // WETFOG (sheen): wet-surface finish on ground + decor so the haze
+        // reads as light reflecting off wet stone, not just fog. Re-applied
+        // on every weather change and right after each buildDecor.
+        const sheen = !!w.sheen;
+        matGround.roughness = sheen ? 0.3 : 0.92;
+        matGround.metalness = sheen ? 0.35 : 0.02;
+        matHorizon.roughness = sheen ? 0.45 : 1;
+        matHorizon.metalness = sheen ? 0.25 : 0;
+        for (const m of decorMats) m.roughness = sheen ? 0.35 : 0.85;
         updateCreatureGlow();
       }
 
@@ -346,7 +359,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       function updateCreatureGlow() {
         const pal = livePal;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-        creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim;
+        creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim || !!w.dark;
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
         matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
         glowBase.head = pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : 0.1);
@@ -383,7 +396,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
             p.y += p.v * rainSpeed * dt;
             p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
             p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
-            if (p.y > 12.5) { p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+            if (p.y > 12.5) { weatherFx.onSettle(p.x, p.z, w); p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
           } else {
             p.y -= p.v * rainSpeed * dt;
             if (snow) {
@@ -395,7 +408,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
             } else {
               p.x += 0.6 * dt;
             }
-            if (p.y < 0.06) { p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+            if (p.y < 0.06) { weatherFx.onLand(p.x, p.z, w); p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
           }
           if (p.x > halfX) p.x = -halfX;
           if (p.z > halfZ) p.z = -halfZ;
@@ -571,6 +584,9 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
+      // Weather particle physics: landing splashes + ground residue decals
+      // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
+      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz });
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
@@ -1038,6 +1054,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         updateDust(dt);
         updateMotes(dt, ts);
         updateRain(dt, ts);
+        weatherFx.update(dt, ts);
         fireworks.update(dt);
         cityLife.update(dt, ts);
         cyberRig.update(dt, ts);
@@ -1050,8 +1067,8 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         weatherFlash *= Math.exp(-dt * 8);
         if (curAtm) {
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
-          ambient.intensity = curAtm.ambI * (1 + 2.8 * f);
-          sun.intensity = curAtm.sunI * (1 + 1.2 * f);
+          ambient.intensity = curAtm.ambI * lightMul * (1 + 2.8 * f);
+          sun.intensity = curAtm.sunI * lightMul * (1 + 1.2 * f);
         }
         skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
@@ -1094,7 +1111,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         scleraGeo.dispose();
@@ -1133,6 +1150,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         get reticleCount() { return cyberRig.reticles.count; },
         get portalsVisible() { return cyberRig.portalGroup.visible; },
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
+        weatherFxDebug: () => weatherFx.debug(),
         setMood(id) {
           if (id !== null && !MOODS[id]) return false;
           moodId = id;
