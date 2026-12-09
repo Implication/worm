@@ -14,8 +14,8 @@ component = "worm-lab-spin"
 
 [component.worm-lab-spin]
 source = "target/wasm32-wasip2/release/worm_lab_spin.wasm"
-allowed_outbound_hosts = []
+allowed_outbound_hosts = ["http://framework.alligator-darter.ts.net:8731", "http://framework.alligator-darter.ts.net:8100"]
 
 [component.worm-lab-spin.build]
 command = "cargo build --target wasm32-wasip2 --release"
-watch = ["src/**/*.rs", "Cargo.toml", "ui/index.html", "ui/legacy.html", "ui/renderer/worm_renderer.js", "ui/renderer/worm_renderer_bg.wasm"]
+watch = ["src/**/*.rs", "Cargo.toml", "ui/index.html", "ui/legacy.html", "ui/src/**/*.js", "ui/dist/bundle.js", "ui/renderer/worm_renderer.js", "ui/renderer/worm_renderer_bg.wasm"]

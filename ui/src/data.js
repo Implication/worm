@@ -1,0 +1,373 @@
+// World foundation data: vocab, theme registry, fruit shapes, weather, cues.
+// Pure tables — no DOM, no three.js. Adding a theme = one entry here plus
+// (optionally) a decor builder and a rig module.
+
+const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
+// The embedded wasm director is a legacy 4-theme mirror (old logit contract);
+// the playable vocabulary is everything in THEME_REGISTRY, and typed prompts
+// resolve the full catalog through WORLD_CUES on top of the wasm's guess.
+const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
+const WALLS = ["SOLID", "WRAP"];
+const OBSTACLES = ["CLEAR", "MAZE"];
+const FOODS = ["SINGLE", "FEAST", "FRENZY"];
+// ---------------------------------------------------------------------------
+// World foundation registries. Adding a theme / fruit / weather = adding one
+// entry here; the renderer, page chrome, world controls and cue system all
+// read from these tables.
+//   palette    — voxel world colors (grid/head/body/food/rock/border/bg)
+//   atmosphere — fog + light rig + ambient mote style
+//   chrome     — page-wide CSS vars written to :root by applyChrome()
+//   fruits     — FRUIT_SHAPES pool spawned while this theme is active
+//   audio      — synth voice + fx character for the theme's sound rig
+//   weatherHint— weather applied on theme switch unless the user set one
+// ---------------------------------------------------------------------------
+const THEME_REGISTRY = {
+  CYBER: {
+    palette: { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
+    atmosphere: { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
+    chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
+    fruits: ["datacore", "gem"],
+    weatherHint: "RAIN",
+    audio: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.16, del: 0.1 }, death: "sub" },
+  },
+  MATRIX: {
+    palette: { bg: "#040d07", grid: "#0b2413", head: "#4ade80", body: "#16a34a", food: "#bef264", rock: "#1e3a29", border: "#22c55e" },
+    atmosphere: { fog: 0.030, sun: "#4ade80", sunI: 0.95, amb: "#0c2a16", ambI: 0.70, fill: "#16a34a", fillI: 0.22, motes: "rain" },
+    chrome: { bg: "#040d07", panel: "rgba(8,28,16,0.72)", inset: "rgba(2,8,4,0.55)", border: "rgba(74,222,128,0.16)", text: "#d3f2dd", dim: "#6fae86", strong: "#f0fff4", accent: "#4ade80", accent2: "#bef264", onAccent: "#04140a", overlay: "rgba(2,8,4,0.74)" },
+    fruits: ["berry", "gem"],
+    audio: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
+  },
+  GARDEN: {
+    palette: { bg: "#f4f7ee", grid: "#e2ebd5", head: "#15803d", body: "#4ade80", food: "#e11d48", rock: "#78716c", border: "#16a34a" },
+    atmosphere: { fog: 0.008, sun: "#fff6dd", sunI: 1.35, amb: "#e9f1de", ambI: 0.85, fill: "#86efac", fillI: 0.25, motes: "pollen" },
+    chrome: { bg: "#f4f7ee", panel: "rgba(255,255,255,0.76)", inset: "rgba(22,101,52,0.07)", border: "rgba(22,101,52,0.18)", text: "#3d5240", dim: "#7d8f7e", strong: "#16281a", accent: "#16a34a", accent2: "#e11d48", onAccent: "#f2fff5", overlay: "rgba(244,247,238,0.78)" },
+    fruits: ["berry", "apple"],
+    audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.4, del: 0.05 }, death: "pluckDown" },
+    weatherHint: "PETALS",
+  },
+  VOLCANO: {
+    palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
+    atmosphere: { fog: 0.018, sun: "#fb923c", sunI: 1.05, amb: "#39100a", ambI: 0.60, fill: "#dc2626", fillI: 0.30, motes: "embers" },
+    chrome: { bg: "#140906", panel: "rgba(42,16,9,0.72)", inset: "rgba(12,4,2,0.55)", border: "rgba(251,146,60,0.16)", text: "#f3ddd2", dim: "#bd8a72", strong: "#fff7ed", accent: "#fb923c", accent2: "#facc15", onAccent: "#1c0a02", overlay: "rgba(12,4,2,0.74)" },
+    fruits: ["star", "cherry"],
+    audio: { synth: "membrane", scale: [0, 3, 5, 7, 10], base: "C2", fx: { rev: 0.2, del: 0.1 }, death: "rumble" },
+    weatherHint: "EMBERFALL",
+  },
+  ARCTIC: {
+    palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
+    atmosphere: { fog: 0.011, sun: "#f0f9ff", sunI: 1.30, amb: "#c4d9e8", ambI: 0.85, fill: "#38bdf8", fillI: 0.22, motes: "snow" },
+    chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
+    fruits: ["gem", "berry"],
+    audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
+    weatherHint: "SNOW",
+  },
+  DESERT: {
+    palette: { bg: "#f2e3c2", grid: "#e3cfa3", head: "#0d9488", body: "#0f766e", food: "#ef4444", rock: "#92400e", border: "#b45309" },
+    atmosphere: { fog: 0.010, sun: "#fff7e0", sunI: 1.32, amb: "#e6d3a8", ambI: 0.82, fill: "#fb923c", fillI: 0.24, motes: "drift" },
+    chrome: { bg: "#f2e3c2", panel: "rgba(255,248,230,0.76)", inset: "rgba(146,64,14,0.07)", border: "rgba(180,83,9,0.18)", text: "#4a3826", dim: "#8a7458", strong: "#2b1d0e", accent: "#b45309", accent2: "#0d9488", onAccent: "#fff7ed", overlay: "rgba(242,227,194,0.78)" },
+    fruits: ["gem", "cherry"],
+    audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.35, del: 0.2 }, death: "warmDown" },
+  },
+  DUSK: {
+    palette: { bg: "#1a0b26", grid: "#2c1440", head: "#f0abfc", body: "#a855f7", food: "#fbbf24", rock: "#5b3a73", border: "#e879f9" },
+    atmosphere: { fog: 0.019, sun: "#fda4af", sunI: 1.00, amb: "#43205c", ambI: 0.62, fill: "#7c3aed", fillI: 0.35, motes: "drift" },
+    chrome: { bg: "#1a0b26", panel: "rgba(42,18,60,0.72)", inset: "rgba(12,4,20,0.55)", border: "rgba(232,121,249,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#e879f9", accent2: "#fb923c", onAccent: "#1d0729", overlay: "rgba(12,4,20,0.74)" },
+    fruits: ["star", "cherry"],
+    audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.35, del: 0.25 }, death: "warmDown" },
+  },
+  CHRISTMAS: {
+    palette: { bg: "#0d1511", grid: "#20372a", head: "#f8fafc", body: "#dc2626", food: "#fbbf24", rock: "#3d4a52", border: "#22c55e" },
+    atmosphere: { fog: 0.014, sun: "#ffeed2", sunI: 1.10, amb: "#1d2f24", ambI: 0.68, fill: "#22c55e", fillI: 0.25, motes: "snow" },
+    chrome: { bg: "#0d1511", panel: "rgba(17,27,22,0.72)", inset: "rgba(7,13,10,0.55)", border: "rgba(34,197,94,0.18)", text: "#dcebe2", dim: "#7fa38c", strong: "#f6fffa", accent: "#22c55e", accent2: "#fbbf24", onAccent: "#04140a", overlay: "rgba(7,13,10,0.74)" },
+    fruits: ["gift", "candyCane", "star"],
+    audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
+    weatherHint: "SNOW",
+  },
+  HALLOWEEN: { headStyle: "pumpkin",
+    palette: { bg: "#130a16", grid: "#2c1733", head: "#fb923c", body: "#7c3aed", food: "#f97316", rock: "#413449", border: "#a855f7" },
+    atmosphere: { fog: 0.026, sun: "#e3c7ff", sunI: 0.85, amb: "#241531", ambI: 0.58, fill: "#a855f7", fillI: 0.30, motes: "drift", glow: true },
+    chrome: { bg: "#130a16", panel: "rgba(24,13,28,0.72)", inset: "rgba(10,5,12,0.55)", border: "rgba(168,85,247,0.18)", text: "#ead9f2", dim: "#a37fc0", strong: "#fdf4ff", accent: "#fb923c", accent2: "#a855f7", onAccent: "#1c0a02", overlay: "rgba(10,5,12,0.74)" },
+    fruits: ["pumpkin", "gem", "star"],
+    audio: { synth: "eerie", scale: [0, 3, 5, 7, 10], base: "A3", fx: { rev: 0.55, del: 0.3 }, death: "warmDown" },
+    weatherHint: "EERIE",
+  },
+  THANKSGIVING: {
+    palette: { bg: "#180f07", grid: "#35240f", head: "#fbbf24", body: "#b45309", food: "#f59e0b", rock: "#4a3b2a", border: "#d97706" },
+    atmosphere: { fog: 0.015, sun: "#ffd9a0", sunI: 1.05, amb: "#2c2013", ambI: 0.64, fill: "#d97706", fillI: 0.26, motes: "embers" },
+    chrome: { bg: "#180f07", panel: "rgba(29,19,10,0.72)", inset: "rgba(12,8,4,0.55)", border: "rgba(217,119,6,0.18)", text: "#f0e2d0", dim: "#b39270", strong: "#fff8ed", accent: "#fbbf24", accent2: "#d97706", onAccent: "#1c1205", overlay: "rgba(12,8,4,0.74)" },
+    fruits: ["berry", "star"],
+    audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.25, del: 0.1 }, death: "warmDown" },
+    weatherHint: "PETALS",
+  },
+  LUNAR: {
+    palette: { bg: "#1c0909", grid: "#3d1616", head: "#fcd34d", body: "#dc2626", food: "#fde68a", rock: "#4a2a2a", border: "#f59e0b" },
+    atmosphere: { fog: 0.016, sun: "#ffe3b0", sunI: 1.05, amb: "#301a1a", ambI: 0.64, fill: "#f59e0b", fillI: 0.28, motes: "embers" },
+    chrome: { bg: "#1c0909", panel: "rgba(33,12,12,0.72)", inset: "rgba(14,5,5,0.55)", border: "rgba(245,158,11,0.18)", text: "#f2ded2", dim: "#b38a7a", strong: "#fff7ed", accent: "#fcd34d", accent2: "#dc2626", onAccent: "#1c1205", overlay: "rgba(14,5,5,0.74)" },
+    fruits: ["lantern", "star", "cherry"],
+    audio: { synth: "gong", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.5, del: 0.2 }, death: "rumble" },
+  },
+  DIWALI: {
+    palette: { bg: "#130b20", grid: "#2c1c44", head: "#fbbf24", body: "#e879f9", food: "#fb923c", rock: "#3d2c55", border: "#f472b6" },
+    atmosphere: { fog: 0.015, sun: "#ffd9f2", sunI: 1.05, amb: "#251a3a", ambI: 0.66, fill: "#fb923c", fillI: 0.30, motes: "embers" },
+    chrome: { bg: "#130b20", panel: "rgba(24,14,38,0.72)", inset: "rgba(9,5,16,0.55)", border: "rgba(244,114,182,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#fbbf24", accent2: "#e879f9", onAccent: "#1a1005", overlay: "rgba(9,5,16,0.74)" },
+    fruits: ["diya", "star", "gem"],
+    audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "D4", fx: { rev: 0.55, del: 0.25 }, death: "bellDown" },
+  },
+  NEWYEAR: {
+    palette: { bg: "#0a0e20", grid: "#20294c", head: "#fde68a", body: "#818cf8", food: "#fbbf24", rock: "#364161", border: "#facc15" },
+    atmosphere: { fog: 0.013, sun: "#cfe0ff", sunI: 1.05, amb: "#1a2140", ambI: 0.66, fill: "#facc15", fillI: 0.28, motes: "drift" },
+    chrome: { bg: "#0a0e20", panel: "rgba(14,19,42,0.72)", inset: "rgba(5,8,18,0.55)", border: "rgba(250,204,21,0.16)", text: "#dde4f8", dim: "#8b96bd", strong: "#ffffff", accent: "#fde68a", accent2: "#818cf8", onAccent: "#1a1405", overlay: "rgba(5,8,18,0.74)" },
+    fruits: ["star", "gem", "cherry"],
+    audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.4, del: 0.2 }, death: "bellDown" },
+  },
+  VALENTINE: {
+    palette: { bg: "#1d0f17", grid: "#3d1e2e", head: "#fda4af", body: "#f472b6", food: "#ef4444", rock: "#4e2e3d", border: "#fb7185" },
+    atmosphere: { fog: 0.012, sun: "#ffd6e0", sunI: 1.08, amb: "#33202b", ambI: 0.68, fill: "#fb7185", fillI: 0.28, motes: "drift" },
+    chrome: { bg: "#1d0f17", panel: "rgba(34,19,28,0.72)", inset: "rgba(15,8,12,0.55)", border: "rgba(251,113,133,0.18)", text: "#f2dde4", dim: "#b58a97", strong: "#fff5f7", accent: "#f472b6", accent2: "#ef4444", onAccent: "#1f0a12", overlay: "rgba(15,8,12,0.74)" },
+    fruits: ["heart", "cherry", "gem"],
+    audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "F4", fx: { rev: 0.45, del: 0.15 }, death: "bellDown" },
+  },
+  STPATRICK: {
+    palette: { bg: "#07150d", grid: "#123322", head: "#86efac", body: "#22c55e", food: "#fbbf24", rock: "#33473c", border: "#4ade80" },
+    atmosphere: { fog: 0.014, sun: "#d9ffe6", sunI: 1.05, amb: "#143024", ambI: 0.70, fill: "#4ade80", fillI: 0.24, motes: "pollen" },
+    chrome: { bg: "#07150d", panel: "rgba(11,27,18,0.72)", inset: "rgba(4,11,7,0.55)", border: "rgba(74,222,128,0.18)", text: "#d9f2e2", dim: "#7fae92", strong: "#f0fff6", accent: "#4ade80", accent2: "#fbbf24", onAccent: "#04140a", overlay: "rgba(4,11,7,0.74)" },
+    fruits: ["shamrock", "berry", "gem"],
+    audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "G3", fx: { rev: 0.3, del: 0.1 }, death: "pluckDown" },
+  },
+  EASTER: {
+    palette: { bg: "#f6f1fa", grid: "#e6d9f2", head: "#f9a8d4", body: "#c4b5fd", food: "#fcd34d", rock: "#b0a8b9", border: "#f0abfc" },
+    atmosphere: { fog: 0.006, sun: "#fff4e8", sunI: 1.30, amb: "#ded2e8", ambI: 0.85, fill: "#f0abfc", fillI: 0.22, motes: "pollen" },
+    chrome: { bg: "#f6f1fa", panel: "rgba(255,255,255,0.76)", inset: "rgba(146,110,180,0.08)", border: "rgba(168,85,247,0.16)", text: "#4a3d5c", dim: "#8d7fa3", strong: "#241a33", accent: "#c084fc", accent2: "#f9a8d4", onAccent: "#2a1440", overlay: "rgba(240,232,248,0.78)" },
+    fruits: ["egg", "berry", "cherry"],
+    audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "G4", fx: { rev: 0.5, del: 0.1 }, death: "bellDown" },
+    weatherHint: "PETALS",
+  },
+  JULY4: {
+    palette: { bg: "#0a0e1e", grid: "#1d2b4d", head: "#f8fafc", body: "#ef4444", food: "#60a5fa", rock: "#35415e", border: "#f8fafc" },
+    atmosphere: { fog: 0.013, sun: "#dce8ff", sunI: 1.05, amb: "#182242", ambI: 0.66, fill: "#ef4444", fillI: 0.30, motes: "drift" },
+    chrome: { bg: "#0a0e1e", panel: "rgba(14,19,40,0.72)", inset: "rgba(5,8,17,0.55)", border: "rgba(239,68,68,0.20)", text: "#dfe6f5", dim: "#8b96b8", strong: "#ffffff", accent: "#ef4444", accent2: "#60a5fa", onAccent: "#1f0a0a", overlay: "rgba(5,8,17,0.74)" },
+    fruits: ["firecracker", "star", "gem"],
+    audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.45, del: 0.25 }, death: "bellDown" },
+  },
+};
+const ALL_THEMES = Object.keys(THEME_REGISTRY);
+
+// Derived views — the 2D renderer, director mirror and voxel renderer keep
+// reading these exactly as before.
+const THEME_PALETTES = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.palette]));
+const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.atmosphere]));
+// ---------------------------------------------------------------------------
+// Sandbox mode registries.
+//   SANDBOX_THEMES — themes allowed to run the infinite chunked world.
+//     Phase 1 gates this to CYBER only: other themes' decor/rigs are
+//     origin-locked and break under a roaming head.
+//   SANDBOX_SKINS  — the per-theme ground/skin template the renderer reads
+//     instead of hardcoding one theme's styling, so a per-theme sandbox look
+//     is a data change, not a code change:
+//       checkerDim — darker checker-tile multiplier for the ground grid
+//       traceTile  — occasional glowing "circuit trace" tile color (null: none)
+//       solidDim   — ground shading multiplier under district blocks
+//       blockTint  — district-block color scale
+//       glowProps  — true: pylons/studs render as unlit neon; false: they
+//                    render as plain lit blocks (same collision footprint —
+//                    skins never change the world, only its look)
+//       headLight  — extra ground-light intensity riding with the worm
+//       phase      — phase-through treatment for worm segments standing on
+//                    phase-zone cells (solid blocks / cell-occupying props):
+//                    mode "glitch" = CYBER glitch-hologram (additive core +
+//                    wireframe shell + voxel-shard scatter, 60ms digital-
+//                    stutter flicker); mode "fade" = plain translucency.
+//                    color/wire/shard tints, base opacities, flicker rate,
+//                    scale jitter, shard count, body-segment dim while phased
+//     Themes without an entry fall back to SANDBOX_SKINS.DEFAULT (plain).
+// ---------------------------------------------------------------------------
+const SANDBOX_THEMES = ["CYBER"];
+const SANDBOX_SKINS = {
+  CYBER: { checkerDim: 0.78, traceTile: "#155e75", solidDim: 0.62, blockTint: 1.0, glowProps: true, headLight: 3.5,
+    phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
+  DEFAULT: { checkerDim: 0.88, traceTile: null, solidDim: 0.55, blockTint: 0.85, glowProps: false, headLight: 0,
+    phase: { mode: "fade", color: "#e2e8f0", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
+};
+function sandboxSkin(themeId) { return SANDBOX_SKINS[themeId] || SANDBOX_SKINS.DEFAULT; }
+
+// Reactive mood palettes: while a reactive event holds, the renderer blends
+// the active theme's look toward one of these (per-channel lerp, k 0..1) so
+// the whole world shifts color instead of only adding weather. THINKING =
+// violet "cogitation", STRAINED = hot ember, INFERNO = red alert. Keys not
+// listed (motes, glow, weatherHint) pass through from the theme untouched.
+const MOODS = {
+  THINKING: {
+    palette: { bg: "#0b0217", grid: "#210a3e", head: "#a78bfa", body: "#7c3aed", food: "#d946ef", rock: "#3b2a52", border: "#8b5cf6" },
+    atmosphere: { sun: "#c4b5fd", sunI: 1.05, amb: "#2a1650", ambI: 0.66, fill: "#7c3aed", fillI: 0.34 },
+  },
+  STRAINED: {
+    palette: { bg: "#170402", grid: "#39110a", head: "#fbbf24", body: "#ea580c", food: "#f97316", rock: "#4a2c1a", border: "#dc2626" },
+    atmosphere: { sun: "#fdba74", sunI: 1.10, amb: "#3a1206", ambI: 0.62, fill: "#ea580c", fillI: 0.32 },
+  },
+  INFERNO: {
+    palette: { bg: "#190000", grid: "#3f0505", head: "#fde047", body: "#dc2626", food: "#ff6b6b", rock: "#451a1a", border: "#ff2d2d" },
+    atmosphere: { sun: "#fca5a5", sunI: 1.15, amb: "#450a0a", ambI: 0.60, fill: "#dc2626", fillI: 0.36 },
+  },
+};
+// stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
+const FRUIT_SHAPES = {
+  apple:  [[0.52, 0.48, 0.52, 0, 0.30, 0, "food"], [0.30, 0.22, 0.30, 0.06, 0.58, 0.02, "lite"], [0.08, 0.18, 0.08, -0.02, 0.70, 0, "stem"], [0.18, 0.06, 0.12, 0.14, 0.68, 0, "leaf"]],
+  cherry: [[0.30, 0.30, 0.30, -0.16, 0.24, 0.06, "food"], [0.28, 0.28, 0.28, 0.16, 0.26, -0.06, "lite"], [0.05, 0.26, 0.05, -0.10, 0.50, 0.02, "stem"], [0.05, 0.26, 0.05, 0.12, 0.52, -0.02, "stem"]],
+  star:   [[0.26, 0.26, 0.26, 0, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, -0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0, 0.34, 0.21, "gold"], [0.15, 0.15, 0.15, 0, 0.34, -0.21, "gold"]],
+  gem:    [[0.34, 0.46, 0.34, 0, 0.30, 0, "food"], [0.22, 0.20, 0.22, 0, 0.60, 0, "lite"]],
+  // Cyber Data Core: gunmetal corner brackets around a glowing core with
+  // three orbiting micro-voxels (the fruit spin carries the orbit).
+  datacore: [
+    [0.36, 0.36, 0.36, 0, 0.36, 0, "food"],
+    [0.13, 0.13, 0.13, 0.28, 0.62, 0.28, "chrome"],
+    [0.13, 0.13, 0.13, -0.28, 0.62, 0.28, "chrome"],
+    [0.13, 0.13, 0.13, 0.28, 0.62, -0.28, "chrome"],
+    [0.13, 0.13, 0.13, -0.28, 0.62, -0.28, "chrome"],
+    [0.13, 0.13, 0.13, 0.28, 0.14, 0.28, "chrome"],
+    [0.13, 0.13, 0.13, -0.28, 0.14, 0.28, "chrome"],
+    [0.13, 0.13, 0.13, 0.28, 0.14, -0.28, "chrome"],
+    [0.13, 0.13, 0.13, -0.28, 0.14, -0.28, "chrome"],
+    [0.09, 0.09, 0.09, 0.46, 0.38, 0, "lite"],
+    [0.09, 0.09, 0.09, -0.23, 0.38, 0.4, "lite"],
+    [0.09, 0.09, 0.09, -0.23, 0.38, -0.4, "lite"],
+  ],
+  berry:  [[0.40, 0.38, 0.40, 0, 0.26, 0, "food"], [0.26, 0.24, 0.26, 0.04, 0.50, -0.03, "lite"], [0.10, 0.10, 0.10, -0.02, 0.66, 0.02, "leaf"]],
+  // Holiday shapes — roles are palette-driven (food/lite) or fixed
+  // (stem/leaf/gold), so each theme's food color tints its own treats.
+  gift:       [[0.50, 0.40, 0.50, 0, 0.26, 0, "lite"], [0.54, 0.09, 0.12, 0, 0.30, 0, "gold"], [0.12, 0.09, 0.54, 0, 0.30, 0, "gold"], [0.16, 0.12, 0.16, 0, 0.52, 0, "gold"]],
+  candyCane:  [[0.12, 0.46, 0.12, 0, 0.28, 0, "lite"], [0.12, 0.12, 0.12, 0, 0.56, -0.10, "lite"], [0.12, 0.12, 0.12, 0, 0.60, -0.20, "lite"], [0.12, 0.12, 0.12, 0, 0.52, -0.27, "food"]],
+  pumpkin:    [[0.50, 0.42, 0.50, 0, 0.26, 0, "food"], [0.34, 0.30, 0.34, 0, 0.30, 0, "food"], [0.09, 0.16, 0.09, 0, 0.54, 0, "stem"]],
+  heart:      [[0.18, 0.18, 0.18, -0.11, 0.44, 0, "food"], [0.18, 0.18, 0.18, 0.11, 0.44, 0, "food"], [0.22, 0.22, 0.22, 0, 0.30, 0, "food"], [0.12, 0.16, 0.12, 0, 0.14, 0, "food"]],
+  shamrock:   [[0.16, 0.09, 0.16, -0.10, 0.30, 0.02, "leaf"], [0.16, 0.09, 0.16, 0.10, 0.30, 0.02, "leaf"], [0.16, 0.09, 0.16, 0, 0.30, -0.12, "leaf"], [0.06, 0.22, 0.06, 0, 0.14, 0.08, "stem"]],
+  egg:        [[0.36, 0.44, 0.36, 0, 0.28, 0, "lite"], [0.40, 0.09, 0.40, 0, 0.30, 0, "food"]],
+  firecracker:[[0.16, 0.44, 0.16, 0, 0.28, 0, "gold"], [0.05, 0.14, 0.05, 0, 0.57, 0, "stem"], [0.11, 0.11, 0.11, 0, 0.68, 0, "food"]],
+  lantern:    [[0.34, 0.40, 0.34, 0, 0.32, 0, "food"], [0.42, 0.07, 0.42, 0, 0.56, 0, "gold"], [0.42, 0.07, 0.42, 0, 0.10, 0, "gold"], [0.06, 0.14, 0.06, 0, 0.00, 0, "lite"]],
+  diya:       [[0.38, 0.15, 0.38, 0, 0.13, 0, "gold"], [0.12, 0.16, 0.12, 0, 0.28, 0, "lite"], [0.07, 0.11, 0.07, 0, 0.40, 0, "food"]],
+};
+
+// Weather is a presentation-layer axis (client-side only; the WASI director
+// contract is unchanged). rain = fraction of the instanced streak pool that
+// is active; fogMul scales the theme fog; vignette darkens the arena edges;
+// flash enables storm lightning; snow renders round flakes instead of
+// streaks; rainColor tints the streaks (lava rain, embers, meteors…);
+// rise flips particles upward (ember fall, fireflies); speed overrides the
+// fall/rise rate; glow raises opacity for luminous particles.
+// Physics layer (src/rigs/weatherfx.js): splash enables landing bursts;
+// residue names the ground mark particles leave ("wet" sheen, "snow"
+// accumulation, "lava" cooling puddles, "ash" dusting, "petals" specks,
+// "scorch" impact marks, "ember" transient ignition glow); sheen makes
+// ground/decor read wet-reflective (WETFOG); dark dims the lights and
+// thickens the murk (FOG); bright lifts the town's light rig so snow gleams
+// icy-white against the dark city (SNOW/SNOWSTORM — Dusk: the sky itself stays
+// locked pitch-black, snow's whiteness lives in the LIGHTING, not the sky);
+// wind/gust drive the blizzard slant in the renderer's snow branch
+// (SNOWSTORM); pockets flags the Vegas lit-snow landmark hotspots
+// (SNOW/SNOWSTORM). brokenCity flags the EERIE horror-cyberpunk town rig.
+// Adding weather = adding one entry here.
+const WEATHER_REGISTRY = {
+  CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
+  RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell", residue: "wet", splash: true },
+  STORM: { rain: 1.0, fogMul: 1.85, vignette: 0.30, flash: true, sound: "rumble", residue: "wet", splash: true },
+  HURRICANE: { rain: 1.0, fogMul: 1.9, vignette: 0.34, flash: true, sound: "rumble", rainColor: "#8aa0b8", speed: 12, residue: "wet", splash: true },
+  FOG: { rain: 0, fogMul: 3.8, vignette: 0.54, sound: "air", dark: true },
+  WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2, residue: "wet", splash: true, sheen: true },
+  // EERIE: horror-cyberpunk (Dusk: FNAF/Poppy Playtime — a dying, trapped-in
+  // it town). Registry tints ride the SNOW pass's applySceneColors blend:
+  // fogColor/clearColor toward dead industrial green-black, lightTint toward
+  // cold dead fluorescent green-grey, fillTint toward bruised rust/sodium,
+  // decorFog makes the towers loom as half-swallowed silhouettes, lightMul
+  // crushes ambient/sun into chiaroscuro, and the brokenCity rig (citylife)
+  // runs the dead-power-grid state machine + animatronic worm pass.
+  EERIE: { rain: 0, fogMul: 3.3, vignette: 0.78, dim: true, sound: "air", brokenCity: true,
+    fogColor: "#060908", colorBlend: 0.88, lightTint: "#4d5a45", lightBlend: 0.82,
+    fillTint: "#7a4a1e", fillBlend: 0.8, lightMul: 0.26, decorFog: true },
+  // SNOW/SNOWSTORM: "Vegas at night" dark winter (Dusk): sky/fog stay locked
+  // to pal.bg — no fogColor/colorBlend — so the city is always isolated in a
+  // pitch-black void. Cool-white lightTint/fillTint light only the town
+  // surfaces (snow gleams icy-white against dark buildings, never brightens
+  // the sky), fogMul stays light for subtle night depth (never whiteout
+  // murk), decorFog stays off so distant towers keep crisp neon outlines.
+  // snowCover (0..1) drives the town snow-cap buildup; SNOWSTORM adds
+  // blizzard (dedicated dense particle pool + gust sheets) and pockets
+  // (Vegas lit-snow hotspots at CYBER landmarks).
+  SNOW: { rain: 0.7, fogMul: 1.1, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true, pockets: true,
+    lightTint: "#dce9f7", lightBlend: 0.4, snowCover: 0.45 },
+  SNOWSTORM: { rain: 1.0, fogMul: 1.35, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: false,
+    blizzard: true, pockets: true, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
+  LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
+  EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true, residue: "ember" },
+  PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9, residue: "petals", splash: true },
+  FIREFLIES: { rain: 0.4, fogMul: 1.0, vignette: 0, sound: "shimmer", rainColor: "#fde047", rise: true, speed: 0.5, glow: true, residue: "ember" },
+  AURORA:      { rain: 0.25, fogMul: 1.05, vignette: 0.05, sound: "shimmer", rainColor: "#34d399", rise: true, speed: 0.4, glow: true },
+  METEORS: { rain: 0.22, fogMul: 1.0, vignette: 0.04, sound: "swell", rainColor: "#ff7a2f", speed: 12, glow: true, meteor: true, residue: "scorch", splash: true },
+  ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8, residue: "ash", splash: true },
+};
+
+const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
+const FOOD_COUNT = { SINGLE: 1, FEAST: 6, FRENZY: 12 };
+const COLS = 22, ROWS = 16;
+const DIRS = [
+  { x: 1, y: 0 },  // 0: RIGHT
+  { x: 0, y: 1 },  // 1: DOWN
+  { x: -1, y: 0 }, // 2: LEFT
+  { x: 0, y: -1 }, // 3: UP
+];
+/** @type {[RegExp, string, string][]} */
+const WORLD_CUES = [
+  // speed — negations first so "not so fast" reads SLOW, not TURBO
+  [/no turbo|not (?:so )?fast|don'?t (?:go )?turbo|ease off|slow(?:er|ing)? it down|cut the speed/i, "speed", "SLOW"],
+  [/turbo|hyper|zoom|blazing|rapid|speed ?up|faster|quicker|full (?:speed|throttle)|floor it|gas it|max(?:imum)? speed|warp/i, "speed", "TURBO"],
+  [/slow|zen|calm|chill|leisurely|snail|relaxed|slower|low(?:er)? speed|turtle|meditat|serene/i, "speed", "SLOW"],
+  [/normal(?:ly)?|default|medium|steady|balanced|standard|middle/i, "speed", "NORMAL"],
+  // theme — holiday/extended cues come first so "christmas winter" reads
+  // CHRISTMAS, not ARCTIC's generic "winter"; first hit per attribute wins.
+  [/christmas|xmas|santa(?: ?clause)?|reindeer|nutcracker|jingle ?bells|mistletoe|yule/i, "theme", "CHRISTMAS"],
+  [/halloween|spooky|pumpkin|jack.?o.?lantern|haunted|creepy|horror|gothic|witch|spectre|phantom/i, "theme", "HALLOWEEN"],
+  [/thanksgiving|harvest|turkey|pilgrim|autumn feast|giving thanks/i, "theme", "THANKSGIVING"],
+  [/lunar|chinese new year|lantern festival|year of the|red envelope|spring festival/i, "theme", "LUNAR"],
+  [/diwali|\bdiya\b|deepavali|deepawali|festival of lights|rangoli|hindu new year/i, "theme", "DIWALI"],
+  [/new ?year|countdown|millennium|\bnye\b/i, "theme", "NEWYEAR"],
+  [/valentine|cupid|romantic?|sweetheart|\blove\w*|be my/i, "theme", "VALENTINE"],
+  [/st\.? ?patricks?|shamrock|clover|leprechaun|irish|luck of the irish/i, "theme", "STPATRICK"],
+  [/easter|bunny|egg hunt|pastel|easter egg|hot cross bun/i, "theme", "EASTER"],
+  [/july ?4|fourth of july|fireworks|independence/i, "theme", "JULY4"],
+  [/cyber|neon|synth|retro ?wave|vapor ?wave|electric|night ?city|futura?listic|80s?|arcade|glow/i, "theme", "CYBER"],
+  [/matrix|hacker|terminal|green (?:code|rain|screen)|code ?rain|mainframe|glitch|digits|binary/i, "theme", "MATRIX"],
+  [/garden|floral|meadow|pastoral|bloom|spring|botanic|countryside|farm|picnic|pollen|blossom/i, "theme", "GARDEN"],
+  [/volcano|lava|magma|inferno|fire|molten|ember|ash|hellscape|fiery|burning|blaze/i, "theme", "VOLCANO"],
+  [/arctic|frozen|\bice\b|icy|glacier|tundra|snowy|winter|frost|subzero|polar/i, "theme", "ARCTIC"],
+  [/dusk|sunset|twilight|nightfall|evening sky|purple sky/i, "theme", "DUSK"],
+  // walls — negations first so "no portals" reads SOLID, not WRAP
+  [/no portals?|no wrap|don'?t wrap|solid walls?|closed (?:walls|arena)|hard walls?|walled|fenced|bounded|crash/i, "walls", "SOLID"],
+  [/wrap|portal|edgeless|infinite|wraparound|ghost walls?|pass through|through the walls/i, "walls", "WRAP"],
+  // obstacles — negations first so "no obstacles" reads CLEAR, not MAZE
+  [/no (?:rocks|obstacles|hazards|traps)|without (?:rocks|obstacles|hazards|traps)|obstacle-free|free of/i, "obstacles", "CLEAR"],
+  [/maze|labyrinth|rocky|pillars|hazards|traps|minefield|gauntlet|dodge|spikes|danger/i, "obstacles", "MAZE"],
+  [/clear|open|empty|blank|clean|safe|unguarded/i, "obstacles", "CLEAR"],
+  // food — negations first so "no apples" reads SINGLE
+  [/no apples|zero apples|without apples/i, "food", "SINGLE"],
+  [/frenzy|swarm|lots? of|tons?|heaps?|butt-?load|multiplying|endless|countless/i, "food", "FRENZY"],
+  [/feast|banquet|abundant|bountiful|plentiful|plenty|more apples|extra apples|rich/i, "food", "FEAST"],
+  [/single|lone|one apple|only one|just one|scarce|rare|solitary/i, "food", "SINGLE"],
+  // weather — presentation layer only; negations first so they win, then
+  // specific genera before generic ones so "snowstorm" reads SNOWSTORM
+  // and not plain SNOW.
+  [/no rain|no storm|no snow|clear skies|sunshine|dry(?: out)?/i, "weather", "CLEAR"],
+  [/hurricane|cyclone|typhoon|tropical storm|category ?5/i, "weather", "HURRICANE"],
+  [/snow ?storm|blizzard|whiteout|avalanche/i, "weather", "SNOWSTORM"],
+  [/lava rain|molten rain|erupting rain/i, "weather", "LAVARAIN"],
+  [/wet fog|dripping (?:mist|fog|air)|saturated|humid mist/i, "weather", "WETFOG"],
+  [/eerie|spooky (?:fog|mist)|silent hill|creeping mist|creepy fog|ghostly mist/i, "weather", "EERIE"],
+  [/ember ?fall|falling embers|drifting embers|embers? (?:rain|shower)/i, "weather", "EMBERFALL"],
+  [/petals|flower (?:field|drift|storm)|cherry blossom|sakura/i, "weather", "PETALS"],
+  [/firefl(?:y|ies)|lightning bugs|glow ?worms|glowbugs/i, "weather", "FIREFLIES"],
+  [/aurora|northern lights|southern lights|borealis/i, "weather", "AURORA"],
+  [/meteor|shooting star|starfall|comet/i, "weather", "METEORS"],
+  [/ash ?fall|falling ash|volcanic ash|ash clouds/i, "weather", "ASHFALL"],
+  [/storm|thunder|lightning|tempest|downpour|monsoon/i, "weather", "STORM"],
+  [/snow|snowy|frost|winter|glacier|arctic/i, "weather", "SNOW"],
+  [/fog|foggy|mist|haze|murk|overcast/i, "weather", "FOG"],
+  [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
+];
+
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_THEMES, SANDBOX_SKINS, sandboxSkin };

@@ -1,0 +1,17 @@
+{
+  "name": "worm-lab-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Worm Lab client — bundled ES modules served by the Spin app",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --target=es2022 --minify --allow-overwrite --log-level=warning",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run build && npm test",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

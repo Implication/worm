@@ -21,6 +21,16 @@ jobs:
         with:
           targets: wasm32-wasip2
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Typecheck + bundle client
+        run: npm ci && npm run check
+        working-directory: ui
+
       - name: Build WASI module
         run: cargo build --target wasm32-wasip2 --release
 

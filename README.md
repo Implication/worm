@@ -10,6 +10,10 @@ the `containerd-shim-spin` runtime class.
 - `ui/index.html` — browser UI: theme-driven 3D voxel diorama renderer (three.js instanced cubes,
   lighting + particles; `?renderer=2d` keeps the legacy canvas game), theme registry,
   world controls, plain-language cue overlay
+- `ui/src/` — the client's ES-module sources. `ui/package.json` (esbuild + tsc) bundles them
+  into `ui/dist/bundle.js` (gitignored), which `src/lib.rs` embeds at compile time. Run
+  `npm --prefix ui run check` (typecheck + bundle) before `cargo build` so the embedded
+  bundle is current; three.js/tone.js stay runtime CDN dynamic-imports with fallbacks.
 - `ui/rust.html` — host page for the Rust/wgpu voxel renderer (WIP port), served at `/rust`
 - `ui/legacy.html` — the original JS client, served at `/legacy` for comparison
 - `ui/renderer/` — committed wasm-bindgen bundle (`worm_renderer.js` + `worm_renderer_bg.wasm`)
