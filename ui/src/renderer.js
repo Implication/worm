@@ -345,6 +345,13 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
         } else {
           sandStream = null; sandSeed = NaN;
+          // Hide phase ghosts immediately instead of waiting for the next
+          // frame's updatePhaseGhosts to notice sandbox is off.
+          for (const g of phasePool) {
+            g.core.visible = false; g.wire.visible = false;
+            for (const s of g.shards) s.visible = false;
+          }
+          phaseGhostCount = 0;
           sun.position.set(11, 19, 8);
           sun.target.position.set(0, 0, 0);
           horizon.position.x = 0; horizon.position.z = 0;
@@ -404,6 +411,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const phaseTintC = new THREE.Color();
       let phaseCfg = sandboxSkin(game.env.theme).phase;
       let phaseGhostCount = 0;
+      let phaseClockTs = 0;                 // stutter clock, frozen while paused/game-over
       let phaseSkinKey = "";
       {
         const coreGeo = new THREE.BoxGeometry(1.16, 1.16, 1.16);
@@ -473,10 +481,14 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         applyPhaseSkinIfNeeded();
         const ph = phaseCfg;
         const glitchy = ph.flickerHz > 0;
+        // Freeze the 60ms stutter clock while paused/game-over so ghosts hold
+        // their last state instead of shimmering on wall-clock time.
+        if (!game.paused && !game.gameOver) phaseClockTs = ts;
+        const q0 = Math.floor(phaseClockTs / 60);
         phaseGhostCount = 0;
         for (let g = 0; g < PHASE_MAX; g++) {
           const e = phasePool[g];
-          const i = game.sandbox ? phaseIdx[g] : -1;
+          const i = game.sandbox && g < phaseIdx.length ? phaseIdx[g] : -1;
           const sp = i >= 0 ? segPos[i] : null;
           if (i < 0 || !sp) {
             e.core.visible = false; e.wire.visible = false;
@@ -484,7 +496,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             continue;
           }
           // 60ms digital-stutter quantum: hash-driven flicker, no randomness
-          const q = Math.floor(ts / 60);
+          const q = q0;
           const n1 = hashCell(0x9e3779b1, q, i);
           const flick = (n1 % 1000) / 1000;
           const hit = glitchy && flick > 0.9; // occasional hard glitch
