@@ -224,11 +224,12 @@ const FRUIT_SHAPES = {
 // accumulation, "lava" cooling puddles, "ash" dusting, "petals" specks,
 // "scorch" impact marks, "ember" transient ignition glow); sheen makes
 // ground/decor read wet-reflective (WETFOG); dark dims the lights and
-// thickens the murk (FOG); bright lifts the whole light rig so the scene
-// reads bright-white like a snow day (SNOW/SNOWSTORM — Dusk: snow's
-// whiteness should reflect in the LIGHTING, not just fog/particles);
+// thickens the murk (FOG); bright lifts the town's light rig so snow gleams
+// icy-white against the dark city (SNOW/SNOWSTORM — Dusk: the sky itself stays
+// locked pitch-black, snow's whiteness lives in the LIGHTING, not the sky);
 // wind/gust drive the blizzard slant in the renderer's snow branch
-// (SNOWSTORM). brokenCity flags the EERIE horror-cyberpunk town rig.
+// (SNOWSTORM); pockets flags the Vegas lit-snow landmark hotspots
+// (SNOW/SNOWSTORM). brokenCity flags the EERIE horror-cyberpunk town rig.
 // Adding weather = adding one entry here.
 const WEATHER_REGISTRY = {
   CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
@@ -247,15 +248,19 @@ const WEATHER_REGISTRY = {
   EERIE: { rain: 0, fogMul: 3.3, vignette: 0.78, dim: true, sound: "air", brokenCity: true,
     fogColor: "#060908", colorBlend: 0.88, lightTint: "#4d5a45", lightBlend: 0.82,
     fillTint: "#7a4a1e", fillBlend: 0.8, lightMul: 0.26, decorFog: true },
-  // SNOW/SNOWSTORM carry a cool-white lighting/fog profile: fogColor+colorBlend
-  // lerp the fog/clear colors, lightTint+lightBlend the ambient/sun, fillTint+
-  // fillBlend suppress the magenta fill. snowCover (0..1) drives the town
-  // snow-cap buildup; SNOWSTORM adds decorFog (distant towers dissolve into
-  // the whiteout) and blizzard (dedicated dense particle pool + gust sheets).
-  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true,
-    fogColor: "#c6d6e8", colorBlend: 0.45, lightTint: "#dce9f7", lightBlend: 0.4, snowCover: 0.45 },
-  SNOWSTORM: { rain: 1.0, fogMul: 2.6, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: false,
-    blizzard: true, decorFog: true, fogColor: "#cfe0f0", colorBlend: 0.85, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
+  // SNOW/SNOWSTORM: "Vegas at night" dark winter (Dusk): sky/fog stay locked
+  // to pal.bg — no fogColor/colorBlend — so the city is always isolated in a
+  // pitch-black void. Cool-white lightTint/fillTint light only the town
+  // surfaces (snow gleams icy-white against dark buildings, never brightens
+  // the sky), fogMul stays light for subtle night depth (never whiteout
+  // murk), decorFog stays off so distant towers keep crisp neon outlines.
+  // snowCover (0..1) drives the town snow-cap buildup; SNOWSTORM adds
+  // blizzard (dedicated dense particle pool + gust sheets) and pockets
+  // (Vegas lit-snow hotspots at CYBER landmarks).
+  SNOW: { rain: 0.7, fogMul: 1.1, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true, pockets: true,
+    lightTint: "#dce9f7", lightBlend: 0.4, snowCover: 0.45 },
+  SNOWSTORM: { rain: 1.0, fogMul: 1.35, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: false,
+    blizzard: true, pockets: true, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
   LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
   EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true, residue: "ember" },
   PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9, residue: "petals", splash: true },
