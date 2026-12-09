@@ -8,12 +8,29 @@ export const CITY = {
 export const cityFlicker = [];          // {m, base, sp, ph} billboard materials
 export const cityHazards = [];          // {m, base, sp, ph} amber hazard strobes
 export const cityState = { beaconMat: null };  // pulsing antenna-tip material
+// Instanced city blocks the CYBER hurricane rig can shake when a mini
+// tornado passes close by (Dusk: tornadoes going THROUGH buildings "which
+// doesn't make sense to see"). Filled by build() below; the rig reads it
+// live and springs every shaken block back to its exact base transform when
+// it deactivates, so nothing is ever left mid-wobble. Visual only.
+// kind: 0 = low-rise instanced draw (blockMesh), 1 = far-ring draw (ring2Mesh),
+// 2 = individual db() mesh group (towers + far silhouette blocks; `parts`
+// move together, `base` holds each part's rest position). Facade wear and
+// windows stay static during a shake — sub-decimeter jitter, invisible at
+// skyline distance.
+// c = the block's own base color, reused to tint reaction dust.
+/** @type {{ gen: number, list: any[], meshBlock: any, meshRing2: any }} */
+export const cityBlocks = { gen: 0, list: [], meshBlock: null, meshRing2: null };
 
 export function build(ctx) {
   const { db, THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
   cityFlicker.length = 0;
   cityHazards.length = 0;
   cityState.beaconMat = null;
+  cityBlocks.gen++;
+  cityBlocks.list.length = 0;
+  cityBlocks.meshBlock = null;
+  cityBlocks.meshRing2 = null;
   const CY = "#22d3ee", PK = "#ec4899", IN = "#6366f1";
   const DARK = "#151d36", DARKER = "#0e1530", ROAD = "#0d142c";
 
@@ -89,12 +106,13 @@ export function build(ctx) {
     const ei = 2.4 + seed * 0.03;
     const t = db(x + w * 0.3, -0.5 + h + 0.02, z - w * 0.25, 0.13, 0.13, 0.13, "#f59e0b", "#f59e0b", ei);
     cityHazards.push({ m: t.material, base: ei, sp: 0.003 + (seed % 5) * 0.0004, ph: seed * 1.7 });
+    return t;
   };
   const graffitiTag = (x, z, w, h, nx, nz, seed) => {
     const wide = Math.abs(nx) >= Math.abs(nz);
     const fx = x + nx * (w / 2 + 0.05), fz = z + nz * (w / 2 + 0.05);
     const c = seed % 3 === 0 ? CY : seed % 3 === 1 ? PK : "#f59e0b";
-    db(fx + (wide ? 0 : 0.28), 1.0 + (seed % 3) * 0.9, fz + (wide ? 0.28 : 0),
+    return db(fx + (wide ? 0 : 0.28), 1.0 + (seed % 3) * 0.9, fz + (wide ? 0.28 : 0),
       wide ? 0.06 : 0.5, 0.26, wide ? 0.5 : 0.06, c, c, 1.02 + (seed % 4) * 0.04);
   };
   for (let i = 0; i < 20; i++) {
@@ -104,10 +122,11 @@ export function build(ctx) {
     const w = 2 + ((i * 13) % 5) * 0.55;
     let h = 5.5 + ((i * 29) % 9);
     if (z < -10 && h < 10) h = 10 + ((i * 23) % 6);  // north-arc boost fills the top band
-    db(x, -0.5, z, w, h, w, i % 2 ? DARKER : "#111a38");
+    const bcFar = i % 2 ? DARKER : "#111a38";
+    const parts = [db(x, -0.5, z, w, h, w, bcFar)];
     if (h > 11) {  // mast + beacon on the tallest
-      db(x, -0.5 + h, z, 0.16, 1.1, 0.16, DARKER);
-      db(x, -0.5 + h + 1.1, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
+      parts.push(db(x, -0.5 + h, z, 0.16, 1.1, 0.16, DARKER));
+      parts.push(db(x, -0.5 + h + 1.1, z, 0.22, 0.22, 0.22, PK, PK, 2.0));
     }
     const len = Math.hypot(x, z) || 1;
     const nx = -x / len, nz = -z / len;
@@ -119,9 +138,12 @@ export function build(ctx) {
     if (i % 5 === 2) roofFrame(x, z, w, h, nx, nz);
     if (i % 4 === 2) roofClutter(x, z, w, h, i);
     if (i % 6 === 3) scaffold(x, z, w, h, nx, nz);
-    if (i % 5 === 4) graffitiTag(x, z, w, h, nx, nz, i);
-    if (i % 7 === 5 && h > 9) hazardTip(x, z, w, h, i);
+    if (i % 5 === 4) { const g = graffitiTag(x, z, w, h, nx, nz, i); if (g) parts.push(g); }
+    if (i % 7 === 5 && h > 9) { const hz = hazardTip(x, z, w, h, i); if (hz) parts.push(hz); }
     winGrid(x, z, w, h, nx, nz, i, i % 5 === 0 ? ["#f59e0b", "#fbbf24", IN] : [CY, PK, IN, "#9be7ff"]);
+    // Hurricane-rig reaction entry (see cityBlocks doc at top).
+    cityBlocks.list.push({ x, z, w, h, kind: 2, c: bcFar, parts,
+      base: parts.map((m) => [m.position.x, m.position.y, m.position.z]) });
   }
   // Density pass — mid-ground low-rise clusters fill the ring between
   // the board and the towers (the empty "white space" Dusk flagged),
@@ -191,14 +213,20 @@ export function build(ctx) {
   const blockMesh = new THREE.InstancedMesh(box, blockMat, lowries.length);
   blockMesh.frustumCulled = false;
   lowries.forEach(([x, z, w, h], i4) => {
+    const bc = i4 % 3 === 0 ? DARKER : i4 % 3 === 1 ? DARK : "#111a38";
     dummy.position.set(x, -0.5 + h / 2, z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(w, h, w * 0.9);
     dummy.updateMatrix();
     blockMesh.setMatrixAt(i4, dummy.matrix);
-    blockMesh.setColorAt(i4, tmpColor.set(i4 % 3 === 0 ? DARKER : i4 % 3 === 1 ? DARK : "#111a38"));
+    blockMesh.setColorAt(i4, tmpColor.set(bc));
+    // Hurricane-rig reaction entry (see cityBlocks doc at top). Base
+    // transform mirrors the setMatrixAt write above exactly.
+    cityBlocks.list.push({ x, z, w, h, kind: 0, idx: i4, c: bc,
+      bx: x, by: -0.5 + h / 2, bz: z, sx: w, sy: h, sz: w * 0.9 });
   });
   decorGroup.add(blockMesh);
+  cityBlocks.meshBlock = blockMesh;
 
   const ring2Mat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, metalness: 0.02, fog: false });
   decorMats.push(ring2Mat);
@@ -211,8 +239,12 @@ export function build(ctx) {
     dummy.updateMatrix();
     ring2Mesh.setMatrixAt(i4, dummy.matrix);
     ring2Mesh.setColorAt(i4, tmpColor.set(c));
+    // Hurricane-rig reaction entry (see cityBlocks doc at top).
+    cityBlocks.list.push({ x, z, w, h, kind: 1, idx: i4, c,
+      bx: x, by: -0.5 + h / 2, bz: z, sx: w, sy: h, sz: w });
   });
   decorGroup.add(ring2Mesh);
+  cityBlocks.meshRing2 = ring2Mesh;
 
   // Holo-signs on three low-rise roofs. The flickering one carries a
   // unique dmat intensity so it never shares a material with a band.
@@ -241,16 +273,22 @@ export function build(ctx) {
   // Billboard towers stay polished; the quiet ones take the wear pass.
   for (let ti = 0; ti < towers.length; ti++) {
     const [x, z, w, h] = towers[ti];
-    db(x, -0.5, z, w, h, w, DARK);
-    db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5);
-    db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5);
+    const parts = [
+      db(x, -0.5, z, w, h, w, DARK),
+      db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5),
+      db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5),
+    ];
     const tip = db(x, -0.5 + h + 0.3, z, 0.3, 0.6, 0.3, PK, PK, 2.2);
     cityState.beaconMat = tip.material;
-    db(x + w * 0.22, -0.5 + h, z - w * 0.2, 0.5, 0.34, 0.5, "#1c2542");
+    parts.push(tip);
+    parts.push(db(x + w * 0.22, -0.5 + h, z - w * 0.2, 0.5, 0.34, 0.5, "#1c2542"));
     const len = Math.hypot(x, z) || 1;
     const nx = -x / len, nz = -z / len;
     if (ti === 6 || ti === 7) facePatches(x, z, w, h, nx, nz, ti + 11, 2);
     if (ti === 5 || ti === 8) scaffold(x, z, w, h, nx, nz);
+    // Hurricane-rig reaction entry (see cityBlocks doc at top).
+    cityBlocks.list.push({ x, z, w, h, kind: 2, c: DARK, parts,
+      base: parts.map((m) => [m.position.x, m.position.y, m.position.z]) });
   }
 
   // All building wear collected above renders as one instanced draw.
