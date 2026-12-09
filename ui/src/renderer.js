@@ -347,7 +347,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // the streets, sweeping with the wind in gust waves so the storm
       // physically envelops the town.
       const GUST_SHEETS = 12;
-      const matGust = new THREE.MeshBasicMaterial({ color: 0xe9f2fc, transparent: true, opacity: 0.12, depthWrite: false });
+      // Crisp blowing-snow ribbons, toned down so gusts read as fast white
+      // snow sweeping the dark city — never a milky veil over the skyline.
+      const matGust = new THREE.MeshBasicMaterial({ color: 0xd9e8f8, transparent: true, opacity: 0.07, depthWrite: false });
       const gusts = new THREE.InstancedMesh(box, matGust, GUST_SHEETS);
       gusts.frustumCulled = false;
       gusts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -362,6 +364,53 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         });
       }
       let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, wetFillI = 0;
+      // Vegas lit-snow pockets (SNOW/SNOWSTORM, CYBER): localized hotspots at
+      // landmark spots — an upward cool-white light cone plus dense bright
+      // artificial snow falling inside it onto the street below. Glowing
+      // winter pockets inside the dark neon city, never general sky
+      // brightening. Fully preallocated (3 cone meshes sharing one geometry +
+      // one instanced flake pool), gated by the registry `pockets` flag and
+      // hidden the instant the weather leaves it.
+      const POCKET_SPOTS = [[5.5, -20.2], [0, -10.9], [-11, -16.2]]; // avenue at the torii, portal cross street, tallest-tower base (east side, clear footprint)
+      const POCKET_PER = 54;
+      const POCKET_H = 5.2;   // cone height
+      const POCKET_R = 1.5;   // cone top radius (narrows to 0.3 at the base)
+      const matPocketCone = new THREE.MeshBasicMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
+      const matPocketFlake = new THREE.MeshBasicMaterial({ color: 0xeaf5ff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+      const pocketGroup = new THREE.Group();
+      pocketGroup.visible = false;
+      scene.add(pocketGroup);
+      const pocketConeGeo = new THREE.CylinderGeometry(POCKET_R, 0.3, POCKET_H, 14, 1, true);
+      for (const [px, pz] of POCKET_SPOTS) {
+        const cone = new THREE.Mesh(pocketConeGeo, matPocketCone);
+        cone.position.set(px, POCKET_H / 2 - 0.4, pz);
+        pocketGroup.add(cone);
+      }
+      const pocketFlakes = new THREE.InstancedMesh(box, matPocketFlake, POCKET_SPOTS.length * POCKET_PER);
+      pocketFlakes.frustumCulled = false;
+      pocketFlakes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      pocketGroup.add(pocketFlakes);
+      const pocketState = [];
+      {
+        // Seed matrices off-screen at zero scale: a stray visibility toggle
+        // can never show unit cubes at the origin.
+        dummy.position.set(0, -50, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.001, 0.001, 0.001);
+        dummy.updateMatrix();
+        for (let p = 0; p < POCKET_SPOTS.length; p++) {
+          for (let i = 0; i < POCKET_PER; i++) {
+            pocketFlakes.setMatrixAt(p * POCKET_PER + i, dummy.matrix);
+            pocketState.push({
+              p, a: Math.random() * Math.PI * 2, rf: Math.sqrt(Math.random()) * 0.85,
+              y: 0.2 + Math.random() * (POCKET_H - 0.8),
+              v: 1.5 + Math.random() * 1.3, s: 0.05 + Math.random() * 0.04,
+              ph: Math.random() * Math.PI * 2,
+            });
+          }
+        }
+        pocketFlakes.instanceMatrix.needsUpdate = true;
+      }
       let appliedWeather = "";
       let baseFog = 0.016, curAtm = null;
       const vignetteEl = document.getElementById("weather-vignette");
@@ -400,10 +449,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
         // FOG (dark): dim the light rig so the heavy murk reads oppressive;
         // the creature-glow beacon keeps the board playable regardless.
-        // SNOW/SNOWSTORM (bright): lift the whole rig a touch so the scene
-        // reads bright-white like a snow day — snow's whiteness reflects in
-        // the LIGHTING, not just fog and flakes (Dusk: "make it distinct
-        // from rain" without particle spam).
+        // SNOW/SNOWSTORM (bright): lift the town's light rig so the snow
+        // gleams icy-white against the dark city — the sky itself stays
+        // locked pitch-black (Dusk: "Vegas at night" dark winter).
         lightMul = w.dark ? 0.5 : (w.bright ? 1.35 : 1);
         // Surface treatment (sheen): data-driven per residue kind from
         // RESIDUE_SHEEN above — rain/storm/hurricane get the full wet-haze
@@ -427,8 +475,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matHorizon.roughness = sd ? sd.horizon : 1;
         matHorizon.metalness = sd ? sd.hMetal : 0;
         for (const m of decorMats) m.roughness = sd ? sd.decor : 0.85;
-        // Whiteout weather lets distance fog reach the decor so far towers
-        // dissolve into the blizzard instead of cutting sharp dark silhouettes.
+        // Registry decorFog (EERIE) lets distance fog reach the decor so far
+        // towers loom as silhouettes; SNOW/SNOWSTORM keep it off so the
+        // skyline stays sharp against the black night.
         applyDecorFog(!!w.decorFog);
         if (sd && sd.emissive) {
           matGround.emissive.set(sd.emissive);
@@ -623,6 +672,38 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         }
       }
 
+      // Pocket flakes: fall inside the cone funnel, converging inward as the
+      // cone narrows toward the street; recycle at the top. Cones breathe on a
+      // slow shared shimmer. Allocation-free (shared dummy, no literals).
+      function updatePockets(dt, ts) {
+        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        const on = !!w.pockets && game.env.theme === "CYBER";
+        if (pocketGroup.visible !== on) pocketGroup.visible = on;
+        if (!on) return;
+        const n = pocketState.length;
+        for (let i = 0; i < n; i++) {
+          const p = pocketState[i];
+          p.y -= p.v * dt;
+          if (p.y < 0.15) {
+            p.y = POCKET_H - 0.5 - Math.random() * 1.1;
+            p.a = Math.random() * Math.PI * 2;
+            p.rf = Math.sqrt(Math.random()) * 0.85;
+          }
+          const spot = POCKET_SPOTS[p.p];
+          const rr = (0.3 + (POCKET_R - 0.3) * (p.y / POCKET_H)) * p.rf;
+          dummy.position.set(
+            spot[0] + Math.cos(p.a) * rr + Math.sin(ts * 0.0021 + p.ph) * 0.06,
+            p.y,
+            spot[1] + Math.sin(p.a) * rr + Math.cos(ts * 0.0017 + p.ph) * 0.06);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(p.s, p.s, p.s);
+          dummy.updateMatrix();
+          pocketFlakes.setMatrixAt(i, dummy.matrix);
+        }
+        pocketFlakes.instanceMatrix.needsUpdate = true;
+        matPocketCone.opacity = 0.09 + 0.025 * Math.sin(ts * 0.0013);
+      }
+
       // Isometric-style orbit camera: fixed azimuth/elevation, smooth follow on
       // the worm head, decaying shake on death, drag to orbit, dbl-click reset.
       const cam = {
@@ -803,8 +884,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       }
 
       // Registry-driven distance fog on decor materials (decorFog flag):
-      // whiteout weather toggles m.fog on every decor material so the skyline
-      // dissolves into the fog; switching away restores fog:false exactly.
+      // EERIE toggles m.fog on every decor material so the skyline dissolves
+      // into the murk; switching away restores fog:false exactly.
       // The per-material check keeps it idempotent across decor rebuilds
       // (fresh materials always start fog:false from dmat()).
       let decorFogOn = false;
@@ -1301,6 +1382,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         updateDust(dt);
         updateMotes(dt, ts);
         updateRain(dt, ts);
+        updatePockets(dt, ts);
         weatherFx.update(dt, ts);
         fireworks.update(dt);
         cityLife.update(dt, ts);
@@ -1365,9 +1447,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
+        pocketConeGeo.dispose();
         scleraGeo.dispose();
         pupilGeo.dispose();
         mouthGeo.dispose();
@@ -1395,6 +1478,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get rainColorHex() { return matRain.color.getHexString(); },
         get blizzardAlive() { return blizzard.count; },
         get gustAlive() { return gusts.count; },
+        get pocketsAlive() { return pocketGroup.visible ? pocketState.length : 0; },
         get decorFogOn() { return decorFogOn; },
         get headGlow() { return matHead.emissiveIntensity; },
         get headColorHex() { return matHead.color.getHexString(); },
