@@ -241,8 +241,15 @@ const WEATHER_REGISTRY = {
   // town is actually visible through the murk — the horror comes from the
   // brokenCity rig (window dropout/surge, dead neon, dark pulses), not fog.
   EERIE: { rain: 0, fogMul: 2.9, vignette: 0.55, dim: true, sound: "air", brokenCity: true },
-  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true },
-  SNOWSTORM: { rain: 1.0, fogMul: 2.2, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: true },
+  // SNOW/SNOWSTORM carry a cool-white lighting/fog profile: fogColor+colorBlend
+  // lerp the fog/clear colors, lightTint+lightBlend the ambient/sun, fillTint+
+  // fillBlend suppress the magenta fill. snowCover (0..1) drives the town
+  // snow-cap buildup; SNOWSTORM adds decorFog (distant towers dissolve into
+  // the whiteout) and blizzard (dedicated dense particle pool + gust sheets).
+  SNOW: { rain: 0.7, fogMul: 1.6, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true,
+    fogColor: "#c6d6e8", colorBlend: 0.45, lightTint: "#dce9f7", lightBlend: 0.4, snowCover: 0.45 },
+  SNOWSTORM: { rain: 1.0, fogMul: 2.6, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: false,
+    blizzard: true, decorFog: true, fogColor: "#cfe0f0", colorBlend: 0.85, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
   LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
   EMBERFALL: { rain: 0.5, fogMul: 1.1, vignette: 0.08, sound: "shimmer", rainColor: "#fb923c", rise: true, speed: 1.1, glow: true, residue: "ember" },
   PETALS: { rain: 0.7, fogMul: 1.05, vignette: 0.04, snow: true, sound: "air", rainColor: "#f9a8d4", speed: 0.9, residue: "petals", splash: true },
