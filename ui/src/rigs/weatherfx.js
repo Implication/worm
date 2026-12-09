@@ -27,8 +27,26 @@ const LIFE = [0, 34, 52, 44, 40, 36, 58];
 // blue-white, snow = soft white, lava = orange, …). Index 0 = fallback.
 const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8d4", "#ff7a2f"];
 
+// Per-residue-kind brightness gain from carry (index = kind id). Wet sheen
+// patches are dark by nature and need the most lift; lava puddles are
+// self-luminous (glow mesh) and scorch marks stay as-is.
+const CARRY_GAIN = [0, 0.55, 0.18, 0, 0.3, 0.3, 0];
+
 export function createWeatherFx(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
+
+  // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
+  // torii + magenta signage) sits to the NORTH, so the wet treatment historically
+  // read strongest there and faded on the far side (Dusk: "emphasize the
+  // non-magenta parts"). Cells get a 0..1 lift based on world z — 0 at/behind
+  // board center, smoothstep-ramped to 1 at the south edge — so residue on the
+  // side away from the gate stays readable. Theme-agnostic by construction.
+  const carry = new Float32Array(GROUND_N);
+  for (let gz = 0; gz < ROWS; gz++) {
+    const t = Math.max(0, Math.min(1, ((gz - cz) + 1) / 8));
+    const s = t * t * (3 - 2 * t);   // smoothstep taper
+    for (let gx = 0; gx < COLS; gx++) carry[gz * COLS + gx] = s;
+  }
 
   // ---- Materials + instanced pools ------------------------------------
   const matMatte = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.04 });
@@ -297,6 +315,9 @@ export function createWeatherFx(THREE, ctx) {
       }
       const wx = gx - cx, wz = gz - cz;
       const hsh = ((gx * 73856093) ^ (gz * 19349663)) >>> 0;
+      // Carry lift: residue on the far (non-neon) side of the arena gets a
+      // brightness boost so the wet treatment carries there too (Dusk review).
+      const lift = 1 + CARRY_GAIN[k] * carry[i];
       dummy.rotation.set(0, 0, 0);
       if (k === T_LAVA) {
         // Cooling puddle: bright orange when fresh, dark as amt decays.
@@ -311,11 +332,11 @@ export function createWeatherFx(THREE, ctx) {
       } else {
         let sx, sz;
         if (k === T_WET) {
-          tmpColor.copy(gridCol).multiplyScalar(0.32 + 0.1 * (1 - a));
+          tmpColor.copy(gridCol).multiplyScalar((0.32 + 0.1 * (1 - a)) * lift);
           sx = sz = 0.94; sy += 0.02; dummy.scale.set(sx, 0.04, sz);
         } else if (k === T_SNOW) {
           // Accumulation builds up: taller + whiter as amt grows.
-          tmpColor.copy(cSnowLo).lerp(cSnowHi, a);
+          tmpColor.copy(cSnowLo).lerp(cSnowHi, a).multiplyScalar(lift);
           sx = sz = 0.95; dummy.scale.set(sx, 0.035 + a * 0.16, sz);
           dummy.position.set(wx, sy + dummy.scale.y / 2, wz);
           dummy.updateMatrix();
@@ -324,10 +345,10 @@ export function createWeatherFx(THREE, ctx) {
           mi++;
           continue;
         } else if (k === T_ASH) {
-          tmpColor.copy(cAsh).multiplyScalar(0.5 + 0.5 * a);
+          tmpColor.copy(cAsh).multiplyScalar((0.5 + 0.5 * a) * lift);
           sx = sz = 0.92; dummy.scale.set(sx, 0.035, sz);
         } else if (k === T_PETALS) {
-          tmpColor.copy(cPetal).lerp(cPetalHi, ((hsh >> 3) % 100) / 140);
+          tmpColor.copy(cPetal).lerp(cPetalHi, ((hsh >> 3) % 100) / 140).multiplyScalar(lift);
           sx = sz = 0.4 + 0.34 * (((hsh >> 5) % 100) / 100);
           dummy.scale.set(sx, 0.03, sz);
         } else { // scorch
@@ -421,6 +442,7 @@ export function createWeatherFx(THREE, ctx) {
     const byType = { wet: 0, snow: 0, lava: 0, ash: 0, petals: 0, scorch: 0 };
     let residue = 0, emberAlive = 0, flashAlive = 0, farCells = 0;
     let boltsActive = 0, boltSegs = 0;
+    let carrySum = 0, carryN = 0, carryNear = 0, carryFar = 0;
     for (const b of boltSlots) if (b.active) { boltsActive++; boltSegs += b.n; }
     // Coverage audit: residue cells farther than 8 from the worm head —
     // weather must mark the whole world, not a worm-shaped patch.
@@ -431,6 +453,9 @@ export function createWeatherFx(THREE, ctx) {
       if (!k || resAmt[i] <= 0.015) continue;
       residue++;
       byType[TYPE_NAME[k]]++;
+      carrySum += carry[i]; carryN++;
+      if (carry[i] < 0.1) carryNear++;
+      else if (carry[i] > 0.5) carryFar++;
       const dx = (i % COLS) - hx, dz = ((i / COLS) | 0) - hy;
       if (dx * dx + dz * dz > 64) farCells++;
     }
@@ -439,6 +464,12 @@ export function createWeatherFx(THREE, ctx) {
     return {
       residue, byType, emberAlive, flashAlive, farCells,
       boltsActive, boltSegs,
+      // Mean carry coefficient over live residue cells — >0 proves the
+      // far-side (non-magenta) brightness lift is actually reaching marks.
+      carryAvg: carryN ? +(carrySum / carryN).toFixed(3) : 0,
+      // Split counts: carryNear = magenta/gate side (lift ~0), carryFar =
+      // the side away from the torii (lift >= ~0.55x kind gain applied).
+      carryNear, carryFar,
       landings: stats.landings, flashes: stats.flashes,
       deposits: stats.deposits, ignitions: stats.ignitions, bolts: stats.bolts,
     };

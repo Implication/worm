@@ -76,7 +76,15 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       sun.shadow.normalBias = 0.02;
       const fillLight = new THREE.DirectionalLight(0xec4899, 0.3);
       fillLight.position.set(-9, 7, -10);
-      scene.add(ambient, sun, fillLight, sun.target);
+      // Wet-weather carry fill (Dusk review: "emphasize the non-magenta
+      // parts"): a low cool light from the SOUTH — the side away from the
+      // CYBER torii/magenta district — so the wet sheen+haze treatment has
+      // something to reflect across the whole arena, not just the neon side.
+      // Intensity/tint are weather-driven (RESIDUE_SHEEN.fillI/fill below)
+      // and flash-synced in the render loop; 0 whenever no residue treatment.
+      const wetFill = new THREE.DirectionalLight(0x9fc9e8, 0);
+      wetFill.position.set(7, 9, 15);
+      scene.add(ambient, sun, fillLight, wetFill, sun.target, wetFill.target);
 
       // One InstancedMesh per block class (one draw call each). Materials stay
       // white where per-instance colors carry the palette (ground/rocks/body/
@@ -309,7 +317,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           v: 0.75 + Math.random() * 0.5, phase: Math.random() * Math.PI * 2,
         });
       }
-      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1;
+      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, wetFillI = 0;
       let appliedWeather = "";
       let baseFog = 0.016, curAtm = null;
       const vignetteEl = document.getElementById("weather-vignette");
@@ -323,11 +331,11 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // the registry forces the full wet treatment. Weathers without a table
       // entry (clear, scorch, ember) keep the dry matte response.
       const RESIDUE_SHEEN = {
-        wet:    { rough: 0.30, metal: 0.35, horizon: 0.45, hMetal: 0.25, decor: 0.35 },
-        lava:   { rough: 0.38, metal: 0.28, horizon: 0.50, hMetal: 0.20, decor: 0.42, emissive: "#ff6a2a", eIntensity: 0.15 },
-        snow:   { rough: 0.58, metal: 0.10, horizon: 0.70, hMetal: 0.06, decor: 0.62 },
-        ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75 },
-        petals: { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75 },
+        wet:    { rough: 0.30, metal: 0.35, horizon: 0.45, hMetal: 0.25, decor: 0.35, fill: "#9fc9e8", fillI: 0.34 },
+        lava:   { rough: 0.38, metal: 0.28, horizon: 0.50, hMetal: 0.20, decor: 0.42, emissive: "#ff6a2a", eIntensity: 0.15, fill: "#ff8a4c", fillI: 0.26 },
+        snow:   { rough: 0.58, metal: 0.10, horizon: 0.70, hMetal: 0.06, decor: 0.62, fill: "#cfe3f5", fillI: 0.22 },
+        ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
+        petals: { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#e8c9d8", fillI: 0.14 },
       };
 
       function applyWeatherLook() {
@@ -352,6 +360,11 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // snow a softer version, ash/petals a light dusting response.
         // Re-applied on every weather change and right after each buildDecor.
         const sd = w.sheen ? RESIDUE_SHEEN.wet : (w.residue ? RESIDUE_SHEEN[w.residue] : undefined);
+        // Carry fill: cool (or residue-tinted) light from the side AWAY from
+        // the theme's neon district so the wet treatment carries on the far
+        // side of the arena too (Dusk: emphasize the non-magenta parts).
+        wetFillI = sd && sd.fillI ? sd.fillI : 0;
+        if (sd && sd.fill) wetFill.color.set(sd.fill);
         matGround.roughness = sd ? sd.rough : 0.92;
         matGround.metalness = sd ? sd.metal : 0.02;
         matHorizon.roughness = sd ? sd.horizon : 1;
@@ -1107,6 +1120,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
           ambient.intensity = curAtm.ambI * lightMul * (1 + 2.8 * f);
           sun.intensity = curAtm.sunI * lightMul * (1 + 1.2 * f);
+          // Carry fill rides the flash too: bolt strikes lift the far
+          // (non-magenta) side along with the rest of the scene.
+          wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
         }
         skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
@@ -1197,6 +1213,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           horizonRough: +matHorizon.roughness.toFixed(3),
           decorRough: decorMats.length ? +decorMats[0].roughness.toFixed(3) : null,
           groundEmissive: "#" + matGround.emissive.getHexString(),
+          // Carry-fill light state (far-side emphasis), for headless probes.
+          fillI: +wetFill.intensity.toFixed(3),
+          fillColor: "#" + wetFill.color.getHexString(),
         }),
         setMood(id) {
           if (id !== null && !MOODS[id]) return false;
