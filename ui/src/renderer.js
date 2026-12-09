@@ -385,6 +385,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       }
 
       let creatureGlow = false;
+      // Fruit-only haze treatment: residue/fog weather lifts the pickups so
+      // they read as outlined shapes instead of vanishing (Dusk: "fog shouldn't
+      // make things disappear"). The worm keeps its own glow rules.
+      let fruitHaze = false;
       // The palette/emissions currently on screen: theme colors, or a mood
       // blend while reactive events hold. updateCreatureGlow reads this so
       // worm/food emissives follow the morph instead of fighting it.
@@ -402,6 +406,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         const pal = livePal;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim || !!w.dark;
+        // Any residue weather or heavy fog gets the fruit-only readability
+        // treatment; creatureGlow (eerie/dark) already covers its own case.
+        fruitHaze = !creatureGlow && (!!w.residue || (w.fogMul || 1) >= 1.5);
+        const wetSheen = w.residue === "wet" || w.residue === "lava";
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
         matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
         glowBase.head = pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : 0.1);
@@ -409,19 +417,32 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matBody.emissive.set(pal.body);
         glowBase.body = creatureGlow ? 0.85 : 0.05;
         matBody.emissiveIntensity = glowBase.body;
-        glowBase.apple = creatureGlow ? 1.7 : 0.55;
+        glowBase.apple = creatureGlow ? 1.7 : (fruitHaze ? 1.35 : 0.55);
         matApple.emissiveIntensity = glowBase.apple;
-        glowBase.lite = creatureGlow ? 1.15 : 0.35;
+        glowBase.lite = creatureGlow ? 1.15 : (fruitHaze ? 0.85 : 0.35);
         matAppleLite.emissiveIntensity = glowBase.lite;
-        matGold.emissiveIntensity = creatureGlow ? 1.2 : 0.4;
+        matGold.emissiveIntensity = creatureGlow ? 1.2 : (fruitHaze ? 0.9 : 0.4);
         headLight.color.set(pal.head);
         glowBase.light = creatureGlow ? 14 : 0;
         headLight.intensity = glowBase.light;
-        if (glowMat.fog !== !creatureGlow) { glowMat.fog = !creatureGlow; glowMat.needsUpdate = true; }
-        // Glowing worm + food punch through eerie fog (same trick as the halos)
-        // so they stay readable when the scene is dim.
-        for (const m of [matHead, matBody, matSclera, matPupil, matMouth, matApple, matAppleLite, matStem, matLeaf, matGold]) {
-          if (m.fog !== !creatureGlow) { m.fog = !creatureGlow; m.needsUpdate = true; }
+        // Wet-sheen response on the fruit — same lighting trick as the
+        // buildings: glossier + more metallic so the carry fill and storm
+        // flashes reflect off them and read wet. Snow/petals/ash stay dry.
+        const wetFruit = fruitHaze && wetSheen;
+        matApple.roughness = wetFruit ? 0.06 : 0.15;
+        matApple.metalness = wetFruit ? 0.38 : 0.05;
+        matAppleLite.roughness = wetFruit ? 0.09 : 0.2;
+        matAppleLite.metalness = wetFruit ? 0.3 : 0.05;
+        const wormFog = !creatureGlow;
+        const fruitFog = !(creatureGlow || fruitHaze);
+        if (glowMat.fog !== fruitFog) { glowMat.fog = fruitFog; glowMat.needsUpdate = true; }
+        // Worm keeps the eerie-fog punch-through only; fruit additionally
+        // punches through haze weather so its silhouette stays readable.
+        for (const m of [matHead, matBody, matSclera, matPupil, matMouth]) {
+          if (m.fog !== wormFog) { m.fog = wormFog; m.needsUpdate = true; }
+        }
+        for (const m of [matApple, matAppleLite, matStem, matLeaf, matGold]) {
+          if (m.fog !== fruitFog) { m.fog = fruitFog; m.needsUpdate = true; }
         }
       }
 
@@ -1096,7 +1117,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           m.instanceMatrix.needsUpdate = true;
         }
         for (let i = fruitCount; i < APPLE_MAX; i++) glows[i].visible = false;
-        glowMat.opacity = ((creatureGlow ? 0.85 : 0.42) + Math.sin(ts * 0.005) * 0.12) * (1 - far * 0.3);
+        glowMat.opacity = ((creatureGlow ? 0.85 : (fruitHaze ? 0.66 : 0.42)) + Math.sin(ts * 0.005) * 0.12) * (1 - far * 0.3);
 
         updateDust(dt);
         updateMotes(dt, ts);
@@ -1216,6 +1237,15 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           // Carry-fill light state (far-side emphasis), for headless probes.
           fillI: +wetFill.intensity.toFixed(3),
           fillColor: "#" + wetFill.color.getHexString(),
+          // Fruit haze treatment (fog readability + wet sheen), for headless probes.
+          fruitHaze,
+          creatureGlow,
+          fruitFogPunch: !matApple.fog,
+          wormFogPunch: !matBody.fog,
+          appleEmissive: +matApple.emissiveIntensity.toFixed(3),
+          appleRough: +matApple.roughness.toFixed(3),
+          appleMetal: +matApple.metalness.toFixed(3),
+          haloFogPunch: !glowMat.fog,
         }),
         setMood(id) {
           if (id !== null && !MOODS[id]) return false;
