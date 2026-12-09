@@ -39,6 +39,64 @@ export function build(ctx) {
         : [x + lat, wy, z + nz * (w / 2 + 0.05), col]);
     }
   };
+  // ---- Building wear pass: the Flats' run-down language bleeding into the
+  // new districts so no block reads as a perfect box at zoom-out range.
+  // Patched facade panels, exposed roof frames, scaffolds, roof clutter and
+  // stepped tops land deterministically by index. Collected into ONE
+  // instanced draw (bwear); the animated/static emissive bits (hazard tips,
+  // graffiti tags) ride db() like the other landmark accents.
+  const bwear = [];  // [x, yBase, z, sx, sy, sz, color]
+  const BW = (x, y, z, sx, sy, sz, c) => bwear.push([x, y, z, sx, sy, sz, c]);
+  const PATCH_C = ["#1a2340", "#0a1024", "#232c4e", "#7c5a1e", "#155e75"];
+  const facePatches = (x, z, w, h, nx, nz, seed, n = 3) => {
+    const wide = Math.abs(nx) >= Math.abs(nz);
+    const fx = x + nx * (w / 2 + 0.04), fz = z + nz * (w / 2 + 0.04);
+    for (let k = 0; k < n; k++) {
+      const lat = (((seed * 37 + k * 53) % 97) / 97 - 0.5) * w * 0.66;
+      const py = 0.4 + (((seed * 17 + k * 29) % 89) / 89) * Math.max(0.5, h - 1.6);
+      const pw = 0.4 + ((seed + k) % 3) * 0.22;
+      const ph2 = 0.32 + ((seed + k) % 2) * 0.24;
+      BW(fx + (wide ? 0 : lat), py, fz + (wide ? lat : 0),
+        wide ? 0.07 : pw, ph2, wide ? pw : 0.07, PATCH_C[(seed + k) % PATCH_C.length]);
+    }
+  };
+  const roofClutter = (x, z, w, h, seed) => {
+    const y = -0.5 + h;
+    BW(x - w * 0.18, y, z + w * 0.16, 0.4, 0.34, 0.4, "#2a3352");   // water tank
+    BW(x + w * 0.22, y, z - w * 0.18, 0.26, 0.2, 0.24, "#39415f");  // AC box
+    if (seed % 2) BW(x + w * 0.08, y + 0.2, z + w * 0.24, 0.06, 0.66, 0.06, "#232c4e");
+  };
+  const roofFrame = (x, z, w, h, nx, nz) => {
+    const y = -0.5 + h;
+    const wide = Math.abs(nx) >= Math.abs(nz);
+    for (const s of [-1, 1]) BW(x + (wide ? 0 : s * w * 0.3), y, z + (wide ? s * w * 0.3 : 0), 0.1, 1.05, 0.1, "#232c4e");
+    BW(x, y + 1.05, z, wide ? 0.08 : w * 0.68, 0.08, wide ? w * 0.68 : 0.08, "#232c4e");
+  };
+  const scaffold = (x, z, w, h, nx, nz) => {
+    const fx = x + nx * (w / 2 + 0.2), fz = z + nz * (w / 2 + 0.2);
+    const wide = Math.abs(nx) >= Math.abs(nz);
+    const sh = Math.min(4.5, h * 0.72);
+    for (const s of [-1, 1]) BW(fx + (wide ? 0 : s * w * 0.36), -0.5, fz + (wide ? s * w * 0.36 : 0), 0.07, sh, 0.07, "#232c4e");
+    for (const ry of [0.4, 0.78]) BW(fx, -0.5 + sh * ry, fz, wide ? 0.06 : w * 0.82, 0.05, wide ? w * 0.82 : 0.06, "#2a3352");
+  };
+  const steppedTop = (x, z, w, h, seed) => {
+    BW(x + (seed % 2 ? 0.34 : -0.34), -0.5 + h, z + (seed % 3 === 1 ? 0.3 : -0.3),
+      w * 0.5, 0.7 + (seed % 3) * 0.35, w * 0.5, seed % 2 ? "#0a1024" : DARKER);
+  };
+  const hazardTip = (x, z, w, h, seed) => {
+    // Unique emissive intensity per seed keeps each strobe on its own
+    // material (the dmat cache keys on it) so phases never sync.
+    const ei = 2.4 + seed * 0.03;
+    const t = db(x + w * 0.3, -0.5 + h + 0.02, z - w * 0.25, 0.13, 0.13, 0.13, "#f59e0b", "#f59e0b", ei);
+    cityHazards.push({ m: t.material, base: ei, sp: 0.003 + (seed % 5) * 0.0004, ph: seed * 1.7 });
+  };
+  const graffitiTag = (x, z, w, h, nx, nz, seed) => {
+    const wide = Math.abs(nx) >= Math.abs(nz);
+    const fx = x + nx * (w / 2 + 0.05), fz = z + nz * (w / 2 + 0.05);
+    const c = seed % 3 === 0 ? CY : seed % 3 === 1 ? PK : "#f59e0b";
+    db(fx + (wide ? 0 : 0.28), 1.0 + (seed % 3) * 0.9, fz + (wide ? 0.28 : 0),
+      wide ? 0.06 : 0.5, 0.26, wide ? 0.5 : 0.06, c, c, 1.02 + (seed % 4) * 0.04);
+  };
   for (let i = 0; i < 20; i++) {
     const ang = (i / 20) * Math.PI * 2 + 0.13;
     const r = 25 + ((i * 37) % 8);
@@ -52,7 +110,18 @@ export function build(ctx) {
       db(x, -0.5 + h + 1.1, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
     }
     const len = Math.hypot(x, z) || 1;
-    winGrid(x, z, w, h, -x / len, -z / len, i, [CY, PK, IN, "#9be7ff"]);
+    const nx = -x / len, nz = -z / len;
+    // Wear pass — which imperfections land on each block is decided
+    // deterministically by index; amber windows tie the far skyline to the
+    // Flats' hazard vocabulary on every fifth block.
+    if (i % 4 === 1) steppedTop(x, z, w, h, i);
+    if (i % 3 === 0) facePatches(x, z, w, h, nx, nz, i, 3);
+    if (i % 5 === 2) roofFrame(x, z, w, h, nx, nz);
+    if (i % 4 === 2) roofClutter(x, z, w, h, i);
+    if (i % 6 === 3) scaffold(x, z, w, h, nx, nz);
+    if (i % 5 === 4) graffitiTag(x, z, w, h, nx, nz, i);
+    if (i % 7 === 5 && h > 9) hazardTip(x, z, w, h, i);
+    winGrid(x, z, w, h, nx, nz, i, i % 5 === 0 ? ["#f59e0b", "#fbbf24", IN] : [CY, PK, IN, "#9be7ff"]);
   }
   // Density pass — mid-ground low-rise clusters fill the ring between
   // the board and the towers (the empty "white space" Dusk flagged),
@@ -85,7 +154,11 @@ export function build(ctx) {
     ring2.push([x, z, w, h, i % 2 ? "#0c142e" : "#0f1838"]);
     if (i % 6 === 2) db(x, -0.5 + h, z, 0.22, 0.22, 0.22, PK, PK, 2.0);
     const len = Math.hypot(x, z) || 1;
-    winGrid(x, z, w, h, -x / len, -z / len, i + 100, [IN, "#9be7ff"], 0.5);
+    const nx = -x / len, nz = -z / len;
+    if (i % 5 === 1) steppedTop(x, z, w, h, i + 1);
+    if (i % 4 === 2) roofClutter(x, z, w, h, i);
+    if (i % 7 === 3) facePatches(x, z, w, h, nx, nz, i + 70, 2);
+    winGrid(x, z, w, h, nx, nz, i + 100, [IN, "#9be7ff"], 0.5);
   }
   // Mid-ring towers join the window mesh too — hoisted so their grids
   // are collected before winMesh is built.
@@ -165,13 +238,36 @@ export function build(ctx) {
 
   // Mid ring: the original seven towers plus three new blocks closing
   // the gaps, upgraded with rooftop gear and captured beacon material.
-  for (const [x, z, w, h] of towers) {
+  // Billboard towers stay polished; the quiet ones take the wear pass.
+  for (let ti = 0; ti < towers.length; ti++) {
+    const [x, z, w, h] = towers[ti];
     db(x, -0.5, z, w, h, w, DARK);
     db(x, -0.5 + h * 0.38, z, w + 0.08, 0.12, w + 0.08, CY, CY, 1.5);
     db(x, -0.5 + h * 0.68, z, w + 0.08, 0.12, w + 0.08, PK, PK, 1.5);
     const tip = db(x, -0.5 + h + 0.3, z, 0.3, 0.6, 0.3, PK, PK, 2.2);
     cityState.beaconMat = tip.material;
     db(x + w * 0.22, -0.5 + h, z - w * 0.2, 0.5, 0.34, 0.5, "#1c2542");
+    const len = Math.hypot(x, z) || 1;
+    const nx = -x / len, nz = -z / len;
+    if (ti === 6 || ti === 7) facePatches(x, z, w, h, nx, nz, ti + 11, 2);
+    if (ti === 5 || ti === 8) scaffold(x, z, w, h, nx, nz);
+  }
+
+  // All building wear collected above renders as one instanced draw.
+  if (bwear.length) {
+    const bwearMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.88, metalness: 0.02, fog: false });
+    decorMats.push(bwearMat);
+    const bwearMesh = new THREE.InstancedMesh(box, bwearMat, bwear.length);
+    bwearMesh.frustumCulled = false;
+    bwear.forEach(([wx, wy, wz, sx, sy, sz, c], iBW) => {
+      dummy.position.set(wx, wy + sy / 2, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      bwearMesh.setMatrixAt(iBW, dummy.matrix);
+      bwearMesh.setColorAt(iBW, tmpColor.set(c));
+    });
+    decorGroup.add(bwearMesh);
   }
 
   // Neon billboards on the faces that look over the board; the first
@@ -884,6 +980,66 @@ export function build(ctx) {
   GR(13.8, 2.4, 2.2, 0.3, 0.24, 0.28, ACU);
   GR(18.9, 1.5, -4.2, 0.44, 0.38, 0.44, TANK);
   GR(18.9, 1.5, 2.8, 0.26, 0.2, 0.26, ACU);
+  // ---- Rooftop hobbies: the activity up there should read as something
+  // people DO. Each vignette is small — a welder on the R2 mast deck, a
+  // painter freshening the R6 wall beside the scorch, a busker with floating
+  // notes, a stargazer, a grill cook, a chess pair, a laundry line between
+  // the R5 posts and a drone handler. Static gear rides the instanced GR
+  // draw; only the animated bits (weld spark, grill embers, drone blink)
+  // join cityFlicker, each with a unique intensity so phases never sync. ----
+  {
+    // Welder repairing the R2 mast deck — spark flickers at the mast head.
+    GR(-13.35, 3.82, 16.5, 0.11, 0.24, 0.11, "#f97316");
+    GR(-13.35, 4.06, 16.5, 0.09, 0.09, 0.09, FIG);
+    const spark = db(-13.6, 4.92, 16.2, 0.1, 0.1, 0.1, "#fbbf24", "#fbbf24", 2.5);
+    cityFlicker.push({ m: spark.material, base: 2.5, sp: 0.006, ph: 1.1 });
+    // Painter on the R6 roof edge, fresh coats on the wall below the scorch.
+    GR(-1.95, 3.1, 13.85, 0.11, 0.24, 0.11, "#818cf8");
+    GR(-1.95, 3.34, 13.85, 0.09, 0.09, 0.09, FIG);
+    GR(-1.8, 3.1, 13.75, 0.07, 0.12, 0.07, "#f43f5e");   // spray can
+    db(-1.9, 1.5, 13.5, 0.34, 0.3, 0.06, CY, CY, 0.9);
+    db(-1.9, 2.15, 13.5, 0.28, 0.24, 0.06, PK, PK, 0.9);
+    db(-1.85, 0.7, 13.5, 0.22, 0.18, 0.06, "#f59e0b", "#f59e0b", 0.95);
+    // Busker on the R3 warehouse roof — case open, notes drifting up.
+    GR(-9.4, 1.8, 17.3, 0.11, 0.24, 0.11, "#6366f1");
+    GR(-9.4, 2.04, 17.3, 0.09, 0.09, 0.09, FIG);
+    GR(-9.15, 1.8, 17.15, 0.18, 0.12, 0.12, "#7c4a21");
+    db(-9.55, 2.5, 17.35, 0.08, 0.08, 0.02, CY, CY, 1.4);
+    db(-9.35, 2.72, 17.45, 0.07, 0.07, 0.02, PK, PK, 1.4);
+    // Stargazer on the R8 top tier — telescope aimed past the tank.
+    GR(7.55, 3.7, 15.75, 0.11, 0.24, 0.11, "#4ade80");
+    GR(7.55, 3.94, 15.75, 0.09, 0.09, 0.09, FIG);
+    GR(7.75, 3.7, 15.65, 0.06, 0.38, 0.06, "#232c4e");
+    GR(7.85, 4.02, 15.7, 0.34, 0.09, 0.09, "#39415f");
+    // Grill cook on the R10 deck — embers flicker, smoke puffs rise.
+    GR(1.55, 2.99, 21.35, 0.3, 0.22, 0.24, "#1a2340");
+    const ember = db(1.55, 3.21, 21.35, 0.2, 0.04, 0.14, "#f97316", "#f97316", 2.6);
+    cityFlicker.push({ m: ember.material, base: 2.6, sp: 0.004, ph: 3.7 });
+    GR(1.6, 3.45, 21.3, 0.1, 0.1, 0.1, "#39415f");
+    GR(1.68, 3.68, 21.38, 0.08, 0.08, 0.08, "#2a3352");
+    // Chess pair on the R7 roof — two figures around a low table.
+    GR(-1.15, 2.1, 16.9, 0.3, 0.16, 0.3, "#232c4e");
+    GR(-1.2, 2.26, 16.85, 0.05, 0.07, 0.05, "#f8fafc");
+    GR(-1.1, 2.26, 16.95, 0.05, 0.07, 0.05, "#0f172a");
+    GR(-1.42, 2.1, 16.7, 0.1, 0.2, 0.1, "#f59e0b");
+    GR(-1.42, 2.3, 16.7, 0.08, 0.08, 0.08, FIG);
+    GR(-0.92, 2.1, 16.7, 0.1, 0.2, 0.1, "#9be7ff");
+    GR(-0.92, 2.3, 16.7, 0.08, 0.08, 0.08, FIG);
+    // Laundry line strung between the R5 shed posts — cloths on the line.
+    GR(-8.6, 0.97, 20.8, 1.8, 0.03, 0.03, "#39415f");
+    GR(-9.1, 0.77, 20.8, 0.16, 0.2, 0.04, "#22d3ee");
+    GR(-8.6, 0.77, 20.8, 0.16, 0.2, 0.04, "#f8fafc");
+    GR(-8.1, 0.77, 20.8, 0.16, 0.2, 0.04, "#ec4899");
+    // Drone handler on the R1 roof — parked quadcopter, blink light live.
+    GR(-9.6, 4.9, 14.35, 0.11, 0.24, 0.11, "#818cf8");
+    GR(-9.6, 5.14, 14.35, 0.09, 0.09, 0.09, FIG);
+    GR(-9.6, 5.5, 14.3, 0.16, 0.06, 0.16, "#1a2340");
+    const droneLight = db(-9.6, 5.44, 14.3, 0.06, 0.05, 0.06, "#f43f5e", "#f43f5e", 2.7);
+    cityFlicker.push({ m: droneLight.material, base: 2.7, sp: 0.005, ph: 5.3 });
+    // Extra planters on the R9 roof garden.
+    GR(9.7, 3.07, 13.45, 0.12, 0.16, 0.12, PLANT);
+    GR(10.25, 3.07, 13.8, 0.12, 0.14, 0.12, PLANT);
+  }
   const gearMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0.05, fog: false });
   decorMats.push(gearMat);
   const gearMesh = new THREE.InstancedMesh(box, gearMat, gear.length);

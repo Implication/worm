@@ -4,16 +4,48 @@ import { CITY, cityFlicker, cityHazards, cityState } from '../decor/cyber.js';
 
 export function createCityLife(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor } = ctx;
-    // ---- CYBER city life: monorail trains, sky traffic, hover drones -----
+    // ---- CYBER city life: monorail trains, sky traffic, hover drones ----
     // Persistent rigs gated to the CYBER theme (count/visible = 0 elsewhere),
     // same pattern as the fireworks rig. Layout lives in CITY above.
     const trainMatCY = new THREE.MeshBasicMaterial({ color: "#22d3ee", fog: false });
     const trainMatPK = new THREE.MeshBasicMaterial({ color: "#ec4899", fog: false });
     const trailMatCY = new THREE.MeshBasicMaterial({ color: "#22d3ee", fog: false, transparent: true, opacity: 0.3 });
     const trailMatPK = new THREE.MeshBasicMaterial({ color: "#ec4899", fog: false, transparent: true, opacity: 0.3 });
-    const trainA = new THREE.Mesh(box, trainMatCY); trainA.scale.set(3.4, 0.3, 0.3);
+    // Train vocabulary: dark steel body, bright window bands, accent skirt,
+    // cab noses on BOTH ends (shuttle reads correctly when the ping-pong
+    // reverses), roof units, bogies and a pantograph on the middle car.
+    const trainBodyMat = new THREE.MeshBasicMaterial({ color: "#141d3c", fog: false });
+    const trainWinMat = new THREE.MeshBasicMaterial({ color: "#dff6ff", fog: false });
+    const trainRoofMat = new THREE.MeshBasicMaterial({ color: "#0e1530", fog: false });
+    const trainDarkMat = new THREE.MeshBasicMaterial({ color: "#0a0f1e", fog: false });
+    const trainHeadMat = new THREE.MeshBasicMaterial({ color: "#fef9c3", fog: false });
+    const addPart = (g, mat, x, y, z, sx, sy, sz) => {
+      const m = new THREE.Mesh(box, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      g.add(m);
+    };
+    function buildTrain(accentMat) {
+      const g = new THREE.Group();
+      for (const cx of [-1.16, 0, 1.16]) {
+        addPart(g, trainBodyMat, cx, 0, 0, 1.02, 0.34, 0.36);       // car body
+        addPart(g, trainWinMat, cx, 0.05, 0.185, 0.78, 0.11, 0.02); // window band
+        addPart(g, trainWinMat, cx, 0.05, -0.185, 0.78, 0.11, 0.02);
+        addPart(g, accentMat, cx, -0.145, 0, 1.02, 0.055, 0.38);    // skirt stripe
+        addPart(g, trainRoofMat, cx, 0.2, 0, 0.6, 0.06, 0.26);      // roof unit
+        addPart(g, trainDarkMat, cx, -0.205, 0, 0.44, 0.07, 0.22);  // bogies
+      }
+      addPart(g, accentMat, 0, 0.255, 0, 0.14, 0.05, 0.08);         // pantograph
+      for (const end of [1, -1]) {                                   // cab noses
+        addPart(g, trainBodyMat, end * 1.78, -0.02, 0, 0.22, 0.26, 0.3);
+        addPart(g, trainHeadMat, end * 1.9, 0.03, 0, 0.05, 0.09, 0.2);
+      }
+      return g;
+    }
+    const trainA = buildTrain(trainMatCY);   // runs x (far monorail)
+    const trainB = buildTrain(trainMatPK);   // runs z (side monorail)
+    trainB.rotation.y = Math.PI / 2;
     const trailA = new THREE.Mesh(box, trailMatCY); trailA.scale.set(5.2, 0.16, 0.16);
-    const trainB = new THREE.Mesh(box, trainMatPK); trainB.scale.set(0.3, 0.3, 3.4);
     const trailB = new THREE.Mesh(box, trailMatPK); trailB.scale.set(0.16, 0.16, 5.2);
     scene.add(trainA, trailA, trainB, trailB);
 
@@ -35,6 +67,27 @@ export function createCityLife(THREE, ctx) {
       return { lane, s: -span + ((i * 7.31) % (2 * span)) };
     });
     for (let i = 0; i < CAR_N; i++) cars.setColorAt(i, tmpColor.set(CAR_COLORS[i % CAR_COLORS.length]));
+
+    // Sky-car detail: the body is the simple block (ground traffic keeps that
+    // read), but the hover lanes get a glass canopy up front, an additive
+    // thruster glow at the tail and a fin cap — detail that makes them stand
+    // out against the skyline without touching the ground-car simplicity.
+    const canopyMat = new THREE.MeshBasicMaterial({ color: "#bae6fd", fog: false });
+    const thrusterMat = new THREE.MeshBasicMaterial({
+      color: "#7dd3fc", fog: false, transparent: true, opacity: 0.85,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const canopies = new THREE.InstancedMesh(box, canopyMat, CAR_N);
+    const thrusters = new THREE.InstancedMesh(box, thrusterMat, CAR_N);
+    const fins = new THREE.InstancedMesh(box, carMat, CAR_N);  // body color, own draw
+    canopies.frustumCulled = false;
+    thrusters.frustumCulled = false;
+    fins.frustumCulled = false;
+    canopies.count = 0;
+    thrusters.count = 0;
+    fins.count = 0;
+    scene.add(canopies, thrusters, fins);
+    for (let i = 0; i < CAR_N; i++) fins.setColorAt(i, tmpColor.set(CAR_COLORS[i % CAR_COLORS.length]));
 
     // Ground traffic — the street-level flow that gives the city its depth
     // (roads + cars at the bottom of the frame). Lanes wrap at lo/hi so cars
@@ -92,10 +145,23 @@ export function createCityLife(THREE, ctx) {
     ];
     const PED_JACKETS = ["#22d3ee", "#ec4899", "#f59e0b", "#6366f1", "#4ade80", "#e2e8f0", "#f97316"];
     const PED_HEADS = ["#c9b394", "#8d6e56", "#d9c6a8"];
+    // Rooftop patrols: the hobby gear up there (gardens, dishes, tanks) reads
+    // as activity when someone actually moves across the roof. Spots are the
+    // reachable Flats + mid-rise roofs, chosen clear of the gear clusters.
+    const RPED_SPOTS = [
+      { axis: "x", y: 4.9, off: 14.85, lo: -10.8, hi: -9.7 },    // R1 water-tower roof
+      { axis: "z", y: 1.8, off: -7.8, lo: 16.2, hi: 17.6 },      // R3 warehouse roof
+      { axis: "x", y: 3.1, off: 15.0, lo: -3.5, hi: -1.9 },      // R6 garden roof
+      { axis: "x", y: 3.7, off: 16.75, lo: 7.4, hi: 8.6 },       // R8 tank roof
+      { axis: "x", y: 2.99, off: 21.0, lo: 0.0, hi: 1.8 },       // R10 garage deck
+      { axis: "z", y: 8.5, off: -15.0, lo: -14.9, hi: -13.1 },   // west mid-rise roof
+    ];
+    const RPED_N = RPED_SPOTS.length;
+    const PED_TOTAL = PED_N + RPED_N;
     const pedMat = new THREE.MeshBasicMaterial({ fog: false });
     const pedHeadMat = new THREE.MeshBasicMaterial({ fog: false });
-    const pedBodies = new THREE.InstancedMesh(box, pedMat, PED_N);
-    const pedHeads = new THREE.InstancedMesh(box, pedHeadMat, PED_N);
+    const pedBodies = new THREE.InstancedMesh(box, pedMat, PED_TOTAL);
+    const pedHeads = new THREE.InstancedMesh(box, pedHeadMat, PED_TOTAL);
     pedBodies.frustumCulled = false;
     pedHeads.frustumCulled = false;
     pedBodies.count = 0;
@@ -113,7 +179,17 @@ export function createCityLife(THREE, ctx) {
         phase: i * 1.7,
       };
     });
-    for (let i = 0; i < PED_N; i++) {
+    // Roof patrols keep their own state list — the spot shape differs from
+    // the street segments (roof y, no doors), so sharing pedState would only
+    // muddy the types.
+    const rpedState = RPED_SPOTS.map((spot, i) => ({
+      spot,
+      s: spot.lo + (spot.hi - spot.lo) * 0.35,
+      speed: 0.28 + ((i * 13) % 7) * 0.05,
+      dir: i % 2 ? 1 : -1,
+      phase: i * 2.3,
+    }));
+    for (let i = 0; i < PED_TOTAL; i++) {
       pedBodies.setColorAt(i, tmpColor.set(PED_JACKETS[i % PED_JACKETS.length]));
       pedHeads.setColorAt(i, tmpColor.set(PED_HEADS[i % PED_HEADS.length]));
     }
@@ -123,9 +199,12 @@ export function createCityLife(THREE, ctx) {
       const on = game.env.theme === "CYBER";
       trainA.visible = trailA.visible = trainB.visible = trailB.visible = on;
       cars.count = on ? CAR_N : 0;
+      canopies.count = on ? CAR_N : 0;
+      thrusters.count = on ? CAR_N : 0;
+      fins.count = on ? CAR_N : 0;
       gcars.count = on ? GCAR_N : 0;
-      pedBodies.count = on ? PED_N : 0;
-      pedHeads.count = on ? PED_N : 0;
+      pedBodies.count = on ? PED_TOTAL : 0;
+      pedHeads.count = on ? PED_TOTAL : 0;
       for (const d of drones) d.visible = on;
       if (!on) return;
 
@@ -144,18 +223,29 @@ export function createCityLife(THREE, ctx) {
         st.s += ln.speed * ln.dir * dt;
         if (st.s > ln.span) st.s = -ln.span;
         if (st.s < -ln.span) st.s = ln.span;
+        const cy = ln.y + Math.sin(ts * 0.002 + i * 1.3) * 0.08;
+        const isX = ln.axis === "x";
         dummy.rotation.set(0, 0, 0);
-        if (ln.axis === "x") {
-          dummy.position.set(st.s, ln.y + Math.sin(ts * 0.002 + i * 1.3) * 0.08, ln.off);
-          dummy.scale.set(0.55, 0.15, 0.15);
-        } else {
-          dummy.position.set(ln.off, ln.y + Math.sin(ts * 0.002 + i * 1.3) * 0.08, st.s);
-          dummy.scale.set(0.15, 0.15, 0.55);
-        }
+        dummy.position.set(isX ? st.s : ln.off, cy, isX ? ln.off : st.s);
+        dummy.scale.set(isX ? 0.55 : 0.15, 0.15, isX ? 0.15 : 0.55);
         dummy.updateMatrix();
         cars.setMatrixAt(i, dummy.matrix);
+        // Detail rides the same lane state: canopy front-top, thruster tail,
+        // fin cap — offsets along the direction of travel.
+        const put = (off, dy, sx, sy, sz, mesh) => {
+          dummy.position.set(isX ? st.s + off * ln.dir : ln.off, cy + dy, isX ? ln.off : st.s + off * ln.dir);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+        };
+        put(0.09, 0.105, isX ? 0.2 : 0.13, 0.08, isX ? 0.13 : 0.2, canopies);
+        put(-0.31, -0.01, isX ? 0.09 : 0.13, 0.07, isX ? 0.13 : 0.09, thrusters);
+        put(-0.2, 0.1, isX ? 0.05 : 0.11, 0.12, isX ? 0.11 : 0.05, fins);
       }
       cars.instanceMatrix.needsUpdate = true;
+      canopies.instanceMatrix.needsUpdate = true;
+      thrusters.instanceMatrix.needsUpdate = true;
+      fins.instanceMatrix.needsUpdate = true;
 
       // Ground traffic wraps at its lane bounds so cars stay on pavement.
       for (let i = 0; i < GCAR_N; i++) {
@@ -243,12 +333,33 @@ export function createCityLife(THREE, ctx) {
         dummy.updateMatrix();
         pedHeads.setMatrixAt(i, dummy.matrix);
       }
+      // Rooftop patrols: simple back-and-forth across the roof with a walk
+      // bob — no doors up here, they just work their hobbies.
+      for (let i = 0; i < RPED_N; i++) {
+        const st = rpedState[i], seg = st.spot;
+        st.s += st.speed * st.dir * dt;
+        if (st.s > seg.hi) { st.s = seg.hi; st.dir = -1; }
+        if (st.s < seg.lo) { st.s = seg.lo; st.dir = 1; }
+        const bob = Math.abs(Math.sin(st.s * 6 + st.phase)) * 0.04;
+        if (seg.axis === "x") dummy.position.set(st.s, seg.y + 0.13 + bob, seg.off);
+        else dummy.position.set(seg.off, seg.y + 0.13 + bob, st.s);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.13, 0.26, 0.13);
+        dummy.updateMatrix();
+        pedBodies.setMatrixAt(PED_N + i, dummy.matrix);
+        dummy.position.y += 0.178;
+        dummy.scale.setScalar(0.095);
+        dummy.updateMatrix();
+        pedHeads.setMatrixAt(PED_N + i, dummy.matrix);
+      }
       pedBodies.instanceMatrix.needsUpdate = true;
       pedHeads.instanceMatrix.needsUpdate = true;
     }
 
   return {
     update: updateCityLife,
-    mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, carMat, gcarMat, pedMat, pedHeadMat, ...droneMats],
+    mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, trainBodyMat, trainWinMat,
+      trainRoofMat, trainDarkMat, trainHeadMat, carMat, canopyMat, thrusterMat,
+      gcarMat, pedMat, pedHeadMat, ...droneMats],
   };
 }
