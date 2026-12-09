@@ -415,6 +415,8 @@ window.__voxelDebug = () => ({
   reticleCount: voxel3D ? voxel3D.reticleCount : 0,
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
+  weatherFx: voxel3D ? voxel3D.weatherFxDebug() : null,
+  sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
   wormLen: game.worm.length,
   foods: game.foods.length,
@@ -424,12 +426,16 @@ window.__voxelDebug = () => ({
 // Synchronous frame pump for headless probes: rAF never fires under
 // --dump-dom virtual time, so drivers call this to advance the renderer
 // deterministically between assertions (render only — no game stepping).
-window.__voxelStep = (n = 1) => {
+window.__voxelStep = (n = 1, dt = 1 / 60) => {
   const t0 = performance.now();
   for (let i = 0; i < n; i++) {
-    if (rendererMode === "3d" && voxel3D) voxel3D.render(t0 + i * 16.7, 1 / 60);
+    if (rendererMode === "3d" && voxel3D) voxel3D.render(t0 + i * 16.7, dt);
   }
 };
+
+// Weather-physics step pump: the same synchronous render advance (rAF never
+// fires under --virtual-time-budget probes), named for weather drivers.
+window.__stepWeather = (n = 1, dt = 1 / 60) => { window.__voxelStep(n, dt); };
 
 // Boot
 window.onload = async () => {

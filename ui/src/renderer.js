@@ -9,6 +9,7 @@ import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
+import { createWeatherFx } from './rigs/weatherfx.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -75,7 +76,15 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       sun.shadow.normalBias = 0.02;
       const fillLight = new THREE.DirectionalLight(0xec4899, 0.3);
       fillLight.position.set(-9, 7, -10);
-      scene.add(ambient, sun, fillLight, sun.target);
+      // Wet-weather carry fill (Dusk review: "emphasize the non-magenta
+      // parts"): a low cool light from the SOUTH — the side away from the
+      // CYBER torii/magenta district — so the wet sheen+haze treatment has
+      // something to reflect across the whole arena, not just the neon side.
+      // Intensity/tint are weather-driven (RESIDUE_SHEEN.fillI/fill below)
+      // and flash-synced in the render loop; 0 whenever no residue treatment.
+      const wetFill = new THREE.DirectionalLight(0x9fc9e8, 0);
+      wetFill.position.set(7, 9, 15);
+      scene.add(ambient, sun, fillLight, wetFill, sun.target, wetFill.target);
 
       // One InstancedMesh per block class (one draw call each). Materials stay
       // white where per-instance colors carry the palette (ground/rocks/body/
@@ -211,6 +220,9 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       // worst-case part count of any FRUIT_SHAPES entry times the food cap.
       const matAppleLite = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.05, emissiveIntensity: 0.35 });
       const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
+      // Apple-stem material kept separate from matStem (pumpkin head) so the
+      // fruit haze treatment never touches the worm (Dusk: fruit only).
+      const matAppleStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
       const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
       const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
       const matChrome = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.28, metalness: 0.7 });
@@ -222,7 +234,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       pumpkinStem.visible = false;
       head.add(pumpkinStem);
       const roleMeshes = {};
-      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matStem, leaf: matLeaf, gold: matGold, chrome: matChrome })) {
+      for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matAppleStem, leaf: matLeaf, gold: matGold, chrome: matChrome })) {
         let maxParts = 1;
         for (const shape of Object.values(FRUIT_SHAPES)) {
           let n = 0;
@@ -294,7 +306,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       // storm flashes and an edge vignette. Driven by WEATHER_REGISTRY via
       // game.env.weather (client-side only; the WASI director contract is
       // unchanged).
-      const RAIN_MAX = 150;
+      const RAIN_MAX = 200;
       const matRain = new THREE.MeshBasicMaterial({ color: 0xbcd7ff, transparent: true, opacity: 0.5 });
       const rain = new THREE.InstancedMesh(box, matRain, RAIN_MAX);
       rain.frustumCulled = false;
@@ -308,10 +320,26 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
           v: 0.75 + Math.random() * 0.5, phase: Math.random() * Math.PI * 2,
         });
       }
-      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0;
+      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, wetFillI = 0;
       let appliedWeather = "";
       let baseFog = 0.016, curAtm = null;
       const vignetteEl = document.getElementById("weather-vignette");
+
+      // Surface response per residue kind: the WETFOG wet-haze treatment
+      // ("S+" per Dusk) extended to anything that leaves residue — one table
+      // keyed by the weather's residue field, not per-weather hardcoding.
+      // rough/metal = wet-stone response; horizon/decor soften the whole
+      // scene's reflectivity; emissive tints the world toward the residue
+      // color (lava rain glows orange through its haze). `sheen: true` in
+      // the registry forces the full wet treatment. Weathers without a table
+      // entry (clear, scorch, ember) keep the dry matte response.
+      const RESIDUE_SHEEN = {
+        wet:    { rough: 0.30, metal: 0.35, horizon: 0.45, hMetal: 0.25, decor: 0.35, fill: "#9fc9e8", fillI: 0.34 },
+        lava:   { rough: 0.38, metal: 0.28, horizon: 0.50, hMetal: 0.20, decor: 0.42, emissive: "#ff6a2a", eIntensity: 0.15, fill: "#ff8a4c", fillI: 0.26 },
+        snow:   { rough: 0.58, metal: 0.10, horizon: 0.70, hMetal: 0.06, decor: 0.62, fill: "#cfe3f5", fillI: 0.22 },
+        ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
+        petals: { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#e8c9d8", fillI: 0.14 },
+      };
 
       function applyWeatherLook() {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
@@ -326,10 +354,44 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
         if (vignetteEl) vignetteEl.style.opacity = String(w.vignette || 0);
+        // FOG (dark): dim the light rig so the heavy murk reads oppressive;
+        // the creature-glow beacon keeps the board playable regardless.
+        lightMul = w.dark ? 0.5 : 1;
+        // Surface treatment (sheen): data-driven per residue kind from
+        // RESIDUE_SHEEN above — rain/storm/hurricane get the full wet-haze
+        // response, lava rain the same treatment tinted toward lava orange,
+        // snow a softer version, ash/petals a light dusting response.
+        // Re-applied on every weather change and right after each buildDecor.
+        const sd = w.sheen ? RESIDUE_SHEEN.wet : (w.residue ? RESIDUE_SHEEN[w.residue] : undefined);
+        // Carry fill: cool (or residue-tinted) light from the side AWAY from
+        // the theme's neon district so the wet treatment carries on the far
+        // side of the arena too (Dusk: emphasize the non-magenta parts).
+        wetFillI = sd && sd.fillI ? sd.fillI : 0;
+        if (sd && sd.fill) wetFill.color.set(sd.fill);
+        matGround.roughness = sd ? sd.rough : 0.92;
+        matGround.metalness = sd ? sd.metal : 0.02;
+        matHorizon.roughness = sd ? sd.horizon : 1;
+        matHorizon.metalness = sd ? sd.hMetal : 0;
+        for (const m of decorMats) m.roughness = sd ? sd.decor : 0.85;
+        if (sd && sd.emissive) {
+          matGround.emissive.set(sd.emissive);
+          matGround.emissiveIntensity = sd.eIntensity;
+          matHorizon.emissive.set(sd.emissive);
+          matHorizon.emissiveIntensity = sd.eIntensity * 0.6;
+        } else {
+          matGround.emissive.set(0x000000);
+          matGround.emissiveIntensity = 1;
+          matHorizon.emissive.set(0x000000);
+          matHorizon.emissiveIntensity = 1;
+        }
         updateCreatureGlow();
       }
 
       let creatureGlow = false;
+      // Fruit-only haze treatment: residue/fog weather lifts the pickups so
+      // they read as outlined shapes instead of vanishing (Dusk: "fog shouldn't
+      // make things disappear"). The worm keeps its own glow rules.
+      let fruitHaze = false;
       // The palette/emissions currently on screen: theme colors, or a mood
       // blend while reactive events hold. updateCreatureGlow reads this so
       // worm/food emissives follow the morph instead of fighting it.
@@ -346,7 +408,11 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       function updateCreatureGlow() {
         const pal = livePal;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-        creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim;
+        creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim || !!w.dark;
+        // Any residue weather or heavy fog gets the fruit-only readability
+        // treatment; creatureGlow (eerie/dark) already covers its own case.
+        fruitHaze = !creatureGlow && (!!w.residue || (w.fogMul || 1) >= 1.5);
+        const wetSheen = w.residue === "wet" || w.residue === "lava";
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
         matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
         glowBase.head = pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : 0.1);
@@ -354,19 +420,32 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         matBody.emissive.set(pal.body);
         glowBase.body = creatureGlow ? 0.85 : 0.05;
         matBody.emissiveIntensity = glowBase.body;
-        glowBase.apple = creatureGlow ? 1.7 : 0.55;
+        glowBase.apple = creatureGlow ? 1.7 : (fruitHaze ? 1.35 : 0.55);
         matApple.emissiveIntensity = glowBase.apple;
-        glowBase.lite = creatureGlow ? 1.15 : 0.35;
+        glowBase.lite = creatureGlow ? 1.15 : (fruitHaze ? 0.85 : 0.35);
         matAppleLite.emissiveIntensity = glowBase.lite;
-        matGold.emissiveIntensity = creatureGlow ? 1.2 : 0.4;
+        matGold.emissiveIntensity = creatureGlow ? 1.2 : (fruitHaze ? 0.9 : 0.4);
         headLight.color.set(pal.head);
         glowBase.light = creatureGlow ? 14 : 0;
         headLight.intensity = glowBase.light;
-        if (glowMat.fog !== !creatureGlow) { glowMat.fog = !creatureGlow; glowMat.needsUpdate = true; }
-        // Glowing worm + food punch through eerie fog (same trick as the halos)
-        // so they stay readable when the scene is dim.
-        for (const m of [matHead, matBody, matSclera, matPupil, matMouth, matApple, matAppleLite, matStem, matLeaf, matGold]) {
-          if (m.fog !== !creatureGlow) { m.fog = !creatureGlow; m.needsUpdate = true; }
+        // Wet-sheen response on the fruit — same lighting trick as the
+        // buildings: glossier + more metallic so the carry fill and storm
+        // flashes reflect off them and read wet. Snow/petals/ash stay dry.
+        const wetFruit = fruitHaze && wetSheen;
+        matApple.roughness = wetFruit ? 0.06 : 0.15;
+        matApple.metalness = wetFruit ? 0.38 : 0.05;
+        matAppleLite.roughness = wetFruit ? 0.09 : 0.2;
+        matAppleLite.metalness = wetFruit ? 0.3 : 0.05;
+        const wormFog = !creatureGlow;
+        const fruitFog = !(creatureGlow || fruitHaze);
+        if (glowMat.fog !== fruitFog) { glowMat.fog = fruitFog; glowMat.needsUpdate = true; }
+        // Worm keeps the eerie-fog punch-through only; fruit additionally
+        // punches through haze weather so its silhouette stays readable.
+        for (const m of [matHead, matBody, matSclera, matPupil, matMouth]) {
+          if (m.fog !== wormFog) { m.fog = wormFog; m.needsUpdate = true; }
+        }
+        for (const m of [matApple, matAppleLite, matAppleStem, matLeaf, matGold]) {
+          if (m.fog !== fruitFog) { m.fog = fruitFog; m.needsUpdate = true; }
         }
       }
 
@@ -374,7 +453,12 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         if (!rainCount) return;
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
-        const halfX = (COLS + 10) / 2, halfZ = (ROWS + 10) / 2;
+        // Precipitation covers the whole camera-visible arena, not a patch
+        // around the worm: the volume is centered on the camera target (which
+        // follows the head near the board, or free-roam pans) and sized past
+        // the board edges so rain visibly reaches toward the horizon.
+        const rcx = cam.target.x, rcz = cam.target.z;
+        const halfX = COLS / 2 + 9, halfZ = ROWS / 2 + 7;
         for (let i = 0; i < rainCount; i++) {
           const p = rainState[i];
           if (rise) {
@@ -383,7 +467,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
             p.y += p.v * rainSpeed * dt;
             p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
             p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
-            if (p.y > 12.5) { p.y = 0.15; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+            if (p.y > 12.5) { p.y = 0.15; p.x = rcx + (Math.random() - 0.5) * 2 * halfX; p.z = rcz + (Math.random() - 0.5) * 2 * halfZ; weatherFx.onSettle(p.x, p.z, w); }
           } else {
             p.y -= p.v * rainSpeed * dt;
             if (snow) {
@@ -395,10 +479,10 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
             } else {
               p.x += 0.6 * dt;
             }
-            if (p.y < 0.06) { p.y = 8.5 + Math.random() * 4.5; p.x = (Math.random() - 0.5) * 2 * halfX; p.z = (Math.random() - 0.5) * 2 * halfZ; }
+            if (p.y < 0.06) { weatherFx.onLand(p.x, p.z, w); p.y = 8.5 + Math.random() * 4.5; p.x = rcx + (Math.random() - 0.5) * 2 * halfX; p.z = rcz + (Math.random() - 0.5) * 2 * halfZ; }
           }
-          if (p.x > halfX) p.x = -halfX;
-          if (p.z > halfZ) p.z = -halfZ;
+          if (p.x > rcx + halfX) p.x = rcx - halfX; else if (p.x < rcx - halfX) p.x = rcx + halfX;
+          if (p.z > rcz + halfZ) p.z = rcz - halfZ; else if (p.z < rcz - halfZ) p.z = rcz + halfZ;
           dummy.position.set(p.x, p.y, p.z);
           dummy.rotation.set(0, 0, 0);
           if (snow || rise) dummy.scale.set(0.085, 0.085, 0.085);
@@ -571,6 +655,9 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
+      // Weather particle physics: landing splashes + ground residue decals
+      // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
+      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz });
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
@@ -1033,25 +1120,33 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
           m.instanceMatrix.needsUpdate = true;
         }
         for (let i = fruitCount; i < APPLE_MAX; i++) glows[i].visible = false;
-        glowMat.opacity = ((creatureGlow ? 0.85 : 0.42) + Math.sin(ts * 0.005) * 0.12) * (1 - far * 0.3);
+        glowMat.opacity = ((creatureGlow ? 0.85 : (fruitHaze ? 0.66 : 0.42)) + Math.sin(ts * 0.005) * 0.12) * (1 - far * 0.3);
 
         updateDust(dt);
         updateMotes(dt, ts);
         updateRain(dt, ts);
+        weatherFx.update(dt, ts);
         fireworks.update(dt);
         cityLife.update(dt, ts);
         cyberRig.update(dt, ts);
 
-        // Storm lightning: brief global intensity spike on a random timer.
+        // Storm lightning: brief global intensity spike on a random timer,
+        // synced with a voxel bolt strike (weatherfx.fireBolt) so the
+        // scene-wide light-up and the jagged emissive column fire together;
+        // the bolt's impact point gets its own ground glow flash.
         if (flashChance && ts > nextFlashAt) {
           weatherFlash = 1;
           nextFlashAt = ts + 2200 + Math.random() * 4800;
+          weatherFx.fireBolt();
         }
         weatherFlash *= Math.exp(-dt * 8);
         if (curAtm) {
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
-          ambient.intensity = curAtm.ambI * (1 + 2.8 * f);
-          sun.intensity = curAtm.sunI * (1 + 1.2 * f);
+          ambient.intensity = curAtm.ambI * lightMul * (1 + 2.8 * f);
+          sun.intensity = curAtm.sunI * lightMul * (1 + 1.2 * f);
+          // Carry fill rides the flash too: bolt strikes lift the far
+          // (non-magenta) side along with the rest of the scene.
+          wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
         }
         skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
@@ -1094,7 +1189,7 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matHorizon, matSclera, matPupil, matMouth, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         scleraGeo.dispose();
@@ -1133,6 +1228,28 @@ import { createHurricaneStorm } from './rigs/hurricane.js';
         get reticleCount() { return cyberRig.reticles.count; },
         get portalsVisible() { return cyberRig.portalGroup.visible; },
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
+        weatherFxDebug: () => weatherFx.debug(),
+        // Surface-treatment probe: the material response the current weather
+        // applies (wet sheen / lava tint / softer snow), for headless checks.
+        sheenParams: () => ({
+          rough: +matGround.roughness.toFixed(3),
+          metal: +matGround.metalness.toFixed(3),
+          horizonRough: +matHorizon.roughness.toFixed(3),
+          decorRough: decorMats.length ? +decorMats[0].roughness.toFixed(3) : null,
+          groundEmissive: "#" + matGround.emissive.getHexString(),
+          // Carry-fill light state (far-side emphasis), for headless probes.
+          fillI: +wetFill.intensity.toFixed(3),
+          fillColor: "#" + wetFill.color.getHexString(),
+          // Fruit haze treatment (fog readability + wet sheen), for headless probes.
+          fruitHaze,
+          creatureGlow,
+          fruitFogPunch: !matApple.fog,
+          wormFogPunch: !matBody.fog,
+          appleEmissive: +matApple.emissiveIntensity.toFixed(3),
+          appleRough: +matApple.roughness.toFixed(3),
+          appleMetal: +matApple.metalness.toFixed(3),
+          haloFogPunch: !glowMat.fog,
+        }),
         setMood(id) {
           if (id !== null && !MOODS[id]) return false;
           moodId = id;
