@@ -33,6 +33,11 @@
       "description": "Group GitHub Actions updates",
       "matchManagers": ["github-actions"],
       "groupName": "github-actions"
+    },
+    {
+      "description": "Freeze typescript — v7 is the native-port major bump; deferred until the rearchitecture lands (#87)",
+      "matchPackageNames": ["typescript"],
+      "enabled": false
     }
   ]
 }
