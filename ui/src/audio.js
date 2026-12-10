@@ -50,6 +50,7 @@ const sfx = {
   ready: false,
   rig: null,          // { cfg, bus, inst, uiSynth, noise, nodes[] }
   rigTheme: "",
+  _dreamKey: "",      // non-empty while a dream-event rig override is active
   _lastEat: 0,
 
   async init() {
@@ -75,10 +76,34 @@ const sfx = {
   // Rebuild the instrument + fx chain for a theme. Adding a theme with an
   // `audio` registry entry is all it takes to get its own sound.
   setTheme(themeId) {
-    if (!this.ready || themeId === this.rigTheme) return;
-    const T = this.Tone;
+    if (!this.ready) return;
+    // Dream events own the rig while a sweep is active (issue #67): theme
+    // changes queue until the dream resolves, then game.js re-calls setTheme
+    // with the current theme and the rig rebuilds from it.
+    if (this._dreamKey) return;
+    if (themeId === this.rigTheme) return;
     const entry = THEME_REGISTRY[themeId] || THEME_REGISTRY.CYBER;
-    const cfg = entry.audio || {};
+    this.buildRig(entry.audio || {}, themeId);
+  },
+
+  // Dream-event audio morph (issue #67): swap in the sweep's rig override
+  // (DREAM_REGISTRY[].audio — same cfg shape as a theme's, so playRig needs
+  // no changes and the golden-locked SYNTH_PROFILES voices are only ever
+  // referenced, never modified). Pass null to resolve back to the theme rig.
+  setDreamAudio(cfg, dreamId) {
+    if (!this.ready) return;
+    if (!cfg) {
+      this._dreamKey = "";
+      const entry = THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER;
+      this.buildRig(entry.audio || {}, game.env.theme);
+      return;
+    }
+    this._dreamKey = "dream:" + (dreamId || "unknown");
+    this.buildRig(cfg, this._dreamKey);
+  },
+
+  buildRig(cfg, key) {
+    const T = this.Tone;
     const fx = cfg.fx || {};
     try {
       if (this.rig) for (const n of this.rig.nodes) { try { n.dispose(); } catch (e) {} }
@@ -95,7 +120,7 @@ const sfx = {
       const noise = new T.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.03, decay: 0.5, sustain: 0.05, release: 0.3 }, volume: -26 });
       noise.connect(bus);
       this.rig = { cfg, bus, inst, uiSynth, noise, nodes: [bus, rev, del, inst, uiSynth, noise] };
-      this.rigTheme = themeId;
+      this.rigTheme = key;
     } catch (e) { this.rig = null; this.rigTheme = ""; }
   },
 

@@ -18,4 +18,7 @@ interface Window {
   __stuckState?: () => any;
   __stuckCorpus?: () => string;
   __stuckCorpusClear?: () => void;
+  __ecosystem?: () => any;
+  __dreamState?: () => any;
+  __dreamForce?: (id?: string) => any;
 }

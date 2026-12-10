@@ -240,6 +240,7 @@
             <div class="flex flex-wrap items-center justify-end gap-2">
               <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
               <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
+              <button id="btn-dream" type="button" class="w-btn" title="Force the next dream-event sweep now (cycles the registry; the seeded timeline also fires them on its own)">Dream</button>
               <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load (halogen + vLLM) — frozen when idle, faster + more chaotic with more workers">LLM: Off</button>
               <span id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
                 <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
@@ -417,6 +418,8 @@
                     <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
                   </div>
                   <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
+                  <div id="eco-stats" class="text-[11px] tx-dim font-mono">ecosystem: —</div>
+                  <div id="dream-status" class="text-[11px] tx-dim font-mono">dreams: —</div>
                   <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in a themed glitch-hologram phase. CYBER-only for now; skins + phase treatment are per-theme data (SANDBOX_SKINS in data.js).</p>
                 </div>
               </div>

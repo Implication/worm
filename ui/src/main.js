@@ -1,12 +1,13 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES, DREAM_REGISTRY } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream } from './game.js';
 import { cellSolid, SAFE_RADIUS } from './sandbox.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
+import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
@@ -275,6 +276,21 @@ document.getElementById("btn-pulse").addEventListener("click", () => {
   }
 });
 
+// Dream events (worm#67): the Force button cycles DREAM_REGISTRY so every
+// sweep can be demoed/verified on demand; the seeded timeline keeps firing
+// them on its own. While a sweep holds, force reports the refusal (two
+// morphs never stack).
+const DREAM_CYCLE = Object.keys(DREAM_REGISTRY);
+let dreamIdx = 0;
+document.getElementById("btn-dream").addEventListener("click", () => {
+  const id = DREAM_CYCLE[dreamIdx % DREAM_CYCLE.length];
+  dreamIdx += 1;
+  const r = forceDream(id);
+  sfx.play("ui");
+  if (!r.ok) showToast(r.reason);
+  updateDreamStatus();
+});
+
 // Engine source selector: which local model drives the worm. "All" sums
 // both engines' in-flight workers (the default).
 const ENGINE_IDS = ["halogen", "vllm", "all"];
@@ -380,6 +396,31 @@ function updateSandboxStats() {
   const ch = d.chunks || { loaded: 0, generated: 0, evicted: 0 };
   el.textContent = `seed ${d.seed} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
+// Ecosystem + dream status lines (worm#67): same 600 ms cadence as the
+// sandbox stats. Ecosystem is sandbox-only (the NPC population lives in the
+// infinite world); dreams sweep every world, so the status line is global.
+function updateEcoStats() {
+  const el = document.getElementById("eco-stats");
+  if (!el) return;
+  if (game.sandbox && game.eco) {
+    const alive = game.eco.worms.filter((w) => w.alive).length;
+    const eaten = game.eco.worms.reduce((s, w) => s + w.eaten, 0);
+    el.textContent = `ecosystem: ${alive}/${game.eco.worms.length} NPCs · resident ${game.species} · NPC meals ${eaten} · player meals ${game.speciesEaten}`;
+  } else {
+    el.textContent = `resident ${game.species} · player meals ${game.speciesEaten}`;
+  }
+}
+function updateDreamStatus() {
+  const el = document.getElementById("dream-status");
+  if (!el) return;
+  if (game.dream) {
+    const left = Math.max(0, Math.round((game.dream.endsAt - performance.now()) / 1000));
+    el.textContent = `dream: ${game.dream.def.label} — ${left}s left`;
+  } else {
+    const st = game.dreamScheduler ? game.dreamScheduler.state(performance.now()) : null;
+    el.textContent = `dreams: next sweep ~${st ? Math.round(st.nextInMs / 1000) : "?"}s · fired ${st ? st.count : 0}`;
+  }
+}
 function applySandbox(on, seed) {
   const res = setSandbox(on, seed);
   syncSandboxBtn();
@@ -396,7 +437,7 @@ function applySandbox(on, seed) {
 }
 document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
 document.getElementById("btn-sandbox-seed").addEventListener("click", () => applySandbox(game.sandbox, sandboxSeedValue()));
-setInterval(updateSandboxStats, 600);
+setInterval(() => { updateSandboxStats(); updateEcoStats(); updateDreamStatus(); }, 600);
 syncSandboxBtn();
 
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
@@ -510,6 +551,26 @@ window.__stepWeather = (n = 1, dt = 1 / 60) => { window.__voxelStep(n, dt); };
 window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
 window.__stuckCorpus = () => corpusJSONL();
 window.__stuckCorpusClear = () => { clearCorpus(); };
+
+// Ecosystem & dream hooks (worm#67): headless verification + demo lane.
+// __ecosystem(): sandbox NPC population + per-species telemetry (the #9 A/B
+// bridge data plane — brainVariant tags ride along). __dreamState(): the
+// seeded timeline + active sweep. __dreamForce(id): fire a named sweep now.
+window.__ecosystem = () => (game.eco ? {
+  resident: game.species,
+  playerMeals: game.speciesEaten,
+  telemetry: ecosystemTelemetry(game.eco),
+  summary: ecosystemSummary(game.eco),
+} : null);
+window.__dreamState = () => ({
+  active: game.dream
+    ? { id: game.dream.id, label: game.dream.def.label, endsInMs: Math.max(0, Math.round(game.dream.endsAt - performance.now())) }
+    : null,
+  schedule: game.dreamScheduler ? game.dreamScheduler.state(performance.now()) : null,
+  species: game.species,
+  playerMeals: game.speciesEaten,
+});
+window.__dreamForce = (id) => forceDream(id);
 
 // Boot
 window.onload = async () => {

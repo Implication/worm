@@ -1,10 +1,16 @@
 // Live worm game engine: state, ticks, spawning, wrap logic.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, SANDBOX_THEMES } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, SANDBOX_THEMES, WEATHER_REGISTRY } from './data.js';
 import { cellSolid, cellBlocked, propAt } from './sandbox.js';
 import { runPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
+// Ecosystem & dream events (worm#67): species warps, the seeded dream
+// timeline, and the sandbox NPC population.
+import { SPECIES_BY_ID, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
+import { createDreamScheduler } from './dreams.js';
+import { createEcosystem, stepEcosystem } from './ecosystem.js';
+import { showToast } from './toast.js';
 
 const game = {
   worm: [],
@@ -34,6 +40,16 @@ const game = {
   // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
   // Recreated per run in resetGame(); owns the stuck-episode training corpus.
   stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
+  // Ecosystem & dream events (worm#67). species: the resident personality
+  // warped onto the player's pilot (sandbox: seeded per world; arena: the
+  // neutral Forager, so the default mode is unchanged). eco: the sandbox NPC
+  // population. dreamScheduler: seeded world timeline. dream: the active
+  // sweep's morph handle (captured baseline lives in .weather/.fruit).
+  species: "FORAGER",
+  eco: /** @type {ReturnType<typeof createEcosystem> | null} */ (null),
+  dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
+  dream: /** @type {{ id: string, def: object, startedAt: number, endsAt: number, weather: string, fruit: object } | null} */ (null),
+  speciesEaten: 0, // player meals under the resident species — #9 A/B telemetry
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -75,6 +91,17 @@ function sandboxFoodSpot(head) {
   return null;
 }
 
+// Arena-mode fruit spot for dream morphs (drift/glitch re-homing): a random
+// free cell, same contract as the sandbox ring spot.
+function arenaFoodSpot() {
+  for (let t = 0; t < 60; t++) {
+    const x = Math.floor(Math.random() * COLS);
+    const y = Math.floor(Math.random() * ROWS);
+    if (!isOccupied(x, y)) return { x, y };
+  }
+  return null;
+}
+
 function spawnRocks() {
   game.rocks = [];
   if (game.sandbox) return; // infinite world: terrain blocks are the obstacle field
@@ -98,7 +125,10 @@ function pickFruitShape() {
 }
 
 function syncFoodCount() {
-  const target = FOOD_COUNT[game.env.food] || 1;
+  // Dream fruit morph (worm#67): the sweep's spawnMul scales the target field
+  // (Solar Flare doubles it, Neon Blackout halves it); back to 1 on resolve.
+  const spawnMul = (game.dream && game.dream.fruit && game.dream.fruit.spawnMul) || 1;
+  const target = Math.max(1, Math.round((FOOD_COUNT[game.env.food] || 1) * spawnMul));
   while (game.foods.length > target) game.foods.pop();
   if (game.sandbox) {
     // Infinite world: keep food in a reachable ring around the head so the
@@ -159,6 +189,135 @@ function resetGame() {
   if (rendererMode === "2d") drawGame();
 }
 
+// ---- Ecosystem & dream events (worm#67) ------------------------------------
+// The world schedule — resident species, NPC population, dream timeline — is
+// created per world: at module load and whenever setSandbox switches worlds
+// or reseeds. Death respawns (resetGame) deliberately keep it: the ecosystem
+// and the dream timeline outlive a single run, so a sweep in flight resolves
+// cleanly instead of being orphaned by a respawn.
+
+function newWorldSchedule() {
+  game.species = residentSpeciesFor(game.sandbox, game.seed);
+  game.eco = game.sandbox
+    ? createEcosystem({ seed: game.seed, focus: game.worm[0] || { x: 0, y: 0 } })
+    : null;
+  // Arena worlds have no seed of their own — a fixed seed keeps the default
+  // mode's timeline reproducible for probes.
+  game.dreamScheduler = createDreamScheduler({ seed: game.sandbox ? game.seed : 0 });
+  game.dream = null;
+  game.speciesEaten = 0;
+}
+
+function dreamFruit() {
+  return (game.dream && game.dream.fruit) || null;
+}
+
+function emitDream(type, def) {
+  // Bus ownership stays with main.js/reactive.js (this module never imports
+  // it) — emit through the debug-hook channel when present. Observability
+  // only: reactive.react() skips dream-sourced events entirely, so the bus
+  // log grows without the reaction layer fighting the sweep's morph.
+  if (typeof window !== "undefined" && typeof window.__fireEvent === "function") {
+    // Bus normalize() keeps {source, severity, payload, ts} — everything
+    // else rides inside payload.
+    window.__fireEvent({
+      source: "dream",
+      severity: "info",
+      payload: { type, message: `${type}: ${def.label}`, dreamId: def.id },
+    });
+  }
+}
+
+// Apply a sweep: capture the baseline, then morph weather, palette (mood
+// blend), the audio rig and the fruit field. The captured baseline is what
+// resolveDream restores — "fires and resolves cleanly".
+function applyDream(def, nowMs) {
+  if (!def || game.dream) return;
+  game.dream = {
+    id: def.id,
+    def,
+    startedAt: nowMs,
+    endsAt: nowMs + def.durationMs,
+    weather: game.env.weather, // baseline captured here
+    fruit: def.fruit || {},
+  };
+  // Weather morph. Fog stays weather-owned (renderer mood contract): the
+  // dream's weather key carries its own fogMul, so nothing here touches fog.
+  if (def.weather && WEATHER_REGISTRY[def.weather]) {
+    game.env.weather = def.weather;
+    const pill = document.getElementById("pill-weather");
+    if (pill) pill.textContent = def.weather;
+  }
+  // Palette morph rides the renderer's mood blend (DREAM_MOODS view).
+  if (rendererMode === "3d" && voxel3D) voxel3D.setMood(def.id);
+  // Audio: the dream rig overrides the theme rig; setTheme queues while a
+  // sweep holds and resolveDream rebuilds from the current theme.
+  sfx.setDreamAudio(def.audio, def.id);
+  sfx.play("weather"); // the sweep's own weather sound — registry key just swapped
+  showToast(`DREAM — ${def.label}: the world shifts for ${Math.round(def.durationMs / 1000)}s`);
+  emitDream("dream_started", def);
+  syncFoodCount(); // fruit field follows the sweep's spawnMul
+}
+
+function resolveDream() {
+  const d = game.dream;
+  if (!d) return;
+  game.dream = null;
+  // Restore the captured baseline exactly: weather, mood blend, audio rig.
+  game.env.weather = d.weather;
+  const pill = document.getElementById("pill-weather");
+  if (pill) pill.textContent = d.weather;
+  if (rendererMode === "3d" && voxel3D) voxel3D.setMood(null);
+  sfx.setDreamAudio(null); // rebuilds the theme rig from the CURRENT theme
+  showToast(`${d.def.label} fades — the world settles back.`);
+  emitDream("dream_resolved", d.def);
+  syncFoodCount(); // fruit target returns to baseline (spawnMul back to 1)
+}
+
+// World-time dream clock: frozen with the world (the paused / game-over /
+// LLM-frozen returns above), so a sweep never resolves while the sim is
+// stopped. Resolve runs BEFORE fire in the same tick — the stall lane can do
+// both, and applying the new sweep first would overwrite the baseline the
+// old one restores.
+function tickDreams() {
+  const sched = game.dreamScheduler;
+  if (!sched) return;
+  const now = performance.now();
+  const r = sched.tick(now);
+  if (r.resolved) resolveDream();
+  if (r.fired) applyDream(r.fired, now);
+  // Reactive lane (#67): each new score band pulls the next sweep closer.
+  sched.notifyScore(game.score, now);
+}
+
+// Probe/demo lane (main.js __dreamForce): fire a named sweep now.
+function forceDream(id) {
+  const sched = game.dreamScheduler;
+  if (!sched) return { ok: false, reason: "no dream scheduler" };
+  const r = sched.force(performance.now(), id);
+  if (r.ok) applyDream(r.fired, performance.now());
+  return r;
+}
+
+// Dream fruit morph, per tick: migration drift re-homes one fruit with
+// probability `drift` (a gentle wave, not a synchronous jump); the eclipse
+// glitch teleports one fruit through static with probability `glitch`.
+function morphFruits(df) {
+  if (!game.foods.length) return;
+  const head = game.worm[0] || { x: 0, y: 0 };
+  const spot = () => (game.sandbox ? sandboxFoodSpot(head) : arenaFoodSpot());
+  if (df.drift && Math.random() < df.drift) {
+    const f = game.foods[(Math.random() * game.foods.length) | 0];
+    const s = spot();
+    if (s) { f.x = s.x; f.y = s.y; }
+  }
+  if (df.glitch && Math.random() < df.glitch) {
+    const f = game.foods[(Math.random() * game.foods.length) | 0];
+    const s = spot();
+    if (s) { f.x = s.x; f.y = s.y; }
+  }
+}
+
 // Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run:
 // arena and sandbox are different worlds. The event bus stays the
 // integration point — main.js emits on it; this module never imports it.
@@ -169,9 +328,20 @@ function setSandbox(on, seed) {
     // origin-locked decor/rigs. Refuse to enable; the arena stays untouched.
     return { on: false, seed: game.seed, changed: false, blocked: true };
   }
-  if (seed !== undefined && seed !== null && Number.isFinite(+seed)) game.seed = (+seed) | 0;
+  let seedChanged = false;
+  if (seed !== undefined && seed !== null && Number.isFinite(+seed)) {
+    const next = (+seed) | 0;
+    seedChanged = next !== game.seed;
+    if (seedChanged) game.seed = next;
+  }
   const changed = game.sandbox !== want;
   game.sandbox = want;
+  if (changed || seedChanged) {
+    // New world: land any active sweep cleanly (its captured baseline belongs
+    // to the old world), then rebuild the ecosystem + dream timeline.
+    resolveDream();
+    newWorldSchedule();
+  }
   resetGame();
   return { on: game.sandbox, seed: game.seed, changed };
 }
@@ -288,11 +458,21 @@ function stepGame() {
   if (game.paused || game.gameOver) return;
   // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
   if (game.llmDrive && game.llmDrive.frozen) return;
+  // Dream clock (worm#67): world-time — frozen with the world above, so a
+  // sweep never fires or resolves while the sim is stopped.
+  tickDreams();
 
   let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
     sensors = computeSensors();
-    const { action, probs } = runPilotStep(sensors);
+    // Resident species warp (worm#67, bridges #8/#9): the species' sensor
+    // gains reshape what the pilot sees, bounded action shaping picks the
+    // move. The stuck guard still receives the RAW sensors (corpus stays
+    // species-independent). Arena residents are the neutral Forager — its
+    // zero warp/bias keeps the default mode byte-identical to the old path.
+    const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
+    const { probs } = runPilotStep(warpSensors(sp, sensors));
+    const action = shapeAction(sp, probs);
     if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
     else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
 
@@ -332,6 +512,11 @@ function stepGame() {
     }
   }
 
+  // Dream fruit morph (worm#67): migration drift / eclipse glitch re-home
+  // fruit through the sweep's descriptors — world-owned, no user input.
+  const df = dreamFruit();
+  if (df && (df.drift || df.glitch)) morphFruits(df);
+
   // Stuck guard (worm#45), AI runs only: the pilot is stateless over the
   // 8-sensor contract and cannot see "I am going in circles" — with sandbox
   // phase-through terrain its danger-avoidance fights reality and the worm
@@ -368,6 +553,7 @@ function stepGame() {
     game.foods.splice(fIdx, 1);
     if (game.stuck) game.stuck.onFruit(next);
     game.score += 10;
+    game.speciesEaten++; // resident-species meal count — #9 A/B telemetry lane
     if (game.score > game.best) game.best = game.score;
     document.getElementById("score-val").textContent = String(game.score);
     document.getElementById("best-val").textContent = String(game.best);
@@ -375,6 +561,20 @@ function stepGame() {
     syncFoodCount();
   } else {
     game.worm.pop();
+  }
+
+  // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
+  // field — their meals are competition and telemetry, not score. onEat
+  // replaces the fruit so syncFoodCount keeps the field at its (dream-scaled)
+  // target. Silent: background life never fires SFX.
+  if (game.sandbox && game.eco && game.worm.length) {
+    stepEcosystem(game.eco, {
+      foods: game.foods,
+      focus: game.worm[0],
+      blocked: (x, y) => cellBlocked(game.seed, x, y),
+      onEat: (worm, idx) => { game.foods.splice(idx, 1); syncFoodCount(); },
+      nowMs: performance.now(),
+    });
   }
 }
 
@@ -506,4 +706,8 @@ function gameLoop(ts) {
   game.rafId = requestAnimationFrame(gameLoop);
 }
 
-export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox };
+// Boot schedule: the arena's neutral Forager + a fixed-seed dream timeline.
+// setSandbox rebuilds both when the player switches worlds or reseeds.
+newWorldSchedule();
+
+export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream };
