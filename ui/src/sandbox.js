@@ -37,21 +37,62 @@ export const CHUNK = 8;          // cells per chunk side
 export const SAFE_RADIUS = 3;    // Chebyshev clear zone around spawn (0,0)
 export const SAND_WIN = 72;      // streamed render window size in cells (issue #57: widened from 64 so the tapered horizon ring stays off-screen)
 export const SAND_HALF = SAND_WIN >> 1;   // ±half around the camera focus (shared: renderer + weatherfx)
-const SOLID_PCT = 6;             // % of cells that are district blocks
 const PROP_PCT = 10;             // % of open cells that carry a decor prop
+// M2 city grid: block-kind percentages (per 8×8 block hash) + per-kind hash
+// salts. Streets live on the CHUNK lines themselves (isStreetCell), so block
+// interiors are 7×7: a 1-cell sidewalk ring around a 5×5 building core.
+const PLAZA_PCT = 22;            // % of blocks that stay open plazas
+const MID_PCT = 30;              // % of the rest that are mid-rise (partial core)
+const MID_FILL = 62;             // % of a mid-rise core that is built out
+const BLOCK_SEED_XOR = 0x2f175c3d;   // block-kind hash stream
+const MID_SEED_XOR = 0x114d7a5b;     // mid-rise cell hash stream
+const TOWER_SEED_XOR = 0x77c3f091;   // tower cell hash stream
 
-// Terrain for one cell. `solid` cells are district blocks the worm must
-// avoid (they feed game.js isDanger); `variant` 0..3 shapes the block look.
-// Cells inside the spawn safe zone are always open so a reset never traps —
-// chronicle overlays never touch the zone either (pristine spawn).
+// M2 city grid: streets run on chunk-aligned lines — every cell with
+// x ≡ 0 or y ≡ 0 (mod CHUNK) is street. Streets are always open and never
+// carry props (the renderer instances lane dashes on their centerlines), so
+// the procedural world reads as a street grid instead of scattered blocks.
+// Pure geometry, no hash stream: identical in every port (world_sim.rs).
+export function isStreetCell(x, y) {
+  return x % CHUNK === 0 || y % CHUNK === 0;
+}
+
+// Building footprint for one interior (non-street) cell: each 8×8 block is
+// hashed once into a kind — plaza (open), mid-rise (partial 5×5 core, low
+// variants 0..3) or tower (full core, tall variants 4..7). The 1-cell ring
+// inside the street lines stays open as sidewalk. Chronicle overlays still
+// apply on top (a ruin field may block a street cell — world memory wins).
+function buildingAt(seed, x, y) {
+  const bx = Math.floor(x / CHUNK), by = Math.floor(y / CHUNK);
+  const lx = x - bx * CHUNK, ly = y - by * CHUNK;
+  if (lx < 2 || lx > 6 || ly < 2 || ly > 6) return { solid: false, variant: 0 };
+  const hb = hashCell(seed ^ BLOCK_SEED_XOR, bx, by);
+  const t = hb % 100;
+  if (t < PLAZA_PCT) return { solid: false, variant: 0 };
+  if (t < PLAZA_PCT + MID_PCT) {
+    const hc = hashCell(seed ^ MID_SEED_XOR, x, y);
+    if (hc % 100 >= MID_FILL) return { solid: false, variant: 0 };
+    return { solid: true, variant: (hc >>> 8) & 3 };
+  }
+  const ht = hashCell(seed ^ TOWER_SEED_XOR, x, y);
+  return { solid: true, variant: 4 | ((ht >>> 8) & 3) };
+}
+
+// Terrain for one cell. `solid` cells are building blocks the worm must
+// avoid (they feed game.js isDanger); `variant` 0..7 shapes the block look
+// (0..3 mid-rise, 4..7 tower). Cells inside the spawn safe zone are always
+// open so a reset never traps — chronicle overlays never touch the zone
+// either (pristine spawn).
 // `chron` (optional, worm#66): World Scribe overlay mutations layered on the
 // base terrain — RUIN/OBELISK cells turn solid, BOULEVARD/RECLAIM cells open
 // up. Absent chron ⇒ pure base world (unchanged behavior for all callers).
 export function cellAt(seed, x, y, chron) {
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return { solid: false, variant: 0 };
-  const h = hashCell(seed, x, y);
-  let solid = (h % 100) < SOLID_PCT;
-  const variant = (h >>> 8) & 3;
+  let solid = false, variant = 0;
+  if (!isStreetCell(x, y)) {
+    const b = buildingAt(seed, x, y);
+    solid = b.solid; variant = b.variant;
+  }
   if (chron) {
     const ov = overlayOf(chron, x, y, SAFE_RADIUS);
     if (ov) {
@@ -71,6 +112,8 @@ export function cellSolid(seed, x, y, chron) {
 // `h` 0..1 (rounded to a byte) vary look/height deterministically.
 // Chronicle-solid cells (worm#66 ruins/obelisks) carry no base props.
 export function propAt(seed, x, y, chron) {
+  // M2: street lines never carry props — lane dashes own the centerline.
+  if (isStreetCell(x, y)) return { kind: 0, tint: 0, h: 0 };
   if (cellSolid(seed, x, y, chron)) return { kind: 0, tint: 0, h: 0 };
   const h = hashCell(seed ^ 0x5f3a7c11, x, y);
   const r = h % 100;

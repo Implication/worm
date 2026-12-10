@@ -32,11 +32,50 @@ pub const CHECKPOINT_VERSION: u8 = 1;
 
 pub const CHUNK: i32 = 8;
 pub const SAFE_RADIUS: i32 = 3;
-const SOLID_PCT: u32 = 6;
 const PROP_PCT: u32 = 10;
 /// Prop terrain is hashed under `seed ^ PROP_SEED_XOR` so obstacles and
 /// solids never share a hash stream — same as the client.
 const PROP_SEED_XOR: i32 = 0x5f3a7c11;
+// M2 city grid (parity with sandbox.js): streets on chunk-aligned lines,
+// block interiors hashed into plaza / mid-rise / tower footprints.
+const PLAZA_PCT: u32 = 22;
+const MID_PCT: u32 = 30;
+const MID_FILL: u32 = 62;
+const BLOCK_SEED_XOR: i32 = 0x2f175c3d;
+const MID_SEED_XOR: i32 = 0x114d7a5b;
+const TOWER_SEED_XOR: i32 = 0x77c3f091;
+
+/// Port of `isStreetCell`: chunk-aligned street lines (x or y ≡ 0 mod CHUNK).
+pub fn is_street_cell(x: i32, y: i32) -> bool {
+    x % CHUNK == 0 || y % CHUNK == 0
+}
+
+/// Port of `buildingAt` (interior of a city block): euclidean floor division
+/// matches Math.floor for negatives; `bx * CHUNK` cannot overflow i32 for any
+/// i32 x (|bx| <= 268435456, product stays inside i32).
+fn building_at(seed: i32, x: i32, y: i32) -> Cell {
+    let bx = x.div_euclid(CHUNK);
+    let by = y.div_euclid(CHUNK);
+    let lx = x - bx * CHUNK;
+    let ly = y - by * CHUNK;
+    if lx < 2 || lx > 6 || ly < 2 || ly > 6 {
+        return Cell { solid: false, variant: 0 };
+    }
+    let hb = hash_cell(seed ^ BLOCK_SEED_XOR, bx, by);
+    let t = hb % 100;
+    if t < PLAZA_PCT {
+        return Cell { solid: false, variant: 0 };
+    }
+    if t < PLAZA_PCT + MID_PCT {
+        let hc = hash_cell(seed ^ MID_SEED_XOR, x, y);
+        if hc % 100 >= MID_FILL {
+            return Cell { solid: false, variant: 0 };
+        }
+        return Cell { solid: true, variant: (hc >> 8) & 3 };
+    }
+    let ht = hash_cell(seed ^ TOWER_SEED_XOR, x, y);
+    Cell { solid: true, variant: 4 | ((ht >> 8) & 3) }
+}
 
 /// Exact port of `hashCell` in `ui/src/sandbox.js`: 32-bit integer math only
 /// (`Math.imul` == `wrapping_mul`, `>>>` == unsigned shift). The JS side
@@ -55,19 +94,19 @@ pub struct Cell {
     pub variant: u32,
 }
 
-/// Port of `cellAt`: the spawn safe zone is always open; otherwise solidity
-/// is `hash % 100 < 6` and the variant rides the high bits.
+/// Port of `cellAt`: the spawn safe zone is always open; street lines are
+/// always open and prop-free; block interiors are hashed into plaza /
+/// mid-rise / tower footprints (variant 0..3 mid-rise, 4..7 tower).
 pub fn cell_at(seed: i32, x: i32, y: i32) -> Cell {
     // i64 so the i32::MIN extreme cannot overflow abs() (the client's
     // Math.abs never overflows either).
     if (x as i64).abs().max((y as i64).abs()) <= SAFE_RADIUS as i64 {
         return Cell { solid: false, variant: 0 };
     }
-    let h = hash_cell(seed, x, y);
-    Cell {
-        solid: (h % 100) < SOLID_PCT,
-        variant: (h >> 8) & 3,
+    if is_street_cell(x, y) {
+        return Cell { solid: false, variant: 0 };
     }
+    building_at(seed, x, y)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -82,6 +121,10 @@ pub struct Prop {
 /// returned) even for empty cells, so the renderer's per-cell color jitter
 /// matches between client and server.
 pub fn prop_at(seed: i32, x: i32, y: i32) -> Prop {
+    // M2: street lines never carry props (parity with sandbox.js propAt).
+    if is_street_cell(x, y) {
+        return Prop { kind: 0, tint: 0, h: 0.0 };
+    }
     if cell_at(seed, x, y).solid {
         return Prop { kind: 0, tint: 0, h: 0.0 };
     }

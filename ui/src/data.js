@@ -179,13 +179,23 @@ const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map((
 //                    stutter flicker); mode "fade" = plain translucency.
 //                    color/wire/shard tints, base opacities, flicker rate,
 //                    scale jitter, shard count, body-segment dim while phased
+//     dashColor / streetDim / winPalette — M2 city-grid treatment: lane-dash
+//                    neon, street-asphalt dim factor, window-light palette
+//                    (hash-picked per window, warm-biased order = weight).
 //     Themes without an entry fall back to SANDBOX_SKINS.DEFAULT (plain).
 // ---------------------------------------------------------------------------
 const SANDBOX_THEMES = ["CYBER"];
 const SANDBOX_SKINS = {
+  // M2 city grid: dashColor = lane-dash neon, streetDim = asphalt darkening
+  // on street lines, winPalette = window-light mix. The CYBER palette is
+  // warm-biased (amber/gold/warm-white against cyan/pink/ice — Dusk's
+  // monotony report); windows pick by hash, so order acts as weight.
   CYBER: { checkerDim: 0.78, traceTile: "#155e75", solidDim: 0.62, blockTint: 1.0, glowProps: true, headLight: 3.5,
+    dashColor: "#22d3ee", streetDim: 0.8,
+    winPalette: ["#f59e0b", "#fbbf24", "#ffe9c4", "#f59e0b", "#22d3ee", "#ec4899", "#9be7ff", "#ffe9c4"],
     phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
   DEFAULT: { checkerDim: 0.88, traceTile: null, solidDim: 0.55, blockTint: 0.85, glowProps: false, headLight: 0,
+    dashColor: "#7c8aa5", streetDim: 0.85, winPalette: ["#e2e8f0", "#94a3b8", "#cbd5e1"],
     phase: { mode: "fade", color: "#e2e8f0", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
 };
 function sandboxSkin(themeId) { return SANDBOX_SKINS[themeId] || SANDBOX_SKINS.DEFAULT; }
