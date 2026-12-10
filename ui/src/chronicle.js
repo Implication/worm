@@ -54,6 +54,15 @@ const TRAIL_PATH_CAP = 256;     // interpolated boulevard cells per event
 /** Chronicle store capacity (oldest local events dropped; GitOps seed never). */
 const CHRONICLE_CAP = 256;
 const CHRONICLE_KEY = "***";
+const CHRONICLE_PREF_KEY = "***";
+
+// Master-toggle pref (opt-out like worm-clouds): default ON; private mode
+// degrades to ON. main.js persists flips under the same key.
+function loadPref() {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(CHRONICLE_PREF_KEY) !== "0" : true;
+  } catch (e) { return true; }
+}
 
 // ---------------------------------------------------------------------------
 // Deterministic integer hash — MOVED HERE from sandbox.js (worm#66) so the
@@ -412,11 +421,13 @@ function normalizeStored(ev) {
  * monuments) is merged in canonical order and never evicted. `rev` bumps on
  * every mutation so consumers (chunk streams) can invalidate caches.
  *
- * @param {{ storage?: object|null, capacity?: number, seedEvents?: object[] }} [opts]
+ * @param {{ storage?: object|null, capacity?: number, seedEvents?: object[], enabled?: boolean }} [opts]
  */
 function createChronicle(opts = {}) {
   const capacity = clampInt(opts.capacity === undefined ? CHRONICLE_CAP : opts.capacity, 1, 4096);
   const storage = opts.storage !== undefined ? opts.storage : defaultStorage();
+  // Master toggle: explicit opt wins, else the persisted pref (default ON).
+  let enabled = opts.enabled !== undefined ? !!opts.enabled : loadPref();
   /** GitOps seed events — canonical (sorted by PR number), never evicted. */
   const seedEvents = (Array.isArray(opts.seedEvents) ? opts.seedEvents : [])
     .map(normalizeStored)
@@ -459,6 +470,7 @@ function createChronicle(opts = {}) {
    * double-fired emitters are no-ops).
    */
   function append(ev) {
+    if (!enabled) return null; // toggle OFF: nothing new is recorded
     const e = normalizeStored(ev);
     if (!e) return null;
     // Auto ids number with the seq they are about to receive, so id and seq
@@ -487,8 +499,24 @@ function createChronicle(opts = {}) {
     return n;
   }
 
+  /**
+   * Master toggle (worm#66 review). OFF gates append() and overlay reads —
+   * the world falls back to its base terrain while stored events survive for
+   * the next ON. Bumps rev so chunk caches and the renderer rebuild.
+   */
+  function setEnabled(on) {
+    const next = !!on;
+    if (next === enabled) return enabled;
+    enabled = next;
+    rev++;
+    idxCache = null;
+    return enabled;
+  }
+  function isEnabled() { return enabled; }
+
   /** Cached overlay index (rebuilt when rev or safeRadius changes). */
   function overlayIndex(safeRadius = SAFE_ZONE) {
+    if (!enabled) return new Map(); // toggle OFF: base world, no overlays
     const r = safeRadius === undefined ? SAFE_ZONE : safeRadius;
     if (idxCache && idxCache.rev === rev && idxCache.safeRadius === r) return idxCache.map;
     idxCache = { rev, safeRadius: r, map: buildOverlayIndex(allEvents(), r) };
@@ -505,6 +533,7 @@ function createChronicle(opts = {}) {
       gitops: seedEvents.length,
       capacity,
       rev,
+      enabled,
       byKind,
     };
   }
@@ -514,7 +543,7 @@ function createChronicle(opts = {}) {
 
   load();
   const chron = {
-    append, clear, events, stats,
+    append, clear, events, stats, setEnabled, isEnabled,
     rev: () => rev,
     overlayIndex: (safeRadius) => overlayIndex(safeRadius),
     overlayOf: (x, y, safeRadius) => overlayOf(chron, x, y, safeRadius),
@@ -525,7 +554,7 @@ function createChronicle(opts = {}) {
 export {
   CHRONICLE_KINDS, KIND_SALT, OV, OV_NAME,
   TRAIL_SAMPLE_STRIDE, TRAIL_SAMPLE_CAP, TRAIL_PATH_CAP,
-  CHRONICLE_CAP, CHRONICLE_KEY, SAFE_ZONE,
+  CHRONICLE_CAP, CHRONICLE_KEY, CHRONICLE_PREF_KEY, SAFE_ZONE,
   hashCell, makeEvent, buildOverlayIndex, overlayOf, loreFor,
   crashRadius, reclaimRadius, geometrySig, geometryHash,
   appendTrailSample, interpolateTrail, crashIntensity,

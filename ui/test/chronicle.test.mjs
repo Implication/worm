@@ -124,6 +124,38 @@ test("store survives storage failures (quota/private mode)", () => {
   assert.equal(chron.stats().local, 1);
 });
 
+test("master toggle gates appends + overlay reads and bumps rev", () => {
+  const chron = createChronicle({
+    storage: memStorage(),
+    seedEvents: [ev("MERGED_PR", 30, 30, { pr: 1, title: "t", author: "a", mergedAt: 1, lore: "L" })],
+  });
+  assert.equal(chron.isEnabled(), true);
+  chron.append(ev("CRASH_SITE", 20, 20, { intensity: 0.5 }));
+  assert.ok(chron.overlayOf(20, 20), "ruin visible while ON");
+  const revOn = chron.rev();
+  assert.equal(chron.setEnabled(false), false);
+  assert.ok(chron.rev() > revOn, "rev bumped — chunk caches invalidate");
+  assert.equal(chron.append(ev("CRASH_SITE", 21, 21, { intensity: 0.5 })), null);
+  assert.equal(chron.stats().local, 1, "stored events survive, nothing new records");
+  assert.equal(chron.overlayOf(20, 20), null, "overlay reads gated while OFF");
+  assert.equal(chron.setEnabled(true), true);
+  assert.ok(chron.overlayOf(20, 20), "layers back in after re-enable");
+  assert.equal(chron.stats().enabled, true);
+});
+
+test("created-disabled chronicle records nothing and reads no overlays", () => {
+  const chron = createChronicle({
+    storage: memStorage(),
+    seedEvents: [ev("MERGED_PR", 30, 30, { pr: 2, title: "t", author: "a", mergedAt: 1, lore: "L" })],
+    enabled: false,
+  });
+  assert.equal(chron.append(ev("CRASH_SITE", 20, 20, { intensity: 0.5 })), null);
+  assert.equal(chron.stats().local, 0);
+  assert.equal(chron.overlayOf(30, 30), null, "even the GitOps seed is gated while OFF");
+  assert.equal(chron.setEnabled(true), true);
+  assert.ok(chron.overlayOf(30, 30), "seed obelisk visible after re-enable");
+});
+
 // ---------------------------------------------------------------------------
 // Deterministic overlay layering — the acceptance criterion
 // ---------------------------------------------------------------------------

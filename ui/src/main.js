@@ -6,7 +6,7 @@ import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
-import { makeEvent, loreFor, overlayOf } from './chronicle.js';
+import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
@@ -345,6 +345,33 @@ document.getElementById("btn-clouds").addEventListener("click", () => {
   syncCloudsBtn();
 });
 syncCloudsBtn();
+
+// World Scribe master toggle + history reset (worm#66). The chronicle gates
+// appends and overlay reads internally; flipping bumps its rev so chunk
+// caches and the renderer rebuild. Persistence mirrors the worm-clouds key.
+function syncChronicleBtn() {
+  const b = document.getElementById("btn-chronicle");
+  if (!b || !game.chron) return;
+  const on = game.chron.isEnabled();
+  b.textContent = on ? "Chronicle: On" : "Chronicle: Off";
+  b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+document.getElementById("btn-chronicle").addEventListener("click", () => {
+  sfx.play("ui");
+  const on = !game.chron.isEnabled();
+  game.chron.setEnabled(on);
+  try { localStorage.setItem(CHRONICLE_PREF_KEY, on ? "1" : "0"); } catch (e) { /* private mode */ }
+  syncChronicleBtn();
+  updateChroniclePanel();
+  showToast(on ? "World Scribe on — history layers back in" : "World Scribe off — base world");
+});
+document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
+  sfx.play("ui");
+  const n = game.chron.clear();
+  updateChroniclePanel();
+  showToast(n ? `Chronicle reset — ${n} play event${n === 1 ? "" : "s"} cleared (PR monuments kept)` : "Chronicle already clear — PR monuments kept");
+});
+syncChronicleBtn();
 
 // ---- Sandbox mode: infinite chunked world (phase 1: CYBER district skins).
 // Default OFF — the arena stays the default. The event bus remains the
