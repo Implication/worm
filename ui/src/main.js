@@ -866,7 +866,7 @@ window.onload = async () => {
     const dbg = () => (voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null);
     const targetPhasing = (d) => !!(d && d.phaseCells && d.phaseCells.some((c) => c.x === target.x && c.y === target.y));
     let entered = false, passedThrough = false, maxStall = 0, stallRun = 0;
-    let phaseWhileInside = 0, phaseAfterExit = 0, gameOver = false;
+    let phaseWhileInside = 0, phaseAfterExit = 0, gameOver = false, cutWhileInside = 0;
     let prev = { ...head0 }, steps = 0;
     for (; steps < maxSteps; steps++) {
       const h = game.worm[0];
@@ -904,6 +904,9 @@ window.onload = async () => {
       const d = dbg();
       const inside = game.worm.some((s) => s.x === target.x && s.y === target.y);
       if (inside && targetPhasing(d)) phaseWhileInside++;
+      // Holographic cutaway parity (worm#83): while segments sit inside a
+      // tall generated structure, the renderer must ghost it (cut > 0).
+      if (inside && d && d.structures && d.structures.cut > 0) cutWhileInside++;
       if (passedThrough && !inside && targetPhasing(d)) phaseAfterExit++; // must stay 0
       prev = { ...nh };
       if (passedThrough && !inside) break; // glided through and clear of the cell
@@ -912,7 +915,7 @@ window.onload = async () => {
     return {
       target, headStart: head0, headEnd: { ...game.worm[0] }, steps,
       enteredSolidCell: entered, passedThrough, maxStall, gameOver,
-      phaseStepsWhileInside: phaseWhileInside, phaseAfterExit,
+      phaseStepsWhileInside: phaseWhileInside, phaseAfterExit, cutWhileInside,
     };
   };
   // Per-world architecture (worm#83): ?arch=<specId|json> seeds a spec
