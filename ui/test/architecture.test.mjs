@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   ARCH_REGISTRY, DEFAULT_SPEC, resolveArchitecture, defaultArchitecture,
-  slotPlan, structureAt, propMixKind,
+  slotPlan, structureAt, propMixKind, cyberNeighborhood,
 } from "../src/architecture.js";
+import { createChronicle, makeEvent } from "../src/chronicle.js";
 import { CHUNK, SAFE_RADIUS, hashCell, cellAt, cellSolid, cellBlocked, propAt, phasingSegments, createChunkStream, archStructureAt, districtOf, DIST } from "../src/sandbox.js";
 
 const CYBER = resolveArchitecture("CYBER", null);
@@ -458,4 +459,51 @@ test("resolveArchitecture normalizes hostile placements", () => {
   // A partial override keeps the theme's downtown (key-level merge).
   const partial = resolveArchitecture("CYBER", { structurePct: 50 });
   assert.equal(partial.placements.length, CYBER.placements.length);
+});
+
+test("cityLife is strictly isolated to CYBER (zero bleed into other themes)", () => {
+  assert.equal(CYBER.cityLife?.style, "cyber-tokyo");
+  assert.equal(CYBER.cityLife?.torii, true);
+  assert.equal(CYBER.cityLife?.subways, true);
+  assert.equal(CYBER.cityLife?.rooftopPeds, true);
+  for (const theme of ["DEFAULT", "ARCADE", "MATRIX", "GARDEN", "ARCTIC", "VOLCANO", "DESERT", "HALLOWEEN", "CHRISTMAS"]) {
+    const spec = resolveArchitecture(theme, null);
+    assert.equal(spec.cityLife, null, `${theme} must not inherit CYBER cityLife`);
+  }
+});
+
+test("cyberNeighborhood keeps mainly cyan/magenta with purple & yellow accent pockets", () => {
+  assert.equal(cyberNeighborhood(1337, 0, -10), "purple", "pocket near north Tokyo gate is purple");
+  assert.equal(cyberNeighborhood(1337, -8, 14), "yellow", "compact south-west pocket is yellow");
+  assert.equal(cyberNeighborhood(1337, 16, 0), "cyber", "most of downtown stays main cyan/magenta");
+  let cyber = 0, purple = 0, yellow = 0;
+  for (let x = -240; x <= 240; x += 18) {
+    for (let y = -240; y <= 240; y += 18) {
+      const z1 = cyberNeighborhood(1337, x, y);
+      const z2 = cyberNeighborhood(1337, x, y);
+      assert.equal(z1, z2, "neighborhood must be deterministic");
+      if (z1 === "cyber") cyber++; else if (z1 === "purple") purple++; else yellow++;
+    }
+  }
+  assert.ok(cyber > purple + yellow, `expected cyber (${cyber}) to dominate over purple (${purple}) + yellow (${yellow})`);
+  assert.ok(purple > 5 && yellow > 5, `expected both purple (${purple}) and yellow (${yellow}) accent pockets`);
+});
+
+test("surgical chronicle invalidation only re-decodes affected chunks and reports touchedInRect", () => {
+  const chron = createChronicle({ storage: null, seedEvents: [] });
+  const stream = createChunkStream(1337, 2, chron, "CLEAR", CYBER);
+  stream.ensure(0, 0);
+  const loadedBefore = stream.stats().loaded;
+  const genBefore = stream.stats().generated;
+  // Append an off-screen milestone far away at (200, 200): should not touch [-16..16]
+  chron.append(makeEvent("LLM_SURGE", 200, 200, {}));
+  assert.equal(stream.touchedInRect(-16, -16, 32, 32), false, "off-screen milestone must not dirty visible rect");
+  assert.equal(stream.stats().redecoded, 0, "off-screen milestone must not evict loaded chunks");
+  // Append an on-screen milestone at (10, 10): only its chunk should re-decode
+  chron.append(makeEvent("LLM_SURGE", 10, 10, {}));
+  assert.equal(stream.touchedInRect(-16, -16, 32, 32), true, "on-screen milestone must dirty visible rect");
+  assert.ok(stream.stats().redecoded >= 1 && stream.stats().redecoded < loadedBefore,
+    `expected surgical invalidation (< ${loadedBefore}), got ${stream.stats().redecoded}`);
+  stream.ensure(0, 0);
+  assert.ok(stream.stats().generated - genBefore < loadedBefore, "only affected chunks should regenerate");
 });

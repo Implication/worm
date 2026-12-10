@@ -398,23 +398,65 @@ export function phasingSegments(seed, worm, out, chron, obstacles, arch) {
 export function createChunkStream(seed, radius = 4, chron = null, obstacles = null, arch = null) {
   /** @type {Map<string, {cx:number, cy:number, solid:Uint8Array, variant:Uint8Array, props:Int8Array, propTint:Uint8Array, propH:Uint8Array, overlay:Uint8Array, ovH:Uint8Array, ovTint:Uint8Array, ovFlags:Uint8Array}>} */
   const chunks = new Map();
-  let generated = 0, evicted = 0;
+  let generated = 0, evicted = 0, redecoded = 0;
   let lastCX = NaN, lastCY = NaN;
   const archId = arch ? arch.id : "DEFAULT";
   let seenRev = chron && typeof chron.rev === "function" ? chron.rev() : -1;
+  /** @type {Map<string, string>} */
+  let prevOvSig = new Map();
+  /** @type {Set<string>} */
+  const dirtyChunks = new Set();
   const key = (cx, cy) => cx + ":" + cy;
 
-  // Chronicle mutation invalidation: any append/clear bumps rev; drop the
-  // cache so the next decode layers the new world state in. The focus-chunk
-  // memo is reset too, so ensure() re-decodes around the CURRENT focus even
-  // when the head never moved (stationary worm + new milestone).
+  function ovSig(d) {
+    return d.code + ":" + (d.gh || 0) + ":" + (d.id || "");
+  }
+
+  function snapshotOverlays() {
+    prevOvSig.clear();
+    if (!chron || typeof chron.overlayIndex !== "function") return;
+    const idx = chron.overlayIndex(SAFE_RADIUS);
+    for (const [cellK, d] of idx) prevOvSig.set(cellK, ovSig(d));
+  }
+  snapshotOverlays();
+
+  // Surgical chronicle invalidation: when rev bumps, diff the overlay index
+  // against our last snapshot and drop ONLY chunks whose winning overlay
+  // actually changed (instead of clearing all 81-121 cached chunks).
   function maybeInvalidate() {
     if (!chron || typeof chron.rev !== "function") return;
     const r = chron.rev();
-    if (r !== seenRev) {
-      seenRev = r;
+    if (r === seenRev) return;
+    seenRev = r;
+    if (typeof chron.overlayIndex !== "function") {
       chunks.clear();
       lastCX = NaN; lastCY = NaN;
+      return;
+    }
+    const idx = chron.overlayIndex(SAFE_RADIUS);
+    const affected = new Set();
+    const markCell = (cellK) => {
+      const sep = cellK.indexOf(":");
+      if (sep < 0) return;
+      const cx = Math.floor(Number(cellK.slice(0, sep)) / CHUNK);
+      const cy = Math.floor(Number(cellK.slice(sep + 1)) / CHUNK);
+      affected.add(key(cx, cy));
+    };
+    for (const [cellK, d] of idx) {
+      const sig = ovSig(d);
+      if (prevOvSig.get(cellK) !== sig) markCell(cellK);
+    }
+    for (const cellK of prevOvSig.keys()) {
+      if (!idx.has(cellK)) markCell(cellK);
+    }
+    prevOvSig.clear();
+    for (const [cellK, d] of idx) prevOvSig.set(cellK, ovSig(d));
+    for (const ck of affected) {
+      dirtyChunks.add(ck);
+      if (chunks.delete(ck)) {
+        redecoded++;
+        lastCX = NaN; lastCY = NaN;
+      }
     }
   }
 
@@ -459,7 +501,7 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
   }
 
   function stats() {
-    return { loaded: chunks.size, generated, evicted, radius, arch: archId };
+    return { loaded: chunks.size, generated, evicted, redecoded, dirty: dirtyChunks.size, radius, arch: archId };
   }
 
   return {
@@ -483,6 +525,21 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
       }
       return stats();
     },
+    /** True if any chronicle-dirty chunk overlaps [x0, x0+w) × [y0, y0+h); clears dirty set. */
+    touchedInRect(x0, y0, w, h) {
+      maybeInvalidate();
+      if (dirtyChunks.size === 0) return false;
+      const cx0 = Math.floor(x0 / CHUNK), cx1 = Math.floor((x0 + w - 1) / CHUNK);
+      const cy0 = Math.floor(y0 / CHUNK), cy1 = Math.floor((y0 + h - 1) / CHUNK);
+      let hit = false;
+      for (let cy = cy0; cy <= cy1 && !hit; cy++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          if (dirtyChunks.has(key(cx, cy))) { hit = true; break; }
+        }
+      }
+      dirtyChunks.clear();
+      return hit;
+    },
     /** Cached chunks overlapping the world-space rect [x0, x0+w) × [y0, y0+h). */
     chunksInRect(x0, y0, w, h) {
       maybeInvalidate();
@@ -498,7 +555,7 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
       return out;
     },
     stats() {
-      return { loaded: chunks.size, generated, evicted, radius, arch: archId };
+      return stats();
     },
   };
 }

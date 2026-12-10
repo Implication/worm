@@ -2,7 +2,7 @@
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
-import { hasArchitecture } from './architecture.js';
+import { hasArchitecture, cyberNeighborhood } from './architecture.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
@@ -206,7 +206,7 @@ import { createPostFx } from './postfx.js';
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
       const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const matWindow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-      const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.5, metalness: 0.05 });
+      const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.24, depthWrite: false, roughness: 0.5, metalness: 0.05 });
       const matCap = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
       const matPlume = new THREE.MeshBasicMaterial({ color: 0x94a3b8, fog: false, transparent: true, opacity: 0.14, depthWrite: false });
       const sandGround = new THREE.InstancedMesh(box, matSand, SAND_N);
@@ -269,6 +269,7 @@ import { createPostFx } from './postfx.js';
       sandCars.count = 0;
       const sandPeople = new THREE.InstancedMesh(box, matStreetLife, SAND_PERSON_MAX);
       sandPeople.frustumCulled = false;
+      sandPeople.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       sandPeople.visible = false;
       sandPeople.count = 0;
       const sandCarLights = new THREE.InstancedMesh(box, matStreetLife, SAND_CARLIGHT_MAX);
@@ -290,14 +291,20 @@ import { createPostFx } from './postfx.js';
       sandTraffic.count = 0;
       const CAR_BODY = [0x394a6b, 0x5b3a68, 0x3a6b58, 0x6b3a3a, 0x494a5e, 0x2c3a4d];
       const CAR_GLASS = 0x9fd8ff;
-      const COAT = [0x6b5a8a, 0x8a5f5f, 0x5f8a6b, 0x8a7a5f, 0x5f6b8a, 0x7a5f6b];
+      // Non-sandbox CYBER pedestrian jacket + skin palette (rigs/citylife.js parity).
+      const PED_JACKET = [0x22d3ee, 0xec4899, 0xf59e0b, 0x6366f1, 0x4ade80, 0xe2e8f0, 0xf97316];
+      const PED_SKIN = [0xc9b394, 0x8d6e56, 0xd9c6a8];
       const TRAFFIC_BODY = [0x5a76a8, 0x8a5a9e, 0x5aa886, 0xa85a5a, 0x6e7099, 0x4a8aa8];
-      const LAMP_COL = [0x6fe3ff, 0x6fe3ff, 0xff5fd0, 0xffd9a0, 0xcfe8ff];
-      // Monorail trains (worm#86): voxel consists gliding along the elevated
-      // deck lines, re-derived every frame from the camera focus. Overhead
-      // cables (worm#86): static thin spans strung between nearby tall towers
-      // — the cyberpunk wiring layer.
-      const SAND_TRAIN_MAX = 96;
+      const LAMP_COL_CYBER = [0x22d3ee, 0x6fe3ff, 0xec4899, 0x22d3ee];
+      const LAMP_COL_PURPLE = [0xa855f7, 0xc084fc, 0x22d3ee, 0xec4899];
+      const LAMP_COL_YELLOW = [0xf59e0b, 0xfbbf24, 0x22d3ee, 0xffd9a0];
+      const WIN_COL_CYBER = [0x22d3ee, 0xec4899, 0x9be7ff, 0x22d3ee, 0x6366f1];
+      const WIN_COL_PURPLE = [0xa855f7, 0xc084fc, 0x818cf8, 0x22d3ee, 0xec4899];
+      const WIN_COL_YELLOW = [0xf59e0b, 0xfbbf24, 0xfde047, 0x22d3ee];
+      // Monorail trains (worm#86): multi-part voxel consists gliding in true
+      // world space along the elevated deck lines. Overhead cables: static thin
+      // spans strung between nearby tall towers (CYBER cityLife only).
+      const SAND_TRAIN_MAX = 256;
       const SAND_CABLE_MAX = 192;
       const matTrain = new THREE.MeshBasicMaterial({ toneMapped: false });
       const sandTrains = new THREE.InstancedMesh(box, matTrain, SAND_TRAIN_MAX);
@@ -354,9 +361,37 @@ import { createPostFx } from './postfx.js';
       const ventSlots = [];              // street-vent world positions for the plume pool
       for (let i = 0; i < VENT_LIST_MAX; i++) ventSlots.push({ wx: 0, wz: 0, wy: 0 });
       let ventCount = 0;
+      // ---- CYBER living-city pedestrian pools (world-space, zero-alloc) ----
+      // Street roamers + store-goers, rooftop patrols, and subway descenders.
+      // Strictly gated to specs with cityLife (CYBER only — zero theme bleed).
+      const PED_STREET_MAX = 72;
+      const PED_ROOF_MAX = 40;
+      const SUBWAY_MAX = 24;
+      const pedStreetSlots = Array.from({ length: PED_STREET_MAX }, () => ({
+        wx: 0, wz: 0, gy: 0, alongX: true, lo: 0, hi: 0, speed: 0.6, phase: 0,
+        jacket: 0x22d3ee, head: 0xc9b394, hScale: 1, doorS: 0, hasDoor: false, doorSide: 1,
+      }));
+      let pedStreetCount = 0;
+      const pedRoofSlots = Array.from({ length: PED_ROOF_MAX }, () => ({
+        structIdx: -1, wx: 0, wz: 0, topY: 0, alongX: true, span: 1, speed: 0.3,
+        phase: 0, jacket: 0x22d3ee, head: 0xc9b394, hScale: 1,
+      }));
+      let pedRoofCount = 0;
+      const subwaySlots = Array.from({ length: SUBWAY_MAX }, () => ({
+        wx: 0, wz: 0, gy: 0, alongX: true, dir: 1, seed: 0,
+      }));
+      let subwayCount = 0;
+      const tallIdxBuf = new Int16Array(64);
+      const sandSolidBuf = new Uint8Array(SAND_N);
+      const sandOvBuf = new Uint8Array(SAND_N);
+
+      function hasCyberCityLife() {
+        return !!(game.sandbox && game.arch && game.arch.cityLife && game.arch.cityLife.style === "cyber-tokyo");
+      }
 
       function resetDistrictState() {
         towerCount = 0; ventCount = 0; structSlotCount = 0;
+        pedStreetCount = 0; pedRoofCount = 0; subwayCount = 0;
         structCount = 0; landmarkCount = 0;
         towerCellMap.clear(); structCellMap.clear(); structDrawn.clear();
         cutMark.fill(0); prevCutMark.fill(0);
@@ -455,6 +490,29 @@ import { createPostFx } from './postfx.js';
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const obs = game.env.obstacles;
         const districts = districtActive(obs);   // worm#61: district layer on?
+        const cyberCity = hasCyberCityLife();    // CYBER-only Tokyo city life (zero theme bleed)
+        const winChunks = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
+        // Performance: populate solid/overlay lookup from already-decoded chunks
+        // instead of re-running cellAt() + archStructureAt() + overlayOf() 5,184 times.
+        sandSolidBuf.fill(0);
+        sandOvBuf.fill(0);
+        for (let ci = 0; ci < winChunks.length; ci++) {
+          const ch = winChunks[ci];
+          const bx = ch.cx * CHUNK, by = ch.cy * CHUNK;
+          for (let ly = 0; ly < CHUNK; ly++) {
+            const wy = by + ly;
+            if (wy < y0 || wy >= y0 + SAND_WIN) continue;
+            const rowOff = (wy - y0) * SAND_WIN - x0;
+            const chRow = ly * CHUNK;
+            for (let lx = 0; lx < CHUNK; lx++) {
+              const wx = bx + lx;
+              if (wx < x0 || wx >= x0 + SAND_WIN) continue;
+              const gi0 = rowOff + wx;
+              sandSolidBuf[gi0] = ch.solid[chRow + lx];
+              if (ch.overlay) sandOvBuf[gi0] = ch.overlay[chRow + lx];
+            }
+          }
+        }
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
         sandRoad.set(cpal.grid).multiplyScalar(0.42);        // avenue asphalt
@@ -494,19 +552,17 @@ import { createPostFx } from './postfx.js';
               if (dc === DIST.AVENUE) tmpColor.lerp(sandRoad, 0.72);
               else if (dc === DIST.PLAZA) tmpColor.lerp(sandPlazaC, 0.5);
             }
-            // Chronicle-aware terrain (worm#66): ruins darken the floor, the
-            // solid read already includes overlay mutations via cellAt.
-            // Architecture-aware (worm#83): structure cells read solid too.
-            if (cellAt(game.seed, x, y, game.chron, obs, game.arch).solid) tmpColor.multiplyScalar(skin.solidDim);
+            // Cached chunk payload reads (identical to cellAt/overlayOf, 0 extra hashes).
+            if (sandSolidBuf[gi]) tmpColor.multiplyScalar(skin.solidDim);
             // Ground tint under chronicle structures (worm#66): boulevards
             // light up as neon road, reclamations heal toward the head tint,
             // beacon pools glow, ruins stay scoured dark.
-            const gov = overlayOf(game.chron, x, y, SAFE_RADIUS);
-            if (gov) {
-              if (gov.code === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
-              else if (gov.code === OV.RUIN) tmpColor.multiplyScalar(0.62);
-              else if (gov.code === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
-              else if (gov.code === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
+            const govCode = sandOvBuf[gi];
+            if (govCode) {
+              if (govCode === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
+              else if (govCode === OV.RUIN) tmpColor.multiplyScalar(0.62);
+              else if (govCode === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
+              else if (govCode === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
             }
             // Issue #57: dissolve the tinted border into the horizon colour —
             // overlay tints fade out with the terrain, never as a slab edge.
@@ -538,7 +594,8 @@ import { createPostFx } from './postfx.js';
         structDrawn.clear();
         structCount = 0; landmarkCount = 0;
         structSlotCount = 0; structCellMap.clear();
-        let bi = 0, pi = 0, ti = 0, cari = 0, cli = 0, pepi = 0, lmpi = 0, mki = 0;
+        ventCount = 0; pedStreetCount = 0; pedRoofCount = 0; subwayCount = 0;
+        let bi = 0, pi = 0, ti = 0, cari = 0, cli = 0, lmpi = 0, mki = 0;
         sandOvCount = 0;
         // Collect one generated structure into the kit pool (worm#83): the
         // writer pass (writeTowerKits) turns the slot into tiered setback
@@ -577,8 +634,29 @@ import { createPostFx } from './postfx.js';
               structCellMap.set((fx - x0 + 8) * 256 + (fy - y0 + 8), idx);
             }
           }
+          // CYBER rooftop pedestrians: reachable low-rise/mid-rise roofs get
+          // animated rooftop patrols (mirrors non-sandbox citylife.js).
+          if (cyberCity && !st.isLandmark && st.height >= 1.4 && st.height <= 7.8 && pedRoofCount < PED_ROOF_MAX) {
+            const rh = hashCell(game.seed ^ 0x400f9ed, st.ax, st.ay);
+            if ((rh % 100) < 42) {
+              const rp = pedRoofSlots[pedRoofCount++];
+              const nT = Math.max(1, st.tiers | 0);
+              const topSetback = Math.max(0.35, 1 - (nT - 1) * 0.16);
+              rp.structIdx = idx;
+              rp.wx = ccx - cx;
+              rp.wz = ccz - cz;
+              rp.topY = s.gy + st.height * (0.5 + 0.5 * taper);
+              rp.alongX = (rh & 1) === 0;
+              rp.span = Math.max(0.45, ((rp.alongX ? st.fw : st.fh) * topSetback - 0.35) * 0.45);
+              rp.speed = 0.26 + ((rh >>> 4) % 7) * 0.04;
+              rp.phase = ((rh >>> 10) % 1000) / 1000 * 6.283;
+              rp.jacket = PED_JACKET[(rh >>> 16) % PED_JACKET.length];
+              rp.head = PED_SKIN[(rh >>> 20) % PED_SKIN.length];
+              rp.hScale = 0.9 + ((rh >>> 22) % 3) * 0.08;
+            }
+          }
         }
-        for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
+        for (const ch of winChunks) {
           for (let ly = 0; ly < CHUNK; ly++) {
             for (let lx = 0; lx < CHUNK; lx++) {
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
@@ -953,128 +1031,231 @@ import { createPostFx } from './postfx.js';
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
                 }
-                // Street life (worm#86 pass 7): denser parked traffic with
-                // head/tail light strips, more pedestrians, curb lamps and
-                // lane dashes — all deterministic per cell and static for the
-                // window's lifetime. Moving traffic is the per-frame pool.
-                const distr = districtOf(game.seed, x, y, obs);
-                const avStep = avenueStep(obs);
-                const isAv = distr === DIST.AVENUE;
-                const carHash = hashCell(game.seed ^ 0x51de51de, x, y);
-                let cellHasCar = false;
-                if (isAv && avStep > 0 && (carHash % 100) < 19 && cari < SAND_CAR_MAX - 3 && cli < SAND_CARLIGHT_MAX - 2) {
-                  const alongX = (((y % avStep) + avStep) % avStep === 0);
-                  const carSide = ((carHash >>> 8) & 1) ? 0.4 : -0.4;
-                  const carWX = x - cx + (alongX ? 0 : carSide);
-                  const carWZ = y - cz + (alongX ? carSide : 0);
-                  const carRot = alongX ? 0 : Math.PI / 2;
-                  const faceDir = ((carHash >>> 10) & 1) ? 1 : -1;
-                  dummy.position.set(carWX, 0.13 + gy, carWZ);
-                  dummy.rotation.set(0, carRot, 0);
-                  dummy.scale.set(0.72, 0.22, 0.26);
-                  dummy.updateMatrix();
-                  sandCars.setMatrixAt(cari, dummy.matrix);
-                  sandCarsC.set(CAR_BODY[(carHash >>> 4) % CAR_BODY.length]).multiplyScalar(0.72);
-                  sandCars.setColorAt(cari, sandCarsC);
-                  cari++;
-                  dummy.position.set(carWX, 0.3 + gy, carWZ);
-                  dummy.rotation.set(0, carRot, 0);
-                  dummy.scale.set(0.36, 0.14, 0.22);
-                  dummy.updateMatrix();
-                  sandCars.setMatrixAt(cari, dummy.matrix);
-                  sandCarsC.set(CAR_GLASS).multiplyScalar(((carHash >>> 12) & 1) ? 0.7 : 0.28);
-                  sandCars.setColorAt(cari, sandCarsC);
-                  cari++;
-                  // head/tail light strips at the bumpers
-                  const lfx = alongX ? faceDir * 0.37 : 0;
-                  const lfz = alongX ? 0 : faceDir * 0.37;
-                  dummy.position.set(carWX + lfx, 0.14 + gy, carWZ + lfz);
-                  dummy.rotation.set(0, 0, 0);
-                  dummy.scale.set(alongX ? 0.05 : 0.2, 0.06, alongX ? 0.2 : 0.05);
-                  dummy.updateMatrix();
-                  sandCarLights.setMatrixAt(cli, dummy.matrix);
-                  sandCarsC.set(0xffe9b8);
-                  sandCarLights.setColorAt(cli, sandCarsC);
-                  cli++;
-                  dummy.position.set(carWX - lfx, 0.14 + gy, carWZ - lfz);
-                  dummy.rotation.set(0, 0, 0);
-                  dummy.scale.set(alongX ? 0.05 : 0.2, 0.06, alongX ? 0.2 : 0.05);
-                  dummy.updateMatrix();
-                  sandCarLights.setMatrixAt(cli, dummy.matrix);
-                  sandCarsC.set(0xff4466);
-                  sandCarLights.setColorAt(cli, sandCarsC);
-                  cli++;
-                  cellHasCar = true;
-                }
-                if ((distr === DIST.AVENUE || distr === DIST.PLAZA) && pepi < SAND_PERSON_MAX - 1) {
-                  const perHash = hashCell(game.seed ^ 0x9e7f3a1, x, y);
-                  if ((perHash % 100) < 13) {
-                    const perWX = x - cx + (((perHash >>> 6) % 5) - 2) * 0.15;
-                    const perWZ = y - cz + (((perHash >>> 9) % 5) - 2) * 0.15;
-                    const coat = COAT[(perHash >>> 12) % COAT.length];
-                    const hScale = 0.85 + ((perHash >>> 15) % 4) * 0.1;
-                    dummy.position.set(perWX, 0.05 + 0.15 * hScale + gy, perWZ);
+                // CYBER-only Tokyo/Shibuya street life (strictly gated on
+                // arch.cityLife — zero bleed into GARDEN, ARCTIC, MATRIX, etc.):
+                // parked cars, animated sidewalk/store/subway pedestrians,
+                // subway stairwell entrances, Neon Torii Gates, neighborhood-
+                // tinted curb lamps, and lane dashes.
+                if (cyberCity) {
+                  const distr = districtOf(game.seed, x, y, obs);
+                  const avStep = avenueStep(obs);
+                  const isAv = distr === DIST.AVENUE;
+                  const zone = cyberNeighborhood(game.seed, x, y);
+                  const isYellow = zone === "yellow";
+                  const isPurple = zone === "purple";
+                  const carHash = hashCell(game.seed ^ 0x51de51de, x, y);
+                  let cellHasCar = false;
+                  const fxm = avStep > 0 ? (((x % avStep) + avStep) % avStep) : 0;
+                  const fym = avStep > 0 ? (((y % avStep) + avStep) % avStep) : 0;
+                  const junction = isAv && avStep > 0 && fxm === 0 && fym === 0;
+                  const alongX = fym === 0;
+                  // Neon Torii Gate spanning avenue corridors (including the
+                  // downtown gate north of spawn) — mirrors decor/cyber.js.
+                  const isDowntownGate = isAv && avStep > 0 && x === 0 && y === -avStep;
+                  const isProcGate = isAv && !isYellow && !junction && avStep > 0 &&
+                    Math.max(Math.abs(x), Math.abs(y)) > SAFE_RADIUS + 2 &&
+                    (((alongX ? fxm : fym) === Math.floor(avStep / 2)) &&
+                    (hashCell(game.seed ^ 0x70f11e, x, y) % 100) < 12);
+                  if ((isDowntownGate || isProcGate) && pi < SAND_GLOW_MAX - 6) {
+                    const gx = x - cx, gz = y - cz;
+                    const spanX = !alongX;   // gate straddles the avenue width
+                    const pOff = 0.62;
+                    // two neon-pink pillars
+                    for (const side of [-1, 1]) {
+                      dummy.position.set(gx + (spanX ? side * pOff : 0), 1.05 + gy, gz + (spanX ? 0 : side * pOff));
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(0.18, 2.1, 0.18);
+                      dummy.updateMatrix();
+                      sandGlow.setMatrixAt(pi, dummy.matrix);
+                      sandGlowC.set(0xec4899).multiplyScalar(0.85);
+                      if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                      sandGlow.setColorAt(pi, sandGlowC);
+                      pi++;
+                    }
+                    // top kasagi beam
+                    dummy.position.set(gx, 2.12 + gy, gz);
                     dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.16, 0.3 * hScale, 0.13);
+                    dummy.scale.set(spanX ? 1.85 : 0.24, 0.2, spanX ? 0.24 : 1.85);
                     dummy.updateMatrix();
-                    sandPeople.setMatrixAt(pepi, dummy.matrix);
-                    sandPeopleC.set(coat).multiplyScalar(0.8);
-                    sandPeople.setColorAt(pepi, sandPeopleC);
-                    pepi++;
-                    dummy.position.set(perWX, 0.12 + 0.3 * hScale + gy, perWZ);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.12, 0.12, 0.12);
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(0xec4899);
+                    if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                    // lower nuki crossbeam
+                    dummy.position.set(gx, 1.72 + gy, gz);
+                    dummy.scale.set(spanX ? 1.55 : 0.16, 0.14, spanX ? 0.16 : 1.55);
                     dummy.updateMatrix();
-                    sandPeople.setMatrixAt(pepi, dummy.matrix);
-                    sandPeopleC.set(coat).multiplyScalar(1.35);
-                    sandPeople.setColorAt(pepi, sandPeopleC);
-                    pepi++;
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(0xec4899).multiplyScalar(0.9);
+                    if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                    // cyan center glyph plaque
+                    dummy.position.set(gx, 1.9 + gy, gz);
+                    dummy.scale.set(spanX ? 0.28 : 0.22, 0.34, spanX ? 0.22 : 0.28);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(0x22d3ee);
+                    if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                    cellHasCar = true;   // keep torii clear of parked cars
                   }
-                }
-                // Curb lamps: every fourth avenue cell (hash-thinned), skipped
-                // where a car already parks — dark pole at the curb, neon head.
-                if (isAv && !cellHasCar && avStep > 0 && lmpi < SAND_LAMP_MAX - 1) {
-                  const lampHash = hashCell(game.seed ^ 0x1a49e7, x, y);
-                  const lampAlongX = (((y % avStep) + avStep) % avStep === 0);
-                  const alongCoord = lampAlongX ? x : y;
-                  if ((((alongCoord % 4) + 4) % 4) === 1 && (lampHash % 100) < 85) {
-                    const lampSide = ((lampHash >>> 8) & 1) ? 0.47 : -0.47;
-                    const poleOff = lampAlongX ? 0 : lampSide;
-                    const poleCross = lampAlongX ? lampSide : 0;
-                    dummy.position.set(x - cx + poleOff, 0.75 + gy, y - cz + poleCross);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.06, 1.5, 0.06);
-                    dummy.updateMatrix();
-                    sandLamps.setMatrixAt(lmpi, dummy.matrix);
-                    sandCarsC.set(0x2a3352);
-                    sandLamps.setColorAt(lmpi, sandCarsC);
-                    lmpi++;
-                    dummy.position.set(x - cx + poleOff * 0.66, 1.5 + gy, y - cz + poleCross * 0.66);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.16, 0.1, 0.16);
-                    dummy.updateMatrix();
-                    sandLamps.setMatrixAt(lmpi, dummy.matrix);
-                    sandCarsC.set(LAMP_COL[(lampHash >>> 11) % LAMP_COL.length]);
-                    sandLamps.setColorAt(lmpi, sandCarsC);
-                    lmpi++;
+                  // Subway stairwell entrance kiosk (on plazas or avenue shoulders):
+                  // dark recessed stair pit + overhead metro sign + animated
+                  // commuters descending underground in updateSandPeople().
+                  if (!cellHasCar && !junction && (distr === DIST.PLAZA || (isAv && avStep > 0 && ((alongX ? fxm : fym) === 2))) &&
+                      subwayCount < SUBWAY_MAX && bi < SAND_BLOCK_MAX - 2 && pi < SAND_GLOW_MAX - 1) {
+                    const subH = hashCell(game.seed ^ 0x50b8a7, x, y);
+                    if ((subH % 100) < (distr === DIST.PLAZA ? 28 : 11)) {
+                      const subSide = ((subH >>> 6) & 1) ? 0.38 : -0.38;
+                      const sx = x - cx + (alongX ? 0 : subSide);
+                      const sz = y - cz + (alongX ? subSide : 0);
+                      // dark recessed stairwell housing
+                      dummy.position.set(sx, 0.26 + gy, sz);
+                      dummy.rotation.set(0, alongX ? 0 : Math.PI / 2, 0);
+                      dummy.scale.set(0.68, 0.52, 0.44);
+                      dummy.updateMatrix();
+                      sandBlocks.setMatrixAt(bi, dummy.matrix);
+                      tmpColor.set(0x0b1020);
+                      if (taper < 1) tmpColor.lerp(matHorizon.color, 1 - taper);
+                      sandBlocks.setColorAt(bi, tmpColor);
+                      bi++;
+                      // canopy roof slab
+                      dummy.position.set(sx, 0.72 + gy, sz);
+                      dummy.scale.set(0.76, 0.08, 0.5);
+                      dummy.updateMatrix();
+                      sandBlocks.setMatrixAt(bi, dummy.matrix);
+                      tmpColor.set(0x1e293b);
+                      if (taper < 1) tmpColor.lerp(matHorizon.color, 1 - taper);
+                      sandBlocks.setColorAt(bi, tmpColor);
+                      bi++;
+                      // glowing metro transit bar (cyan default, amber in yellow pockets, purple in purple pockets)
+                      dummy.position.set(sx, 0.78 + gy, sz);
+                      dummy.scale.set(0.62, 0.08, 0.14);
+                      dummy.updateMatrix();
+                      sandGlow.setMatrixAt(pi, dummy.matrix);
+                      sandGlowC.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : 0x22d3ee);
+                      if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                      sandGlow.setColorAt(pi, sandGlowC);
+                      pi++;
+                      const sl = subwaySlots[subwayCount++];
+                      sl.wx = sx; sl.wz = sz; sl.gy = gy;
+                      sl.alongX = alongX;
+                      sl.dir = ((subH >>> 9) & 1) ? 1 : -1;
+                      sl.seed = subH;
+                      cellHasCar = true;
+                    }
                   }
-                }
-                // Lane dashes down each avenue centreline (junctions clear).
-                if (isAv && avStep > 0 && mki < SAND_MARK_MAX - 1) {
-                  const fxm = (((x % avStep) + avStep) % avStep);
-                  const fym = (((y % avStep) + avStep) % avStep);
-                  const markAlongX = fym === 0;
-                  const junction = fxm === 0 && fym === 0;
-                  const hasDash = markAlongX ? (fxm % 2 === 0) : (fym % 2 === 0);
-                  if (!junction && hasDash) {
-                    dummy.position.set(x - cx, 0.03 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(markAlongX ? 0.5 : 0.1, 0.03, markAlongX ? 0.1 : 0.5);
+                  if (isAv && !cellHasCar && !junction && avStep > 0 && (carHash % 100) < 16 && cari < SAND_CAR_MAX - 3 && cli < SAND_CARLIGHT_MAX - 2) {
+                    const carSide = ((carHash >>> 8) & 1) ? 0.4 : -0.4;
+                    const carWX = x - cx + (alongX ? 0 : carSide);
+                    const carWZ = y - cz + (alongX ? carSide : 0);
+                    const carRot = alongX ? 0 : Math.PI / 2;
+                    const faceDir = ((carHash >>> 10) & 1) ? 1 : -1;
+                    dummy.position.set(carWX, 0.13 + gy, carWZ);
+                    dummy.rotation.set(0, carRot, 0);
+                    dummy.scale.set(0.72, 0.22, 0.26);
                     dummy.updateMatrix();
-                    sandMarks.setMatrixAt(mki, dummy.matrix);
-                    sandCarsC.set(0x77809f);
-                    sandMarks.setColorAt(mki, sandCarsC);
-                    mki++;
+                    sandCars.setMatrixAt(cari, dummy.matrix);
+                    sandCarsC.set(CAR_BODY[(carHash >>> 4) % CAR_BODY.length]).multiplyScalar(0.72);
+                    sandCars.setColorAt(cari, sandCarsC);
+                    cari++;
+                    dummy.position.set(carWX, 0.3 + gy, carWZ);
+                    dummy.rotation.set(0, carRot, 0);
+                    dummy.scale.set(0.36, 0.14, 0.22);
+                    dummy.updateMatrix();
+                    sandCars.setMatrixAt(cari, dummy.matrix);
+                    sandCarsC.set(CAR_GLASS).multiplyScalar(((carHash >>> 12) & 1) ? 0.7 : 0.28);
+                    sandCars.setColorAt(cari, sandCarsC);
+                    cari++;
+                    // head/tail light strips at the bumpers
+                    const lfx = alongX ? faceDir * 0.37 : 0;
+                    const lfz = alongX ? 0 : faceDir * 0.37;
+                    dummy.position.set(carWX + lfx, 0.14 + gy, carWZ + lfz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(alongX ? 0.05 : 0.2, 0.06, alongX ? 0.2 : 0.05);
+                    dummy.updateMatrix();
+                    sandCarLights.setMatrixAt(cli, dummy.matrix);
+                    sandCarsC.set(0xffe9b8);
+                    sandCarLights.setColorAt(cli, sandCarsC);
+                    cli++;
+                    dummy.position.set(carWX - lfx, 0.14 + gy, carWZ - lfz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(alongX ? 0.05 : 0.2, 0.06, alongX ? 0.2 : 0.05);
+                    dummy.updateMatrix();
+                    sandCarLights.setMatrixAt(cli, dummy.matrix);
+                    sandCarsC.set(0xff4466);
+                    sandCarLights.setColorAt(cli, sandCarsC);
+                    cli++;
+                    cellHasCar = true;
+                  }
+                  // Register animated sidewalk roamers & store-goers (drawn
+                  // every frame in true world space by updateSandPeople).
+                  if ((distr === DIST.AVENUE || distr === DIST.PLAZA) && pedStreetCount < PED_STREET_MAX) {
+                    const perHash = hashCell(game.seed ^ 0x9e7f3a1, x, y);
+                    if ((perHash % 100) < 11) {
+                      const ps = pedStreetSlots[pedStreetCount++];
+                      const side = ((perHash >>> 6) & 1) ? 0.42 : -0.42;
+                      const patrolHalf = 1.6 + ((perHash >>> 8) % 5) * 0.55;
+                      ps.alongX = alongX;
+                      ps.wx = x - cx + (alongX ? 0 : side);
+                      ps.wz = y - cz + (alongX ? side : 0);
+                      ps.gy = gy;
+                      ps.lo = (alongX ? ps.wx : ps.wz) - patrolHalf;
+                      ps.hi = (alongX ? ps.wx : ps.wz) + patrolHalf;
+                      ps.speed = 0.48 + ((perHash >>> 11) % 8) * 0.06;
+                      ps.phase = ((perHash >>> 14) % 1000) / 1000 * 6.283;
+                      ps.jacket = PED_JACKET[(perHash >>> 18) % PED_JACKET.length];
+                      ps.head = PED_SKIN[(perHash >>> 22) % PED_SKIN.length];
+                      ps.hScale = 0.88 + ((perHash >>> 24) % 4) * 0.08;
+                      ps.hasDoor = ((perHash >>> 5) % 3) !== 0;   // ~2/3 duck into adjacent storefronts
+                      ps.doorS = (ps.lo + ps.hi) * 0.5 + (((perHash >>> 26) % 5) - 2) * 0.25;
+                      ps.doorSide = side > 0 ? 1 : -1;
+                    }
+                  }
+                  // Curb lamps: neighborhood-tinted (purple/cyan in Neon Core,
+                  // warm amber/yellow in rougher districts).
+                  if (isAv && !cellHasCar && avStep > 0 && lmpi < SAND_LAMP_MAX - 1) {
+                    const lampHash = hashCell(game.seed ^ 0x1a49e7, x, y);
+                    const alongCoord = alongX ? x : y;
+                    if ((((alongCoord % 4) + 4) % 4) === 1 && (lampHash % 100) < 85) {
+                      const lampSide = ((lampHash >>> 8) & 1) ? 0.47 : -0.47;
+                      const poleOff = alongX ? 0 : lampSide;
+                      const poleCross = alongX ? lampSide : 0;
+                      dummy.position.set(x - cx + poleOff, 0.75 + gy, y - cz + poleCross);
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(0.06, 1.5, 0.06);
+                      dummy.updateMatrix();
+                      sandLamps.setMatrixAt(lmpi, dummy.matrix);
+                      sandCarsC.set(0x2a3352);
+                      sandLamps.setColorAt(lmpi, sandCarsC);
+                      lmpi++;
+                      dummy.position.set(x - cx + poleOff * 0.66, 1.5 + gy, y - cz + poleCross * 0.66);
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(0.16, 0.1, 0.16);
+                      dummy.updateMatrix();
+                      sandLamps.setMatrixAt(lmpi, dummy.matrix);
+                      const lPal = isYellow ? LAMP_COL_YELLOW : isPurple ? LAMP_COL_PURPLE : LAMP_COL_CYBER;
+                      sandCarsC.set(lPal[(lampHash >>> 11) % lPal.length]);
+                      sandLamps.setColorAt(lmpi, sandCarsC);
+                      lmpi++;
+                    }
+                  }
+                  // Lane dashes down each avenue centreline (junctions clear).
+                  if (isAv && avStep > 0 && mki < SAND_MARK_MAX - 1) {
+                    const hasDash = alongX ? (fxm % 2 === 0) : (fym % 2 === 0);
+                    if (!junction && hasDash) {
+                      dummy.position.set(x - cx, 0.03 + gy, y - cz);
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(alongX ? 0.5 : 0.1, 0.03, alongX ? 0.1 : 0.5);
+                      dummy.updateMatrix();
+                      sandMarks.setMatrixAt(mki, dummy.matrix);
+                      sandCarsC.set(isYellow ? 0x9a7b4f : 0x22a7c8);
+                      sandMarks.setColorAt(mki, sandCarsC);
+                      mki++;
+                    }
                   }
                 }
               }
@@ -1088,14 +1269,17 @@ import { createPostFx } from './postfx.js';
         sandGlow.instanceMatrix.needsUpdate = true;
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
         sandCars.count = cari;
-        sandPeople.count = pepi;
         sandCarLights.count = cli;
         sandLamps.count = lmpi;
         sandMarks.count = mki;
         sandCars.instanceMatrix.needsUpdate = true;
         if (sandCars.instanceColor) sandCars.instanceColor.needsUpdate = true;
-        sandPeople.instanceMatrix.needsUpdate = true;
-        if (sandPeople.instanceColor) sandPeople.instanceColor.needsUpdate = true;
+        if (!cyberCity) {
+          sandPeople.count = 0;
+          sandTraffic.count = 0;
+          sandTrains.count = 0;
+          sandCables.count = 0;
+        }
         sandCarLights.instanceMatrix.needsUpdate = true;
         if (sandCarLights.instanceColor) sandCarLights.instanceColor.needsUpdate = true;
         sandLamps.instanceMatrix.needsUpdate = true;
@@ -1118,10 +1302,49 @@ import { createPostFx } from './postfx.js';
         prevStructCutMark.set(structCutMark);
       }
 
+      // Fast allocation-free segment-vs-AABB intersection test (slab method)
+      // for camera-to-worm occlusion cutaway. Returns true if the segment from
+      // camera (ox,oy,oz) to target (ox+dx,oy+dy,oz+dz) intersects the box
+      // strictly between the camera and the worm (t in [0.04, 0.96]).
+      function rayHitsBox(ox, oy, oz, dx, dy, dz, minX, minY, minZ, maxX, maxY, maxZ) {
+        let tmin = 0.04, tmax = 0.96;
+        if (Math.abs(dx) < 1e-6) {
+          if (ox < minX || ox > maxX) return false;
+        } else {
+          const inv = 1 / dx;
+          let t1 = (minX - ox) * inv, t2 = (maxX - ox) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) return false;
+        }
+        if (Math.abs(dy) < 1e-6) {
+          if (oy < minY || oy > maxY) return false;
+        } else {
+          const inv = 1 / dy;
+          let t1 = (minY - oy) * inv, t2 = (maxY - oy) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) return false;
+        }
+        if (Math.abs(dz) < 1e-6) {
+          if (oz < minZ || oz > maxZ) return false;
+        } else {
+          const inv = 1 / dz;
+          let t1 = (minZ - oz) * inv, t2 = (maxZ - oz) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) return false;
+        }
+        return true;
+      }
+
       // ---- worm#61: tall-structure cutaway ----------------------------------
       // Tall chunk towers overlapping the worm (any segment, Chebyshev <= 1)
-      // rewrite into the 0.35-opacity holographic mesh so they never blind
-      // the camera; ghost towers shed caps + window strips (pure hologram).
+      // OR blocking the camera-to-worm line of sight rewrite into the
+      // semi-transparent holographic mesh so the worm stays clearly visible.
       function computeTowerCutMarks() {
         cutMark.fill(0, 0, towerCount);
         if (!game.sandbox || !game.worm.length || towerCount === 0) return;
@@ -1138,11 +1361,25 @@ import { createPostFx } from './postfx.js';
             }
           }
         }
+        // Camera-to-worm occlusion pass: any tall tower between camera and head
+        // (or lead segments) fades see-through.
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const headS = worm[0];
+        const dx0 = (headS.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (headS.y - cz) - oz;
+        for (let t = 0; t < towerCount; t++) {
+          if (cutMark[t]) continue;
+          const tw = towerSlots[t];
+          if (!tw.tall) continue;
+          const wx = tw.x - cx, wz = tw.y - cz, hw = tw.w * 0.5 + 0.35;
+          if (rayHitsBox(ox, oy, oz, dx0, dy0, dz0, wx - hw, tw.gy, wz - hw, wx + hw, tw.gy + tw.h, wz + hw)) {
+            cutMark[t] = 1;
+          }
+        }
       }
 
       // worm#83: same pass for generated spec structures — tall ones
-      // (>= 2.5) overlapping the worm ghost into the holographic mesh so a
-      // phased run through the generated skyline never blinds the camera.
+      // (>= 2.5) overlapping the worm OR standing between the camera and the
+      // worm ghost into the holographic mesh so skyscrapers never blind play.
       function computeStructCutMarks() {
         structCutMark.fill(0, 0, structSlotCount);
         if (!game.sandbox || !game.worm.length || structSlotCount === 0) return;
@@ -1156,6 +1393,29 @@ import { createPostFx } from './postfx.js';
               const t = structCellMap.get((s.x + dx - x0 + 8) * 256 + (s.y + dy - y0 + 8));
               if (t !== undefined && structSlots[t].tall) structCutMark[t] = 1;
             }
+          }
+        }
+        // Camera-to-worm occlusion cutaway: test sightlines from camera to
+        // head + lead body points (worm[0], worm[2], worm[5]).
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const wLen = worm.length;
+        const s0 = worm[0];
+        const s1 = wLen > 2 ? worm[2] : null;
+        const s2 = wLen > 5 ? worm[5] : null;
+        const dx0 = (s0.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (s0.y - cz) - oz;
+        const dx1 = s1 ? (s1.x - cx) - ox : 0, dy1 = s1 ? 0.45 - oy : 0, dz1 = s1 ? (s1.y - cz) - oz : 0;
+        const dx2 = s2 ? (s2.x - cx) - ox : 0, dy2 = s2 ? 0.45 - oy : 0, dz2 = s2 ? (s2.y - cz) - oz : 0;
+        for (let t = 0; t < structSlotCount; t++) {
+          if (structCutMark[t]) continue;
+          const st = structSlots[t];
+          if (!st.tall) continue;
+          const minX = st.ax - 0.75 - cx, maxX = st.ax + st.fw - 0.25 - cx;
+          const minZ = st.ay - 0.75 - cz, maxZ = st.ay + st.fh - 0.25 - cz;
+          const minY = st.gy, maxY = st.gy + st.height;
+          if (rayHitsBox(ox, oy, oz, dx0, dy0, dz0, minX, minY, minZ, maxX, maxY, maxZ) ||
+              (s1 && rayHitsBox(ox, oy, oz, dx1, dy1, dz1, minX, minY, minZ, maxX, maxY, maxZ)) ||
+              (s2 && rayHitsBox(ox, oy, oz, dx2, dy2, dz2, minX, minY, minZ, maxX, maxY, maxZ))) {
+            structCutMark[t] = 1;
           }
         }
       }
@@ -1220,12 +1480,22 @@ import { createPostFx } from './postfx.js';
         // SAME pools (body → opaque/cutaway tower meshes, beacon → the glow
         // strip mesh), so the cutaway pass swaps a whole structure between
         // them per frame exactly like a district tower kit.
+        const cyberCity = hasCyberCityLife();
         for (let t = 0; t < structSlotCount; t++) {
           const s = structSlots[t];
+          const isCut = !!structCutMark[t];
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
           const lit = 0.45 + 0.55 * s.taper;
-          sandStructBody.set(s.isLandmark ? cpal.border : cpal.body).multiplyScalar(0.55);
-          sandStructEdge.set(s.isLandmark ? cpal.head : cpal.border);
+          const zone = cyberCity ? cyberNeighborhood(game.seed, s.ax, s.ay) : null;
+          const isYellow = zone === "yellow";
+          const isPurple = zone === "purple";
+          if (cyberCity) {
+            sandStructBody.set(isYellow ? 0x141826 : (s.isLandmark ? 0x1e254d : 0x151d36));
+            sandStructEdge.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : (s.isLandmark ? 0x22d3ee : 0xec4899));
+          } else {
+            sandStructBody.set(s.isLandmark ? cpal.border : cpal.body).multiplyScalar(0.55);
+            sandStructEdge.set(s.isLandmark ? cpal.head : cpal.border);
+          }
           const nT = Math.max(1, s.tiers | 0);
           const segH = s.height / nT;
           const yaw = s.facade === "spire" ? Math.PI / 4 : 0;
@@ -1239,8 +1509,8 @@ import { createPostFx } from './postfx.js';
             dummy.updateMatrix();
             tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * k) * lit);
             if (k === nT - 1) tmpColor.lerp(sandStructEdge, 0.22 * lit);   // crown tier catches the neon edge
-            if (s.cut) {
-              // hologram ghost: body tiers only, no beacon (pure hologram).
+            if (isCut) {
+              // hologram ghost: body tiers only, no beacon/windows (pure hologram).
               if (ci < SAND_TOWER_MAX) {
                 sandTowerCut.setMatrixAt(ci, dummy.matrix);
                 sandTowerCut.setColorAt(ci, tmpColor);
@@ -1253,12 +1523,9 @@ import { createPostFx } from './postfx.js';
             }
             topY += h;
           }
-          // worm#86: neon facade bands on generated structures — the same
-          // glow-skin vocabulary district towers wear (the strips above), now
-          // on spec structures too so the sandbox city reads neon instead of
-          // plain boxes. Deterministic per structure; skipped while phased so
-          // the hologram cutaway stays clean.
-          if (skin.glowProps && !s.cut && s.facade !== "grid" && s.facade !== "plain") {
+          // worm#86: neon facade bands on generated structures — skipped while
+          // cut away so the hologram stays clean.
+          if (skin.glowProps && !isCut && s.facade !== "grid" && s.facade !== "plain") {
             const nB = Math.min(4, 1 + Math.floor(s.height / 3));
             const bandSeed = (s.ax * 131 + s.ay * 17) | 0;
             const bw = Math.max(0.12, s.fw * (0.62 + 0.38 * s.taper)) + 0.06;
@@ -1271,23 +1538,30 @@ import { createPostFx } from './postfx.js';
               dummy.scale.set(bw, 0.11, bh);
               dummy.updateMatrix();
               sandStrips.setMatrixAt(si, dummy.matrix);
-              sandGlowC.set(((n2 >>> 4) & 1) ? cpal.border : cpal.head);
+              if (cyberCity) {
+                sandGlowC.set(isYellow ? (((n2 >>> 4) & 1) ? 0xf59e0b : 0x22d3ee)
+                  : isPurple ? (((n2 >>> 4) & 1) ? 0xa855f7 : 0xec4899)
+                  : (((n2 >>> 4) & 1) ? 0xec4899 : 0x22d3ee));
+              } else {
+                sandGlowC.set(((n2 >>> 4) & 1) ? cpal.border : cpal.head);
+              }
               sandGlowC.multiplyScalar(0.7 + ((n2 >>> 12) % 100) / 100 * 0.3);
               if (s.taper < 1) sandGlowC.lerp(matHorizon.color, 1 - s.taper);
               sandStrips.setColorAt(si, sandGlowC);
               si++;
             }
           }
-          // worm#86: lit window grids on "grid"-facade towers — the factor that
-          // makes a box read as an inhabited high-rise at night. Per-tier (the
-          // setback silhouette is respected so windows never float), one
-          // deterministic night-density per building (some dark, some blazing),
-          // theme-skinned glow boxes seated just off each face. Skipped while
-          // phased so the hologram cutaway stays clean.
-          if (skin.glowProps && !s.cut && s.facade === "grid") {
+          // Lit window grids on "grid"-facade towers. In CYBER cityLife,
+          // mainly cyan/magenta with occasional purple (near Torii / sight
+          // pockets) and warm yellow (rougher pockets) sprinklings.
+          if (skin.glowProps && !isCut && s.facade === "grid") {
             const wSeed = (s.ax * 977 + s.ay * 131) | 0;
-            const density = 0.3 + ((hashCell(wSeed, 5, 0x88) >>> 3) % 1000) / 1000 * 0.5;
-            const winCol = [cpal.head, cpal.border, cpal.food][(hashCell(wSeed, 9, 0x89) >>> 5) % 3];
+            const baseDens = isYellow ? 0.25 : 0.32;
+            const density = baseDens + ((hashCell(wSeed, 5, 0x88) >>> 3) % 1000) / 1000 * 0.45;
+            const winPal = cyberCity ? (isYellow ? WIN_COL_YELLOW : isPurple ? WIN_COL_PURPLE : WIN_COL_CYBER) : null;
+            const baseWinCol = winPal
+              ? winPal[(hashCell(wSeed, 9, 0x89) >>> 5) % winPal.length]
+              : [cpal.head, cpal.border, cpal.food][(hashCell(wSeed, 9, 0x89) >>> 5) % 3];
             let wy = s.gy;
             for (let k = 0; k < nT; k++) {
               const h = Math.max(0.18, segH * (0.5 + 0.5 * s.taper));
@@ -1318,7 +1592,11 @@ import { createPostFx } from './postfx.js';
                     else dummy.scale.set(wl, wh, 0.06);
                     dummy.updateMatrix();
                     sandWindows.setMatrixAt(wi, dummy.matrix);
-                    sandWinC.set(winCol);
+                    // Per-window color variation within the neighborhood palette
+                    const wc = winPal && ((n >>> 18) % 4 === 0)
+                      ? winPal[(n >>> 20) % winPal.length]
+                      : baseWinCol;
+                    sandWinC.set(wc);
                     sandWinC.multiplyScalar(0.72 + ((n >>> 13) % 100) / 100 * 0.28);
                     if (s.taper < 1) sandWinC.lerp(matHorizon.color, 1 - s.taper);
                     sandWindows.setColorAt(wi, sandWinC);
@@ -1329,22 +1607,21 @@ import { createPostFx } from './postfx.js';
               wy += h;
             }
           }
-          if (s.beacon && !s.cut && si < SAND_STRIP_MAX) {
+          if (s.beacon && !isCut && si < SAND_STRIP_MAX) {
             dummy.position.set(ccx - cx, topY + 0.35, ccz - cz);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(0.16, 0.7, 0.16);
             dummy.updateMatrix();
             sandStrips.setMatrixAt(si, dummy.matrix);
-            sandGlowC.set(cpal.head);
+            sandGlowC.set(cyberCity && isYellow ? 0xf59e0b : cpal.head);
             sandStrips.setColorAt(si, sandGlowC);
             si++;
           }
-          // worm#86: rooftop antenna masts + tip lights on tall towers — the
-          // Tokyo skyline signature (main's arena wears the same masts). Dark
-          // needle + one accent tip per building, deterministic from the cell
-          // seed. Only the tallest non-landmark towers carry one; landmarks keep
-          // their beacon. Skipped while phased so the cutaway stays clean.
-          if (skin.glowProps && !s.cut && !s.isLandmark && s.height >= 8 &&
+          // CYBER-only Tokyo skyline details (strictly gated on cyberCity so
+          // MATRIX / ARCADE / other themes stay clean): antenna masts,
+          // Shinjuku vertical blade signs, rooftop holo-signs, and street-
+          // level storefront awnings.
+          if (cyberCity && !isCut && !s.isLandmark && s.height >= 8 &&
               bi < SAND_TOWER_MAX && si < SAND_STRIP_MAX) {
             const aSeed = (s.ax * 313 + s.ay * 57) | 0;
             const mastH = 0.5 + ((hashCell(aSeed, 3, 0x8c) >>> 7) % 100) / 100 * 1.2;
@@ -1360,22 +1637,20 @@ import { createPostFx } from './postfx.js';
             dummy.scale.set(0.13, 0.13, 0.13);
             dummy.updateMatrix();
             sandStrips.setMatrixAt(si, dummy.matrix);
-            sandGlowC.set(((hashCell(aSeed, 7, 0x8d) >>> 2) & 1) ? cpal.head : cpal.food);
+            sandGlowC.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : (((hashCell(aSeed, 7, 0x8d) >>> 2) & 1) ? 0x22d3ee : 0xec4899));
             sandStrips.setColorAt(si, sandGlowC);
             si++;
           }
-          // worm#86: vertical blade signs — the Shinjuku stack. Thin neon slabs
-          // mounted perpendicular to the facade so they read from the street; a
-          // 2-4 panel vertical rig in cycling theme neon on ~1/3 of grid/strips
-          // towers, white glyph caps on some panels. Deterministic per structure;
-          // skipped while phased so the cutaway stays clean.
-          if (skin.glowProps && !s.cut && si < SAND_STRIP_MAX - 8 &&
+          // Shinjuku vertical blade signs (CYBER-only)
+          if (cyberCity && !isCut && si < SAND_STRIP_MAX - 8 &&
               (s.facade === "grid" || s.facade === "strips")) {
             const sgSeed = (s.ax * 211 + s.ay * 73) | 0;
-            if (((hashCell(sgSeed, 11, 0x8e) >>> 4) % 1000) < 340) {
+            if (((hashCell(sgSeed, 11, 0x8e) >>> 4) % 1000) < 380) {
               const face = (hashCell(sgSeed, 13, 0x8f) >>> 6) % 4;
               const nBlades = 2 + ((hashCell(sgSeed, 17, 0x90) >>> 8) % 3);
-              const signCols = [cpal.head, cpal.border, cpal.food];
+              const signCols = isYellow ? [0xf59e0b, 0x22d3ee, 0xec4899]
+                : isPurple ? [0xa855f7, 0x22d3ee, 0xec4899]
+                : [0x22d3ee, 0xec4899, 0x6366f1];
               const baseY = s.gy + 0.7 + ((hashCell(sgSeed, 19, 0x91) >>> 10) % 100) / 100 * Math.max(0.4, s.height * 0.35);
               const halfW = s.fw * (0.62 + 0.38 * s.taper) / 2;
               const halfD = s.fh * (0.62 + 0.38 * s.taper) / 2;
@@ -1398,7 +1673,6 @@ import { createPostFx } from './postfx.js';
                 sandStrips.setColorAt(si, sandGlowC);
                 si++;
                 if ((k + sgSeed) % 3 === 0 && si < SAND_STRIP_MAX) {
-                  // white glyph cap at the blade's outward tip
                   let gx = px, gz = pz;
                   if (face === 0) gx += depth / 2 + 0.03;
                   else if (face === 1) gx -= depth / 2 + 0.03;
@@ -1415,55 +1689,68 @@ import { createPostFx } from './postfx.js';
               }
             }
           }
-          // worm#86: rooftop holo-signs on low-rise — an upright glowing panel
-          // perched on the roof, the street-level shopfront energy of the arena's
-          // holo signs. Deterministic; skipped while phased.
-          if (skin.glowProps && !s.cut && si < SAND_STRIP_MAX - 2 && s.height < 3.2 &&
-              ((hashCell((s.ax * 149 + s.ay * 83) | 0, 29, 0x93) >>> 5) % 1000) < 360) {
+          // Rooftop holo-signs + street-level storefront awnings (CYBER-only)
+          if (cyberCity && !isCut && si < SAND_STRIP_MAX - 2 && s.height < 3.6) {
             const rSeed = (s.ax * 149 + s.ay * 83) | 0;
-            const cols = [cpal.head, cpal.border, cpal.food];
-            const col = cols[(hashCell(rSeed, 31, 0x94) >>> 7) % 3];
-            const sw = Math.max(0.4, s.fw * (0.62 + 0.38 * s.taper)) * 0.6;
-            dummy.position.set(ccx - cx, topY + 0.34, ccz - cz);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(sw, 0.46, 0.12);
-            dummy.updateMatrix();
-            sandStrips.setMatrixAt(si, dummy.matrix);
-            sandGlowC.set(col);
-            sandStrips.setColorAt(si, sandGlowC);
-            si++;
+            if (((hashCell(rSeed, 29, 0x93) >>> 5) % 1000) < 420) {
+              const cols = isYellow ? [0xf59e0b, 0x22d3ee, 0xec4899]
+                : isPurple ? [0xa855f7, 0x22d3ee, 0xec4899]
+                : [0x22d3ee, 0xec4899, 0x6366f1];
+              const col = cols[(hashCell(rSeed, 31, 0x94) >>> 7) % 3];
+              const sw = Math.max(0.4, s.fw * (0.62 + 0.38 * s.taper)) * 0.6;
+              dummy.position.set(ccx - cx, topY + 0.34, ccz - cz);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(sw, 0.46, 0.12);
+              dummy.updateMatrix();
+              sandStrips.setMatrixAt(si, dummy.matrix);
+              sandGlowC.set(col);
+              sandStrips.setColorAt(si, sandGlowC);
+              si++;
+            }
+            // Street-level glowing storefront sign/awning on low-rise shops
+            if (si < SAND_STRIP_MAX - 1 && ((hashCell(rSeed, 41, 0x95) >>> 3) % 100) < 55) {
+              const halfD = s.fh * (0.62 + 0.38 * s.taper) / 2;
+              const side = ((rSeed >>> 2) & 1) ? 1 : -1;
+              dummy.position.set(ccx - cx, s.gy + 0.52, ccz - cz + side * (halfD + 0.08));
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(Math.max(0.5, s.fw * 0.55), 0.18, 0.12);
+              dummy.updateMatrix();
+              sandStrips.setMatrixAt(si, dummy.matrix);
+              sandGlowC.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : (((rSeed >>> 4) & 1) ? 0x22d3ee : 0xec4899));
+              sandStrips.setColorAt(si, sandGlowC);
+              si++;
+            }
           }
         }
-        // Overhead cables (worm#86): thin spans strung between nearby tall
-        // towers — the cyberpunk wiring layer. Deterministic pairs within
-        // range, hash-gated to keep density readable; skipped while either
-        // endpoint is phased so the holographic cutaway stays clean.
+        // Overhead cables (CYBER-only): thin spans strung between nearby tall
+        // towers — skipped while either endpoint is cut away; zero-alloc buffer.
         let ai = 0;
-        const tallIdx = [];
-        for (let t = 0; t < structSlotCount && tallIdx.length < 64; t++) {
-          const s = structSlots[t];
-          if (s.cut || s.height < 6) continue;
-          tallIdx.push(t);
-        }
-        for (let i = 0; i < tallIdx.length && ai < SAND_CABLE_MAX - 1; i++) {
-          const sa = structSlots[tallIdx[i]];
-          const axc = sa.ax + (sa.fw - 1) / 2 - cx, azc = sa.ay + (sa.fh - 1) / 2 - cz;
-          for (let j = i + 1; j < tallIdx.length && ai < SAND_CABLE_MAX - 1; j++) {
-            const sb = structSlots[tallIdx[j]];
-            if (sb.cut) continue;
-            const bxc = sb.ax + (sb.fw - 1) / 2 - cx, bzc = sb.ay + (sb.fh - 1) / 2 - cz;
-            const dx = bxc - axc, dz = bzc - azc;
-            const dist = Math.sqrt(dx * dx + dz * dz);
-            if (dist < 4 || dist > 15) continue;
-            const pairSeed = (sa.ax * 131 + sa.ay * 197 + sb.ax * 211 + sb.ay * 89) | 0;
-            if ((hashCell(pairSeed, 37, 0xcab) >>> 5) % 100 >= 30) continue;
-            const attachY = sa.gy + Math.min(sa.height, sb.height) * 0.72;
-            dummy.position.set((axc + bxc) / 2, attachY, (azc + bzc) / 2);
-            dummy.rotation.set(0, Math.atan2(-dz, dx), 0);
-            dummy.scale.set(dist, 0.07, 0.07);
-            dummy.updateMatrix();
-            sandCables.setMatrixAt(ai, dummy.matrix);
-            ai++;
+        if (cyberCity) {
+          let tallN = 0;
+          for (let t = 0; t < structSlotCount && tallN < 64; t++) {
+            const s = structSlots[t];
+            if (structCutMark[t] || s.height < 6) continue;
+            tallIdxBuf[tallN++] = t;
+          }
+          for (let i = 0; i < tallN && ai < SAND_CABLE_MAX - 1; i++) {
+            const sa = structSlots[tallIdxBuf[i]];
+            const axc = sa.ax + (sa.fw - 1) / 2 - cx, azc = sa.ay + (sa.fh - 1) / 2 - cz;
+            for (let j = i + 1; j < tallN && ai < SAND_CABLE_MAX - 1; j++) {
+              const sb = structSlots[tallIdxBuf[j]];
+              const bxc = sb.ax + (sb.fw - 1) / 2 - cx, bzc = sb.ay + (sb.fh - 1) / 2 - cz;
+              const dx = bxc - axc, dz = bzc - azc;
+              const dist = Math.sqrt(dx * dx + dz * dz);
+              if (dist < 4 || dist > 15) continue;
+              const pairSeed = (sa.ax * 131 + sa.ay * 197 + sb.ax * 211 + sb.ay * 89) | 0;
+              if ((hashCell(pairSeed, 37, 0xcab) >>> 5) % 100 >= 30) continue;
+              const attachY = sa.gy + Math.min(sa.height, sb.height) * 0.72;
+              dummy.position.set((axc + bxc) / 2, attachY, (azc + bzc) / 2);
+              dummy.rotation.set(0, Math.atan2(-dz, dx), 0);
+              dummy.scale.set(dist, 0.07, 0.07);
+              dummy.updateMatrix();
+              sandCables.setMatrixAt(ai, dummy.matrix);
+              ai++;
+            }
           }
         }
         sandCables.count = ai;
@@ -1533,15 +1820,14 @@ import { createPostFx } from './postfx.js';
         sandPlumes.instanceMatrix.needsUpdate = true;
       }
 
-      // Monorail trains (worm#86): voxel consists gliding along the elevated
-      // deck lines (X-running: world y = k*AV, k ≡ 1 mod 3; Z-running: world
-      // x = k*AV, k ≡ 2 mod 3). Re-derived every frame from the camera focus so
-      // trains always ride inside the streamed window; each line's train glides
-      // across the view and wraps at the far (tapered) edge. Direction/speed/
-      // phase are deterministic per line.
+      // Monorail trains (CYBER-only, true world-space): multi-part Tokyo
+      // monorail consists (dark steel body, bright window band, cyan/pink
+      // skirt stripe, front headlight) gliding along elevated deck lines.
+      // Wrapped in true world space: lo + (((glide - lo) % span) + span) % span
+      // is 100% invariant to camera/worm movement, stops, or deaths.
       function updateSandTrains(ts) {
         sandTrains.count = 0;
-        if (!game.sandbox) return;
+        if (!hasCyberCityLife()) return;
         const obs = game.env.obstacles;
         const av = avenueStep(obs);
         if (av <= 0 || !districtActive(obs)) return;
@@ -1549,49 +1835,105 @@ import { createPostFx } from './postfx.js';
         const seed = game.seed;
         const t = ts * 0.001;
         const span = 2 * SAND_HALF;
+        const loX = cam.target.x - SAND_HALF;
+        const loZ = cam.target.z - SAND_HALF;
         let ti = 0;
         const kLo = Math.ceil((sandOY - SAND_HALF) / av), kHi = Math.floor((sandOY + SAND_HALF) / av);
-        for (let k = kLo; k <= kHi && ti < SAND_TRAIN_MAX; k++) {
+        for (let k = kLo; k <= kHi && ti < SAND_TRAIN_MAX - 10; k++) {
           if (((k % 3) + 3) % 3 !== 1) continue;
           const wy = k * av;
           const lineZ = wy - cz;
           const h = hashCell(seed ^ 0x70a11c, k, 0);
           const dir = (h & 1) ? 1 : -1;
-          const speed = 3.5 + ((h >>> 3) % 5);
+          const speed = 3.6 + ((h >>> 3) % 5) * 0.7;
           const glide = (((h >>> 7) % 1000) / 1000) * span + dir * speed * t;
-          const headX = cam.target.x - SAND_HALF + ((glide % span) + span) % span;
+          const headX = loX + (((glide - loX) % span) + span) % span;
           const gy = strata ? groundYAt(seed, Math.round(headX + cx), wy, strata) : 0;
-          const y = 3.43 + gy;
-          for (let c = 0; c < 4 && ti < SAND_TRAIN_MAX; c++) {
-            dummy.position.set(headX - dir * c * 0.98, y, lineZ);
+          const y = 3.44 + gy;
+          const accent = ((h >>> 1) & 1) ? 0x22d3ee : 0xec4899;
+          for (let c = 0; c < 3 && ti < SAND_TRAIN_MAX - 3; c++) {
+            const px = headX - dir * c * 1.1;
+            // dark steel car body
+            dummy.position.set(px, y, lineZ);
             dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.86, 0.5, 0.52);
+            dummy.scale.set(0.98, 0.36, 0.42);
             dummy.updateMatrix();
             sandTrains.setMatrixAt(ti, dummy.matrix);
-            sandTrainC.set(TRAIN_COL).multiplyScalar(c === 0 ? 1 : 0.8);
+            sandTrainC.set(0x141d3c);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+            // bright window band
+            dummy.position.set(px, y + 0.05, lineZ);
+            dummy.scale.set(0.8, 0.12, 0.44);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(0xdff6ff);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+            // neon accent skirt
+            dummy.position.set(px, y - 0.14, lineZ);
+            dummy.scale.set(0.98, 0.07, 0.44);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(accent);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+          }
+          // front headlight
+          if (ti < SAND_TRAIN_MAX) {
+            dummy.position.set(headX + dir * 0.52, y, lineZ);
+            dummy.scale.set(0.08, 0.14, 0.24);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(0xfef9c3);
             sandTrains.setColorAt(ti, sandTrainC);
             ti++;
           }
         }
         const kLo2 = Math.ceil((sandOX - SAND_HALF) / av), kHi2 = Math.floor((sandOX + SAND_HALF) / av);
-        for (let k = kLo2; k <= kHi2 && ti < SAND_TRAIN_MAX; k++) {
+        for (let k = kLo2; k <= kHi2 && ti < SAND_TRAIN_MAX - 10; k++) {
           if (((k % 3) + 3) % 3 !== 2) continue;
           const wx = k * av;
           const lineX = wx - cx;
           const h = hashCell(seed ^ 0x70a11c, k, 1);
           const dir = (h & 1) ? 1 : -1;
-          const speed = 3.5 + ((h >>> 3) % 5);
+          const speed = 3.6 + ((h >>> 3) % 5) * 0.7;
           const glide = (((h >>> 7) % 1000) / 1000) * span + dir * speed * t;
-          const headZ = cam.target.z - SAND_HALF + ((glide % span) + span) % span;
+          const headZ = loZ + (((glide - loZ) % span) + span) % span;
           const gy = strata ? groundYAt(seed, wx, Math.round(headZ + cz), strata) : 0;
-          const y = 3.43 + gy;
-          for (let c = 0; c < 4 && ti < SAND_TRAIN_MAX; c++) {
-            dummy.position.set(lineX, y, headZ - dir * c * 0.98);
+          const y = 3.44 + gy;
+          const accent = ((h >>> 1) & 1) ? 0xec4899 : 0x22d3ee;
+          for (let c = 0; c < 3 && ti < SAND_TRAIN_MAX - 3; c++) {
+            const pz = headZ - dir * c * 1.1;
+            dummy.position.set(lineX, y, pz);
             dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.52, 0.5, 0.86);
+            dummy.scale.set(0.42, 0.36, 0.98);
             dummy.updateMatrix();
             sandTrains.setMatrixAt(ti, dummy.matrix);
-            sandTrainC.set(TRAIN_COL).multiplyScalar(c === 0 ? 1 : 0.8);
+            sandTrainC.set(0x141d3c);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+            dummy.position.set(lineX, y + 0.05, pz);
+            dummy.scale.set(0.44, 0.12, 0.8);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(0xdff6ff);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+            dummy.position.set(lineX, y - 0.14, pz);
+            dummy.scale.set(0.44, 0.07, 0.98);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(accent);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+          }
+          if (ti < SAND_TRAIN_MAX) {
+            dummy.position.set(lineX, y, headZ + dir * 0.52);
+            dummy.scale.set(0.24, 0.14, 0.08);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(0xfef9c3);
             sandTrains.setColorAt(ti, sandTrainC);
             ti++;
           }
@@ -1601,14 +1943,12 @@ import { createPostFx } from './postfx.js';
         if (sandTrains.instanceColor) sandTrains.instanceColor.needsUpdate = true;
       }
 
-      // Ground traffic (worm#86 pass 7): voxel cars gliding both directions
-      // along EVERY avenue line, re-derived per frame from the camera focus
-      // (same streaming model as the monorail). Each line gets two lanes with
-      // 1-2 cars apiece; head/tail light strips keep them readable at night.
-      // Deterministic per line: direction, count, phase and speed from the hash.
+      // Ground traffic (CYBER-only, true world-space): voxel cars gliding
+      // both directions along every avenue line. True world-space wrap keeps
+      // every car 100% independent of worm movement, stops, or deaths.
       function updateSandTraffic(ts) {
         sandTraffic.count = 0;
-        if (!game.sandbox) return;
+        if (!hasCyberCityLife()) return;
         const obs = game.env.obstacles;
         const av = avenueStep(obs);
         if (av <= 0 || !districtActive(obs)) return;
@@ -1616,6 +1956,8 @@ import { createPostFx } from './postfx.js';
         const seed = game.seed;
         const t = ts * 0.001;
         const span = 2 * SAND_HALF;
+        const loX = cam.target.x - SAND_HALF;
+        const loZ = cam.target.z - SAND_HALF;
         let ti = 0;
         const kLo = Math.ceil((sandOY - SAND_HALF) / av), kHi = Math.floor((sandOY + SAND_HALF) / av);
         for (let k = kLo; k <= kHi && ti < SAND_TRAFFIC_MAX - 3; k++) {
@@ -1629,11 +1971,10 @@ import { createPostFx } from './postfx.js';
               const phase = ((h >>> (8 + lane * 4 + c * 2)) % 1000) / 1000;
               const speed = 2.6 + ((h >>> (17 + lane * 2 + c)) % 7) * 0.45;
               const glide = phase * span + dir * speed * t;
-              const headX = cam.target.x - SAND_HALF + ((glide % span) + span) % span;
+              const headX = loX + (((glide - loX) % span) + span) % span;
               const gy = strata ? groundYAt(seed, Math.round(headX + cx), wy, strata) : 0;
-              const rot = dir > 0 ? 0 : Math.PI;
               dummy.position.set(headX, 0.13 + gy, laneZ);
-              dummy.rotation.set(0, rot, 0);
+              dummy.rotation.set(0, 0, 0);
               dummy.scale.set(0.68, 0.22, 0.24);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1641,7 +1982,6 @@ import { createPostFx } from './postfx.js';
               sandTraffic.setColorAt(ti, sandTrafficC);
               ti++;
               dummy.position.set(headX - dir * 0.08, 0.3 + gy, laneZ);
-              dummy.rotation.set(0, rot, 0);
               dummy.scale.set(0.34, 0.14, 0.22);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1649,7 +1989,6 @@ import { createPostFx } from './postfx.js';
               sandTraffic.setColorAt(ti, sandTrafficC);
               ti++;
               dummy.position.set(headX + dir * 0.35, 0.14 + gy, laneZ);
-              dummy.rotation.set(0, 0, 0);
               dummy.scale.set(0.05, 0.06, 0.2);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1657,7 +1996,6 @@ import { createPostFx } from './postfx.js';
               sandTraffic.setColorAt(ti, sandTrafficC);
               ti++;
               dummy.position.set(headX - dir * 0.35, 0.14 + gy, laneZ);
-              dummy.rotation.set(0, 0, 0);
               dummy.scale.set(0.05, 0.06, 0.2);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1679,11 +2017,10 @@ import { createPostFx } from './postfx.js';
               const phase = ((h >>> (8 + lane * 4 + c * 2)) % 1000) / 1000;
               const speed = 2.6 + ((h >>> (17 + lane * 2 + c)) % 7) * 0.45;
               const glide = phase * span + dir * speed * t;
-              const headZ = cam.target.z - SAND_HALF + ((glide % span) + span) % span;
+              const headZ = loZ + (((glide - loZ) % span) + span) % span;
               const gy = strata ? groundYAt(seed, wx, Math.round(headZ + cz), strata) : 0;
-              const rot = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
               dummy.position.set(laneX, 0.13 + gy, headZ);
-              dummy.rotation.set(0, rot, 0);
+              dummy.rotation.set(0, 0, 0);
               dummy.scale.set(0.24, 0.22, 0.68);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1691,7 +2028,6 @@ import { createPostFx } from './postfx.js';
               sandTraffic.setColorAt(ti, sandTrafficC);
               ti++;
               dummy.position.set(laneX, 0.3 + gy, headZ - dir * 0.08);
-              dummy.rotation.set(0, rot, 0);
               dummy.scale.set(0.22, 0.14, 0.34);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1699,7 +2035,6 @@ import { createPostFx } from './postfx.js';
               sandTraffic.setColorAt(ti, sandTrafficC);
               ti++;
               dummy.position.set(laneX, 0.14 + gy, headZ + dir * 0.35);
-              dummy.rotation.set(0, 0, 0);
               dummy.scale.set(0.2, 0.06, 0.05);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1707,7 +2042,6 @@ import { createPostFx } from './postfx.js';
               sandTraffic.setColorAt(ti, sandTrafficC);
               ti++;
               dummy.position.set(laneX, 0.14 + gy, headZ - dir * 0.35);
-              dummy.rotation.set(0, 0, 0);
               dummy.scale.set(0.2, 0.06, 0.05);
               dummy.updateMatrix();
               sandTraffic.setMatrixAt(ti, dummy.matrix);
@@ -1720,6 +2054,111 @@ import { createPostFx } from './postfx.js';
         sandTraffic.count = ti;
         sandTraffic.instanceMatrix.needsUpdate = true;
         if (sandTraffic.instanceColor) sandTraffic.instanceColor.needsUpdate = true;
+      }
+
+      // Living CYBER pedestrians (CYBER-only, true world-space, zero-alloc):
+      // 1. Sidewalk roamers + store-goers (walk avenue shoulders, duck into
+      //    adjacent storefronts and re-emerge).
+      // 2. Rooftop patrols on low-rise/mid-rise buildings (hidden cleanly if
+      //    their building is currently in cutaway).
+      // 3. Subway stairwell commuters (walk to the metro kiosk, descend
+      //    underground below street level, and ascend back out).
+      function updateSandPeople(ts) {
+        sandPeople.count = 0;
+        if (!hasCyberCityLife()) return;
+        const t = ts * 0.001;
+        let pepi = 0;
+        const writePed = (px, py, pz, hs, sc, jacket, headCol) => {
+          if (sc < 0.08 || pepi >= SAND_PERSON_MAX - 1) return;
+          const bH = 0.28 * hs * sc;
+          dummy.position.set(px, py + bH * 0.5, pz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(0.15 * sc, bH, 0.12 * sc);
+          dummy.updateMatrix();
+          sandPeople.setMatrixAt(pepi, dummy.matrix);
+          sandPeopleC.set(jacket);
+          sandPeople.setColorAt(pepi, sandPeopleC);
+          pepi++;
+          const hS = 0.11 * sc;
+          dummy.position.set(px, py + bH + hS * 0.55, pz);
+          dummy.scale.set(hS, hS, hS);
+          dummy.updateMatrix();
+          sandPeople.setMatrixAt(pepi, dummy.matrix);
+          sandPeopleC.set(headCol);
+          sandPeople.setColorAt(pepi, sandPeopleC);
+          pepi++;
+        };
+        // 1. Sidewalk roamers & store-goers
+        for (let i = 0; i < pedStreetCount && pepi < SAND_PERSON_MAX - 1; i++) {
+          const p = pedStreetSlots[i];
+          const span = Math.max(0.4, p.hi - p.lo);
+          // Triangle wave in world space (0..1..0) driven purely by wall clock t
+          const cyc = ((t * p.speed + p.phase) / span) % 2;
+          const u = cyc < 1 ? cyc : 2 - cyc;
+          const sPos = p.lo + u * span;
+          let sc = 1;
+          let latShift = 0;
+          if (p.hasDoor) {
+            // Duck into storefront doorway when near doorS
+            const dDoor = Math.abs(sPos - p.doorS);
+            if (dDoor < 0.35) {
+              const k = 1 - dDoor / 0.35;   // 0 at edge, 1 at door center
+              latShift = p.doorSide * 0.18 * k;
+              sc = k > 0.65 ? 0 : 1 - k * 1.15;
+            }
+          }
+          const bob = Math.abs(Math.sin(t * 7.5 + p.phase)) * 0.025;
+          const px = p.alongX ? sPos : p.wx + latShift;
+          const pz = p.alongX ? p.wz + latShift : sPos;
+          writePed(px, p.gy + 0.02 + bob, pz, p.hScale, sc, p.jacket, p.head);
+        }
+        // 2. Rooftop patrols (non-sandbox citylife.js parity)
+        for (let i = 0; i < pedRoofCount && pepi < SAND_PERSON_MAX - 1; i++) {
+          const rp = pedRoofSlots[i];
+          if (rp.structIdx >= 0 && structCutMark[rp.structIdx]) continue;
+          const cyc = ((t * rp.speed + rp.phase) / (rp.span * 2)) % 2;
+          const u = (cyc < 1 ? cyc : 2 - cyc) * 2 - 1;   // -1..1
+          const bob = Math.abs(Math.sin(t * 6.0 + rp.phase)) * 0.02;
+          const px = rp.wx + (rp.alongX ? u * rp.span : 0);
+          const pz = rp.wz + (rp.alongX ? 0 : u * rp.span);
+          writePed(px, rp.topY + 0.01 + bob, pz, rp.hScale, 1, rp.jacket, rp.head);
+        }
+        // 3. Subway stairwell commuters (descending underground & ascending out)
+        for (let i = 0; i < subwayCount && pepi < SAND_PERSON_MAX - 3; i++) {
+          const sl = subwaySlots[i];
+          for (let c = 0; c < 2 && pepi < SAND_PERSON_MAX - 1; c++) {
+            const cSeed = sl.seed ^ (c * 0x3b71);
+            const ph = ((cSeed >>> 4) % 1000) / 1000;
+            const entering = c === 0;
+            // 6.5s cycle: 0..0.45 approach street -> 0.45..0.75 descend stairs -> 0.75..1.0 underground
+            const cyc = (t * 0.16 + ph) % 1;
+            const prog = entering ? cyc : (1 - cyc);
+            if (prog > 0.78) continue;   // underground inside the metro
+            let dist, depth, sc;
+            if (prog < 0.45) {
+              // walking along the sidewalk toward the entrance
+              dist = (1 - prog / 0.45) * 1.1 + 0.25;
+              depth = 0;
+              sc = 1;
+            } else {
+              // descending the stairwell underground
+              const d = (prog - 0.45) / 0.33;   // 0..1
+              dist = 0.25 * (1 - d);
+              depth = d * 0.52;
+              sc = Math.max(0, 1 - d * 0.85);
+            }
+            const bob = Math.abs(Math.sin(t * 7.2 + ph * 19)) * 0.02;
+            const off = sl.dir * dist;
+            const px = sl.wx + (sl.alongX ? off : 0);
+            const pz = sl.wz + (sl.alongX ? 0 : off);
+            const jacket = PED_JACKET[(cSeed >>> 12) % PED_JACKET.length];
+            const headCol = PED_SKIN[(cSeed >>> 16) % PED_SKIN.length];
+            writePed(px, sl.gy + 0.02 - depth + bob, pz, 0.96, sc, jacket, headCol);
+          }
+        }
+        sandPeople.count = pepi;
+        sandPeople.instanceMatrix.needsUpdate = true;
+        if (sandPeople.instanceColor) sandPeople.instanceColor.needsUpdate = true;
       }
 
       // Per-frame sand floor color path (issue #62): cached base tile colors
@@ -1756,12 +2195,18 @@ import { createPostFx } from './postfx.js';
         const fx = Math.round(cam.target.x + cx);
         const fz = Math.round(cam.target.z + cz);
         sandStream.ensure(fx, fz);
-        // Rebuild when the focus crosses a cell OR the chronicle mutates under
-        // a stationary camera (worm#66): a new milestone re-decodes the window
-        // with its structures layered in.
+        // Performance: 3-cell rebuild hysteresis (SAND_HALF=36 with 7-cell taper
+        // gives ample margin, cutting full 5,184-cell window rebuilds by ~70%),
+        // plus surgical chronicle check (off-screen milestones skip rebuild).
         const rev = game.chron && typeof game.chron.rev === "function" ? game.chron.rev() : -1;
-        if (fx !== sandOX || fz !== sandOY || rev !== sandRev) {
+        const needMove = Math.abs(fx - sandOX) >= 3 || Math.abs(fz - sandOY) >= 3;
+        let needChron = false;
+        if (rev !== sandRev) {
           sandRev = rev;
+          needChron = sandOX === 1e9 || !sandStream.touchedInRect ||
+            sandStream.touchedInRect(sandOX - SAND_HALF, sandOY - SAND_HALF, SAND_WIN, SAND_WIN);
+        }
+        if (needMove || needChron) {
           rebuildSandWindow(fx, fz);
         }
       }
@@ -3124,6 +3569,7 @@ import { createPostFx } from './postfx.js';
           updateSandPlumes(ts);
           updateSandTrains(ts);
           updateSandTraffic(ts);
+          updateSandPeople(ts);
 
           const hCell = game.worm[0];
           // Reactive floor (issue #62): deposit under the head (arena parity:
