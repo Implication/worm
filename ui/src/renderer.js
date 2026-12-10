@@ -1,7 +1,7 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, cellSolid, isStreetCell, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField } from './sandbox.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
@@ -186,8 +186,17 @@ import { createPostFx } from './postfx.js';
       // instances what the stream holds.
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
       const SAND_TAPER = 7;                 // outer cells whose tiles/blocks dissolve into the horizon (issue #57)
-      const SAND_BLOCK_MAX = 1200;
+      // M2: city footprints raise the block budget over the old 6% scatter
+      // (dense 5×5 cores + slabs + chronicle structures still land under this
+      // cap); one instanced draw, pooled — no per-frame cost.
+      const SAND_BLOCK_MAX = 1920;
       const SAND_GLOW_MAX = 640;
+      const SAND_DASH_MAX = 704;   // lane dashes: ~570 fit a full window (parity halving)
+      const SAND_WIN_MAX = 896;    // window lights: ~660 typical (face pick + taper gating)
+      const WIN_FACE_PCT = 46;     // % of street-facing faces that carry a window
+      const WIN_LIT_PCT = 62;      // % of windows lit (the rest read as dark glass)
+      const WIN_FLICK_PCT = 14;    // % of windows on the flicker rig
+      const WIN_DIRS = [1, 0, -1, 0, 0, 1, 0, -1];   // face normals: +x, -x, +z, -z
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
       const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const sandGround = new THREE.InstancedMesh(box, matSand, SAND_N);
@@ -204,7 +213,64 @@ import { createPostFx } from './postfx.js';
       sandGlow.frustumCulled = false;
       sandGlow.visible = false;
       sandGlow.count = 0;
-      scene.add(sandGround, sandBlocks, sandGlow);
+      // M2 city grid: lane dashes + window lights. Arena dashMat/window-cube
+      // vocabulary — fog-immune basic materials, instanced, rebuilt only with
+      // the chunk window (zero per-frame allocation).
+      const matSandDash = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      const matSandWin = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+      const sandDash = new THREE.InstancedMesh(box, matSandDash, SAND_DASH_MAX);
+      sandDash.frustumCulled = false;
+      sandDash.visible = false;
+      sandDash.count = 0;
+      const sandWin = new THREE.InstancedMesh(box, matSandWin, SAND_WIN_MAX);
+      sandWin.frustumCulled = false;
+      sandWin.visible = false;
+      sandWin.count = 0;
+      // M3b street life: pooled pedestrians + hovercars. Arena vocabulary
+      // (pedBodies/pedHeads jackets, car/canopy/thruster), fog-immune basic
+      // materials, hard caps. Slots derive deterministically from (seed,
+      // block) on each window rebuild; only matrices rewrite per frame.
+      const SAND_PED_MAX = 120, SAND_CAR_MAX = 40;
+      const SAND_PED_PCT = 40;   // % of ped slots per block that spawn
+      const SAND_CAR_PCT = 20;   // % of blocks that get a car pair
+      const PED_JACKETS = ["#22d3ee", "#ec4899", "#f59e0b", "#6366f1", "#4ade80", "#e2e8f0", "#f97316"];
+      const PED_HEADS = ["#c9b394", "#8d6e56", "#d9c6a8"];
+      const CAR_COLORS = ["#22d3ee", "#6366f1", "#ec4899", "#22d3ee", "#818cf8", "#22d3ee"];
+      // Block sidewalk ring, per side: travel dir (tx,tz) then outward
+      // normal (ox,oz). Cars ride the outer 0.22 lane, peds the inner
+      // 0.4 shoulder — opposite traffic on a shared street line falls out
+      // of the ring direction (right-hand traffic).
+      const RING_TD = [1, 0, 0, 1, -1, 0, 0, -1];
+      const RING_OD = [0, -1, 1, 0, 0, 1, -1, 0];
+      const matSandPed = new THREE.MeshBasicMaterial({ fog: false });
+      const matSandCar = new THREE.MeshBasicMaterial({ fog: false });
+      const matSandCanopy = new THREE.MeshBasicMaterial({ color: "#bae6fd", fog: false });
+      const matSandThruster = new THREE.MeshBasicMaterial({ color: "#7dd3fc", fog: false, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+      const sandPeds = new THREE.InstancedMesh(box, matSandPed, SAND_PED_MAX);
+      const sandHeads = new THREE.InstancedMesh(box, matSandPed, SAND_PED_MAX);
+      const sandCars = new THREE.InstancedMesh(box, matSandCar, SAND_CAR_MAX);
+      const sandCanopies = new THREE.InstancedMesh(box, matSandCanopy, SAND_CAR_MAX);
+      const sandThrusters = new THREE.InstancedMesh(box, matSandThruster, SAND_CAR_MAX);
+      for (const am of [sandPeds, sandHeads, sandCars, sandCanopies, sandThrusters]) {
+        am.frustumCulled = false; am.visible = false; am.count = 0;
+      }
+      scene.add(sandGround, sandBlocks, sandGlow, sandDash, sandWin, sandPeds, sandHeads, sandCars, sandCanopies, sandThrusters);
+      const sandDashC = new THREE.Color(), sandWinC = new THREE.Color(), sandPedC = new THREE.Color();
+      // Actor slot pools (filled by rebuildSandActors). Instance i == slot i,
+      // so colors are written once per rebuild and matrices per frame.
+      const pedSlotM = new Int32Array(300), pedSlotN = new Int32Array(300);
+      const pedSlotPh = new Float32Array(300), pedSlotSp = new Float32Array(300);
+      const pedSlotDir = new Int8Array(300), pedSlotCol = new Uint8Array(300), pedSlotHead = new Uint8Array(300);
+      const carSlotM = new Int32Array(64), carSlotN = new Int32Array(64);
+      const carSlotPh = new Float32Array(64), carSlotSp = new Float32Array(64), carSlotCol = new Uint8Array(64);
+      let sandPedSlots = 0, sandCarSlots = 0;
+      // Window flicker rig (cityFlicker pattern, instanced): base colors +
+      // per-window flag/phase; colors rewrite only when the ~6 Hz quantum
+      // advances, so idle windows cost nothing per frame.
+      const winBase = new Float32Array(SAND_WIN_MAX * 3);
+      const winFlick = new Uint8Array(SAND_WIN_MAX);
+      const winPhase = new Uint8Array(SAND_WIN_MAX);
+      let sandWinQ = -1;
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
       let sandStream = null, sandSeed = NaN;
@@ -291,52 +357,81 @@ import { createPostFx } from './postfx.js';
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
-        let gi = 0;
-        for (let y = y0; y < y0 + SAND_WIN; y++) {
-          for (let x = x0; x < x0 + SAND_WIN; x++) {
-            // Issue #57: dissolve the window border. Chebyshev distance from
-            // the window edge, smoothstepped over the outer SAND_TAPER cells:
-            // tiles shrink, darken, and melt into the horizon-plane colour so
-            // the streamed ground reads as terrain fading into fog — never as
-            // a rectangular slab edge (scene fog alone is too weak out there).
-            const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
-            let taper = 1;
-            if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
-            const shrink = 0.3 + 0.7 * taper;
-            dummy.position.set(x - cx, -0.25 * shrink, y - cz);   // tile top stays at y=0; taper opens gaps, not a cliff
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.96 * shrink, 0.5 * shrink, 0.96 * shrink);
-            dummy.updateMatrix();
-            sandGround.setMatrixAt(gi, dummy.matrix);
-            tmpColor.copy(((x + y) & 1) ? sandCB : sandCA);
-            const hsh = hashCell(game.seed, x, y);
-            if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
-            else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
-            // Chronicle-aware terrain (worm#66): ruins darken the floor, the
-            // solid read already includes overlay mutations via cellAt.
-            if (cellAt(game.seed, x, y, game.chron).solid) tmpColor.multiplyScalar(skin.solidDim);
-            // Ground tint under chronicle structures (worm#66): boulevards
-            // light up as neon road, reclamations heal toward the head tint,
-            // beacon pools glow, ruins stay scoured dark.
-            const gov = overlayOf(game.chron, x, y, SAFE_RADIUS);
-            if (gov) {
-              if (gov.code === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
-              else if (gov.code === OV.RUIN) tmpColor.multiplyScalar(0.62);
-              else if (gov.code === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
-              else if (gov.code === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
+        const chs = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
+        let di = 0;
+        // M3a ground pass — chunk-driven: solid/overlay reads come from the
+        // cached chunk payload (array lookups) instead of re-hashing cellAt/
+        // overlayOf for all 5184 tiles every focus-cell step. The tile index
+        // g stays window row-major so shadeSandFloor()'s mapping still lines
+        // up (chunk order differs, hence the explicit index).
+        for (const ch of chs) {
+          for (let ly = 0; ly < CHUNK; ly++) {
+            for (let lx = 0; lx < CHUNK; lx++) {
+              const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
+              if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
+              const i = ly * CHUNK + lx;
+              const g = (y - y0) * SAND_WIN + (x - x0);
+              // Issue #57: dissolve the window border. Chebyshev distance from
+              // the window edge, smoothstepped over the outer SAND_TAPER cells:
+              // tiles shrink, darken, and melt into the horizon-plane colour so
+              // the streamed ground reads as terrain fading into fog — never as
+              // a rectangular slab edge (scene fog alone is too weak out there).
+              const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
+              let taper = 1;
+              if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+              const shrink = 0.3 + 0.7 * taper;
+              dummy.position.set(x - cx, -0.25 * shrink, y - cz);   // tile top stays at y=0; taper opens gaps, not a cliff
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(0.96 * shrink, 0.5 * shrink, 0.96 * shrink);
+              dummy.updateMatrix();
+              sandGround.setMatrixAt(g, dummy.matrix);
+              tmpColor.copy(((x + y) & 1) ? sandCB : sandCA);
+              const hsh = hashCell(game.seed, x, y);
+              if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
+              else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
+              // M2 city grid: street lines read as darker asphalt against the
+              // block interiors (lane dashes instance on the centerlines below).
+              const street = isStreetCell(x, y);
+              if (street) tmpColor.multiplyScalar(skin.streetDim);
+              // M3a: solid + overlay tints read straight from the chunk
+              // payload — the stream decodes cellAt/overlayOf once per chunk,
+              // same values the sensors see, no per-tile re-hash.
+              if (ch.solid[i]) tmpColor.multiplyScalar(skin.solidDim);
+              const ovc = ch.overlay[i];
+              if (ovc) {
+                if (ovc === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
+                else if (ovc === OV.RUIN) tmpColor.multiplyScalar(0.62);
+                else if (ovc === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
+                else if (ovc === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
+              }
+              // Issue #57: dissolve the tinted border into the horizon colour —
+              // overlay tints fade out with the terrain, never as a slab edge.
+              if (taper < 1) {
+                tmpColor.multiplyScalar(0.35 + 0.65 * taper);
+                tmpColor.lerp(matHorizon.color, 1 - taper);
+              }
+              // M2 lane dashes: cyan centerline marks along street cells on an
+              // every-other-cell dash/gap rhythm; intersections stay clear.
+              // Arena dashMat vocabulary: fog-immune basic + polygonOffset.
+              if (street && di < SAND_DASH_MAX && taper > 0.15) {
+                const colSt = x % CHUNK === 0, rowSt = y % CHUNK === 0;
+                if (!(colSt && rowSt) && (colSt ? y % 2 === 0 : x % 2 === 0)) {
+                  dummy.position.set(x - cx, 0.035, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(colSt ? 0.1 : 0.62, 0.07, colSt ? 0.62 : 0.1);
+                  dummy.updateMatrix();
+                  sandDash.setMatrixAt(di, dummy.matrix);
+                  sandDashC.set(skin.dashColor).multiplyScalar(0.35 + 0.65 * taper);
+                  sandDash.setColorAt(di, sandDashC);
+                  di++;
+                }
+              }
+              // Cache the linear base color; shadeSandFloor() is the single
+              // color path (base + trail/residue tints) for rebuild AND frame.
+              sandBase[g * 3] = tmpColor.r;
+              sandBase[g * 3 + 1] = tmpColor.g;
+              sandBase[g * 3 + 2] = tmpColor.b;
             }
-            // Issue #57: dissolve the tinted border into the horizon colour —
-            // overlay tints fade out with the terrain, never as a slab edge.
-            if (taper < 1) {
-              tmpColor.multiplyScalar(0.35 + 0.65 * taper);
-              tmpColor.lerp(matHorizon.color, 1 - taper);
-            }
-            // Cache the linear base color; shadeSandFloor() is the single
-            // color path (base + trail/residue tints) for rebuild AND frame.
-            sandBase[gi * 3] = tmpColor.r;
-            sandBase[gi * 3 + 1] = tmpColor.g;
-            sandBase[gi * 3 + 2] = tmpColor.b;
-            gi++;
           }
         }
         sandGround.count = SAND_N;
@@ -347,22 +442,23 @@ import { createPostFx } from './postfx.js';
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
-        let bi = 0, pi = 0;
+        // M3a: three passes per chunk — chronicle structures (per-cell),
+        // merged building boxes + window lights, decor props.
+        let bi = 0, pi = 0, wi = 0;
         sandOvCount = 0;
-        for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
+        for (const ch of chs) {
+          // Pass 1: chronicle structures own their cell — the base block/prop
+          // is suppressed so monument, ruin and boulevard read as
+          // architecture, not noise.
           for (let ly = 0; ly < CHUNK; ly++) {
             for (let lx = 0; lx < CHUNK; lx++) {
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
               if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
               const i = ly * CHUNK + lx;
-              // ---- World Scribe (worm#66): a chronicle structure owns this
-              // cell. Same deterministic footprints the sensors read through
-              // cellAt/cellBlocked — the base block/prop is suppressed so
-              // monument, ruin and boulevard read as architecture, not noise.
-              const ov = ch.overlay ? ch.overlay[i] : 0;
-              if (ov) {
-                sandOvCount++;
-                const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
+              const ov = ch.overlay[i];
+              if (!ov) continue;
+              sandOvCount++;
+              const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
                 if (ov === OV.RUIN) {
                   // Crash site: overgrown, half-collapsed ruin block — some
                   // still spark (live current in the debris).
@@ -515,30 +611,88 @@ import { createPostFx } from './postfx.js';
                   }
                 }
                 continue;
+            }
+          }
+          // Pass 2: merged building boxes (M3a). makeChunk greedy-merged
+          // same-variant runs at decode time — one instance per box instead
+          // of one per cell, ~4x fewer shadow casters in the window. Windows
+          // ride box borders: in-span neighbours are solid by construction,
+          // so only border cells probe cellSolid (~80% fewer probes).
+          for (const b of ch.boxes) {
+            const ccx = ch.cx * CHUNK + ((b.x0 + b.x1) >> 1);
+            const ccy = ch.cy * CHUNK + ((b.y0 + b.y1) >> 1);
+            const edge = Math.min(ccx - x0, x0 + SAND_WIN - 1 - ccx, ccy - y0, y0 + SAND_WIN - 1 - ccy);
+            let taper = 1;
+            if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+            const shrink = 0.3 + 0.7 * taper;
+            if (bi >= SAND_BLOCK_MAX) continue;
+            const v = b.v;
+            const h = (0.9 + v * 0.45) * shrink;
+            const sxw = (b.x1 - b.x0 + 1) * 0.94 * shrink;
+            const szw = (b.y1 - b.y0 + 1) * 0.94 * shrink;
+            dummy.position.set(ccx - cx, h / 2 - 0.02, ccy - cz);   // base anchored
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sxw, h, szw);
+            dummy.updateMatrix();
+            sandBlocks.setMatrixAt(bi, dummy.matrix);
+            if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+            else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
+            // Per-box shade jitter: merged walls keep a little grain.
+            sandRock.multiplyScalar(0.94 + ((hashCell(game.seed ^ 0x51c3, ccx, ccy) >>> 4) & 15) * 0.008);
+            if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+            sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
+            bi++;
+            // M2 window lights ride the box borders — same deterministic
+            // per-(cell,face) hash, warm-biased palette, flicker rig.
+            if (taper === 1 && wi < SAND_WIN_MAX) {
+              const fH = 0.9 + v * 0.45;                           // face height (shrink === 1)
+              const faceX = sxw * 0.5 + 0.03, faceZ = szw * 0.5 + 0.03;
+              for (let wby = b.y0; wby <= b.y1; wby++) {
+                for (let wbx = b.x0; wbx <= b.x1 && wi < SAND_WIN_MAX; wbx++) {
+                  const wx = ch.cx * CHUNK + wbx, wcy = ch.cy * CHUNK + wby;
+                  for (let d = 0; d < 4 && wi < SAND_WIN_MAX; d++) {
+                    if (d === 0 && wbx < b.x1) continue;   // neighbour in span — solid by construction
+                    if (d === 1 && wbx > b.x0) continue;
+                    if (d === 2 && wby < b.y1) continue;
+                    if (d === 3 && wby > b.y0) continue;
+                    const nx = wx + WIN_DIRS[d * 2], ny = wcy + WIN_DIRS[d * 2 + 1];
+                    if (cellSolid(game.seed, nx, ny, game.chron)) continue;
+                    const wh = hashCell(game.seed ^ (0x2c1d + d * 0x733f), wx, wcy);
+                    if (wh % 100 >= WIN_FACE_PCT) continue;
+                    const lit = (wh >>> 7) % 100 < WIN_LIT_PCT;
+                    const wpal = skin.winPalette;
+                    sandWinC.set(wpal[(wh >>> 15) % wpal.length]);
+                    if (!lit) sandWinC.multiplyScalar(0.14);   // dark glass panel
+                    const lat = (((wh >>> 25) % 100) / 100 - 0.5) * 0.44;
+                    const wy = 0.24 + (((wh >>> 27) % 100) / 100) * Math.max(0.2, fH - 0.55);
+                    dummy.position.set(d === 0 || d === 1 ? ccx - cx + (d === 0 ? faceX : -faceX) : wx - cx + lat,
+                      wy,
+                      d === 2 || d === 3 ? ccy - cz + (d === 2 ? faceZ : -faceZ) : wcy - cz + lat);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.setScalar(0.16);
+                    dummy.updateMatrix();
+                    sandWin.setMatrixAt(wi, dummy.matrix);
+                    sandWin.setColorAt(wi, sandWinC);
+                    winBase[wi * 3] = sandWinC.r; winBase[wi * 3 + 1] = sandWinC.g; winBase[wi * 3 + 2] = sandWinC.b;
+                    winFlick[wi] = (wh >>> 23) % 100 < WIN_FLICK_PCT ? 1 : 0;
+                    winPhase[wi] = (wh >>> 5) & 3;
+                    wi++;
+                  }
+                }
               }
-              // Issue #57 edge dissolve (same curve as the ground tiles):
-              // skyline blocks/props shrink + melt into the horizon at the
-              // window border, or they'd silhouette the rectangular edge.
+            }
+          }
+          // Pass 3: decor props on open, non-structure cells (unchanged look).
+          for (let ly2 = 0; ly2 < CHUNK; ly2++) {
+            for (let lx2 = 0; lx2 < CHUNK; lx2++) {
+              const i = ly2 * CHUNK + lx2;
+              if (ch.overlay[i] || !ch.props[i]) continue;
+              const x = ch.cx * CHUNK + lx2, y = ch.cy * CHUNK + ly2;
+              if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
               const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
               let taper = 1;
               if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
               const shrink = 0.3 + 0.7 * taper;
-              if (ch.solid[i]) {
-                if (bi >= SAND_BLOCK_MAX) continue;
-                const v = ch.variant[i];
-                const h = (0.9 + v * 0.45) * shrink;
-                const w = (0.86 + (v & 1) * 0.06) * shrink;
-                dummy.position.set(x - cx, h / 2 - 0.02, y - cz);   // base anchored
-                dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
-                dummy.scale.set(w, h, w);
-                dummy.updateMatrix();
-                sandBlocks.setMatrixAt(bi, dummy.matrix);
-                if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
-                else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
-                if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
-                sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
-                bi++;
-              } else if (ch.props[i]) {
                 const kind = ch.props[i];
                 const hh = ch.propH[i] / 255;
                 if (kind === 3) {
@@ -564,7 +718,10 @@ import { createPostFx } from './postfx.js';
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandGlow.setMatrixAt(pi, dummy.matrix);
-                  sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
+                  // M2 palette: tint bits pick a warm-biased accent mix —
+                  // amber + ice break the cyan/magenta monotony.
+                  const pt = ch.propTint[i] & 3;
+                  sandGlowC.set(pt === 2 ? "#f59e0b" : pt === 3 ? "#9be7ff" : (pt & 1) ? cpal.border : cpal.head);
                   // Fog-immune neon: dissolve via colour (no fog lever out here).
                   if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
@@ -585,16 +742,160 @@ import { createPostFx } from './postfx.js';
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
                 }
-              }
             }
           }
         }
         sandBlocks.count = bi;
         sandGlow.count = pi;
+        sandDash.count = di;
+        sandWin.count = wi;
+        sandWinQ = -1;   // flicker quantum restarts with the new window
         sandBlocks.instanceMatrix.needsUpdate = true;
         if (sandBlocks.instanceColor) sandBlocks.instanceColor.needsUpdate = true;
         sandGlow.instanceMatrix.needsUpdate = true;
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
+        sandDash.instanceMatrix.needsUpdate = true;
+        if (sandDash.instanceColor) sandDash.instanceColor.needsUpdate = true;
+        sandWin.instanceMatrix.needsUpdate = true;
+        if (sandWin.instanceColor) sandWin.instanceColor.needsUpdate = true;
+        rebuildSandActors(x0, y0);   // M3b: actor slots follow the window
+      }
+
+      // M2 window flicker (cityFlicker pattern, instanced): quantized ~6 Hz
+      // on/off per window with a per-window phase. Instance colors are only
+      // rewritten when the quantum advances — direct array writes, zero
+      // allocation, and idle windows never touch the buffer.
+      function updateSandWindows(ts) {
+        if (!sandWin.visible || sandWin.count === 0) return;
+        const q = (ts * 0.006) | 0;
+        if (q === sandWinQ) return;
+        sandWinQ = q;
+        const arr = sandWin.instanceColor ? sandWin.instanceColor.array : null;
+        if (!arr) return;
+        for (let i = 0; i < sandWin.count; i++) {
+          if (!winFlick[i]) continue;
+          const k = ((q + winPhase[i]) & 3) === 0 ? 0.16 : 1;
+          arr[i * 3] = winBase[i * 3] * k;
+          arr[i * 3 + 1] = winBase[i * 3 + 1] * k;
+          arr[i * 3 + 2] = winBase[i * 3 + 2] * k;
+        }
+        sandWin.instanceColor.needsUpdate = true;
+      }
+
+      // M3b: deterministic actor slots for the window's blocks. Peds patrol
+      // the block sidewalk ring (free deterministic turns at the corner
+      // intersections); cars loop the same ring in the outer lane. All
+      // attributes derive from hashCell(seed, block) — stable across reload
+      // and chunk eviction; slots exist only for window blocks, so actors
+      // spawn on chunk entry and despawn on eviction. Render-only: the
+      // sensor contract (cellAt/cellSolid/propAt) is untouched.
+      function rebuildSandActors(x0, y0) {
+        sandPedSlots = 0; sandCarSlots = 0;
+        const bm0 = Math.floor(x0 / CHUNK), bm1 = Math.floor((x0 + SAND_WIN - 1) / CHUNK);
+        const bn0 = Math.floor(y0 / CHUNK), bn1 = Math.floor((y0 + SAND_WIN - 1) / CHUNK);
+        for (let m = bm0; m <= bm1; m++) {
+          for (let n = bn0; n <= bn1; n++) {
+            for (let s = 0; s < 3 && sandPedSlots < 300; s++) {
+              const h = hashCell(game.seed ^ (0x5ed3 + s * 0x79), m, n);
+              if ((h >>> 0) % 100 >= SAND_PED_PCT) continue;
+              const k = sandPedSlots++;
+              pedSlotM[k] = m; pedSlotN[k] = n;
+              pedSlotPh[k] = ((h >>> 7) % 1000) * 0.032;      // ring position 0..32
+              pedSlotSp[k] = 0.7 + ((h >>> 17) % 10) * 0.09;  // cells/sec
+              pedSlotDir[k] = (h >>> 27) & 1 ? 1 : -1;
+              pedSlotCol[k] = (h >>> 13) % 7;
+              pedSlotHead[k] = (h >>> 21) % 3;
+              sandPeds.setColorAt(k, sandPedC.set(PED_JACKETS[pedSlotCol[k]]));
+              sandHeads.setColorAt(k, sandPedC.set(PED_HEADS[pedSlotHead[k]]));
+            }
+            const hc = hashCell(game.seed ^ 0x9a17, m, n);
+            if ((hc >>> 0) % 100 < SAND_CAR_PCT) {
+              for (let j = 0; j < 2 && sandCarSlots < 64; j++) {
+                const k = sandCarSlots++;
+                carSlotM[k] = m; carSlotN[k] = n;
+                // Pair slots share a speed and sit half a lap apart — steady
+                // spacing without closed-form overtaking collisions.
+                carSlotPh[k] = ((hc >>> 7) % 400) * 0.01 + j * 16;
+                carSlotSp[k] = 2.2 + ((hc >>> 17) % 10) * 0.25;
+                carSlotCol[k] = (hc >>> (21 + j * 4)) % 6;
+                sandCars.setColorAt(k, sandPedC.set(CAR_COLORS[carSlotCol[k]]));
+              }
+            }
+          }
+        }
+        if (sandPeds.instanceColor) sandPeds.instanceColor.needsUpdate = true;
+        if (sandHeads.instanceColor) sandHeads.instanceColor.needsUpdate = true;
+        if (sandCars.instanceColor) sandCars.instanceColor.needsUpdate = true;
+      }
+
+      // Per-frame actor motion: ring parameterization is closed-form in
+      // (slot, t) — no state, no allocation. Instance i == slot i; caps
+      // hard-stop the pools. Bob uses the arena |sin| walk cadence.
+      function updateSandActors(ts) {
+        if (!sandPeds.visible) return;
+        const tSec = ts * 0.001;
+        let pi = 0;
+        for (let k = 0; k < sandPedSlots && pi < SAND_PED_MAX; k++) {
+          const X0 = pedSlotM[k] * CHUNK - cx, Z0 = pedSlotN[k] * CHUNK - cz;
+          let u = (pedSlotPh[k] + tSec * pedSlotSp[k]) % 32;
+          if (pedSlotDir[k] < 0) u = 32 - u;
+          const side = (u / 8) | 0, f = u - side * 8;
+          // Ring point + inner shoulder (peds keep the building-side edge;
+          // 0.4 still lands on the street cell, clear of 0.94-wide footings).
+          let rx, rz;
+          if (side === 0) { rx = X0 + f; rz = Z0; }
+          else if (side === 1) { rx = X0 + 8; rz = Z0 + f; }
+          else if (side === 2) { rx = X0 + 8 - f; rz = Z0 + 8; }
+          else { rx = X0; rz = Z0 + 8 - f; }
+          rx -= RING_OD[side * 2] * 0.4; rz -= RING_OD[side * 2 + 1] * 0.4;
+          const bob = Math.abs(Math.sin(u * 5 + pedSlotPh[k])) * 0.025;
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(0.13, 0.26, 0.13);
+          dummy.position.set(rx, 0.13 + bob, rz);
+          dummy.updateMatrix();
+          sandPeds.setMatrixAt(pi, dummy.matrix);
+          dummy.position.y += 0.178;
+          dummy.scale.setScalar(0.095);
+          dummy.updateMatrix();
+          sandHeads.setMatrixAt(pi, dummy.matrix);
+          pi++;
+        }
+        sandPeds.count = pi; sandHeads.count = pi;
+        sandPeds.instanceMatrix.needsUpdate = true;
+        sandHeads.instanceMatrix.needsUpdate = true;
+        let ci = 0;
+        for (let k = 0; k < sandCarSlots && ci < SAND_CAR_MAX; k++) {
+          const X0 = carSlotM[k] * CHUNK - cx, Z0 = carSlotN[k] * CHUNK - cz;
+          const u = (carSlotPh[k] + tSec * carSlotSp[k]) % 32;
+          const side = (u / 8) | 0, f = u - side * 8;
+          const tx = RING_TD[side * 2], tz = RING_TD[side * 2 + 1];
+          const ox = RING_OD[side * 2] * 0.22, oz = RING_OD[side * 2 + 1] * 0.22;
+          let rx, rz;
+          if (side === 0) { rx = X0 + f; rz = Z0; }
+          else if (side === 1) { rx = X0 + 8; rz = Z0 + f; }
+          else if (side === 2) { rx = X0 + 8 - f; rz = Z0 + 8; }
+          else { rx = X0; rz = Z0 + 8 - f; }
+          const alongX = tz === 0;   // arena isX look: long axis swaps with travel
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(alongX ? 0.5 : 0.24, 0.14, alongX ? 0.24 : 0.5);
+          dummy.position.set(rx + ox, 0.15, rz + oz);
+          dummy.updateMatrix();
+          sandCars.setMatrixAt(ci, dummy.matrix);
+          // Canopy rides forward-up; thrusters glow at the tail (additive).
+          dummy.scale.set(alongX ? 0.18 : 0.14, 0.07, alongX ? 0.14 : 0.18);
+          dummy.position.set(rx + tx * 0.08 + ox, 0.235, rz + tz * 0.08 + oz);
+          dummy.updateMatrix();
+          sandCanopies.setMatrixAt(ci, dummy.matrix);
+          dummy.scale.set(alongX ? 0.07 : 0.12, 0.06, alongX ? 0.12 : 0.07);
+          dummy.position.set(rx - tx * 0.27 + ox, 0.14, rz - tz * 0.27 + oz);
+          dummy.updateMatrix();
+          sandThrusters.setMatrixAt(ci, dummy.matrix);
+          ci++;
+        }
+        sandCars.count = ci; sandCanopies.count = ci; sandThrusters.count = ci;
+        sandCars.instanceMatrix.needsUpdate = true;
+        sandCanopies.instanceMatrix.needsUpdate = true;
+        sandThrusters.instanceMatrix.needsUpdate = true;
       }
 
       // Per-frame sand floor color path (issue #62): cached base tile colors
@@ -631,13 +932,20 @@ import { createPostFx } from './postfx.js';
         const fx = Math.round(cam.target.x + cx);
         const fz = Math.round(cam.target.z + cz);
         sandStream.ensure(fx, fz);
-        // Rebuild when the focus crosses a cell OR the chronicle mutates under
-        // a stationary camera (worm#66): a new milestone re-decodes the window
-        // with its structures layered in.
+        // Rebuild when the focus crosses a cell. A chronicle mutation under
+        // a stationary camera (worm#66) only rebuilds when the new structures
+        // land in the visible window — off-screen milestones must not
+        // re-instance the whole 72×72 window (perf M1; the chunk cache
+        // itself invalidates surgically, see sandbox.js maybeInvalidate).
         const rev = game.chron && typeof game.chron.rev === "function" ? game.chron.rev() : -1;
-        if (fx !== sandOX || fz !== sandOY || rev !== sandRev) {
+        if (fx !== sandOX || fz !== sandOY) {
           sandRev = rev;
           rebuildSandWindow(fx, fz);
+        } else if (rev !== sandRev) {
+          sandRev = rev;
+          if (sandStream.touchedInRect(sandOX - SAND_HALF, sandOY - SAND_HALF, SAND_WIN, SAND_WIN)) {
+            rebuildSandWindow(sandOX, sandOY);
+          }
         }
       }
 
@@ -648,12 +956,19 @@ import { createPostFx } from './postfx.js';
         ground.visible = !on;
         walls.visible = !on && game.env.walls === "SOLID";
         decorGroup.visible = !on;
-        sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
+        sandGround.visible = sandBlocks.visible = sandGlow.visible = sandDash.visible = sandWin.visible = on;
+        // M3b street life rides the same gate — nothing leaks into the arena.
+        sandPeds.visible = sandHeads.visible = sandCars.visible = sandCanopies.visible = sandThrusters.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
         } else {
           sandStream = null; sandSeed = NaN;
+          // M3b: drop actor slots + counts so a re-entry never draws stale
+          // instances before the next window rebuild.
+          sandPedSlots = 0; sandCarSlots = 0;
+          sandPeds.count = sandHeads.count = 0;
+          sandCars.count = sandCanopies.count = sandThrusters.count = 0;
           // Reset the ambient-cue edge state (issue #62) so re-entering the
           // sandbox never machine-guns a district cue.
           districtIn = null;
@@ -1898,6 +2213,8 @@ import { createPostFx } from './postfx.js';
         if (sandOn !== appliedSandbox) { appliedSandbox = sandOn; applySandboxMode(sandOn); }
         if (sandOn) {
           updateSandbox();
+          updateSandWindows(ts);
+          updateSandActors(ts);
           weatherWX = cam.target.x; weatherWZ = cam.target.z;
           sun.position.set(cam.target.x + 11, 19, cam.target.z + 8);
           sun.target.position.set(cam.target.x, 0, cam.target.z);
@@ -2424,7 +2741,7 @@ import { createPostFx } from './postfx.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matSandDash, matSandWin, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         pocketConeGeo.dispose();
@@ -2539,6 +2856,10 @@ import { createPostFx } from './postfx.js';
             origin: { x: sandOX, y: sandOY },   // streamed-window centre cell (camera focus, issue #57)
             blocks: sandBlocks.count,
             props: sandGlow.count,
+            dashes: sandDash.count,        // M2 lane dashes (instanced)
+            windows: sandWin.count,        // M2 window lights (instanced)
+            peds: sandPeds.count,          // M3b streamed pedestrians (instanced)
+            cars: sandCars.count,          // M3b streamed hovercars (instanced)
             overlayCells: sandOvCount,          // World Scribe (worm#66)
             chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
             wallsVisible: walls.visible,

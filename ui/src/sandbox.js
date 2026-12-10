@@ -37,21 +37,63 @@ export const CHUNK = 8;          // cells per chunk side
 export const SAFE_RADIUS = 3;    // Chebyshev clear zone around spawn (0,0)
 export const SAND_WIN = 72;      // streamed render window size in cells (issue #57: widened from 64 so the tapered horizon ring stays off-screen)
 export const SAND_HALF = SAND_WIN >> 1;   // ±half around the camera focus (shared: renderer + weatherfx)
-const SOLID_PCT = 6;             // % of cells that are district blocks
 const PROP_PCT = 10;             // % of open cells that carry a decor prop
+// M2 city grid: block-kind percentages (per 8×8 block hash) + per-kind hash
+// salts. Streets live on the CHUNK lines themselves (isStreetCell), so block
+// interiors are 7×7: a 1-cell sidewalk ring around a 5×5 building core.
+const PLAZA_PCT = 22;            // % of blocks that stay open plazas
+const MID_PCT = 30;              // % of the rest that are mid-rise (partial core)
+const MID_FILL = 62;             // % of a mid-rise core that is built out
+const BLOCK_SEED_XOR = 0x2f175c3d;   // block-kind hash stream
+const MID_SEED_XOR = 0x114d7a5b;     // mid-rise cell hash stream
 
-// Terrain for one cell. `solid` cells are district blocks the worm must
-// avoid (they feed game.js isDanger); `variant` 0..3 shapes the block look.
-// Cells inside the spawn safe zone are always open so a reset never traps —
-// chronicle overlays never touch the zone either (pristine spawn).
+// M2 city grid: streets run on chunk-aligned lines — every cell with
+// x ≡ 0 or y ≡ 0 (mod CHUNK) is street. Streets are always open and never
+// carry props (the renderer instances lane dashes on their centerlines), so
+// the procedural world reads as a street grid instead of scattered blocks.
+// Pure geometry, no hash stream: identical in every port (world_sim.rs).
+export function isStreetCell(x, y) {
+  return x % CHUNK === 0 || y % CHUNK === 0;
+}
+
+// Building footprint for one interior (non-street) cell: each 8×8 block is
+// hashed once into a kind — plaza (open), mid-rise (partial 5×5 core, low
+// variants 0..3) or tower (full core, tall variants 4..7). The 1-cell ring
+// inside the street lines stays open as sidewalk. Chronicle overlays still
+// apply on top (a ruin field may block a street cell — world memory wins).
+function buildingAt(seed, x, y) {
+  const bx = Math.floor(x / CHUNK), by = Math.floor(y / CHUNK);
+  const lx = x - bx * CHUNK, ly = y - by * CHUNK;
+  if (lx < 2 || lx > 6 || ly < 2 || ly > 6) return { solid: false, variant: 0 };
+  const hb = hashCell(seed ^ BLOCK_SEED_XOR, bx, by);
+  const t = hb % 100;
+  if (t < PLAZA_PCT) return { solid: false, variant: 0 };
+  // M3a: variant is per-building (block hash bits), not per-cell — the whole
+  // footprint shares one look so makeChunk can merge runs into single boxes.
+  const v = (hb >>> 8) & 3;
+  if (t < PLAZA_PCT + MID_PCT) {
+    const hc = hashCell(seed ^ MID_SEED_XOR, x, y);
+    if (hc % 100 >= MID_FILL) return { solid: false, variant: 0 };
+    return { solid: true, variant: v };
+  }
+  return { solid: true, variant: 4 | v };
+}
+
+// Terrain for one cell. `solid` cells are building blocks the worm must
+// avoid (they feed game.js isDanger); `variant` 0..7 shapes the block look
+// (0..3 mid-rise, 4..7 tower). Cells inside the spawn safe zone are always
+// open so a reset never traps — chronicle overlays never touch the zone
+// either (pristine spawn).
 // `chron` (optional, worm#66): World Scribe overlay mutations layered on the
 // base terrain — RUIN/OBELISK cells turn solid, BOULEVARD/RECLAIM cells open
 // up. Absent chron ⇒ pure base world (unchanged behavior for all callers).
 export function cellAt(seed, x, y, chron) {
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return { solid: false, variant: 0 };
-  const h = hashCell(seed, x, y);
-  let solid = (h % 100) < SOLID_PCT;
-  const variant = (h >>> 8) & 3;
+  let solid = false, variant = 0;
+  if (!isStreetCell(x, y)) {
+    const b = buildingAt(seed, x, y);
+    solid = b.solid; variant = b.variant;
+  }
   if (chron) {
     const ov = overlayOf(chron, x, y, SAFE_RADIUS);
     if (ov) {
@@ -71,6 +113,8 @@ export function cellSolid(seed, x, y, chron) {
 // `h` 0..1 (rounded to a byte) vary look/height deterministically.
 // Chronicle-solid cells (worm#66 ruins/obelisks) carry no base props.
 export function propAt(seed, x, y, chron) {
+  // M2: street lines never carry props — lane dashes own the centerline.
+  if (isStreetCell(x, y)) return { kind: 0, tint: 0, h: 0 };
   if (cellSolid(seed, x, y, chron)) return { kind: 0, tint: 0, h: 0 };
   const h = hashCell(seed ^ 0x5f3a7c11, x, y);
   const r = h % 100;
@@ -142,22 +186,66 @@ export function phasingSegments(seed, worm, out, chron) {
 export function createChunkStream(seed, radius = 4, chron = null) {
   /** @type {Map<string, {cx:number, cy:number, solid:Uint8Array, variant:Uint8Array, props:Int8Array, propTint:Uint8Array, propH:Uint8Array, overlay:Uint8Array, ovH:Uint8Array, ovTint:Uint8Array, ovFlags:Uint8Array}>} */
   const chunks = new Map();
-  let generated = 0, evicted = 0;
+  let generated = 0, evicted = 0, redecoded = 0;
   let lastCX = NaN, lastCY = NaN;
   let seenRev = chron && typeof chron.rev === "function" ? chron.rev() : -1;
   const key = (cx, cy) => cx + ":" + cy;
 
-  // Chronicle mutation invalidation: any append/clear bumps rev; drop the
-  // cache so the next decode layers the new world state in. The focus-chunk
-  // memo is reset too, so ensure() re-decodes around the CURRENT focus even
-  // when the head never moved (stationary worm + new milestone).
+  // Overlay map under the current rev (null = no chronicle info). Shared
+  // reference from the chronicle's rev-cached index — immutable after build.
+  function overlayMap() {
+    if (!chron || typeof chron.overlayIndex !== "function") return null;
+    return chron.overlayIndex(SAFE_RADIUS) || null;
+  }
+
+  // Chunk key for an overlay cell key "x:y".
+  function chunkOfCell(k) {
+    const ci = k.indexOf(":");
+    return Math.floor((+k.slice(0, ci)) / CHUNK) + ":" + Math.floor((+k.slice(ci + 1)) / CHUNK);
+  }
+
+  let prevOverlay = overlayMap();
+  // Chunk keys whose winning overlay changed at the last rev bump — the
+  // surgical-invalidation working set (renderer window-skip check rides it).
+  let dirty = new Set();
+
+  // Chronicle mutation invalidation — surgical (perf M1): only chunks whose
+  // winning overlay actually changed (cell code/geometry/event-id differs
+  // between revs) are re-decoded; untouched payloads are pure base terrain
+  // or unchanged structures and stay cached bit-identical. Full drop remains
+  // for overlay *removal* (chron.clear()/disable empties the index while
+  // cached payloads may still carry old structures). The focus-chunk memo
+  // resets only on the full-drop path, so ensure() still re-decodes around
+  // the CURRENT focus when the head never moved (stationary worm + new
+  // milestone).
   function maybeInvalidate() {
     if (!chron || typeof chron.rev !== "function") return;
     const r = chron.rev();
-    if (r !== seenRev) {
-      seenRev = r;
+    if (r === seenRev) return;
+    seenRev = r;
+    const next = overlayMap();
+    const prev = prevOverlay;
+    prevOverlay = next;
+    dirty = new Set();
+    if (prev && prev.size > 0 && (!next || next.size === 0)) {
+      // Overlays were removed: cached payloads may carry stale structures.
       chunks.clear();
       lastCX = NaN; lastCY = NaN;
+      return;
+    }
+    if (!prev || !next) return;
+    // Diff the winning descriptors: buildOverlayIndex rebuilds entries with
+    // fresh objects each rev, so compare the identifying tuple (code, gh,
+    // id) — equal tuples render identically (h/tint/flags derive from the
+    // cell coords, lore/t from the event id).
+    for (const [k, v] of next) {
+      const p = prev.get(k);
+      if (!p || p.code !== v.code || p.gh !== v.gh || p.id !== v.id) dirty.add(chunkOfCell(k));
+    }
+    // Replace-in-place during iteration is safe (existing keys are not
+    // revisited); makeChunk never touches the map.
+    for (const [k, c] of chunks) {
+      if (dirty.has(k)) { chunks.set(k, makeChunk(c.cx, c.cy)); redecoded++; }
     }
   }
 
@@ -190,8 +278,41 @@ export function createChunkStream(seed, radius = 4, chron = null) {
         }
       }
     }
+    // M3a: greedy-merge base building cells into boxes. Horizontal runs of
+    // same-variant, structure-free solid cells merge along x, then identical
+    // spans merge vertically — a full 5×5 tower core becomes ONE instance
+    // instead of 25. Overlay-owned cells never merge (structures draw
+    // themselves per-cell); blocks never cross a chunk (street lines bound
+    // every 8×8 block).
+    const boxes = [];
+    const used = new Uint8Array(CHUNK * CHUNK);
+    for (let ly = 0; ly < CHUNK; ly++) {
+      for (let lx = 0; lx < CHUNK; lx++) {
+        const i = ly * CHUNK + lx;
+        if (used[i] || !solid[i] || overlay[i]) continue;
+        const v = variant[i];
+        let x1 = lx;
+        while (x1 + 1 < CHUNK) {
+          const j = ly * CHUNK + x1 + 1;
+          if (used[j] || !solid[j] || overlay[j] || variant[j] !== v) break;
+          x1++;
+        }
+        let y1 = ly;
+        grow: while (y1 + 1 < CHUNK) {
+          for (let xx = lx; xx <= x1; xx++) {
+            const j = (y1 + 1) * CHUNK + xx;
+            if (used[j] || !solid[j] || overlay[j] || variant[j] !== v) break grow;
+          }
+          y1++;
+        }
+        for (let yy = ly; yy <= y1; yy++) {
+          for (let xx = lx; xx <= x1; xx++) used[yy * CHUNK + xx] = 1;
+        }
+        boxes.push({ x0: lx, x1, y0: ly, y1, v });
+      }
+    }
     generated++;
-    return { cx, cy, solid, variant, props, propTint, propH, overlay, ovH, ovTint, ovFlags };
+    return { cx, cy, solid, variant, props, propTint, propH, overlay, ovH, ovTint, ovFlags, boxes };
   }
 
   function chunkAt(cx, cy) {
@@ -202,7 +323,7 @@ export function createChunkStream(seed, radius = 4, chron = null) {
   }
 
   function stats() {
-    return { loaded: chunks.size, generated, evicted, radius };
+    return { loaded: chunks.size, generated, evicted, redecoded, dirty: dirty.size, radius };
   }
 
   return {
@@ -240,8 +361,23 @@ export function createChunkStream(seed, radius = 4, chron = null) {
       }
       return out;
     },
+    /**
+     * True if any recently-changed overlay chunk overlaps the world rect.
+     * The renderer uses this to skip a full window re-instance when a
+     * chronicle milestone lands outside the streamed view (perf M1).
+     */
+    touchedInRect(x0, y0, w, h) {
+      maybeInvalidate();
+      for (const k of dirty) {
+        const ci = k.indexOf(":");
+        const ccx = +k.slice(0, ci), ccy = +k.slice(ci + 1);
+        if (ccx * CHUNK < x0 + w && (ccx + 1) * CHUNK > x0 &&
+            ccy * CHUNK < y0 + h && (ccy + 1) * CHUNK > y0) return true;
+      }
+      return false;
+    },
     stats() {
-      return { loaded: chunks.size, generated, evicted, radius };
+      return { loaded: chunks.size, generated, evicted, redecoded, dirty: dirty.size, radius };
     },
   };
 }

@@ -612,6 +612,7 @@ window.addEventListener("resize", resizeCanvas);
 window.__voxelDebug = () => ({
   mode: rendererMode,
   ready: !!(voxel3D && voxel3D.ready),
+  scene: voxel3D ? voxel3D.scene : null,   // scene ref for headless probes (draw-call attribution)
   drawCalls: voxel3D ? voxel3D.renderer.info.render.calls : 0,
   triangles: voxel3D ? voxel3D.renderer.info.render.triangles : 0,
   fps: voxel3D ? Math.round(voxel3D.fps) : 0,

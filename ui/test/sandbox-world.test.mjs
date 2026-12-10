@@ -32,7 +32,7 @@ test("cellAt is a pure function of (seed,x,y) — same seed rebuilds the same wo
   assert.deepEqual(a, b);
 });
 
-test("solid density lands near the 6% target", () => {
+test("solid density lands in the M2 city-grid band", () => {
   let solid = 0, total = 0;
   for (let x = -200; x < 200; x++) {
     for (let y = -200; y < 200; y += 4) {
@@ -41,7 +41,9 @@ test("solid density lands near the 6% target", () => {
     }
   }
   const pct = solid / total;
-  assert.ok(pct > 0.02 && pct < 0.12, `solid density ${pct.toFixed(4)} out of range`);
+  // City footprints: ~26% expected (plaza 22% open / mid-rise 30% @62% fill /
+  // tower 48% full 5×5 cores over the non-street interior).
+  assert.ok(pct > 0.15 && pct < 0.4, `solid density ${pct.toFixed(4)} out of range`);
 });
 
 test("propAt never places props on solid cells", () => {
@@ -156,4 +158,31 @@ test("phase-through skins are per-theme data (CYBER glitch, fallback fade)", () 
     assert.ok(ph.coreOpacity > 0 && ph.coreOpacity < 0.3, "fallback is simple translucency");
   }
   assert.equal(sandboxSkin("CYBER"), SANDBOX_SKINS.CYBER);
+});
+
+test("M2 city grid: street lines are always open and prop-free", () => {
+  for (const seed of [1, 1337, -42, 99999]) {
+    for (let v = -80; v <= 80; v += 8) {
+      assert.equal(cellSolid(seed, v, 25), false, `seed ${seed} street column x=${v} solid`);
+      assert.equal(propAt(seed, v, 25).kind, 0, `seed ${seed} street column x=${v} prop`);
+      assert.equal(cellSolid(seed, 25, v), false, `seed ${seed} street row y=${v} solid`);
+      assert.equal(propAt(seed, 25, v).kind, 0, `seed ${seed} street row y=${v} prop`);
+    }
+  }
+});
+
+test("M2 city grid: block interiors carry deliberate footprints", () => {
+  let solid = 0, total = 0, maxVariant = 0;
+  for (let x = -96; x < 96; x++) {
+    for (let y = -96; y < 96; y++) {
+      if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) continue;
+      total++;
+      const c = cellAt(7, x, y);
+      if (c.solid) solid++;
+      if (c.variant > maxVariant) maxVariant = c.variant;
+    }
+  }
+  assert.ok(solid / total > 0.15, "building footprints exist");
+  assert.ok(solid / total < 0.45, "interiors stay navigable");
+  assert.ok(maxVariant >= 4, "tower variant band (4..7) produced");
 });

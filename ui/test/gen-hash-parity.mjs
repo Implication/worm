@@ -35,19 +35,30 @@ function push(seed, x, y) {
 }
 
 // Core grids — every seed family across a coordinate grid that straddles the
-// safe-zone boundary (|x|,|y| <= 3 must stay open) and chunk seams.
+// safe-zone boundary (|x|,|y| <= 3 must stay open) and chunk seams. Under
+// the M2 city grid these aligned cells are ALL street lines.
 for (const seed of [0, 1337, -42]) {
   for (let x = -64; x <= 64; x += 8) {
     for (let y = -48; y <= 48; y += 8) push(seed, x, y);
   }
 }
+// Interior grids — offset off the street lines (x,y ≡ 4 mod 8) so the block
+// footprints (plaza / mid-rise / tower + sidewalk ring) are pinned too.
+for (const seed of [0, 1337, -42]) {
+  for (let x = -60; x <= 60; x += 16) {
+    for (let y = -44; y <= 44; y += 16) push(seed, x, y);
+  }
+}
 // Edge coordinates — i32 extremes and the safe-zone/chunk boundary cases,
 // which is where a careless port (abs overflow, sign extension, float drift)
-// shows up first.
+// shows up first. The tail entries are non-street interior/sidewalk cells
+// (M2 building footprints) at and near the i32 extremes.
 const edge = [
   [0, 0], [3, -7], [-1, -1], [7, -7], [-8, 8], [8, -8], [63, 64], [-63, -64],
   [64, 64], [-64, -64], [100, 0], [0, 100], [255, 256], [-255, -256],
   [2147483647, -2147483648], [-2147483648, 2147483647], [1000000, -1000000],
+  [4, 4], [12, -20], [63, 63], [-7, -15], [100, 100], [-63, 7],
+  [2147483646, -2147483647], [5, -6],
 ];
 for (const seed of [1, 7, 42, 99999, 2147483647, -2147483648]) {
   for (const [x, y] of edge) push(seed, x, y);
