@@ -631,13 +631,20 @@ import { createPostFx } from './postfx.js';
         const fx = Math.round(cam.target.x + cx);
         const fz = Math.round(cam.target.z + cz);
         sandStream.ensure(fx, fz);
-        // Rebuild when the focus crosses a cell OR the chronicle mutates under
-        // a stationary camera (worm#66): a new milestone re-decodes the window
-        // with its structures layered in.
+        // Rebuild when the focus crosses a cell. A chronicle mutation under
+        // a stationary camera (worm#66) only rebuilds when the new structures
+        // land in the visible window — off-screen milestones must not
+        // re-instance the whole 72×72 window (perf M1; the chunk cache
+        // itself invalidates surgically, see sandbox.js maybeInvalidate).
         const rev = game.chron && typeof game.chron.rev === "function" ? game.chron.rev() : -1;
-        if (fx !== sandOX || fz !== sandOY || rev !== sandRev) {
+        if (fx !== sandOX || fz !== sandOY) {
           sandRev = rev;
           rebuildSandWindow(fx, fz);
+        } else if (rev !== sandRev) {
+          sandRev = rev;
+          if (sandStream.touchedInRect(sandOX - SAND_HALF, sandOY - SAND_HALF, SAND_WIN, SAND_WIN)) {
+            rebuildSandWindow(sandOX, sandOY);
+          }
         }
       }
 

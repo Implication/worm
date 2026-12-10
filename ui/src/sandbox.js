@@ -142,22 +142,66 @@ export function phasingSegments(seed, worm, out, chron) {
 export function createChunkStream(seed, radius = 4, chron = null) {
   /** @type {Map<string, {cx:number, cy:number, solid:Uint8Array, variant:Uint8Array, props:Int8Array, propTint:Uint8Array, propH:Uint8Array, overlay:Uint8Array, ovH:Uint8Array, ovTint:Uint8Array, ovFlags:Uint8Array}>} */
   const chunks = new Map();
-  let generated = 0, evicted = 0;
+  let generated = 0, evicted = 0, redecoded = 0;
   let lastCX = NaN, lastCY = NaN;
   let seenRev = chron && typeof chron.rev === "function" ? chron.rev() : -1;
   const key = (cx, cy) => cx + ":" + cy;
 
-  // Chronicle mutation invalidation: any append/clear bumps rev; drop the
-  // cache so the next decode layers the new world state in. The focus-chunk
-  // memo is reset too, so ensure() re-decodes around the CURRENT focus even
-  // when the head never moved (stationary worm + new milestone).
+  // Overlay map under the current rev (null = no chronicle info). Shared
+  // reference from the chronicle's rev-cached index — immutable after build.
+  function overlayMap() {
+    if (!chron || typeof chron.overlayIndex !== "function") return null;
+    return chron.overlayIndex(SAFE_RADIUS) || null;
+  }
+
+  // Chunk key for an overlay cell key "x:y".
+  function chunkOfCell(k) {
+    const ci = k.indexOf(":");
+    return Math.floor((+k.slice(0, ci)) / CHUNK) + ":" + Math.floor((+k.slice(ci + 1)) / CHUNK);
+  }
+
+  let prevOverlay = overlayMap();
+  // Chunk keys whose winning overlay changed at the last rev bump — the
+  // surgical-invalidation working set (renderer window-skip check rides it).
+  let dirty = new Set();
+
+  // Chronicle mutation invalidation — surgical (perf M1): only chunks whose
+  // winning overlay actually changed (cell code/geometry/event-id differs
+  // between revs) are re-decoded; untouched payloads are pure base terrain
+  // or unchanged structures and stay cached bit-identical. Full drop remains
+  // for overlay *removal* (chron.clear()/disable empties the index while
+  // cached payloads may still carry old structures). The focus-chunk memo
+  // resets only on the full-drop path, so ensure() still re-decodes around
+  // the CURRENT focus when the head never moved (stationary worm + new
+  // milestone).
   function maybeInvalidate() {
     if (!chron || typeof chron.rev !== "function") return;
     const r = chron.rev();
-    if (r !== seenRev) {
-      seenRev = r;
+    if (r === seenRev) return;
+    seenRev = r;
+    const next = overlayMap();
+    const prev = prevOverlay;
+    prevOverlay = next;
+    dirty = new Set();
+    if (prev && prev.size > 0 && (!next || next.size === 0)) {
+      // Overlays were removed: cached payloads may carry stale structures.
       chunks.clear();
       lastCX = NaN; lastCY = NaN;
+      return;
+    }
+    if (!prev || !next) return;
+    // Diff the winning descriptors: buildOverlayIndex rebuilds entries with
+    // fresh objects each rev, so compare the identifying tuple (code, gh,
+    // id) — equal tuples render identically (h/tint/flags derive from the
+    // cell coords, lore/t from the event id).
+    for (const [k, v] of next) {
+      const p = prev.get(k);
+      if (!p || p.code !== v.code || p.gh !== v.gh || p.id !== v.id) dirty.add(chunkOfCell(k));
+    }
+    // Replace-in-place during iteration is safe (existing keys are not
+    // revisited); makeChunk never touches the map.
+    for (const [k, c] of chunks) {
+      if (dirty.has(k)) { chunks.set(k, makeChunk(c.cx, c.cy)); redecoded++; }
     }
   }
 
@@ -202,7 +246,7 @@ export function createChunkStream(seed, radius = 4, chron = null) {
   }
 
   function stats() {
-    return { loaded: chunks.size, generated, evicted, radius };
+    return { loaded: chunks.size, generated, evicted, redecoded, dirty: dirty.size, radius };
   }
 
   return {
@@ -240,8 +284,23 @@ export function createChunkStream(seed, radius = 4, chron = null) {
       }
       return out;
     },
+    /**
+     * True if any recently-changed overlay chunk overlaps the world rect.
+     * The renderer uses this to skip a full window re-instance when a
+     * chronicle milestone lands outside the streamed view (perf M1).
+     */
+    touchedInRect(x0, y0, w, h) {
+      maybeInvalidate();
+      for (const k of dirty) {
+        const ci = k.indexOf(":");
+        const ccx = +k.slice(0, ci), ccy = +k.slice(ci + 1);
+        if (ccx * CHUNK < x0 + w && (ccx + 1) * CHUNK > x0 &&
+            ccy * CHUNK < y0 + h && (ccy + 1) * CHUNK > y0) return true;
+      }
+      return false;
+    },
     stats() {
-      return { loaded: chunks.size, generated, evicted, radius };
+      return { loaded: chunks.size, generated, evicted, redecoded, dirty: dirty.size, radius };
     },
   };
 }
