@@ -46,7 +46,6 @@ const MID_PCT = 30;              // % of the rest that are mid-rise (partial cor
 const MID_FILL = 62;             // % of a mid-rise core that is built out
 const BLOCK_SEED_XOR = 0x2f175c3d;   // block-kind hash stream
 const MID_SEED_XOR = 0x114d7a5b;     // mid-rise cell hash stream
-const TOWER_SEED_XOR = 0x77c3f091;   // tower cell hash stream
 
 // M2 city grid: streets run on chunk-aligned lines — every cell with
 // x ≡ 0 or y ≡ 0 (mod CHUNK) is street. Streets are always open and never
@@ -69,13 +68,15 @@ function buildingAt(seed, x, y) {
   const hb = hashCell(seed ^ BLOCK_SEED_XOR, bx, by);
   const t = hb % 100;
   if (t < PLAZA_PCT) return { solid: false, variant: 0 };
+  // M3a: variant is per-building (block hash bits), not per-cell — the whole
+  // footprint shares one look so makeChunk can merge runs into single boxes.
+  const v = (hb >>> 8) & 3;
   if (t < PLAZA_PCT + MID_PCT) {
     const hc = hashCell(seed ^ MID_SEED_XOR, x, y);
     if (hc % 100 >= MID_FILL) return { solid: false, variant: 0 };
-    return { solid: true, variant: (hc >>> 8) & 3 };
+    return { solid: true, variant: v };
   }
-  const ht = hashCell(seed ^ TOWER_SEED_XOR, x, y);
-  return { solid: true, variant: 4 | ((ht >>> 8) & 3) };
+  return { solid: true, variant: 4 | v };
 }
 
 // Terrain for one cell. `solid` cells are building blocks the worm must
@@ -277,8 +278,41 @@ export function createChunkStream(seed, radius = 4, chron = null) {
         }
       }
     }
+    // M3a: greedy-merge base building cells into boxes. Horizontal runs of
+    // same-variant, structure-free solid cells merge along x, then identical
+    // spans merge vertically — a full 5×5 tower core becomes ONE instance
+    // instead of 25. Overlay-owned cells never merge (structures draw
+    // themselves per-cell); blocks never cross a chunk (street lines bound
+    // every 8×8 block).
+    const boxes = [];
+    const used = new Uint8Array(CHUNK * CHUNK);
+    for (let ly = 0; ly < CHUNK; ly++) {
+      for (let lx = 0; lx < CHUNK; lx++) {
+        const i = ly * CHUNK + lx;
+        if (used[i] || !solid[i] || overlay[i]) continue;
+        const v = variant[i];
+        let x1 = lx;
+        while (x1 + 1 < CHUNK) {
+          const j = ly * CHUNK + x1 + 1;
+          if (used[j] || !solid[j] || overlay[j] || variant[j] !== v) break;
+          x1++;
+        }
+        let y1 = ly;
+        grow: while (y1 + 1 < CHUNK) {
+          for (let xx = lx; xx <= x1; xx++) {
+            const j = (y1 + 1) * CHUNK + xx;
+            if (used[j] || !solid[j] || overlay[j] || variant[j] !== v) break grow;
+          }
+          y1++;
+        }
+        for (let yy = ly; yy <= y1; yy++) {
+          for (let xx = lx; xx <= x1; xx++) used[yy * CHUNK + xx] = 1;
+        }
+        boxes.push({ x0: lx, x1, y0: ly, y1, v });
+      }
+    }
     generated++;
-    return { cx, cy, solid, variant, props, propTint, propH, overlay, ovH, ovTint, ovFlags };
+    return { cx, cy, solid, variant, props, propTint, propH, overlay, ovH, ovTint, ovFlags, boxes };
   }
 
   function chunkAt(cx, cy) {

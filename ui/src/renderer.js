@@ -321,72 +321,81 @@ import { createPostFx } from './postfx.js';
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
-        let gi = 0, di = 0;
-        for (let y = y0; y < y0 + SAND_WIN; y++) {
-          for (let x = x0; x < x0 + SAND_WIN; x++) {
-            // Issue #57: dissolve the window border. Chebyshev distance from
-            // the window edge, smoothstepped over the outer SAND_TAPER cells:
-            // tiles shrink, darken, and melt into the horizon-plane colour so
-            // the streamed ground reads as terrain fading into fog — never as
-            // a rectangular slab edge (scene fog alone is too weak out there).
-            const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
-            let taper = 1;
-            if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
-            const shrink = 0.3 + 0.7 * taper;
-            dummy.position.set(x - cx, -0.25 * shrink, y - cz);   // tile top stays at y=0; taper opens gaps, not a cliff
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.96 * shrink, 0.5 * shrink, 0.96 * shrink);
-            dummy.updateMatrix();
-            sandGround.setMatrixAt(gi, dummy.matrix);
-            tmpColor.copy(((x + y) & 1) ? sandCB : sandCA);
-            const hsh = hashCell(game.seed, x, y);
-            if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
-            else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
-            // M2 city grid: street lines read as darker asphalt against the
-            // block interiors (lane dashes instance on the centerlines below).
-            const street = isStreetCell(x, y);
-            if (street) tmpColor.multiplyScalar(skin.streetDim);
-            // Chronicle-aware terrain (worm#66): ruins darken the floor, the
-            // solid read already includes overlay mutations via cellAt.
-            if (cellAt(game.seed, x, y, game.chron).solid) tmpColor.multiplyScalar(skin.solidDim);
-            // Ground tint under chronicle structures (worm#66): boulevards
-            // light up as neon road, reclamations heal toward the head tint,
-            // beacon pools glow, ruins stay scoured dark.
-            const gov = overlayOf(game.chron, x, y, SAFE_RADIUS);
-            if (gov) {
-              if (gov.code === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
-              else if (gov.code === OV.RUIN) tmpColor.multiplyScalar(0.62);
-              else if (gov.code === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
-              else if (gov.code === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
-            }
-            // Issue #57: dissolve the tinted border into the horizon colour —
-            // overlay tints fade out with the terrain, never as a slab edge.
-            if (taper < 1) {
-              tmpColor.multiplyScalar(0.35 + 0.65 * taper);
-              tmpColor.lerp(matHorizon.color, 1 - taper);
-            }
-            // M2 lane dashes: cyan centerline marks along street cells on an
-            // every-other-cell dash/gap rhythm; intersections stay clear.
-            // Arena dashMat vocabulary: fog-immune basic + polygonOffset.
-            if (street && di < SAND_DASH_MAX && taper > 0.15) {
-              const colSt = x % CHUNK === 0, rowSt = y % CHUNK === 0;
-              if (!(colSt && rowSt) && (colSt ? y % 2 === 0 : x % 2 === 0)) {
-                dummy.position.set(x - cx, 0.035, y - cz);
-                dummy.rotation.set(0, 0, 0);
-                dummy.scale.set(colSt ? 0.1 : 0.62, 0.07, colSt ? 0.62 : 0.1);
-                dummy.updateMatrix();
-                sandDash.setMatrixAt(di, dummy.matrix);
-                sandDashC.set(skin.dashColor).multiplyScalar(0.35 + 0.65 * taper);
-                sandDash.setColorAt(di, sandDashC);
-                di++;
+        const chs = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
+        let di = 0;
+        // M3a ground pass — chunk-driven: solid/overlay reads come from the
+        // cached chunk payload (array lookups) instead of re-hashing cellAt/
+        // overlayOf for all 5184 tiles every focus-cell step. The tile index
+        // g stays window row-major so shadeSandFloor()'s mapping still lines
+        // up (chunk order differs, hence the explicit index).
+        for (const ch of chs) {
+          for (let ly = 0; ly < CHUNK; ly++) {
+            for (let lx = 0; lx < CHUNK; lx++) {
+              const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
+              if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
+              const i = ly * CHUNK + lx;
+              const g = (y - y0) * SAND_WIN + (x - x0);
+              // Issue #57: dissolve the window border. Chebyshev distance from
+              // the window edge, smoothstepped over the outer SAND_TAPER cells:
+              // tiles shrink, darken, and melt into the horizon-plane colour so
+              // the streamed ground reads as terrain fading into fog — never as
+              // a rectangular slab edge (scene fog alone is too weak out there).
+              const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
+              let taper = 1;
+              if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+              const shrink = 0.3 + 0.7 * taper;
+              dummy.position.set(x - cx, -0.25 * shrink, y - cz);   // tile top stays at y=0; taper opens gaps, not a cliff
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(0.96 * shrink, 0.5 * shrink, 0.96 * shrink);
+              dummy.updateMatrix();
+              sandGround.setMatrixAt(g, dummy.matrix);
+              tmpColor.copy(((x + y) & 1) ? sandCB : sandCA);
+              const hsh = hashCell(game.seed, x, y);
+              if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
+              else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
+              // M2 city grid: street lines read as darker asphalt against the
+              // block interiors (lane dashes instance on the centerlines below).
+              const street = isStreetCell(x, y);
+              if (street) tmpColor.multiplyScalar(skin.streetDim);
+              // M3a: solid + overlay tints read straight from the chunk
+              // payload — the stream decodes cellAt/overlayOf once per chunk,
+              // same values the sensors see, no per-tile re-hash.
+              if (ch.solid[i]) tmpColor.multiplyScalar(skin.solidDim);
+              const ovc = ch.overlay[i];
+              if (ovc) {
+                if (ovc === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
+                else if (ovc === OV.RUIN) tmpColor.multiplyScalar(0.62);
+                else if (ovc === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
+                else if (ovc === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
               }
+              // Issue #57: dissolve the tinted border into the horizon colour —
+              // overlay tints fade out with the terrain, never as a slab edge.
+              if (taper < 1) {
+                tmpColor.multiplyScalar(0.35 + 0.65 * taper);
+                tmpColor.lerp(matHorizon.color, 1 - taper);
+              }
+              // M2 lane dashes: cyan centerline marks along street cells on an
+              // every-other-cell dash/gap rhythm; intersections stay clear.
+              // Arena dashMat vocabulary: fog-immune basic + polygonOffset.
+              if (street && di < SAND_DASH_MAX && taper > 0.15) {
+                const colSt = x % CHUNK === 0, rowSt = y % CHUNK === 0;
+                if (!(colSt && rowSt) && (colSt ? y % 2 === 0 : x % 2 === 0)) {
+                  dummy.position.set(x - cx, 0.035, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(colSt ? 0.1 : 0.62, 0.07, colSt ? 0.62 : 0.1);
+                  dummy.updateMatrix();
+                  sandDash.setMatrixAt(di, dummy.matrix);
+                  sandDashC.set(skin.dashColor).multiplyScalar(0.35 + 0.65 * taper);
+                  sandDash.setColorAt(di, sandDashC);
+                  di++;
+                }
+              }
+              // Cache the linear base color; shadeSandFloor() is the single
+              // color path (base + trail/residue tints) for rebuild AND frame.
+              sandBase[g * 3] = tmpColor.r;
+              sandBase[g * 3 + 1] = tmpColor.g;
+              sandBase[g * 3 + 2] = tmpColor.b;
             }
-            // Cache the linear base color; shadeSandFloor() is the single
-            // color path (base + trail/residue tints) for rebuild AND frame.
-            sandBase[gi * 3] = tmpColor.r;
-            sandBase[gi * 3 + 1] = tmpColor.g;
-            sandBase[gi * 3 + 2] = tmpColor.b;
-            gi++;
           }
         }
         sandGround.count = SAND_N;
@@ -397,22 +406,23 @@ import { createPostFx } from './postfx.js';
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
+        // M3a: three passes per chunk — chronicle structures (per-cell),
+        // merged building boxes + window lights, decor props.
         let bi = 0, pi = 0, wi = 0;
         sandOvCount = 0;
-        for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
+        for (const ch of chs) {
+          // Pass 1: chronicle structures own their cell — the base block/prop
+          // is suppressed so monument, ruin and boulevard read as
+          // architecture, not noise.
           for (let ly = 0; ly < CHUNK; ly++) {
             for (let lx = 0; lx < CHUNK; lx++) {
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
               if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
               const i = ly * CHUNK + lx;
-              // ---- World Scribe (worm#66): a chronicle structure owns this
-              // cell. Same deterministic footprints the sensors read through
-              // cellAt/cellBlocked — the base block/prop is suppressed so
-              // monument, ruin and boulevard read as architecture, not noise.
-              const ov = ch.overlay ? ch.overlay[i] : 0;
-              if (ov) {
-                sandOvCount++;
-                const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
+              const ov = ch.overlay[i];
+              if (!ov) continue;
+              sandOvCount++;
+              const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
                 if (ov === OV.RUIN) {
                   // Crash site: overgrown, half-collapsed ruin block — some
                   // still spark (live current in the debris).
@@ -565,40 +575,53 @@ import { createPostFx } from './postfx.js';
                   }
                 }
                 continue;
-              }
-              // Issue #57 edge dissolve (same curve as the ground tiles):
-              // skyline blocks/props shrink + melt into the horizon at the
-              // window border, or they'd silhouette the rectangular edge.
-              const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
-              let taper = 1;
-              if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
-              const shrink = 0.3 + 0.7 * taper;
-              if (ch.solid[i]) {
-                if (bi >= SAND_BLOCK_MAX) continue;
-                const v = ch.variant[i];
-                const h = (0.9 + v * 0.45) * shrink;
-                const w = (0.86 + (v & 1) * 0.06) * shrink;
-                dummy.position.set(x - cx, h / 2 - 0.02, y - cz);   // base anchored
-                dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
-                dummy.scale.set(w, h, w);
-                dummy.updateMatrix();
-                sandBlocks.setMatrixAt(bi, dummy.matrix);
-                if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
-                else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
-                if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
-                sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
-                bi++;
-                // M2 window lights: deterministic per (cell, face) — cubes on
-                // building faces that look onto open ground (street / sidewalk
-                // / plaza), warm-biased skin palette, a few on the flicker rig.
-                // Tapered edge cells are skipped (shrunk faces would float them).
-                if (taper === 1 && wi < SAND_WIN_MAX) {
-                  const fH = 0.9 + v * 0.45;                        // face height (shrink === 1)
-                  const fOff = (0.86 + (v & 1) * 0.06) * 0.5 + 0.03; // wall face + poke-out
+            }
+          }
+          // Pass 2: merged building boxes (M3a). makeChunk greedy-merged
+          // same-variant runs at decode time — one instance per box instead
+          // of one per cell, ~4x fewer shadow casters in the window. Windows
+          // ride box borders: in-span neighbours are solid by construction,
+          // so only border cells probe cellSolid (~80% fewer probes).
+          for (const b of ch.boxes) {
+            const ccx = ch.cx * CHUNK + ((b.x0 + b.x1) >> 1);
+            const ccy = ch.cy * CHUNK + ((b.y0 + b.y1) >> 1);
+            const edge = Math.min(ccx - x0, x0 + SAND_WIN - 1 - ccx, ccy - y0, y0 + SAND_WIN - 1 - ccy);
+            let taper = 1;
+            if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+            const shrink = 0.3 + 0.7 * taper;
+            if (bi >= SAND_BLOCK_MAX) continue;
+            const v = b.v;
+            const h = (0.9 + v * 0.45) * shrink;
+            const sxw = (b.x1 - b.x0 + 1) * 0.94 * shrink;
+            const szw = (b.y1 - b.y0 + 1) * 0.94 * shrink;
+            dummy.position.set(ccx - cx, h / 2 - 0.02, ccy - cz);   // base anchored
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sxw, h, szw);
+            dummy.updateMatrix();
+            sandBlocks.setMatrixAt(bi, dummy.matrix);
+            if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+            else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
+            // Per-box shade jitter: merged walls keep a little grain.
+            sandRock.multiplyScalar(0.94 + ((hashCell(game.seed ^ 0x51c3, ccx, ccy) >>> 4) & 15) * 0.008);
+            if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+            sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
+            bi++;
+            // M2 window lights ride the box borders — same deterministic
+            // per-(cell,face) hash, warm-biased palette, flicker rig.
+            if (taper === 1 && wi < SAND_WIN_MAX) {
+              const fH = 0.9 + v * 0.45;                           // face height (shrink === 1)
+              const faceX = sxw * 0.5 + 0.03, faceZ = szw * 0.5 + 0.03;
+              for (let wby = b.y0; wby <= b.y1; wby++) {
+                for (let wbx = b.x0; wbx <= b.x1 && wi < SAND_WIN_MAX; wbx++) {
+                  const wx = ch.cx * CHUNK + wbx, wcy = ch.cy * CHUNK + wby;
                   for (let d = 0; d < 4 && wi < SAND_WIN_MAX; d++) {
-                    const nx = x + WIN_DIRS[d * 2], ny = y + WIN_DIRS[d * 2 + 1];
+                    if (d === 0 && wbx < b.x1) continue;   // neighbour in span — solid by construction
+                    if (d === 1 && wbx > b.x0) continue;
+                    if (d === 2 && wby < b.y1) continue;
+                    if (d === 3 && wby > b.y0) continue;
+                    const nx = wx + WIN_DIRS[d * 2], ny = wcy + WIN_DIRS[d * 2 + 1];
                     if (cellSolid(game.seed, nx, ny, game.chron)) continue;
-                    const wh = hashCell(game.seed ^ (0x2c1d + d * 0x733f), x, y);
+                    const wh = hashCell(game.seed ^ (0x2c1d + d * 0x733f), wx, wcy);
                     if (wh % 100 >= WIN_FACE_PCT) continue;
                     const lit = (wh >>> 7) % 100 < WIN_LIT_PCT;
                     const wpal = skin.winPalette;
@@ -606,9 +629,9 @@ import { createPostFx } from './postfx.js';
                     if (!lit) sandWinC.multiplyScalar(0.14);   // dark glass panel
                     const lat = (((wh >>> 25) % 100) / 100 - 0.5) * 0.44;
                     const wy = 0.24 + (((wh >>> 27) % 100) / 100) * Math.max(0.2, fH - 0.55);
-                    dummy.position.set(x - cx + (d === 0 ? fOff : d === 1 ? -fOff : lat),
+                    dummy.position.set(d === 0 || d === 1 ? ccx - cx + (d === 0 ? faceX : -faceX) : wx - cx + lat,
                       wy,
-                      y - cz + (d === 2 ? fOff : d === 3 ? -fOff : lat));
+                      d === 2 || d === 3 ? ccy - cz + (d === 2 ? faceZ : -faceZ) : wcy - cz + lat);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.setScalar(0.16);
                     dummy.updateMatrix();
@@ -620,7 +643,20 @@ import { createPostFx } from './postfx.js';
                     wi++;
                   }
                 }
-              } else if (ch.props[i]) {
+              }
+            }
+          }
+          // Pass 3: decor props on open, non-structure cells (unchanged look).
+          for (let ly2 = 0; ly2 < CHUNK; ly2++) {
+            for (let lx2 = 0; lx2 < CHUNK; lx2++) {
+              const i = ly2 * CHUNK + lx2;
+              if (ch.overlay[i] || !ch.props[i]) continue;
+              const x = ch.cx * CHUNK + lx2, y = ch.cy * CHUNK + ly2;
+              if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
+              const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
+              let taper = 1;
+              if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+              const shrink = 0.3 + 0.7 * taper;
                 const kind = ch.props[i];
                 const hh = ch.propH[i] / 255;
                 if (kind === 3) {
@@ -670,7 +706,6 @@ import { createPostFx } from './postfx.js';
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
                 }
-              }
             }
           }
         }

@@ -43,7 +43,6 @@ const MID_PCT: u32 = 30;
 const MID_FILL: u32 = 62;
 const BLOCK_SEED_XOR: i32 = 0x2f175c3d;
 const MID_SEED_XOR: i32 = 0x114d7a5b;
-const TOWER_SEED_XOR: i32 = 0x77c3f091;
 
 /// Port of `isStreetCell`: chunk-aligned street lines (x or y ≡ 0 mod CHUNK).
 pub fn is_street_cell(x: i32, y: i32) -> bool {
@@ -66,15 +65,17 @@ fn building_at(seed: i32, x: i32, y: i32) -> Cell {
     if t < PLAZA_PCT {
         return Cell { solid: false, variant: 0 };
     }
+    // M3a: variant is per-building (block hash bits), not per-cell — the
+    // renderer merges whole footprints into single boxes.
+    let v = (hb >> 8) & 3;
     if t < PLAZA_PCT + MID_PCT {
         let hc = hash_cell(seed ^ MID_SEED_XOR, x, y);
         if hc % 100 >= MID_FILL {
             return Cell { solid: false, variant: 0 };
         }
-        return Cell { solid: true, variant: (hc >> 8) & 3 };
+        return Cell { solid: true, variant: v };
     }
-    let ht = hash_cell(seed ^ TOWER_SEED_XOR, x, y);
-    Cell { solid: true, variant: 4 | ((ht >> 8) & 3) }
+    Cell { solid: true, variant: 4 | v }
 }
 
 /// Exact port of `hashCell` in `ui/src/sandbox.js`: 32-bit integer math only
