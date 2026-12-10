@@ -81,12 +81,13 @@ export const ARCH_REGISTRY = {
     slot: 4,
     salt: 0x1f2e3d4c,
     landmarkPct: 3,
-    structurePct: 33,
+    structurePct: 50,
     basePct: 2,
     structures: [
-      bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 2.4, 4.4, [2, 3], ["strips", "grid"], 5),
+      bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 2.6, 5.6, [2, 3], ["strips", "grid"], 5),
       bp("slab-tower", [[2, 2], [3, 3]], 1.8, 3.0, [1, 2], ["grid"], 3),
-      bp("needle", [[2, 2]], 3.2, 4.8, [3, 4], ["strips"], 2),
+      bp("needle", [[2, 2]], 3.4, 6.4, [3, 4], ["strips"], 2),
+      bp("low-rise", [[2, 2], [3, 2]], 1.2, 2.2, [1, 2], ["grid", "plain"], 4),
     ],
     landmarks: [
       bp("data-spire", [[2, 2]], 6.0, 7.6, [3, 4], ["spire"], 1, true),
