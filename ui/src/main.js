@@ -765,6 +765,13 @@ window.onload = async () => {
     }
     return window.__sandboxState();
   };
+  // Sandbox ambient-cue probe (issue #62): fire a cue by name and read the
+  // fired-cue counters back — proves the phase/transit/district triggers and
+  // their rate limits headlessly (sound production depends on autoplay state).
+  window.__sfxCue = (name) => { sfx.play(name); return sfx.cueState(); };
+  // Reactive-floor observability (issue #62): renderer-side sandboxDebug() —
+  // trail/ripple/residue stats, cue counters, district-ring state.
+  window.__sandboxDebug = () => (voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null);
   // Directed phase-through proof (review verification): drive the head
   // straight at the nearest solid cell with the pilot off. The worm must GLIDE
   // THROUGH it — head advances past, never stalls — while the renderer's phase
@@ -810,6 +817,10 @@ window.onload = async () => {
       }
       stepGame();
       if (game.gameOver) { gameOver = true; break; }
+      // Render per step (issue #62): keeps the renderer's phase-edge state in
+      // sync so the phase-through shimmer cue rides the real rising edge, and
+      // trail deposits track the driven head exactly like __stepSandbox.
+      if (rendererMode === "3d" && voxel3D) voxel3D.render(performance.now(), 1 / 60);
       const nh = game.worm[0];
       const onTarget = nh.x === target.x && nh.y === target.y;
       if (onTarget) entered = true;

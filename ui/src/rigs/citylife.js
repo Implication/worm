@@ -840,6 +840,9 @@ export function createCityLife(THREE, ctx) {
   return {
     update: updateCityLife,
     debug,
+    // Monorail meshes (issue #62): the renderer's sandbox transit cue reads
+    // their positions/visibility for the pass-by swell edge trigger.
+    trains: [trainA, trainB],
     mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, trainBodyMat, trainWinMat,
       trainRoofMat, trainDarkMat, trainHeadMat, carMat, canopyMat, thrusterMat,
       gcarMat, pedMat, pedHeadMat, sparkMat, ...droneMats],

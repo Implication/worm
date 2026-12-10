@@ -35,7 +35,7 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz, cam } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam, trail } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -199,8 +199,13 @@ export function createWeatherFx(THREE, ctx) {
     const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
     if (game.sandbox) {
       // Sandbox: the surface is the streamed terrain, not the arena board.
-      // Residue decals are grid-indexed to the arena and stay off here — the
-      // material sheen (RESIDUE_SHEEN on matSand) carries the wet read.
+      // Issue #62: residue deposits ride the world-coordinate trail field
+      // (torus ring buffer, sandbox.js) so wet/snow/lava/ash/petals/scorch
+      // tint the sandGround tiles exactly like the arena's residue decals —
+      // the material sheen (RESIDUE_SHEEN on matSand) still carries the wet
+      // read on top. Deposits are window-independent: the ring buffer is
+      // bounded by design, and panning back reveals residue still decaying.
+      if (w.residue && trail) trail.depositResidue(gx, gz, w.residue);
       // Outside the window there is no rendered ground: skip the glows.
       if (!inSandWindow(gx, gz)) return;
       const surfY = sandboxSurface(gx, gz);

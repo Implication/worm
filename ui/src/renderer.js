@@ -1,9 +1,10 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField } from './sandbox.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
+import { sfx } from './audio.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
 import { createCyberRig } from './rigs/cyber.js';
@@ -211,6 +212,59 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       let sandOvCount = 0;              // overlay cells drawn in the last rebuild (worm#66)
       let appliedSandbox = false;
 
+      // Reactive floor field (issue #62): world-coordinate torus ring buffer
+      // feeding trail/ripple/residue tints into the sand tiles below.
+      const sandTrail = createTrailField();
+      const sandBase = new Float32Array(SAND_N * 3);   // cached linear base tile colors
+      let sandShadePrev = false;                        // trailing clear pass once the field goes idle
+      // Residue tint targets per kind (index = RES_BY_NAME id): the same
+      // per-kind reads as the arena residue decals, applied as tile-color
+      // lerps scaled by deposit amount. Slot 0 = no residue (never tinted).
+      const resTints = [null,
+        new THREE.Color("#131b2b"),   // wet: dark, cool-soaked sand
+        new THREE.Color("#e8f1fb"),   // snow: whitens as it accumulates
+        new THREE.Color("#ff7a2f"),   // lava: crust glowing hotter with depth
+        new THREE.Color("#9ca3af"),   // ash: grey dusting
+        new THREE.Color("#f9a8d4"),   // petals: pink drift
+        new THREE.Color("#191310"),   // scorch: charred dark
+      ];
+      const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.68, 0.75];
+      // Ambient-cue edge state (issue #62): district-ring membership with a
+      // hysteresis band, per-train proximity, phase-episode count. Reset when
+      // sandbox mode flips so re-entry never machine-guns a cue.
+      let districtIn = null;
+      const trainNear = [false, false];
+      let prevPhaseN = 0;
+
+      // Live mood-morph tint for the streamed floor (issue #62). The sand
+      // tiles bake the theme palette at rebuild time, so a held mood would
+      // never wash the city. A per-channel multiplicative tint reproduces
+      // the palette lerp in linear space: with m = mood grid and t = theme
+      // grid, tile * (1 + (m/t - 1) * k) === lerp(t, m, k) per channel —
+      // the same blend the arena floor gets from the live `pal`. Resets to
+      // identity when the mood releases; a zero theme channel stays
+      // untouched (a multiplier cannot lift black).
+      const sandMoodA = new THREE.Color(), sandMoodB = new THREE.Color();
+      let sandTintOn = false;
+      function updateSandMoodTint(k, moodGrid, themeGrid) {
+        if (k <= 0 || !moodGrid) {
+          if (sandTintOn) {
+            matSand.color.setRGB(1, 1, 1);
+            matSandGlow.color.setRGB(1, 1, 1);
+            sandTintOn = false;
+          }
+          return;
+        }
+        sandMoodA.set(themeGrid);
+        sandMoodB.set(moodGrid);
+        const tr = sandMoodA.r > 0 ? sandMoodB.r / sandMoodA.r : 1;
+        const tg = sandMoodA.g > 0 ? sandMoodB.g / sandMoodA.g : 1;
+        const tb = sandMoodA.b > 0 ? sandMoodB.b / sandMoodA.b : 1;
+        matSand.color.setRGB(1 + (tr - 1) * k, 1 + (tg - 1) * k, 1 + (tb - 1) * k);
+        matSandGlow.color.setRGB(matSand.color.r, matSand.color.g, matSand.color.b);
+        sandTintOn = true;
+      }
+
       function ensureSandStream() {
         if (!sandStream || sandSeed !== game.seed) {
           // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
@@ -278,13 +332,20 @@ import { createWeatherFx } from './rigs/weatherfx.js';
               tmpColor.multiplyScalar(0.35 + 0.65 * taper);
               tmpColor.lerp(matHorizon.color, 1 - taper);
             }
-            sandGround.setColorAt(gi, tmpColor);
+            // Cache the linear base color; shadeSandFloor() is the single
+            // color path (base + trail/residue tints) for rebuild AND frame.
+            sandBase[gi * 3] = tmpColor.r;
+            sandBase[gi * 3 + 1] = tmpColor.g;
+            sandBase[gi * 3 + 2] = tmpColor.b;
             gi++;
           }
         }
         sandGround.count = SAND_N;
         sandGround.instanceMatrix.needsUpdate = true;
-        if (sandGround.instanceColor) sandGround.instanceColor.needsUpdate = true;
+        // Publish the new origin BEFORE shading: shadeSandFloor() maps tiles
+        // to world cells through sandOX/sandOY for the trail/residue reads.
+        sandOX = hx; sandOY = hy;
+        shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
         let bi = 0, pi = 0;
@@ -535,7 +596,31 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         if (sandBlocks.instanceColor) sandBlocks.instanceColor.needsUpdate = true;
         sandGlow.instanceMatrix.needsUpdate = true;
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
-        sandOX = hx; sandOY = hy;
+      }
+
+      // Per-frame sand floor color path (issue #62): cached base tile colors
+      // (written by rebuildSandWindow) + reactive trail energy (CYBER-gated,
+      // arena parity: lerp toward cyberTrail at te*0.55) + weather residue
+      // tints (theme-agnostic, like the arena decals). Allocation-free: one
+      // reused scratch color, plain typed-array reads.
+      function shadeSandFloor() {
+        const x0 = sandOX - SAND_HALF, y0 = sandOY - SAND_HALF;
+        const cyber = game.env.theme === "CYBER";
+        for (let y = y0; y < y0 + SAND_WIN; y++) {
+          for (let x = x0; x < x0 + SAND_WIN; x++) {
+            const gi = (y - y0) * SAND_WIN + (x - x0);
+            const ci = gi * 3;
+            tmpColor.setRGB(sandBase[ci], sandBase[ci + 1], sandBase[ci + 2]);
+            if (cyber) {
+              const te = sandTrail.energyAt(x, y);
+              if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
+            }
+            const rk = sandTrail.resKindAt(x, y);
+            if (rk) tmpColor.lerp(resTints[rk], sandTrail.resAmtAt(x, y) * resTintGain[rk]);
+            sandGround.setColorAt(gi, tmpColor);
+          }
+        }
+        if (sandGround.instanceColor) sandGround.instanceColor.needsUpdate = true;
       }
 
       function updateSandbox() {
@@ -570,6 +655,11 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
         } else {
           sandStream = null; sandSeed = NaN;
+          // Reset the ambient-cue edge state (issue #62) so re-entering the
+          // sandbox never machine-guns a district/transit/phase cue.
+          districtIn = null;
+          trainNear[0] = trainNear[1] = false;
+          prevPhaseN = 0;
           // Hide phase ghosts immediately instead of waiting for the next
           // frame's updatePhaseGhosts to notice sandbox is off.
           for (const g of phasePool) {
@@ -1618,7 +1708,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
       // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
-      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam });
+      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, trail: sandTrail });
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
@@ -1712,8 +1802,16 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         }
         dustDirty = true;
         // Big bursts (eat / death) kick off a floor ripple; sparks don't.
-        // (Arena floor only — the sandbox window has no trail/ripple field.)
-        if (power >= 0.9 && !game.sandbox) ripples.push({ x: gx, y: gy, t: performance.now() });
+        // Arena: board-indexed ripple list. Sandbox (issue #62): the
+        // world-coordinate trail field — same square wavefronts on the torus,
+        // CYBER-gated like the arena's reactive floor.
+        if (power >= 0.9) {
+          if (game.sandbox) {
+            if (game.env.theme === "CYBER") sandTrail.ripple(gx, gy, performance.now());
+          } else {
+            ripples.push({ x: gx, y: gy, t: performance.now() });
+          }
+        }
       }
 
       function death(seg) {
@@ -1870,6 +1968,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // so play looks unchanged; Free Cam pans keep light/shadow/weather
         // aligned with the streamed view instead of dragging along the worm.
         const sandOn = !!game.sandbox;
+        const isCyber = game.env.theme === "CYBER";
         if (sandOn !== appliedSandbox) { appliedSandbox = sandOn; applySandboxMode(sandOn); }
         if (sandOn) {
           updateSandbox();
@@ -1883,6 +1982,45 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           // spawn; farther out it would float over empty streamed terrain.
           const hCell = game.worm[0];
           decorGroup.visible = !hCell || Math.hypot(hCell.x - cx, hCell.y - cz) < 40;
+
+          // Reactive floor (issue #62): deposit under the head (arena parity:
+          // unconditional 1, CYBER-gated), advance ripples + decay, and
+          // re-shade the window only while the field is alive — plus one
+          // trailing pass that clears the last tint. Residue deposits ride in
+          // from the weather rig's landings (onLand → trail.depositResidue).
+          if (isCyber && game.worm.length) sandTrail.deposit(game.worm[0].x, game.worm[0].y);
+          const trailActive = sandTrail.update(ts, dt);
+          if (trailActive || sandShadePrev) shadeSandFloor();
+          sandShadePrev = trailActive;
+
+          // District-boundary chime (issue #62): crossing the decor ring's
+          // 40-cell radius in either direction. Hysteresis deadband: once
+          // inside, stay inside until dist > 41; once outside, only re-enter
+          // below 39 — a worm idling on the line never machine-guns the cue.
+          // The first frame only seeds state (no chirp on toggle).
+          if (hCell) {
+            const dist = Math.hypot(hCell.x - cx, hCell.y - cz);
+            const inside = districtIn === null ? dist < 40 : (districtIn ? dist < 41 : dist < 39);
+            if (districtIn !== null && inside !== districtIn) sfx.play("district");
+            districtIn = inside;
+          }
+
+          // Transit pass-by swell (issue #62): the origin district's monorails
+          // are the only moving traffic — one soft noise swell per approach
+          // (edge-triggered per train, sfx-throttled). EERIE stalled trains
+          // stay silent: dead city, no whoosh.
+          const brokenCity = !!(WEATHER_REGISTRY[game.env.weather] || {}).brokenCity;
+          if (isCyber && !brokenCity && game.worm.length) {
+            const hx = game.worm[0].x - cx, hz = game.worm[0].y - cz;
+            for (let ti = 0; ti < 2; ti++) {
+              const tr = cityLife.trains[ti];
+              const near = tr.visible && Math.hypot(hx - tr.position.x, hz - tr.position.z) < 3.2;
+              if (near && !trainNear[ti]) sfx.play("transit");
+              trainNear[ti] = near;
+            }
+          } else {
+            trainNear[0] = trainNear[1] = false;
+          }
         }
         const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
@@ -1905,6 +2043,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             curAtm = themeAtm;
             applyMoodColors(themePal, themeAtm);
           }
+          // Live mood wash on the streamed floor (issue #62): the sand tiles
+          // bake the theme palette at rebuild time, so the mood rides here as
+          // a multiplicative material tint instead (see updateSandMoodTint).
+          if (sandOn) updateSandMoodTint(moodK, moodK > 0 && m ? m.palette.grid : null, themePal.grid);
           livePal = pal;
           updateCreatureGlow();
         }
@@ -1912,7 +2054,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // Occupancy for per-block ambient occlusion: occupants darken their own
         // tile plus the four neighbors (Minecraft-style smooth contact shading).
         // Arena-only: the sandbox ground window shades itself at rebuild time.
-        const isCyber = game.env.theme === "CYBER";
+        // (`isCyber` is hoisted to the top of render() — issue #62.)
         if (!sandOn) {
           occ.fill(0);
           const mark = (x, y, v) => {
@@ -1988,6 +2130,16 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         const glide = 1 - Math.exp(-dt * 16);
         let bodyCount = 0;
         refreshPhaseFlags(); // phase-zone membership for this frame (pooled)
+        // Phase-through shimmer (issue #62): one soft sparkle on the episode
+        // rising edge (the head starts phasing), not per segment — boundary
+        // flicker is sfx-throttled anyway.
+        if (game.sandbox) {
+          const pn = phaseIdx.length;
+          if (pn > 0 && prevPhaseN === 0) sfx.play("phase");
+          prevPhaseN = pn;
+        } else if (prevPhaseN !== 0) {
+          prevPhaseN = 0;
+        }
         for (let i = 0; i < n; i++) {
           const seg = game.worm[i];
           const tx = seg.x - cx, tz = seg.y - cz;
@@ -2464,6 +2616,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             phaseMode: sandboxSkin(game.env.theme).phase.mode,
             phaseCells: phaseCells,
             ghostsVisible: phaseGhostCount,
+            // Reactive floor + ambient cues (issue #62 observability).
+            trail: sandTrail.stats(),
+            cues: sfx.cueState(),
+            districtIn,
           };
         },
       };
