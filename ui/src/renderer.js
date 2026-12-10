@@ -253,9 +253,15 @@ import { createPostFx } from './postfx.js';
       sandPlumes.count = 0;
       // Street life (worm#86): parked cars + pedestrians on district avenue/
       // plaza cells — static per rebuild (deterministic, seed-stable), unlit so
-      // they read against the night ground like the neon above them.
-      const SAND_CAR_MAX = 256;
-      const SAND_PERSON_MAX = 200;
+      // they read against the night ground like the neon above them. Pass 7
+      // densifies the street layer: car light strips, curb lamps, lane dashes
+      // and a per-frame ground-traffic pool sharing the same material.
+      const SAND_CAR_MAX = 640;
+      const SAND_PERSON_MAX = 384;
+      const SAND_CARLIGHT_MAX = 512;
+      const SAND_LAMP_MAX = 512;
+      const SAND_MARK_MAX = 640;
+      const SAND_TRAFFIC_MAX = 320;
       const matStreetLife = new THREE.MeshBasicMaterial({ toneMapped: false });
       const sandCars = new THREE.InstancedMesh(box, matStreetLife, SAND_CAR_MAX);
       sandCars.frustumCulled = false;
@@ -265,9 +271,28 @@ import { createPostFx } from './postfx.js';
       sandPeople.frustumCulled = false;
       sandPeople.visible = false;
       sandPeople.count = 0;
+      const sandCarLights = new THREE.InstancedMesh(box, matStreetLife, SAND_CARLIGHT_MAX);
+      sandCarLights.frustumCulled = false;
+      sandCarLights.visible = false;
+      sandCarLights.count = 0;
+      const sandLamps = new THREE.InstancedMesh(box, matStreetLife, SAND_LAMP_MAX);
+      sandLamps.frustumCulled = false;
+      sandLamps.visible = false;
+      sandLamps.count = 0;
+      const sandMarks = new THREE.InstancedMesh(box, matStreetLife, SAND_MARK_MAX);
+      sandMarks.frustumCulled = false;
+      sandMarks.visible = false;
+      sandMarks.count = 0;
+      const sandTraffic = new THREE.InstancedMesh(box, matStreetLife, SAND_TRAFFIC_MAX);
+      sandTraffic.frustumCulled = false;
+      sandTraffic.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      sandTraffic.visible = false;
+      sandTraffic.count = 0;
       const CAR_BODY = [0x394a6b, 0x5b3a68, 0x3a6b58, 0x6b3a3a, 0x494a5e, 0x2c3a4d];
       const CAR_GLASS = 0x9fd8ff;
       const COAT = [0x6b5a8a, 0x8a5f5f, 0x5f8a6b, 0x8a7a5f, 0x5f6b8a, 0x7a5f6b];
+      const TRAFFIC_BODY = [0x5a76a8, 0x8a5a9e, 0x5aa886, 0xa85a5a, 0x6e7099, 0x4a8aa8];
+      const LAMP_COL = [0x6fe3ff, 0x6fe3ff, 0xff5fd0, 0xffd9a0, 0xcfe8ff];
       // Monorail trains (worm#86): voxel consists gliding along the elevated
       // deck lines, re-derived every frame from the camera focus. Overhead
       // cables (worm#86): static thin spans strung between nearby tall towers
@@ -286,10 +311,10 @@ import { createPostFx } from './postfx.js';
       sandCables.visible = false;
       sandCables.count = 0;
       const TRAIN_COL = 0xa8b4d8;
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandTrains, sandCables);
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
-      const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color(), sandTrainC = new THREE.Color();
+      const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color(), sandTrainC = new THREE.Color(), sandTrafficC = new THREE.Color();
       const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
       const sandStructBody = new THREE.Color(), sandStructEdge = new THREE.Color();  // structure facade scratch (worm#83)
       let sandStream = null, sandSeed = NaN;
@@ -338,7 +363,7 @@ import { createPostFx } from './postfx.js';
         structCutMark.fill(0); prevStructCutMark.fill(0);
         sandTowers.count = 0; sandTowerCut.count = 0; sandCaps.count = 0; sandStrips.count = 0;
         sandWindows.count = 0;
-        sandCars.count = 0; sandPeople.count = 0; sandCables.count = 0; sandTrains.count = 0;
+        sandCars.count = 0; sandPeople.count = 0; sandCarLights.count = 0; sandLamps.count = 0; sandMarks.count = 0; sandTraffic.count = 0; sandCables.count = 0; sandTrains.count = 0;
         sandPlumes.count = 0;
       }
 
@@ -513,7 +538,7 @@ import { createPostFx } from './postfx.js';
         structDrawn.clear();
         structCount = 0; landmarkCount = 0;
         structSlotCount = 0; structCellMap.clear();
-        let bi = 0, pi = 0, ti = 0, cari = 0, pepi = 0;
+        let bi = 0, pi = 0, ti = 0, cari = 0, cli = 0, pepi = 0, lmpi = 0, mki = 0;
         sandOvCount = 0;
         // Collect one generated structure into the kit pool (worm#83): the
         // writer pass (writeTowerKits) turns the slot into tiered setback
@@ -928,61 +953,128 @@ import { createPostFx } from './postfx.js';
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
                 }
-                // Street life (worm#86): parked cars ride the avenue cells,
-                // pedestrians cross the avenues and plazas. Deterministic per
-                // cell and static for the window's lifetime — the city reads
-                // occupied without a per-frame traffic sim.
+                // Street life (worm#86 pass 7): denser parked traffic with
+                // head/tail light strips, more pedestrians, curb lamps and
+                // lane dashes — all deterministic per cell and static for the
+                // window's lifetime. Moving traffic is the per-frame pool.
                 const distr = districtOf(game.seed, x, y, obs);
-                if (distr === DIST.AVENUE && cari < SAND_CAR_MAX - 1) {
-                  const avStep = avenueStep(obs);
-                  const carHash = hashCell(game.seed ^ 0x51de51de, x, y);
-                  if (avStep > 0 && (carHash % 100) < 8) {
-                    const alongX = (y % avStep === 0);
-                    const carSide = ((carHash >>> 8) & 1) ? 0.26 : -0.26;
-                    const carWX = x - cx + (alongX ? 0 : carSide);
-                    const carWZ = y - cz + (alongX ? carSide : 0);
-                    const carRot = alongX ? 0 : Math.PI / 2;
-                    dummy.position.set(carWX, 0.13 + gy, carWZ);
-                    dummy.rotation.set(0, carRot, 0);
-                    dummy.scale.set(0.72, 0.22, 0.4);
-                    dummy.updateMatrix();
-                    sandCars.setMatrixAt(cari, dummy.matrix);
-                    const bodyCol = CAR_BODY[(carHash >>> 4) % CAR_BODY.length];
-                    sandCarsC.set(bodyCol).multiplyScalar(0.55);
-                    sandCars.setColorAt(cari, sandCarsC);
-                    cari++;
-                    dummy.position.set(carWX, 0.3 + gy, carWZ);
-                    dummy.rotation.set(0, carRot, 0);
-                    dummy.scale.set(0.36, 0.14, 0.34);
-                    dummy.updateMatrix();
-                    sandCars.setMatrixAt(cari, dummy.matrix);
-                    sandCarsC.set(CAR_GLASS).multiplyScalar(((carHash >>> 12) & 1) ? 0.7 : 0.28);
-                    sandCars.setColorAt(cari, sandCarsC);
-                    cari++;
-                  }
+                const avStep = avenueStep(obs);
+                const isAv = distr === DIST.AVENUE;
+                const carHash = hashCell(game.seed ^ 0x51de51de, x, y);
+                let cellHasCar = false;
+                if (isAv && avStep > 0 && (carHash % 100) < 19 && cari < SAND_CAR_MAX - 3 && cli < SAND_CARLIGHT_MAX - 2) {
+                  const alongX = (((y % avStep) + avStep) % avStep === 0);
+                  const carSide = ((carHash >>> 8) & 1) ? 0.4 : -0.4;
+                  const carWX = x - cx + (alongX ? 0 : carSide);
+                  const carWZ = y - cz + (alongX ? carSide : 0);
+                  const carRot = alongX ? 0 : Math.PI / 2;
+                  const faceDir = ((carHash >>> 10) & 1) ? 1 : -1;
+                  dummy.position.set(carWX, 0.13 + gy, carWZ);
+                  dummy.rotation.set(0, carRot, 0);
+                  dummy.scale.set(0.72, 0.22, 0.26);
+                  dummy.updateMatrix();
+                  sandCars.setMatrixAt(cari, dummy.matrix);
+                  sandCarsC.set(CAR_BODY[(carHash >>> 4) % CAR_BODY.length]).multiplyScalar(0.72);
+                  sandCars.setColorAt(cari, sandCarsC);
+                  cari++;
+                  dummy.position.set(carWX, 0.3 + gy, carWZ);
+                  dummy.rotation.set(0, carRot, 0);
+                  dummy.scale.set(0.36, 0.14, 0.22);
+                  dummy.updateMatrix();
+                  sandCars.setMatrixAt(cari, dummy.matrix);
+                  sandCarsC.set(CAR_GLASS).multiplyScalar(((carHash >>> 12) & 1) ? 0.7 : 0.28);
+                  sandCars.setColorAt(cari, sandCarsC);
+                  cari++;
+                  // head/tail light strips at the bumpers
+                  const lfx = alongX ? faceDir * 0.37 : 0;
+                  const lfz = alongX ? 0 : faceDir * 0.37;
+                  dummy.position.set(carWX + lfx, 0.14 + gy, carWZ + lfz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(alongX ? 0.05 : 0.2, 0.06, alongX ? 0.2 : 0.05);
+                  dummy.updateMatrix();
+                  sandCarLights.setMatrixAt(cli, dummy.matrix);
+                  sandCarsC.set(0xffe9b8);
+                  sandCarLights.setColorAt(cli, sandCarsC);
+                  cli++;
+                  dummy.position.set(carWX - lfx, 0.14 + gy, carWZ - lfz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(alongX ? 0.05 : 0.2, 0.06, alongX ? 0.2 : 0.05);
+                  dummy.updateMatrix();
+                  sandCarLights.setMatrixAt(cli, dummy.matrix);
+                  sandCarsC.set(0xff4466);
+                  sandCarLights.setColorAt(cli, sandCarsC);
+                  cli++;
+                  cellHasCar = true;
                 }
                 if ((distr === DIST.AVENUE || distr === DIST.PLAZA) && pepi < SAND_PERSON_MAX - 1) {
                   const perHash = hashCell(game.seed ^ 0x9e7f3a1, x, y);
-                  if ((perHash % 100) < 5) {
+                  if ((perHash % 100) < 13) {
                     const perWX = x - cx + (((perHash >>> 6) % 5) - 2) * 0.15;
                     const perWZ = y - cz + (((perHash >>> 9) % 5) - 2) * 0.15;
                     const coat = COAT[(perHash >>> 12) % COAT.length];
-                    dummy.position.set(perWX, 0.2 + gy, perWZ);
+                    const hScale = 0.85 + ((perHash >>> 15) % 4) * 0.1;
+                    dummy.position.set(perWX, 0.05 + 0.15 * hScale + gy, perWZ);
                     dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.16, 0.3, 0.13);
+                    dummy.scale.set(0.16, 0.3 * hScale, 0.13);
                     dummy.updateMatrix();
                     sandPeople.setMatrixAt(pepi, dummy.matrix);
-                    sandPeopleC.set(coat).multiplyScalar(0.6);
+                    sandPeopleC.set(coat).multiplyScalar(0.8);
                     sandPeople.setColorAt(pepi, sandPeopleC);
                     pepi++;
-                    dummy.position.set(perWX, 0.42 + gy, perWZ);
+                    dummy.position.set(perWX, 0.12 + 0.3 * hScale + gy, perWZ);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.12, 0.12, 0.12);
                     dummy.updateMatrix();
                     sandPeople.setMatrixAt(pepi, dummy.matrix);
-                    sandPeopleC.set(coat).multiplyScalar(1.25);
+                    sandPeopleC.set(coat).multiplyScalar(1.35);
                     sandPeople.setColorAt(pepi, sandPeopleC);
                     pepi++;
+                  }
+                }
+                // Curb lamps: every fourth avenue cell (hash-thinned), skipped
+                // where a car already parks — dark pole at the curb, neon head.
+                if (isAv && !cellHasCar && avStep > 0 && lmpi < SAND_LAMP_MAX - 1) {
+                  const lampHash = hashCell(game.seed ^ 0x1a49e7, x, y);
+                  const lampAlongX = (((y % avStep) + avStep) % avStep === 0);
+                  const alongCoord = lampAlongX ? x : y;
+                  if ((((alongCoord % 4) + 4) % 4) === 1 && (lampHash % 100) < 85) {
+                    const lampSide = ((lampHash >>> 8) & 1) ? 0.47 : -0.47;
+                    const poleOff = lampAlongX ? 0 : lampSide;
+                    const poleCross = lampAlongX ? lampSide : 0;
+                    dummy.position.set(x - cx + poleOff, 0.75 + gy, y - cz + poleCross);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.06, 1.5, 0.06);
+                    dummy.updateMatrix();
+                    sandLamps.setMatrixAt(lmpi, dummy.matrix);
+                    sandCarsC.set(0x2a3352);
+                    sandLamps.setColorAt(lmpi, sandCarsC);
+                    lmpi++;
+                    dummy.position.set(x - cx + poleOff * 0.66, 1.5 + gy, y - cz + poleCross * 0.66);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.16, 0.1, 0.16);
+                    dummy.updateMatrix();
+                    sandLamps.setMatrixAt(lmpi, dummy.matrix);
+                    sandCarsC.set(LAMP_COL[(lampHash >>> 11) % LAMP_COL.length]);
+                    sandLamps.setColorAt(lmpi, sandCarsC);
+                    lmpi++;
+                  }
+                }
+                // Lane dashes down each avenue centreline (junctions clear).
+                if (isAv && avStep > 0 && mki < SAND_MARK_MAX - 1) {
+                  const fxm = (((x % avStep) + avStep) % avStep);
+                  const fym = (((y % avStep) + avStep) % avStep);
+                  const markAlongX = fym === 0;
+                  const junction = fxm === 0 && fym === 0;
+                  const hasDash = markAlongX ? (fxm % 2 === 0) : (fym % 2 === 0);
+                  if (!junction && hasDash) {
+                    dummy.position.set(x - cx, 0.03 + gy, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(markAlongX ? 0.5 : 0.1, 0.03, markAlongX ? 0.1 : 0.5);
+                    dummy.updateMatrix();
+                    sandMarks.setMatrixAt(mki, dummy.matrix);
+                    sandCarsC.set(0x77809f);
+                    sandMarks.setColorAt(mki, sandCarsC);
+                    mki++;
                   }
                 }
               }
@@ -997,10 +1089,19 @@ import { createPostFx } from './postfx.js';
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
         sandCars.count = cari;
         sandPeople.count = pepi;
+        sandCarLights.count = cli;
+        sandLamps.count = lmpi;
+        sandMarks.count = mki;
         sandCars.instanceMatrix.needsUpdate = true;
         if (sandCars.instanceColor) sandCars.instanceColor.needsUpdate = true;
         sandPeople.instanceMatrix.needsUpdate = true;
         if (sandPeople.instanceColor) sandPeople.instanceColor.needsUpdate = true;
+        sandCarLights.instanceMatrix.needsUpdate = true;
+        if (sandCarLights.instanceColor) sandCarLights.instanceColor.needsUpdate = true;
+        sandLamps.instanceMatrix.needsUpdate = true;
+        if (sandLamps.instanceColor) sandLamps.instanceColor.needsUpdate = true;
+        sandMarks.instanceMatrix.needsUpdate = true;
+        if (sandMarks.instanceColor) sandMarks.instanceColor.needsUpdate = true;
         towerCount = ti;
         // worm#61: spatial index for the cutaway pass, then first kit write
         // (towers render in the same frame the window rebuilds). worm#83:
@@ -1500,6 +1601,127 @@ import { createPostFx } from './postfx.js';
         if (sandTrains.instanceColor) sandTrains.instanceColor.needsUpdate = true;
       }
 
+      // Ground traffic (worm#86 pass 7): voxel cars gliding both directions
+      // along EVERY avenue line, re-derived per frame from the camera focus
+      // (same streaming model as the monorail). Each line gets two lanes with
+      // 1-2 cars apiece; head/tail light strips keep them readable at night.
+      // Deterministic per line: direction, count, phase and speed from the hash.
+      function updateSandTraffic(ts) {
+        sandTraffic.count = 0;
+        if (!game.sandbox) return;
+        const obs = game.env.obstacles;
+        const av = avenueStep(obs);
+        if (av <= 0 || !districtActive(obs)) return;
+        const strata = sandboxSkin(game.env.theme).groundY || null;
+        const seed = game.seed;
+        const t = ts * 0.001;
+        const span = 2 * SAND_HALF;
+        let ti = 0;
+        const kLo = Math.ceil((sandOY - SAND_HALF) / av), kHi = Math.floor((sandOY + SAND_HALF) / av);
+        for (let k = kLo; k <= kHi && ti < SAND_TRAFFIC_MAX - 3; k++) {
+          const wy = k * av;
+          const h = hashCell(seed ^ 0x7caff1c, k, 0);
+          for (let lane = 0; lane < 2 && ti < SAND_TRAFFIC_MAX - 3; lane++) {
+            const dir = lane === 0 ? 1 : -1;
+            const laneZ = wy - cz + dir * 0.16;
+            const nCars = 1 + ((h >>> (4 + lane * 3)) % 2);
+            for (let c = 0; c < nCars && ti < SAND_TRAFFIC_MAX - 3; c++) {
+              const phase = ((h >>> (8 + lane * 4 + c * 2)) % 1000) / 1000;
+              const speed = 2.6 + ((h >>> (17 + lane * 2 + c)) % 7) * 0.45;
+              const glide = phase * span + dir * speed * t;
+              const headX = cam.target.x - SAND_HALF + ((glide % span) + span) % span;
+              const gy = strata ? groundYAt(seed, Math.round(headX + cx), wy, strata) : 0;
+              const rot = dir > 0 ? 0 : Math.PI;
+              dummy.position.set(headX, 0.13 + gy, laneZ);
+              dummy.rotation.set(0, rot, 0);
+              dummy.scale.set(0.68, 0.22, 0.24);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(TRAFFIC_BODY[(h >>> (20 + c * 3)) % TRAFFIC_BODY.length]);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+              dummy.position.set(headX - dir * 0.08, 0.3 + gy, laneZ);
+              dummy.rotation.set(0, rot, 0);
+              dummy.scale.set(0.34, 0.14, 0.22);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(CAR_GLASS).multiplyScalar(0.5);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+              dummy.position.set(headX + dir * 0.35, 0.14 + gy, laneZ);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(0.05, 0.06, 0.2);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(0xffe9b8);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+              dummy.position.set(headX - dir * 0.35, 0.14 + gy, laneZ);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(0.05, 0.06, 0.2);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(0xff4466);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+            }
+          }
+        }
+        const kLo2 = Math.ceil((sandOX - SAND_HALF) / av), kHi2 = Math.floor((sandOX + SAND_HALF) / av);
+        for (let k = kLo2; k <= kHi2 && ti < SAND_TRAFFIC_MAX - 3; k++) {
+          const wx = k * av;
+          const h = hashCell(seed ^ 0x7caff1c, k, 1);
+          for (let lane = 0; lane < 2 && ti < SAND_TRAFFIC_MAX - 3; lane++) {
+            const dir = lane === 0 ? 1 : -1;
+            const laneX = wx - cx + dir * 0.16;
+            const nCars = 1 + ((h >>> (4 + lane * 3)) % 2);
+            for (let c = 0; c < nCars && ti < SAND_TRAFFIC_MAX - 3; c++) {
+              const phase = ((h >>> (8 + lane * 4 + c * 2)) % 1000) / 1000;
+              const speed = 2.6 + ((h >>> (17 + lane * 2 + c)) % 7) * 0.45;
+              const glide = phase * span + dir * speed * t;
+              const headZ = cam.target.z - SAND_HALF + ((glide % span) + span) % span;
+              const gy = strata ? groundYAt(seed, wx, Math.round(headZ + cz), strata) : 0;
+              const rot = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+              dummy.position.set(laneX, 0.13 + gy, headZ);
+              dummy.rotation.set(0, rot, 0);
+              dummy.scale.set(0.24, 0.22, 0.68);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(TRAFFIC_BODY[(h >>> (20 + c * 3)) % TRAFFIC_BODY.length]);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+              dummy.position.set(laneX, 0.3 + gy, headZ - dir * 0.08);
+              dummy.rotation.set(0, rot, 0);
+              dummy.scale.set(0.22, 0.14, 0.34);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(CAR_GLASS).multiplyScalar(0.5);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+              dummy.position.set(laneX, 0.14 + gy, headZ + dir * 0.35);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(0.2, 0.06, 0.05);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(0xffe9b8);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+              dummy.position.set(laneX, 0.14 + gy, headZ - dir * 0.35);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(0.2, 0.06, 0.05);
+              dummy.updateMatrix();
+              sandTraffic.setMatrixAt(ti, dummy.matrix);
+              sandTrafficC.set(0xff4466);
+              sandTraffic.setColorAt(ti, sandTrafficC);
+              ti++;
+            }
+          }
+        }
+        sandTraffic.count = ti;
+        sandTraffic.instanceMatrix.needsUpdate = true;
+        if (sandTraffic.instanceColor) sandTraffic.instanceColor.needsUpdate = true;
+      }
+
       // Per-frame sand floor color path (issue #62): cached base tile colors
       // (written by rebuildSandWindow) + reactive trail energy (CYBER-gated,
       // arena parity: lerp toward cyberTrail at te*0.55) + weather residue
@@ -1554,7 +1776,7 @@ import { createPostFx } from './postfx.js';
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandTrains.visible = sandCables.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -2901,6 +3123,7 @@ import { createPostFx } from './postfx.js';
           updateTowerCutaway();
           updateSandPlumes(ts);
           updateSandTrains(ts);
+          updateSandTraffic(ts);
 
           const hCell = game.worm[0];
           // Reactive floor (issue #62): deposit under the head (arena parity:
@@ -3579,6 +3802,10 @@ import { createPostFx } from './postfx.js';
             people: sandPeople.count,     // pedestrians (worm#86)
             cables: sandCables.count,     // overhead wire spans (worm#86)
             trains: sandTrains.count,     // monorail cars (worm#86)
+            carLights: sandCarLights.count, // parked-car head/tail strips (worm#86)
+            lamps: sandLamps.count,       // curb lamp poles + heads (worm#86)
+            marks: sandMarks.count,       // lane dashes (worm#86)
+            traffic: sandTraffic.count,   // moving ground traffic (worm#86)
           };
         },
       };
