@@ -187,7 +187,7 @@ export function initTuner(getVoxel3D, opts) {
       const a = { master: mix.master };
       const fAudio = g.addFolder("Audio");
       fAudio.add(a, "master", 0, 1, 0.01).name("master").onChange((x) => audio.setMasterVolume(x));
-      for (const k of ["eat", "death", "theme", "weather", "transit", "district", "reset", "ui"]) {
+      for (const k of ["eat", "death", "theme", "weather", "district", "reset", "ui"]) {
         if (typeof mix[k] !== "number") continue;
         a[k] = mix[k];
         fAudio.add(a, k, 0, 1, 0.01).onChange((x) => audio.setSourceVolume(k, x));

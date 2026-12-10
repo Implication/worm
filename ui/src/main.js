@@ -780,8 +780,8 @@ window.onload = async () => {
     return window.__sandboxState();
   };
   // Sandbox ambient-cue probe (issue #62): fire a cue by name and read the
-  // fired-cue counters back — proves the phase/transit/district triggers and
-  // their rate limits headlessly (sound production depends on autoplay state).
+  // fired-cue counters back — proves the district trigger and its rate limit
+  // headlessly (sound production depends on autoplay state).
   window.__sfxCue = (name) => { sfx.play(name); return sfx.cueState(); };
   // Per-source volume mixer probe: read the live trims, or set them (headless
   // verification of the audio mixer + its localStorage persistence).
@@ -789,7 +789,7 @@ window.onload = async () => {
   window.__setAudioMix = (m) => {
     if (!m || typeof m !== "object") return sfx.getSourceVolumes();
     if (typeof m.master === "number") sfx.setMasterVolume(m.master);
-    for (const k of ["eat", "death", "theme", "weather", "transit", "district", "reset", "ui"]) {
+    for (const k of ["eat", "death", "theme", "weather", "district", "reset", "ui"]) {
       if (typeof m[k] === "number") sfx.setSourceVolume(k, m[k]);
     }
     return sfx.getSourceVolumes();

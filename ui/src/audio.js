@@ -45,13 +45,13 @@ function loadToneScript(urls) {
 const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349, CHRISTMAS: 523, HALLOWEEN: 220, THANKSGIVING: 262, LUNAR: 147, DIWALI: 294, NEWYEAR: 523, VALENTINE: 349, STPATRICK: 196, EASTER: 392, JULY4: 262 };
 
 // Sandbox ambient cues (issue #62): strictly additive one-shots for the
-// streamed world — transit pass-by swell, district-boundary chime. New case
+// streamed world — the district-boundary chime. New case
 // branches only: the golden-locked tables (SYNTH_PROFILES / EAT_RECIPE in
 // audio-profiles.js, THEME_REGISTRY[].audio) are never referenced for
 // modification, and test/audio-golden stays green. Per-cue rate limits keep
-// boundary flicker and rapid pass-bys from machine-gunning the one-shots
-// (same pattern as the eat throttle).
-const SANDBOX_CUES = { transit: 1400, district: 1400 };
+// boundary flicker from machine-gunning the one-shots (same pattern as the
+// eat throttle).
+const SANDBOX_CUES = { district: 15000 };
 
 // Per-source volume mixer (accessibility + dev tuning). Each sound event and a
 // master level get an independent 0..1 trim, persisted to localStorage so
@@ -61,7 +61,7 @@ const SANDBOX_CUES = { transit: 1400, district: 1400 };
 // mix exactly (Tone's default attack velocity is 1, so trimming from 1 is a
 // no-op until you move a slider).
 const MIX_KEY = "***";
-const MIX_SOURCES = ["eat", "death", "theme", "weather", "transit", "district", "reset", "ui"];
+const MIX_SOURCES = ["eat", "death", "theme", "weather", "district", "reset", "ui"];
 function clampVol(v) {
   const n = Number(v);
   if (!isFinite(n)) return 1;
@@ -77,10 +77,10 @@ const sfx = {
   _dreamKey: "",      // non-empty while a dream-event rig override is active
   _lastEat: 0,
   _lastCue: {},                          // per-name throttle stamps (sandbox cues, issue #62)
-  _cues: { transit: 0, district: 0 },             // fired-cue counters (headless probes)
+  _cues: { district: 0 },                         // fired-cue counters (headless probes)
   _src: "",                                       // sound name being played (fire() reads it)
   masterVol: 1,
-  sourceVol: { eat: 1, death: 1, theme: 1, weather: 1, transit: 1, district: 1, reset: 1, ui: 1 },
+  sourceVol: { eat: 1, death: 1, theme: 1, weather: 1, district: 1, reset: 1, ui: 1 },
 
   async init() {
     this.Tone = await loadToneScript(AUDIO_CDN_SOURCES);
@@ -165,9 +165,9 @@ const sfx = {
   note(base, deg) { return this.Tone.Frequency(base).transpose(deg).toNote(); },
 
   // Sandbox cue counters (issue #62): headless probes read these to prove
-  // the transit/district triggers fire and throttle (fresh object —
-  // debug-path allocation only, never the render hot path).
-  cueState() { return { transit: this._cues.transit, district: this._cues.district }; },
+  // the district trigger fires and throttles (fresh object — debug-path
+  // allocation only, never the render hot path).
+  cueState() { return { district: this._cues.district }; },
 
   // --- Per-source volume mixer (accessibility + dev tuning) ---
   // Restore persisted trims. Guarded so a node/test import (no localStorage)
@@ -350,17 +350,12 @@ const sfx = {
         }
         break;
       }
-      case "transit": {
-        // Transit pass-by swell (issue #62): one low noise wash under the
-        // monorail — the city's only moving traffic, heard as you glide past.
-        rig.noise.triggerAttackRelease(1.2, T.now(), this.gainFor("transit"));
-        break;
-      }
       case "district": {
         // District-boundary chime (issue #62): two rising sines on the quiet
-        // UI voice — crossing into/out of the origin neon district.
-        this.fire(rig.uiSynth, this.note(base, 12), 0.28, 0, 0.5);
-        this.fire(rig.uiSynth, this.note(base, 19), 0.4, 0.13, 0.42);
+        // UI voice — crossing into/out of the origin neon district. Velocities
+        // kept low so a boundary crossing is never noisy.
+        this.fire(rig.uiSynth, this.note(base, 12), 0.28, 0, 0.2);
+        this.fire(rig.uiSynth, this.note(base, 19), 0.4, 0.13, 0.17);
         break;
       }
       case "reset":
@@ -404,9 +399,6 @@ const sfx = {
         else { pt(p, 0.1, "sine", 0.05); at(() => pt(p * 1.25, 0.14, "sine", 0.05), 120); }
         break;
       }
-      case "transit": // swell: one soft low wash (issue #62)
-        pt(p * 0.75, 0.5, "sine", 0.03);
-        break;
       case "district": // chime: two rising sines (issue #62)
         pt(p * 1.5, 0.22, "sine", 0.04);
         at(() => pt(p * 2, 0.3, "sine", 0.035), 120);

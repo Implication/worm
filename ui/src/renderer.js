@@ -231,10 +231,9 @@ import { createPostFx } from './postfx.js';
       ];
       const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.68, 0.75];
       // Ambient-cue edge state (issue #62): district-ring membership with a
-      // hysteresis band, per-train proximity. Reset when sandbox mode flips
-      // so re-entry never machine-guns a cue.
+      // hysteresis band. Reset when sandbox mode flips so re-entry never
+      // machine-guns a cue.
       let districtIn = null;
-      const trainNear = [false, false];
 
       // Live mood-morph tint for the streamed floor (issue #62). The sand
       // tiles bake the theme palette at rebuild time, so a held mood would
@@ -656,9 +655,8 @@ import { createPostFx } from './postfx.js';
         } else {
           sandStream = null; sandSeed = NaN;
           // Reset the ambient-cue edge state (issue #62) so re-entering the
-          // sandbox never machine-guns a district/transit cue.
+          // sandbox never machine-guns a district cue.
           districtIn = null;
-          trainNear[0] = trainNear[1] = false;
           // Hide phase ghosts immediately instead of waiting for the next
           // frame's updatePhaseGhosts to notice sandbox is off.
           for (const g of phasePool) {
@@ -1546,7 +1544,7 @@ import { createPostFx } from './postfx.js';
         particleMul: 1, windSpeed: null, snowCover: null,
         // Reactive floor (issue #62): trail/residue tint strength, mood-wash
         // strength on the streamed floor, and the ambient-cue master toggle.
-        trailGain: 0.55, resGain: 1, moodFloor: 1, cues: true,
+        trailGain: 0.55, resGain: 1, moodFloor: 1, cues: false,
       };
       function applyFogTune() {
         if (tune.fogColor) scene.fog.color.set(tune.fogColor);
@@ -1931,23 +1929,6 @@ import { createPostFx } from './postfx.js';
             const inside = districtIn === null ? dist < 40 : (districtIn ? dist < 41 : dist < 39);
             if (districtIn !== null && inside !== districtIn && tune.cues) sfx.play("district");
             districtIn = inside;
-          }
-
-          // Transit pass-by swell (issue #62): the origin district's monorails
-          // are the only moving traffic — one soft noise swell per approach
-          // (edge-triggered per train, sfx-throttled). EERIE stalled trains
-          // stay silent: dead city, no whoosh.
-          const brokenCity = !!(WEATHER_REGISTRY[game.env.weather] || {}).brokenCity;
-          if (isCyber && !brokenCity && game.worm.length) {
-            const hx = game.worm[0].x - cx, hz = game.worm[0].y - cz;
-            for (let ti = 0; ti < 2; ti++) {
-              const tr = cityLife.trains[ti];
-              const near = tr.visible && Math.hypot(hx - tr.position.x, hz - tr.position.z) < 3.2;
-              if (near && !trainNear[ti] && tune.cues) sfx.play("transit");
-              trainNear[ti] = near;
-            }
-          } else {
-            trainNear[0] = trainNear[1] = false;
           }
         }
         const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
