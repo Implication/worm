@@ -1044,6 +1044,31 @@ import { createPostFx } from './postfx.js';
             }
             topY += h;
           }
+          // worm#86: neon facade bands on generated structures — the same
+          // glow-skin vocabulary district towers wear (the strips above), now
+          // on spec structures too so the sandbox city reads neon instead of
+          // plain boxes. Deterministic per structure; skipped while phased so
+          // the hologram cutaway stays clean.
+          if (skin.glowProps && !s.cut) {
+            const nB = Math.min(4, 1 + Math.floor(s.height / 3));
+            const bandSeed = (s.ax * 131 + s.ay * 17) | 0;
+            const bw = Math.max(0.12, s.fw * (0.62 + 0.38 * s.taper)) + 0.06;
+            const bh = Math.max(0.12, s.fh * (0.62 + 0.38 * s.taper)) + 0.06;
+            for (let b = 0; b < nB && si < SAND_STRIP_MAX; b++) {
+              const n2 = hashCell(bandSeed, b, 0x86);
+              const frac = 0.28 + (((n2 >>> 8) % 1000) / 1000) * 0.5;
+              dummy.position.set(ccx - cx, s.gy + s.height * frac, ccz - cz);
+              dummy.rotation.set(0, yaw, 0);
+              dummy.scale.set(bw, 0.11, bh);
+              dummy.updateMatrix();
+              sandStrips.setMatrixAt(si, dummy.matrix);
+              sandGlowC.set(((n2 >>> 4) & 1) ? cpal.border : cpal.head);
+              sandGlowC.multiplyScalar(0.7 + ((n2 >>> 12) % 100) / 100 * 0.3);
+              if (s.taper < 1) sandGlowC.lerp(matHorizon.color, 1 - s.taper);
+              sandStrips.setColorAt(si, sandGlowC);
+              si++;
+            }
+          }
           if (s.beacon && !s.cut && si < SAND_STRIP_MAX) {
             dummy.position.set(ccx - cx, topY + 0.35, ccz - cz);
             dummy.rotation.set(0, 0, 0);
