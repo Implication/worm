@@ -53,6 +53,21 @@ const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARC
 // machine-gunning the one-shots (same pattern as the eat throttle).
 const SANDBOX_CUES = { phase: 450, transit: 1400, district: 1400 };
 
+// Per-source volume mixer (accessibility + dev tuning). Each sound event and a
+// master level get an independent 0..1 trim, persisted to localStorage so
+// dialed-in numbers survive reloads. Applied as a velocity multiplier at the
+// trigger sites — the golden-locked synth profiles (SYNTH_PROFILES /
+// EAT_RECIPE) are never touched, and every trim at 1 reproduces the current
+// mix exactly (Tone's default attack velocity is 1, so trimming from 1 is a
+// no-op until you move a slider).
+const MIX_KEY = "***";
+const MIX_SOURCES = ["eat", "death", "theme", "weather", "phase", "transit", "district", "reset", "ui"];
+function clampVol(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return 1;
+  return Math.max(0, Math.min(1, n));
+}
+
 const sfx = {
   Tone: null,
   master: null,
@@ -63,6 +78,9 @@ const sfx = {
   _lastEat: 0,
   _lastCue: {},                          // per-name throttle stamps (sandbox cues, issue #62)
   _cues: { phase: 0, transit: 0, district: 0 },   // fired-cue counters (headless probes)
+  _src: "",                                       // sound name being played (fire() reads it)
+  masterVol: 1,
+  sourceVol: { eat: 1, death: 1, theme: 1, weather: 1, phase: 1, transit: 1, district: 1, reset: 1, ui: 1 },
 
   async init() {
     this.Tone = await loadToneScript(AUDIO_CDN_SOURCES);
@@ -151,18 +169,65 @@ const sfx = {
   // debug-path allocation only, never the render hot path).
   cueState() { return { phase: this._cues.phase, transit: this._cues.transit, district: this._cues.district }; },
 
+  // --- Per-source volume mixer (accessibility + dev tuning) ---
+  // Restore persisted trims. Guarded so a node/test import (no localStorage)
+  // never throws; corrupt/absent storage falls back to the defaults.
+  loadMix() {
+    if (typeof localStorage === "undefined") return;
+    try {
+      const raw = localStorage.getItem(MIX_KEY);
+      if (!raw) return;
+      const m = JSON.parse(raw);
+      this.masterVol = clampVol(m.master);
+      for (const k of MIX_SOURCES) if (m[k] !== undefined) this.sourceVol[k] = clampVol(m[k]);
+    } catch (e) { /* keep defaults */ }
+  },
+  saveMix() {
+    if (typeof localStorage === "undefined") return;
+    try {
+      const m = { master: this.masterVol };
+      for (const k of MIX_SOURCES) m[k] = this.sourceVol[k];
+      localStorage.setItem(MIX_KEY, JSON.stringify(m));
+    } catch (e) { /* storage blocked/full -> in-memory only */ }
+  },
+  volOf(name) {
+    const v = this.sourceVol[name];
+    return typeof v === "number" ? v : 1;
+  },
+  // Combined linear trim for one source: per-source * master.
+  gainFor(name) { return this.volOf(name) * this.masterVol; },
+  setSourceVolume(name, v) {
+    if (MIX_SOURCES.indexOf(name) < 0) return;
+    this.sourceVol[name] = clampVol(v);
+    this.saveMix();
+  },
+  setMasterVolume(v) {
+    this.masterVol = clampVol(v);
+    this.saveMix();
+  },
+  getMasterVolume() { return this.masterVol; },
+  getSourceVolumes() {
+    const out = { master: this.masterVol };
+    for (const k of MIX_SOURCES) out[k] = this.sourceVol[k];
+    return out;
+  },
+
   fire(inst, note, dur, when = 0, vel) {
     const t = this.Tone.now() + when;
+    // Velocity carries the per-source + master trim (gainFor); an omitted vel
+    // and a trim of 1 both resolve to Tone's default attack of 1, so nothing
+    // changes until a slider moves.
+    const v = (vel === undefined ? 1 : vel) * this.gainFor(this._src);
     if (typeof inst.triggerAttackRelease === "function") {
-      if (vel !== undefined) inst.triggerAttackRelease(note, dur, t, vel);
-      else inst.triggerAttackRelease(note, dur, t);
+      inst.triggerAttackRelease(note, dur, t, v);
     } else {
-      inst.triggerAttack(note, t, vel);
+      inst.triggerAttack(note, t, v);
     }
   },
 
   play(name, opts = {}) {
     if (!sfxEnabled) return;
+    this._src = name;
     // Rate-limit the eat ping-pong: at LLM/turbo step rates the worm outruns
     // the voice tail and overlapping eats smear into noise.
     if (name === "eat") {
@@ -180,6 +245,9 @@ const sfx = {
       this._lastCue[name] = now;
       this._cues[name]++;
     }
+    // Trimmed fully out (source or master at 0): the throttle/counter above
+    // already ran, so probes still observe the trigger — just produce nothing.
+    if (this.gainFor(name) <= 0) return;
     try {
       if (this.ready && this.rig) {
         if (this.Tone.context.state === "suspended") this.Tone.start();
@@ -247,7 +315,7 @@ const sfx = {
         if (sustains) {
           notes.forEach((n, i) => this.fire(rig.inst, n, 0.14, 0.02 + i * 0.17));
         } else if (typeof rig.inst.triggerAttackRelease === "function") {
-          try { rig.inst.triggerAttackRelease(notes, 0.5); }
+          try { rig.inst.triggerAttackRelease(notes, 0.5, T.now(), this.gainFor("theme")); }
           catch (e) {
             // Monophonic rigs reject note arrays; re-fire staggered forward so
             // the failed attempt's consumed time base can't strand the envelope.
@@ -262,14 +330,14 @@ const sfx = {
         const w = (WEATHER_REGISTRY[game.env.weather] || {}).sound || "chime";
         switch (w) {
           case "swell":   // RAIN: soft noise wash
-            rig.noise.triggerAttackRelease(0.9);
+            rig.noise.triggerAttackRelease(0.9, T.now(), this.gainFor("weather"));
             break;
           case "rumble":  // STORM: low thunder + noise
             this.fire(rig.inst, "C1", 0.8);
-            rig.noise.triggerAttackRelease(0.7, T.now() + 0.1);
+            rig.noise.triggerAttackRelease(0.7, T.now() + 0.1, this.gainFor("weather"));
             break;
           case "air":     // FOG: airy sustained hiss
-            rig.noise.triggerAttackRelease(1.2);
+            rig.noise.triggerAttackRelease(1.2, T.now(), this.gainFor("weather"));
             break;
           case "shimmer": // SNOW: three high sparkles
             [12, 16, 19].forEach((d, i) => this.fire(rig.inst, this.note(base, d), 0.25, i * 0.13, 0.5));
@@ -293,7 +361,7 @@ const sfx = {
       case "transit": {
         // Transit pass-by swell (issue #62): one low noise wash under the
         // monorail — the city's only moving traffic, heard as you glide past.
-        rig.noise.triggerAttackRelease(1.2);
+        rig.noise.triggerAttackRelease(1.2, T.now(), this.gainFor("transit"));
         break;
       }
       case "district": {
@@ -309,60 +377,68 @@ const sfx = {
         break;
       case "ui":
       default:
-        rig.uiSynth.triggerAttackRelease(this.note(base, 19), 0.04);
+        rig.uiSynth.triggerAttackRelease(this.note(base, 19), 0.04, T.now(), this.gainFor("ui"));
         break;
     }
   },
 
   // Raw-oscillator fallback (tone.js CDN unreachable): same events,
-  // theme-tinted pitch via FALLBACK_PITCH.
+  // theme-tinted pitch via FALLBACK_PITCH. The mixer trim scales every beep
+  // so per-source/master volume works in fallback mode too.
   playFallback(name, opts) {
     const p = FALLBACK_PITCH[game.env.theme] || 440;
     const step = Math.max(0, opts.step | 0);
     const at = (fn, ms) => setTimeout(fn, ms);
+    const g = this.gainFor(name);
+    const pt = (freq, dur, type, vol) => playTone(freq, dur, type, vol * g);
     switch (name) {
       case "eat":
-        playTone(p * (1 + (step % 8) * 0.12), 0.06, "triangle", 0.045);
+        pt(p * (1 + (step % 8) * 0.12), 0.06, "triangle", 0.045);
         break;
       case "death":
-        playTone(220, 0.25, "sine", 0.05);
-        at(() => playTone(165, 0.35, "sine", 0.04), 120);
+        pt(220, 0.25, "sine", 0.05);
+        at(() => pt(165, 0.35, "sine", 0.04), 120);
         break;
       case "theme":
-        playTone(p, 0.09, "sine", 0.045);
-        at(() => playTone(p * 1.5, 0.14, "sine", 0.04), 90);
+        pt(p, 0.09, "sine", 0.045);
+        at(() => pt(p * 1.5, 0.14, "sine", 0.04), 90);
         break;
       case "weather": {
         const w = (WEATHER_REGISTRY[game.env.weather] || {}).sound || "chime";
-        if (w === "rumble") playTone(80, 0.5, "sine", 0.05);
-        else if (w === "swell") playTone(300, 0.6, "sine", 0.035);
-        else if (w === "air") playTone(900, 0.6, "sine", 0.03);
-        else if (w === "shimmer") [0, 1, 2].forEach(i => at(() => playTone(p * 2 * (1 + i * 0.25), 0.08, "sine", 0.04), i * 110));
-        else { playTone(p, 0.1, "sine", 0.05); at(() => playTone(p * 1.25, 0.14, "sine", 0.05), 120); }
+        if (w === "rumble") pt(80, 0.5, "sine", 0.05);
+        else if (w === "swell") pt(300, 0.6, "sine", 0.035);
+        else if (w === "air") pt(900, 0.6, "sine", 0.03);
+        else if (w === "shimmer") [0, 1, 2].forEach(i => at(() => pt(p * 2 * (1 + i * 0.25), 0.08, "sine", 0.04), i * 110));
+        else { pt(p, 0.1, "sine", 0.05); at(() => pt(p * 1.25, 0.14, "sine", 0.05), 120); }
         break;
       }
       case "phase":   // shimmer: two high sparkles (issue #62)
-        playTone(p * 2, 0.08, "sine", 0.035);
-        at(() => playTone(p * 2.52, 0.1, "sine", 0.03), 60);
+        pt(p * 2, 0.08, "sine", 0.035);
+        at(() => pt(p * 2.52, 0.1, "sine", 0.03), 60);
         break;
       case "transit": // swell: one soft low wash (issue #62)
-        playTone(p * 0.75, 0.5, "sine", 0.03);
+        pt(p * 0.75, 0.5, "sine", 0.03);
         break;
       case "district": // chime: two rising sines (issue #62)
-        playTone(p * 1.5, 0.22, "sine", 0.04);
-        at(() => playTone(p * 2, 0.3, "sine", 0.035), 120);
+        pt(p * 1.5, 0.22, "sine", 0.04);
+        at(() => pt(p * 2, 0.3, "sine", 0.035), 120);
         break;
       case "reset":
-        playTone(p * 0.75, 0.08, "sine", 0.04);
-        at(() => playTone(p, 0.12, "sine", 0.04), 90);
+        pt(p * 0.75, 0.08, "sine", 0.04);
+        at(() => pt(p, 0.12, "sine", 0.04), 90);
         break;
       case "ui":
       default:
-        playTone(880, 0.03, "sine", 0.02);
+        pt(880, 0.03, "sine", 0.02);
         break;
     }
   },
 };
+
+
+// Restore persisted volume trims before the first play (no-op without
+// localStorage, e.g. under node tests).
+sfx.loadMix();
 
 
 // Cross-module toggle (imported bindings are read-only, so flipping lives here).

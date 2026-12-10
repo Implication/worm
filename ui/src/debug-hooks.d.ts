@@ -15,6 +15,9 @@ interface Window {
   __sandboxState?: () => any;
   __stepSandbox?: (n?: number) => any;
   __sfxCue?: (name: string) => any;
+  // Per-source volume mixer (audio trims + persistence probe).
+  __audioMix?: () => any;
+  __setAudioMix?: (m: Record<string, any>) => any;
   __sandboxDebug?: () => any;
   __sandboxDriveThroughSolid?: (maxSteps?: number) => any;
   __stuckState?: () => any;
