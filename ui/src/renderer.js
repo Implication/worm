@@ -1,7 +1,7 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, structureAt, towerAt, monorailDeckAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
@@ -188,10 +188,21 @@ import { createPostFx } from './postfx.js';
       // tiles/blocks/props to per-cell ground heights (flat themes: 0).
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
       const SAND_TAPER = 7;                 // outer cells whose tiles/blocks dissolve into the horizon (issue #57)
-      const SAND_BLOCK_MAX = 1200;
-      const SAND_GLOW_MAX = 640;
+      const SAND_BLOCK_MAX = 1536;
+      const SAND_GLOW_MAX = 896;
+      // worm#61 district tower pools: bodies (opaque + holographic cutaway),
+      // rooftop snow caps and facade window strips get dedicated meshes so
+      // the cutaway pass can swap a whole tower kit between them per frame.
+      const SAND_TOWER_MAX = 1024;
+      const SAND_STRIP_MAX = 2048;
+      const PLUME_MAX = 64;                 // pooled steam plumes over street vents
+      const PLUME_RANGE = 13;               // vents within this radius of the focus steam
+      const VENT_LIST_MAX = 512;
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
       const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.5, metalness: 0.05 });
+      const matCap = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
+      const matPlume = new THREE.MeshBasicMaterial({ color: 0x94a3b8, fog: false, transparent: true, opacity: 0.14, depthWrite: false });
       const sandGround = new THREE.InstancedMesh(box, matSand, SAND_N);
       sandGround.receiveShadow = true;
       sandGround.frustumCulled = false;
@@ -206,14 +217,63 @@ import { createPostFx } from './postfx.js';
       sandGlow.frustumCulled = false;
       sandGlow.visible = false;
       sandGlow.count = 0;
-      scene.add(sandGround, sandBlocks, sandGlow);
+      const sandTowers = new THREE.InstancedMesh(box, matSand, SAND_TOWER_MAX);
+      sandTowers.castShadow = true;
+      sandTowers.receiveShadow = true;
+      sandTowers.frustumCulled = false;
+      sandTowers.visible = false;
+      sandTowers.count = 0;
+      const sandTowerCut = new THREE.InstancedMesh(box, matTowerCut, SAND_TOWER_MAX);
+      sandTowerCut.frustumCulled = false;
+      sandTowerCut.visible = false;
+      sandTowerCut.count = 0;
+      const sandCaps = new THREE.InstancedMesh(box, matCap, SAND_TOWER_MAX);
+      sandCaps.receiveShadow = true;
+      sandCaps.frustumCulled = false;
+      sandCaps.visible = false;
+      sandCaps.count = 0;
+      const sandStrips = new THREE.InstancedMesh(box, matSandGlow, SAND_STRIP_MAX);
+      sandStrips.frustumCulled = false;
+      sandStrips.visible = false;
+      sandStrips.count = 0;
+      const sandPlumes = new THREE.InstancedMesh(box, matPlume, PLUME_MAX);
+      sandPlumes.frustumCulled = false;
+      sandPlumes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      sandPlumes.visible = false;
+      sandPlumes.count = 0;
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandPlumes);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
+      const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
       let sandStream = null, sandSeed = NaN;
       let sandOX = 1e9, sandOY = 1e9;   // window origin = camera-focus cell at last rebuild
       let sandRev = -1;                 // chronicle rev at last rebuild (worm#66)
       let sandOvCount = 0;              // overlay cells drawn in the last rebuild (worm#66)
+      let sandObs = null;               // obstacles preset the stream was built with (worm#61)
       let appliedSandbox = false;
+      // ---- worm#61 district state (pooled; zero per-frame allocation) -------
+      // Tower records for the cutaway pass: the streamed window's solid cells
+      // become multi-height district towers; tall ones overlapping the worm
+      // rewrite into the holographic mesh (writeTowerKits).
+      const towerSlots = [];
+      for (let i = 0; i < SAND_TOWER_MAX; i++) {
+        towerSlots.push({ x: 0, y: 0, h: 0, w: 0, yaw: 0, h2: 0, r: 0, g: 0, b: 0, taper: 1, strips: 0, tall: false, gy: 0 });
+      }
+      let towerCount = 0;
+      const towerCellMap = new Map();    // window-offset cell key -> tower slot index
+      const cutMark = new Uint8Array(SAND_TOWER_MAX);
+      const prevCutMark = new Uint8Array(SAND_TOWER_MAX);
+      const ventSlots = [];              // street-vent world positions for the plume pool
+      for (let i = 0; i < VENT_LIST_MAX; i++) ventSlots.push({ wx: 0, wz: 0, wy: 0 });
+      let ventCount = 0;
+
+      function resetDistrictState() {
+        towerCount = 0; ventCount = 0;
+        towerCellMap.clear();
+        cutMark.fill(0); prevCutMark.fill(0);
+        sandTowers.count = 0; sandTowerCut.count = 0; sandCaps.count = 0; sandStrips.count = 0;
+        sandPlumes.count = 0;
+      }
 
       // Reactive floor field (issue #62): world-coordinate torus ring buffer
       // feeding trail/ripple/residue tints into the sand tiles below.
@@ -267,14 +327,19 @@ import { createPostFx } from './postfx.js';
       }
 
       function ensureSandStream() {
-        if (!sandStream || sandSeed !== game.seed) {
+        const obs = game.env.obstacles || null;
+        if (!sandStream || sandSeed !== game.seed || sandObs !== obs) {
           // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
           // cells from the focus chunk needs chunks fcx-5..fcx+5). Chronicle-
           // aware (worm#66): chunk payloads carry the overlay layer and the
-          // cache invalidates when the chronicle rev bumps.
-          sandStream = createChunkStream(game.seed, 5, game.chron);
+          // cache invalidates when the chronicle rev bumps. District-aware
+          // (worm#61): the Obstacles preset is part of the world function —
+          // flipping MAZE/CLEAR rebuilds the stream (and the district state).
+          sandStream = createChunkStream(game.seed, 5, game.chron, obs);
           sandSeed = game.seed;
+          sandObs = obs;
           sandOX = 1e9; sandOY = 1e9;
+          resetDistrictState();
         }
       }
 
@@ -294,8 +359,16 @@ import { createPostFx } from './postfx.js';
         const skin = sandboxSkin(game.env.theme);
         const strata = skin.groundY || null;
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const obs = game.env.obstacles;
+        const districts = districtActive(obs);   // worm#61: district layer on?
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
+        sandRoad.set(cpal.grid).multiplyScalar(0.42);        // avenue asphalt
+        sandPlazaC.set(cpal.grid).multiplyScalar(1.22);      // plaza paving
+        sandCapC.set("#dbeafe").lerp(sandCA.set(cpal.grid), 0.22);   // rooftop snow
+        // Holographic cutaway tint follows the theme's phase treatment.
+        matTowerCut.emissive.set(skin.phase.color);
+        matTowerCut.emissiveIntensity = 0.3;
         let gi = 0;
         for (let y = y0; y < y0 + SAND_WIN; y++) {
           for (let x = x0; x < x0 + SAND_WIN; x++) {
@@ -320,9 +393,16 @@ import { createPostFx } from './postfx.js';
             const hsh = hashCell(game.seed, x, y);
             if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
             else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
+            // worm#61: the district grid reads in the ground itself — avenues
+            // are dark asphalt corridors, plaza pockets lighter paving.
+            if (districts) {
+              const dc = districtOf(game.seed, x, y, obs);
+              if (dc === DIST.AVENUE) tmpColor.lerp(sandRoad, 0.72);
+              else if (dc === DIST.PLAZA) tmpColor.lerp(sandPlazaC, 0.5);
+            }
             // Chronicle-aware terrain (worm#66): ruins darken the floor, the
             // solid read already includes overlay mutations via cellAt.
-            if (cellAt(game.seed, x, y, game.chron).solid) tmpColor.multiplyScalar(skin.solidDim);
+            if (cellAt(game.seed, x, y, game.chron, obs).solid) tmpColor.multiplyScalar(skin.solidDim);
             // Ground tint under chronicle structures (worm#66): boulevards
             // light up as neon road, reclamations heal toward the head tint,
             // beacon pools glow, ruins stay scoured dark.
@@ -355,7 +435,7 @@ import { createPostFx } from './postfx.js';
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
-        let bi = 0, pi = 0;
+        let bi = 0, pi = 0, ti = 0;
         sandOvCount = 0;
         for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
           for (let ly = 0; ly < CHUNK; ly++) {
@@ -535,20 +615,40 @@ import { createPostFx } from './postfx.js';
               // ground height (flat themes: gy = 0, unchanged).
               const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
               if (ch.solid[i]) {
-                if (bi >= SAND_BLOCK_MAX) continue;
-                const v = ch.variant[i];
-                const h = (0.9 + v * 0.45) * shrink;
-                const w = (0.86 + (v & 1) * 0.06) * shrink;
-                dummy.position.set(x - cx, h / 2 - 0.02 + gy, y - cz);   // base anchored to the cell's ground
-                dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
-                dummy.scale.set(w, h, w);
-                dummy.updateMatrix();
-                sandBlocks.setMatrixAt(bi, dummy.matrix);
-                if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
-                else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
-                if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
-                sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
-                bi++;
+                if (districts) {
+                  // worm#61: solid cells ARE the district — multi-height
+                  // towers (rooftop snow caps + facade window strips ride
+                  // dedicated pools; the cutaway pass rewrites kits per frame).
+                  // worm#63: the tower rides the cell's groundY like every
+                  // other sandbox prop (flat themes: gy = 0, unchanged).
+                  if (ti >= SAND_TOWER_MAX) continue;
+                  const prof = towerAt(game.seed, x, y);
+                  const tw = towerSlots[ti];
+                  tw.x = x; tw.y = y; tw.h = prof.h; tw.w = prof.w;
+                  tw.h2 = prof.h2; tw.tall = prof.tall; tw.taper = taper;
+                  tw.yaw = (((prof.h2 >>> 4) % 5) - 2) * 0.035;
+                  tw.strips = prof.h < 2.5 ? 1 : prof.h < 4.5 ? 2 : 3;
+                  tw.gy = gy;
+                  sandRock.set(cpal.rock).multiplyScalar((0.5 + prof.tier * 0.05) * skin.blockTint);
+                  if (prof.tier >= 8) sandRock.lerp(sandCA.set(cpal.border), 0.1);   // crown towers pick up the neon read
+                  tw.r = sandRock.r; tw.g = sandRock.g; tw.b = sandRock.b;
+                  ti++;
+                } else {
+                  if (bi >= SAND_BLOCK_MAX) continue;
+                  const v = ch.variant[i];
+                  const h = (0.9 + v * 0.45) * shrink;
+                  const w = (0.86 + (v & 1) * 0.06) * shrink;
+                  dummy.position.set(x - cx, h / 2 - 0.02 + gy, y - cz);   // base anchored to the cell's ground
+                  dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
+                  dummy.scale.set(w, h, w);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+                  else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
+                  if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+                  sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
+                  bi++;
+                }
               } else if (ch.props[i]) {
                 const kind = ch.props[i];
                 const hh = ch.propH[i] / 255;
@@ -597,6 +697,100 @@ import { createPostFx } from './postfx.js';
                   bi++;
                 }
               }
+              // ---- worm#61: chunk district architecture ----------------------
+              // Billboards, monorail decks + pylons, street steam vents and
+              // lit-snow pockets — all generated inside the streamed window,
+              // all edge-tapered like the terrain they stand on. Volumetric
+              // pieces (billboard, pylon) registered the cell in cellBlocked
+              // (structureAt), so phasing always glitches them.
+              if (districts && !ch.solid[i]) {
+                const st = structureAt(game.seed, x, y, game.chron, obs);
+                if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
+                  // post + glowing lore panel (district furniture; the
+                  // chronicle's own billboards keep their overlay footprint)
+                  dummy.position.set(x - cx, 0.6 * shrink - 0.02 + gy, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(0.09, 1.2 * shrink, 0.09);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  tmpColor.set(cpal.rock).multiplyScalar(0.5 * skin.blockTint);
+                  if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                  sandBlocks.setColorAt(bi, tmpColor);
+                  bi++;
+                  const nh = hashCell(game.seed ^ 0x3c9b41d, x, y);
+                  dummy.position.set(x - cx, 1.45 * shrink + gy, y - cz);
+                  dummy.rotation.set(0, (nh & 1) ? 0.3 : -0.3, 0);
+                  dummy.scale.set(0.85 * shrink, 0.5 * shrink, 0.07);
+                  dummy.updateMatrix();
+                  sandGlow.setMatrixAt(pi, dummy.matrix);
+                  sandGlowC.set((nh >>> 8) & 1 ? cpal.food : cpal.border).multiplyScalar(0.8);
+                  if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                  sandGlow.setColorAt(pi, sandGlowC);
+                  pi++;
+                } else if (st === ST.MONORAIL_PYLON && bi < SAND_BLOCK_MAX) {
+                  // track support column (every fourth cell of a line)
+                  dummy.position.set(x - cx, 1.5 * shrink - 0.02 + gy, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(0.2, 3.0 * shrink, 0.2);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  tmpColor.set(cpal.rock).multiplyScalar(0.5 * skin.blockTint);
+                  if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                  sandBlocks.setColorAt(bi, tmpColor);
+                  bi++;
+                } else if (st === ST.STEAM_VENT && bi < SAND_BLOCK_MAX) {
+                  // flush street grate — the plume pool animates steam over it
+                  dummy.position.set(x - cx, 0.015 + gy, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(0.55, 0.06, 0.55);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  tmpColor.set(cpal.rock).multiplyScalar(0.32);
+                  sandBlocks.setColorAt(bi, tmpColor);
+                  bi++;
+                  if (ventCount < VENT_LIST_MAX) {
+                    ventSlots[ventCount].wx = x - cx;
+                    ventSlots[ventCount].wz = y - cz;
+                    ventSlots[ventCount].wy = gy;
+                    ventCount++;
+                  }
+                } else if (st === ST.SNOW_POCKET && skin.glowProps && pi < SAND_GLOW_MAX) {
+                  // lit-snow pocket: a drift catching the district light
+                  dummy.position.set(x - cx, 0.025 + gy, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(0.72 * shrink, 0.05, 0.72 * shrink);
+                  dummy.updateMatrix();
+                  sandGlow.setMatrixAt(pi, dummy.matrix);
+                  sandGlowC.set("#e0f2fe").lerp(sandCA.set(cpal.head), 0.18).multiplyScalar(0.5);
+                  if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                  sandGlow.setColorAt(pi, sandGlowC);
+                  pi++;
+                }
+                // elevated monorail decks along every third avenue line
+                const md = monorailDeckAt(x, y, obs);
+                if ((md & MONORAIL.X_LINE) && bi < SAND_BLOCK_MAX) {
+                  dummy.position.set(x - cx, 3.1 + gy, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(1.06 * shrink, 0.15, 0.46 * shrink);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  tmpColor.set(cpal.rock).multiplyScalar(0.62 * skin.blockTint);
+                  if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                  sandBlocks.setColorAt(bi, tmpColor);
+                  bi++;
+                }
+                if ((md & MONORAIL.Z_LINE) && bi < SAND_BLOCK_MAX) {
+                  dummy.position.set(x - cx, 3.1 + gy, y - cz);
+                  dummy.rotation.set(0, 0, 0);
+                  dummy.scale.set(0.46 * shrink, 0.15, 1.06 * shrink);
+                  dummy.updateMatrix();
+                  sandBlocks.setMatrixAt(bi, dummy.matrix);
+                  tmpColor.set(cpal.rock).multiplyScalar(0.62 * skin.blockTint);
+                  if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                  sandBlocks.setColorAt(bi, tmpColor);
+                  bi++;
+                }
+              }
             }
           }
         }
@@ -606,6 +800,150 @@ import { createPostFx } from './postfx.js';
         if (sandBlocks.instanceColor) sandBlocks.instanceColor.needsUpdate = true;
         sandGlow.instanceMatrix.needsUpdate = true;
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
+        towerCount = ti;
+        // worm#61: spatial index for the cutaway pass, then first kit write
+        // (towers render in the same frame the window rebuilds).
+        towerCellMap.clear();
+        for (let t = 0; t < towerCount; t++) {
+          const tw = towerSlots[t];
+          towerCellMap.set((tw.x - x0 + 8) * 256 + (tw.y - y0 + 8), t);
+        }
+        computeTowerCutMarks();
+        writeTowerKits();
+        prevCutMark.set(cutMark);
+      }
+
+      // ---- worm#61: tall-structure cutaway ----------------------------------
+      // Tall chunk towers overlapping the worm (any segment, Chebyshev <= 1)
+      // rewrite into the 0.35-opacity holographic mesh so they never blind
+      // the camera; ghost towers shed caps + window strips (pure hologram).
+      function computeTowerCutMarks() {
+        cutMark.fill(0, 0, towerCount);
+        if (!game.sandbox || !game.worm.length || towerCount === 0) return;
+        const x0 = sandOX - SAND_HALF, y0 = sandOY - SAND_HALF;
+        const worm = game.worm;
+        for (let i = 0; i < worm.length; i++) {
+          const s = worm[i];
+          // Towers only exist inside the streamed window — skip distant body.
+          if (s.x < x0 - 2 || s.x > x0 + SAND_WIN + 1 || s.y < y0 - 2 || s.y > y0 + SAND_WIN + 1) continue;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const t = towerCellMap.get((s.x + dx - x0 + 8) * 256 + (s.y + dy - y0 + 8));
+              if (t !== undefined && towerSlots[t].tall) cutMark[t] = 1;
+            }
+          }
+        }
+      }
+
+      function writeTowerKits() {
+        const skin = sandboxSkin(game.env.theme);
+        const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        let bi = 0, ci = 0, pi = 0, si = 0;
+        for (let t = 0; t < towerCount; t++) {
+          const tw = towerSlots[t];
+          const shrink = 0.3 + 0.7 * tw.taper;
+          tmpColor.setRGB(tw.r, tw.g, tw.b);
+          if (tw.taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * tw.taper); tmpColor.lerp(matHorizon.color, 1 - tw.taper); }
+          dummy.rotation.set(0, tw.yaw, 0);
+          dummy.position.set(tw.x - cx, (tw.h * shrink) / 2 - 0.02 + tw.gy, tw.y - cz);   // worm#63: base rides the cell's groundY
+          dummy.scale.set(tw.w * shrink, tw.h * shrink, tw.w * shrink);
+          dummy.updateMatrix();
+          if (cutMark[t]) {
+            // hologram ghost: body only, no cap, no window strips
+            if (ci < SAND_TOWER_MAX) {
+              sandTowerCut.setMatrixAt(ci, dummy.matrix);
+              sandTowerCut.setColorAt(ci, tmpColor);
+              ci++;
+            }
+            continue;
+          }
+          if (bi < SAND_TOWER_MAX) {
+            sandTowers.setMatrixAt(bi, dummy.matrix);
+            sandTowers.setColorAt(bi, tmpColor);
+            bi++;
+          }
+          // rooftop snow cap
+          if (pi < SAND_TOWER_MAX) {
+            dummy.position.set(tw.x - cx, tw.h * shrink + 0.035 + tw.gy, tw.y - cz);
+            dummy.scale.set(tw.w * 0.94 * shrink, 0.09, tw.w * 0.94 * shrink);
+            dummy.updateMatrix();
+            sandCaps.setMatrixAt(pi, dummy.matrix);
+            tmpColor.copy(sandCapC);
+            if (tw.taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * tw.taper); tmpColor.lerp(matHorizon.color, 1 - tw.taper); }
+            sandCaps.setColorAt(pi, tmpColor);
+            pi++;
+          }
+          // facade window strips (glow skins only — plain skins keep the
+          // same footprint, no neon)
+          if (skin.glowProps) {
+            for (let j = 0; j < tw.strips && si < SAND_STRIP_MAX; j++) {
+              const n2 = hashCell(0x517c19 ^ tw.h2, j, tw.x);
+              const frac = 0.3 + (((n2 >>> 8) % 1000) / 1000) * 0.55;
+              dummy.position.set(tw.x - cx, tw.h * shrink * frac + tw.gy, tw.y - cz);
+              dummy.scale.set(tw.w * shrink + 0.05, 0.11, tw.w * shrink + 0.05);
+              dummy.updateMatrix();
+              sandStrips.setMatrixAt(si, dummy.matrix);
+              sandGlowC.set(((n2 >>> 4) & 1) ? cpal.border : cpal.head);
+              sandGlowC.multiplyScalar(0.7 + ((n2 >>> 12) % 100) / 100 * 0.3);
+              if (tw.taper < 1) sandGlowC.lerp(matHorizon.color, 1 - tw.taper);
+              sandStrips.setColorAt(si, sandGlowC);
+              si++;
+            }
+          }
+        }
+        sandTowers.count = bi;
+        sandTowerCut.count = ci;
+        sandCaps.count = pi;
+        sandStrips.count = si;
+        sandTowers.instanceMatrix.needsUpdate = true;
+        if (sandTowers.instanceColor) sandTowers.instanceColor.needsUpdate = true;
+        sandTowerCut.instanceMatrix.needsUpdate = true;
+        if (sandTowerCut.instanceColor) sandTowerCut.instanceColor.needsUpdate = true;
+        sandCaps.instanceMatrix.needsUpdate = true;
+        if (sandCaps.instanceColor) sandCaps.instanceColor.needsUpdate = true;
+        sandStrips.instanceMatrix.needsUpdate = true;
+        if (sandStrips.instanceColor) sandStrips.instanceColor.needsUpdate = true;
+      }
+
+      function updateTowerCutaway() {
+        if (!game.sandbox || towerCount === 0) return;
+        computeTowerCutMarks();
+        let changed = false;
+        for (let t = 0; t < towerCount; t++) {
+          if (cutMark[t] !== prevCutMark[t]) { changed = true; break; }
+        }
+        if (!changed) return;
+        prevCutMark.set(cutMark);
+        writeTowerKits();
+      }
+
+      // Steam plumes over street vents near the camera focus — pooled voxel
+      // puffs on a 110ms hash quantum (zero per-frame allocation), the same
+      // language as the arena city's corner vents.
+      function updateSandPlumes(ts) {
+        sandPlumes.count = 0;
+        if (!game.sandbox || ventCount === 0) return;
+        const fxw = cam.target.x, fzw = cam.target.z;
+        const q = Math.floor(ts / 110);
+        let pi = 0;
+        for (let v = 0; v < ventCount && pi + 1 < PLUME_MAX; v++) {
+          const vent = ventSlots[v];
+          const dx = vent.wx - fxw, dz = vent.wz - fzw;
+          if (dx * dx + dz * dz > PLUME_RANGE * PLUME_RANGE) continue;
+          const n = hashCell(0x573a11, v, q);
+          const k0 = ((n >>> 8) % 1000) / 1000;
+          for (let s = 0; s < 2 && pi + 1 < PLUME_MAX; s++) {
+            const k = (k0 + s * 0.5 + q * 0.09) % 1;
+            dummy.position.set(vent.wx + Math.sin(k * 9 + v) * 0.22 * k, vent.wy + 0.25 + k * 2.6, vent.wz + Math.cos(k * 7 + v) * 0.18 * k);
+            dummy.rotation.set(0, k * 3 + v, 0);
+            const sc = 0.16 + k * 0.5;
+            dummy.scale.set(sc, sc * 0.75, sc);
+            dummy.updateMatrix();
+            sandPlumes.setMatrixAt(pi++, dummy.matrix);
+          }
+        }
+        sandPlumes.count = pi;
+        sandPlumes.instanceMatrix.needsUpdate = true;
       }
 
       // Per-frame sand floor color path (issue #62): cached base tile colors
@@ -660,11 +998,16 @@ import { createPostFx } from './postfx.js';
         walls.visible = !on && game.env.walls === "SOLID";
         decorGroup.visible = !on;
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
+        // worm#61 district pools stream with the window — visible exactly
+        // when the streamed sand world is.
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandPlumes.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
+          resetDistrictState();         // stale tower/vent kits die with the old window
         } else {
-          sandStream = null; sandSeed = NaN;
+          sandStream = null; sandSeed = NaN; sandObs = null;
+          resetDistrictState();
           // Reset the ambient-cue edge state (issue #62) so re-entering the
           // sandbox never machine-guns a district cue.
           districtIn = null;
@@ -803,7 +1146,10 @@ import { createPostFx } from './postfx.js';
         phaseIdx.length = 0;
         phaseCells.length = 0;
         if (!game.sandbox) return;
-        phasingSegments(game.seed, game.worm, phaseIdx, game.chron);
+        // District-aware (worm#61): the ghosts ride the same world reads the
+        // renderer draws — with the Obstacles preset, volumetric district
+        // structures (billboards, monorail pylons) join the phase zone.
+        phasingSegments(game.seed, game.worm, phaseIdx, game.chron, game.env.obstacles);
         for (let k = 0; k < phaseIdx.length; k++) {
           const i = phaseIdx[k];
           if (i < phaseFlag.length) phaseFlag[i] = 1;
@@ -1990,11 +2336,16 @@ import { createPostFx } from './postfx.js';
           horizon.position.x = cam.target.x;
           horizon.position.z = cam.target.z;
           skyClouds.group.position.set(cam.target.x, 0, cam.target.z);
-          // The origin-locked district decor only reads as a district near
-          // spawn; farther out it would float over empty streamed terrain.
-          const hCell = game.worm[0];
-          decorGroup.visible = !hCell || Math.hypot(hCell.x - cx, hCell.y - cz) < 40;
+          // worm#61: the static arena decorGroup NEVER mounts in Sandbox —
+          // no r=40 pop-out, no out-of-bounds overhang. All district
+          // architecture streams per chunk inside the sand window (towers,
+          // decks, vents, pockets), and the tall-structure cutaway + steam
+          // plume pools animate over it every frame.
+          decorGroup.visible = false;
+          updateTowerCutaway();
+          updateSandPlumes(ts);
 
+          const hCell = game.worm[0];
           // Reactive floor (issue #62): deposit under the head (arena parity:
           // unconditional 1, CYBER-gated), advance ripples + decay, and
           // re-shade the window only while the field is alive — plus one
@@ -2005,7 +2356,7 @@ import { createPostFx } from './postfx.js';
           if (trailActive || sandShadePrev) shadeSandFloor();
           sandShadePrev = trailActive;
 
-          // District-boundary chime (issue #62): crossing the decor ring's
+          // District-boundary chime (issue #62): crossing the spawn district's
           // 40-cell radius in either direction. Hysteresis deadband: once
           // inside, stay inside until dist > 41; once outside, only re-enter
           // below 39 — a worm idling on the line never machine-guns the cue.
@@ -2521,7 +2872,7 @@ import { createPostFx } from './postfx.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         pocketConeGeo.dispose();
@@ -2627,6 +2978,8 @@ import { createPostFx } from './postfx.js';
         sandboxDebug() {
           const h = game.worm[0] || null;
           refreshPhaseFlags(); // always-fresh phase state for probes/HUD
+          let cut = 0;
+          for (let t = 0; t < towerCount; t++) if (cutMark[t]) cut++;
           return {
             on: !!game.sandbox,
             seed: game.seed,
@@ -2648,6 +3001,14 @@ import { createPostFx } from './postfx.js';
             trail: sandTrail.stats(),
             cues: sfx.cueState(),
             districtIn,
+            // District layer (worm#61): obstacles preset, streamed tower
+            // census + holographic cutaway count, street-vent plume census.
+            obstacles: game.env.obstacles || null,
+            districts: towerCount > 0 || ventCount > 0,
+            towers: towerCount,
+            towersCut: cut,
+            vents: ventCount,
+            plumes: sandPlumes.count,
           };
         },
       };

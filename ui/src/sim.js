@@ -140,7 +140,10 @@ export function isDanger(state, config, pos) {
     // Chronicle-aware (World Scribe / worm#66): sensors see chronicle-decorated
     // cells as solid, matching game.js isDanger. Food placement stays on base
     // terrain, so a replay is unaffected by chronicle drift.
-    if (cellSolid(config.seed, pos.x, pos.y, config.chron)) return true;
+    // District-aware (worm#61): sensors read the same world the renderer
+    // streams (Obstacles preset included) — no phantom walls over carved
+    // avenues, no blind spots where district towers stand.
+    if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
     if (state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;

@@ -171,8 +171,10 @@ function isOccupied(x, y) {
 // cell-occupying pylons/slabs). Always false in the arena (no phase terrain).
 // Chronicle-aware (worm#66): overlay mutations are terrain — ruins join the
 // phaseable/blocking set, boulevards and reclaim patches leave it.
+// District-aware (worm#61): the Obstacles preset is part of the world read,
+// so phasing sees exactly the structures the renderer draws.
 function isPhaseable(pos) {
-  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron);
+  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles);
 }
 
 // Sandbox food spot: a ring around the head on non-phaseable, unoccupied
@@ -983,7 +985,7 @@ function drawGame(ts = 0) {
     ctx.fillStyle = pal.rock;
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (!cellSolid(game.seed, x, y, game.chron)) continue;
+        if (!cellSolid(game.seed, x, y, game.chron, game.env.obstacles)) continue;
         const pad = 2;
         ctx.beginPath();
         ctx.roundRect((x - vx) * cellSize + pad, (y - vy) * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
@@ -994,8 +996,8 @@ function drawGame(ts = 0) {
     // layer rejects, so the fallback view matches collision.
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (cellSolid(game.seed, x, y, game.chron)) continue;
-        const p = propAt(game.seed, x, y, game.chron);
+        if (cellSolid(game.seed, x, y, game.chron, game.env.obstacles)) continue;
+        const p = propAt(game.seed, x, y, game.chron, game.env.obstacles);
         if (p.kind !== 1 && p.kind !== 3) continue;
         const s = p.kind === 1 ? cellSize * 0.3 : cellSize * 0.62;
         ctx.fillStyle = p.kind === 1 ? pal.border : pal.rock;
