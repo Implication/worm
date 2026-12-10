@@ -8,7 +8,8 @@
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
 import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY } from "../data.js";
-import { cellAt, SAND_HALF } from "../sandbox.js";
+import { cellAt, SAND_HALF, SAFE_RADIUS } from "../sandbox.js";
+import { overlayOf, OV } from "../chronicle.js";
 
 const GROUND_N = COLS * ROWS;
 const FLASH_MAX = 36;    // pooled ground glow flashes
@@ -147,10 +148,16 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // Sandbox terrain surface at cell (gx, gz): solid block top or the streamed
-  // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02).
+  // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02)
+  // and the World Scribe structures (worm#66): obelisks/ruins report their
+  // own heights so weather lands on the surface actually drawn.
   function sandboxSurface(gx, gz) {
-    const c = cellAt(game.seed, gx, gz);
-    return c.solid ? 0.88 + c.variant * 0.45 : 0;
+    const c = cellAt(game.seed, gx, gz, game.chron);
+    if (!c.solid) return 0;
+    const ov = game.chron ? overlayOf(game.chron, gx, gz, SAFE_RADIUS) : null;
+    if (ov && ov.code === OV.OBELISK) return 2.1 + ov.h * 1.7 - 0.02;
+    if (ov && ov.code === OV.RUIN) return 0.45 + ov.h * 0.8 - 0.02;
+    return 0.88 + c.variant * 0.45;
   }
 
   // True when cell (gx, gz) lies inside the streamed terrain window around

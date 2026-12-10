@@ -209,7 +209,7 @@ function clearCorpus() {
  * `tick` every AI step, report fruit with `onFruit`, and lifecycle with
  * `onDeath` / `onReset`. Episodes land in the module-level corpus store.
  *
- * @param {{ world?: string, seed?: number | null } & Partial<typeof STUCK_DEFAULTS>} opts
+ * @param {{ world?: string, seed?: number | null, onEpisodeClose?: (ep: any) => void } & Partial<typeof STUCK_DEFAULTS>} opts
  * @returns {StuckGuard}
  */
 export function createStuckGuard(opts = {}) {
@@ -250,6 +250,9 @@ export function createStuckGuard(opts = {}) {
     const h = head || lastHead();
     ep.endHead = h ? { x: h.x, y: h.y } : null;
     ep.ticks = s.ticks - ep.startedAtTick;
+    // Did the escape actually complete before this resolution? ("ate" while
+    // escaping still counts as a successful breakout — worm#66 chronicle.)
+    ep.escaped = !!s.everEscaped;
     addEpisode(ep);
     s.episode = null;
     // Fresh detector state for whatever comes next (the guard itself keeps
@@ -258,6 +261,10 @@ export function createStuckGuard(opts = {}) {
     s.escapeTicksLeft = 0;
     s.cooldown = 0;
     s.everEscaped = false;
+    // World Scribe hook (worm#66): fired AFTER guard state is fully reset so
+    // a subscriber failure can never corrupt the detector. Not part of the
+    // pure corpus contract — game.js uses it to record STUCK_ESCAPE milestones.
+    if (typeof o.onEpisodeClose === "function") o.onEpisodeClose(ep);
   }
 
   function openEpisode(trigger, input, disp) {
@@ -281,6 +288,7 @@ export function createStuckGuard(opts = {}) {
       endedAt: null,
       resolution: null,
       endHead: null,
+      escaped: false, // escape completed before close (set by closeEpisode)
     };
   }
 

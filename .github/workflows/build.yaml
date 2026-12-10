@@ -27,6 +27,17 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
+      # World Scribe (worm#66): refresh the merged-PR monument seed from live
+      # GitOps history BEFORE bundling, so the shipped image carries the
+      # latest chronicle. Fail-open: the committed seed survives any API
+      # outage (scripts/bake-gitops-chronicle.mjs never exits non-zero).
+      - name: Bake GitOps chronicle seed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/bake-gitops-chronicle.mjs
+        working-directory: ui
+
       - name: Typecheck + bundle client
         run: npm ci && npm run check
         working-directory: ui

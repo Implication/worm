@@ -1,7 +1,8 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS } from './sandbox.js';
+import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
@@ -206,13 +207,17 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
       let sandStream = null, sandSeed = NaN;
       let sandOX = 1e9, sandOY = 1e9;   // window origin = camera-focus cell at last rebuild
+      let sandRev = -1;                 // chronicle rev at last rebuild (worm#66)
+      let sandOvCount = 0;              // overlay cells drawn in the last rebuild (worm#66)
       let appliedSandbox = false;
 
       function ensureSandStream() {
         if (!sandStream || sandSeed !== game.seed) {
           // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
-          // cells from the focus chunk needs chunks fcx-5..fcx+5).
-          sandStream = createChunkStream(game.seed, 5);
+          // cells from the focus chunk needs chunks fcx-5..fcx+5). Chronicle-
+          // aware (worm#66): chunk payloads carry the overlay layer and the
+          // cache invalidates when the chronicle rev bumps.
+          sandStream = createChunkStream(game.seed, 5, game.chron);
           sandSeed = game.seed;
           sandOX = 1e9; sandOY = 1e9;
         }
@@ -254,7 +259,21 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             const hsh = hashCell(game.seed, x, y);
             if (skin.traceTile && (hsh & 15) === 0) { sandTrace.set(skin.traceTile); tmpColor.lerp(sandTrace, 0.3); }
             else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
-            if (cellAt(game.seed, x, y).solid) tmpColor.multiplyScalar(skin.solidDim);
+            // Chronicle-aware terrain (worm#66): ruins darken the floor, the
+            // solid read already includes overlay mutations via cellAt.
+            if (cellAt(game.seed, x, y, game.chron).solid) tmpColor.multiplyScalar(skin.solidDim);
+            // Ground tint under chronicle structures (worm#66): boulevards
+            // light up as neon road, reclamations heal toward the head tint,
+            // beacon pools glow, ruins stay scoured dark.
+            const gov = overlayOf(game.chron, x, y, SAFE_RADIUS);
+            if (gov) {
+              if (gov.code === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
+              else if (gov.code === OV.RUIN) tmpColor.multiplyScalar(0.62);
+              else if (gov.code === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
+              else if (gov.code === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
+            }
+            // Issue #57: dissolve the tinted border into the horizon colour —
+            // overlay tints fade out with the terrain, never as a slab edge.
             if (taper < 1) {
               tmpColor.multiplyScalar(0.35 + 0.65 * taper);
               tmpColor.lerp(matHorizon.color, 1 - taper);
@@ -269,12 +288,174 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
         // District blocks + decor props, instanced from the cached chunks.
         let bi = 0, pi = 0;
+        sandOvCount = 0;
         for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
           for (let ly = 0; ly < CHUNK; ly++) {
             for (let lx = 0; lx < CHUNK; lx++) {
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
               if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
               const i = ly * CHUNK + lx;
+              // ---- World Scribe (worm#66): a chronicle structure owns this
+              // cell. Same deterministic footprints the sensors read through
+              // cellAt/cellBlocked — the base block/prop is suppressed so
+              // monument, ruin and boulevard read as architecture, not noise.
+              const ov = ch.overlay ? ch.overlay[i] : 0;
+              if (ov) {
+                sandOvCount++;
+                const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
+                if (ov === OV.RUIN) {
+                  // Crash site: overgrown, half-collapsed ruin block — some
+                  // still spark (live current in the debris).
+                  if (bi < SAND_BLOCK_MAX) {
+                    const rh = 0.45 + oh * 0.8;
+                    dummy.position.set(x - cx, rh / 2 - 0.02, y - cz);
+                    dummy.rotation.set(ot & 1 ? 0.16 : -0.13, ot * 0.8, ot & 2 ? -0.15 : 0.11);
+                    dummy.scale.set(0.8, rh, 0.8);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandRock.set(cpal.rock).multiplyScalar(0.34 + oh * 0.3);
+                    sandRock.lerp(sandCA.set(cpal.border), 0.16); // neon moss overgrowth
+                    sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
+                    bi++;
+                  }
+                  if (of & 1 && skin.glowProps && pi < SAND_GLOW_MAX) {
+                    dummy.position.set(x - cx, 0.55 + oh * 0.8, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.2, 0.16, 0.2);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(cpal.border);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                  }
+                } else if (ov === OV.BOULEVARD) {
+                  // High-score trail: neon boulevard strip; every few cells a
+                  // mature-district pylon upgrades the road.
+                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
+                    dummy.position.set(x - cx, 0.045, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.88, 0.09, 0.88);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(cpal.head).lerp(sandCA.set(cpal.border), ot / 3).multiplyScalar(0.85);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                    if (of & 2 && pi < SAND_GLOW_MAX) {
+                      dummy.position.set(x - cx, 0.75, y - cz);
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(0.14, 1.5, 0.14);
+                      dummy.updateMatrix();
+                      sandGlow.setMatrixAt(pi, dummy.matrix);
+                      sandGlowC.set(cpal.border);
+                      sandGlow.setColorAt(pi, sandGlowC);
+                      pi++;
+                    }
+                  } else if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, 0.05, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.88, 0.1, 0.88);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.border).multiplyScalar(0.5));
+                    bi++;
+                  }
+                } else if (ov === OV.OBELISK) {
+                  // Merged PR: tall neon obelisk monument (45° yaw, lit edges).
+                  const mh = 2.1 + oh * 1.7;
+                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
+                    dummy.position.set(x - cx, mh / 2 - 0.02, y - cz);
+                    dummy.rotation.set(0, Math.PI / 4, 0);
+                    dummy.scale.set(0.22, mh, 0.22);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(ot & 1 ? cpal.border : cpal.head);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                  } else if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, mh / 2 - 0.02, y - cz);
+                    dummy.rotation.set(0, Math.PI / 4, 0);
+                    dummy.scale.set(0.24, mh, 0.24);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.border).multiplyScalar(0.75));
+                    bi++;
+                  }
+                } else if (ov === OV.BILLBOARD) {
+                  // Procedural billboard: post + glowing lore panel (the live
+                  // world stats/lore readout — HUD mirrors the same strings).
+                  if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, 0.62, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.1, 1.25, 0.1);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.rock).multiplyScalar(0.5));
+                    bi++;
+                  }
+                  if (skin.glowProps) {
+                    if (pi < SAND_GLOW_MAX) {
+                      dummy.position.set(x - cx, 1.5 + oh * 0.25, y - cz);
+                      dummy.rotation.set(0, ot & 1 ? 0.3 : -0.3, 0);
+                      dummy.scale.set(0.85, 0.5, 0.07);
+                      dummy.updateMatrix();
+                      sandGlow.setMatrixAt(pi, dummy.matrix);
+                      sandGlowC.set(cpal.food);
+                      sandGlow.setColorAt(pi, sandGlowC);
+                      pi++;
+                    }
+                  } else if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, 1.5 + oh * 0.25, y - cz);
+                    dummy.rotation.set(0, ot & 1 ? 0.3 : -0.3, 0);
+                    dummy.scale.set(0.85, 0.5, 0.07);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.food).multiplyScalar(0.7));
+                    bi++;
+                  }
+                } else if (ov === OV.RECLAIM) {
+                  // Stuck-escape: healed ground patch where the wedge broke.
+                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
+                    dummy.position.set(x - cx, 0.03, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.82, 0.06, 0.82);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(cpal.head).multiplyScalar(0.4 + oh * 0.25);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                  } else if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, 0.03, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.82, 0.06, 0.82);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.head).multiplyScalar(0.3));
+                    bi++;
+                  }
+                } else if (ov === OV.BEACON) {
+                  // LLM surge: pillar of light where the worm stood under load.
+                  const bh = 1.1 + oh * 1.5;
+                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
+                    dummy.position.set(x - cx, bh / 2 - 0.02, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.17, bh, 0.17);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set(ot & 1 ? cpal.food : cpal.border);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                  } else if (bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, bh / 2 - 0.02, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.18, bh, 0.18);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.food).multiplyScalar(0.6));
+                    bi++;
+                  }
+                }
+                continue;
+              }
               // Issue #57 edge dissolve (same curve as the ground tiles):
               // skyline blocks/props shrink + melt into the horizon at the
               // window border, or they'd silhouette the rectangular edge.
@@ -366,7 +547,14 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         const fx = Math.round(cam.target.x + cx);
         const fz = Math.round(cam.target.z + cz);
         sandStream.ensure(fx, fz);
-        if (fx !== sandOX || fz !== sandOY) rebuildSandWindow(fx, fz);
+        // Rebuild when the focus crosses a cell OR the chronicle mutates under
+        // a stationary camera (worm#66): a new milestone re-decodes the window
+        // with its structures layered in.
+        const rev = game.chron && typeof game.chron.rev === "function" ? game.chron.rev() : -1;
+        if (fx !== sandOX || fz !== sandOY || rev !== sandRev) {
+          sandRev = rev;
+          rebuildSandWindow(fx, fz);
+        }
       }
 
       // Flip arena <-> sandbox visibility. World anchors (sun + shadow camera,
@@ -500,7 +688,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         phaseIdx.length = 0;
         phaseCells.length = 0;
         if (!game.sandbox) return;
-        phasingSegments(game.seed, game.worm, phaseIdx);
+        phasingSegments(game.seed, game.worm, phaseIdx, game.chron);
         for (let k = 0; k < phaseIdx.length; k++) {
           const i = phaseIdx[k];
           if (i < phaseFlag.length) phaseFlag[i] = 1;
@@ -692,7 +880,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             const r = 3 + Math.random() * 9;
             const gx = Math.round(headW.x + Math.cos(ang) * r + cx);
             const gy = Math.round(headW.z + Math.sin(ang) * r + cz);
-            if (cellBlocked(game.seed, gx, gy)) continue;
+            if (cellBlocked(game.seed, gx, gy, game.chron)) continue;
             wx = gx - cx; wz = gy - cz;
             break;
           }
@@ -2216,6 +2404,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             origin: { x: sandOX, y: sandOY },   // streamed-window centre cell (camera focus, issue #57)
             blocks: sandBlocks.count,
             props: sandGlow.count,
+            overlayCells: sandOvCount,          // World Scribe (worm#66)
+            chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
             wallsVisible: walls.visible,
             groundVisible: ground.visible,
             phasing: phaseIdx.length,

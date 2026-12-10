@@ -174,6 +174,8 @@
           <button id="btn-sound" type="button" class="w-btn" title="Toggle synthesized sound">SFX: On</button>
           <button id="btn-freecam" type="button" class="w-btn" title="Free camera — orbit, pan (right-drag or shift-drag) and wheel-zoom while the worm keeps playing (C)">Free Cam: Off</button>
           <button id="btn-clouds" type="button" class="w-btn" title="Toggle the cloud bank — CYBER theme only">Clouds: On</button>
+          <button id="btn-chronicle" type="button" class="w-btn" title="Toggle the World Scribe — play + GitOps history as persistent architecture">Chronicle: On</button>
+          <button id="btn-chronicle-reset" type="button" class="w-btn" title="Clear accumulated play history (crash ruins, boulevards, beacons, escapes). Merged-PR monuments stay — they refresh at deploy.">Reset Chronicle</button>
           <button id="collapse-top" type="button" class="w-min-btn" title="Minimize HUD">▾</button>
         </div>
       </div>
@@ -418,6 +420,21 @@
                   </div>
                   <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
                   <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in a themed glitch-hologram phase. CYBER-only for now; skins + phase treatment are per-theme data (SANDBOX_SKINS in data.js).</p>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section data-collapsible-section="chronicle" data-collapsible-section-label="World Chronicle">
+            <div class="w-sec-head">
+              <h3 class="w-head text-xs tx-strong">World Chronicle</h3>
+              <button id="collapse-sec-chronicle" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-chronicle-body" title="Collapse World Chronicle">▾</button>
+            </div>
+            <div class="w-sec-body" id="sec-chronicle-body">
+              <div class="w-sec-inner">
+                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+                  <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
+                  <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
+                  <p class="text-[11px] tx-dim leading-relaxed">The World Scribe: play + GitOps history become persistent architecture. Crash sites leave sparking ruins, new high scores inscribe neon boulevards, merged PRs raise obelisk monuments with lore billboards, stuck escapes heal reclaim patches, and LLM surges light beacon pillars. Same seed + same chronicle ⇒ same world — deterministic overlays layer on terrain (chronicle.js), persisted locally; the merged-PR seed is baked at CI build time.</p>
                 </div>
               </div>
             </div>
