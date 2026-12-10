@@ -9,7 +9,7 @@ import { CITY, cityBlocks, cityDead, cityFlicker, cityHazards, citySnow, citySta
 import { WEATHER_REGISTRY } from '../data.js';
 
 export function createCityLife(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, tune } = ctx;
     // ---- CYBER city life: monorail trains, sky traffic, hover drones ----
     // Persistent rigs gated to the CYBER theme (count/visible = 0 elsewhere),
     // same pattern as the fireworks rig. Layout lives in CITY above.
@@ -427,7 +427,9 @@ export function createCityLife(THREE, ctx) {
     }
     function updateTownSnow(dt) {
       const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-      const target = w.snowCover || 0;
+      // Tuner override (worm#60): snowCover slider rides on top of the
+      // registry baseline; null = follow the weather entry exactly.
+      const target = tune && tune.snowCover != null ? tune.snowCover : (w.snowCover || 0);
       if (citySnow.gen !== snowGen) {
         snowGen = citySnow.gen;
         citySnow.cover = target;   // rebuild during snow: snap, no pop

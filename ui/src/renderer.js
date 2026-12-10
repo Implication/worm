@@ -12,6 +12,7 @@ import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
+import { createPostFx } from './postfx.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -937,69 +938,17 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       }
       let moteMode = "drift";
 
-      // Weather presentation layer: instanced rain/snow streaks, fog scaling,
-      // storm flashes and an edge vignette. Driven by WEATHER_REGISTRY via
-      // game.env.weather (client-side only; the WASI director contract is
-      // unchanged).
-      const RAIN_BASE = 200;   // arena drop budget at rain=1.0
-      const RAIN_MAX = 600;    // pool capacity: sandbox spreads precipitation over ~3.4x the area (the streamed window) and scales the count x3 to keep on-screen density arena-like
-      const matRain = new THREE.MeshBasicMaterial({ color: 0xbcd7ff, transparent: true, opacity: 0.5 });
-      const rain = new THREE.InstancedMesh(box, matRain, RAIN_MAX);
-      rain.frustumCulled = false;
-      rain.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      rain.count = 0;
-      scene.add(rain);
-      const rainState = [];
-      for (let i = 0; i < RAIN_MAX; i++) {
-        rainState.push({
-          x: (Math.random() - 0.5) * (COLS + 10), y: Math.random() * 12, z: (Math.random() - 0.5) * (ROWS + 10),
-          v: 0.75 + Math.random() * 0.5, phase: Math.random() * Math.PI * 2,
-        });
-      }
-      // Dedicated blizzard volume (SNOWSTORM): a second instanced pool so the
-      // storm gets multi-layered density without inflating the light-snow
-      // count — large soft foreground flakes plus fast wind-sheared streaks
-      // elongated along the wind vector. Pooled/preallocated like the rain.
-      const BLIZZARD_MAX = 900;
-      const BLIZZARD_FRONT = 220;   // first N instances = soft foreground flakes
-      const matBlizzard = new THREE.MeshBasicMaterial({ color: 0xf4f8fd, transparent: true, opacity: 0.92 });
-      const blizzard = new THREE.InstancedMesh(box, matBlizzard, BLIZZARD_MAX);
-      blizzard.frustumCulled = false;
-      blizzard.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      blizzard.count = 0;
-      scene.add(blizzard);
-      const blizzardState = [];
-      for (let i = 0; i < BLIZZARD_MAX; i++) {
-        const front = i < BLIZZARD_FRONT;
-        blizzardState.push({
-          x: (Math.random() - 0.5) * (COLS + 24), y: Math.random() * 14, z: (Math.random() - 0.5) * (ROWS + 20),
-          v: front ? 0.5 + Math.random() * 0.3 : 0.95 + Math.random() * 0.55,
-          s: front ? 0.13 + Math.random() * 0.06 : 0.045 + Math.random() * 0.02,
-          len: front ? 0 : 0.4 + Math.random() * 0.45,
-          phase: Math.random() * Math.PI * 2, front,
-        });
-      }
-      // Low-altitude blowing-snow sheets: wide translucent ribbons skimming
-      // the streets, sweeping with the wind in gust waves so the storm
-      // physically envelops the town.
-      const GUST_SHEETS = 12;
-      // Crisp blowing-snow ribbons, toned down so gusts read as fast white
-      // snow sweeping the dark city — never a milky veil over the skyline.
-      const matGust = new THREE.MeshBasicMaterial({ color: 0xd9e8f8, transparent: true, opacity: 0.07, depthWrite: false });
-      const gusts = new THREE.InstancedMesh(box, matGust, GUST_SHEETS);
-      gusts.frustumCulled = false;
-      gusts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      gusts.count = 0;
-      scene.add(gusts);
-      const gustState = [];
-      for (let i = 0; i < GUST_SHEETS; i++) {
-        gustState.push({
-          x: (Math.random() - 0.5) * 52, y: 0.3 + Math.random() * 1.9, z: (Math.random() - 0.5) * 30,
-          sx: 9 + Math.random() * 8, sy: 0.35 + Math.random() * 0.55, sz: 5 + Math.random() * 6,
-          spd: 0.7 + Math.random() * 0.6, phase: Math.random() * Math.PI * 2,
-        });
-      }
-      let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, fillMul = 1, wetFillI = 0;
+      // Weather presentation layer: the multi-layer voxel particle rig lives
+      // in src/rigs/weatherfx.js (worm#60 — Layer A dense precipitation,
+      // Layer B drifting sheets/squalls, Layer C burst/event voxels; all
+      // pooled typed arrays, allocation-free per frame). The renderer keeps
+      // the fog scaling / storm flash / edge vignette state. Driven by
+      // WEATHER_REGISTRY via game.env.weather (client-side only; the WASI
+      // director contract is unchanged).
+      let flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, fillMul = 1, wetFillI = 0;
+      // Snow kick-up tracker (worm#60 Layer C): last head position sampled
+      // for churn bursts; NaN = not seeded yet / weather not snowing.
+      let kickX = NaN, kickZ = 0;
       // EERIE emergency strobe: rare deep-crimson wash timer (brokenCity only).
       let strobeOn = false, strobeEnv = 0, nextStrobeAt = 0;
       // Vegas lit-snow pockets (SNOW/SNOWSTORM, CYBER): localized hotspots at
@@ -1079,13 +1028,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       function applyWeatherLook() {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         appliedWeather = game.env.weather;
-        rainCount = Math.min(RAIN_MAX, Math.round((w.rain || 0) * RAIN_BASE * (game.sandbox ? 3 : 1)));
-        rain.count = rainCount;
-        rainSpeed = w.speed || (w.snow ? 1.15 : 6 + 5 * (w.rain || 0));
-        matRain.color.set(w.rainColor || (w.snow ? "#ffffff" : "#bcd7ff"));
-        matRain.opacity = w.snow ? 0.95 : (w.glow ? 0.85 : 0.5);
-        matRain.blending = w.glow ? THREE.AdditiveBlending : THREE.NormalBlending;
+        // Precipitation pools are configured by the weatherfx rig on its own
+        // weather/tuner diff (worm#60) — no renderer-side rain state.
         scene.fog.density = baseFog * (w.fogMul || 1);
+        if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
         if (vignetteEl) {
@@ -1137,7 +1083,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // Registry decorFog (EERIE) lets distance fog reach the decor so far
         // towers loom as silhouettes; SNOW/SNOWSTORM keep it off so the
         // skyline stays sharp against the black night.
-        applyDecorFog(!!w.decorFog);
+        applyDecorFog(tune.decorFog != null ? tune.decorFog : !!w.decorFog);
         if (sd && sd.emissive) {
           matGround.emissive.set(sd.emissive);
           matGround.emissiveIntensity = sd.eIntensity;
@@ -1245,120 +1191,6 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         }
         for (const m of [matApple, matAppleLite, matAppleStem, matLeaf, matGold]) {
           if (m.fog !== fruitFog) { m.fog = fruitFog; m.needsUpdate = true; }
-        }
-      }
-
-      function updateRain(dt, ts) {
-        if (!rainCount) {
-          // Still retire the blizzard pool when the weather leaves it —
-          // CLEAR/RAIN have no flakes, but the storm's must not linger.
-          if (blizzard.count) { blizzard.count = 0; gusts.count = 0; }
-          return;
-        }
-        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-        const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
-        // Precipitation covers the whole camera-visible arena, not a patch
-        // around the worm: the volume is centered on the camera target (which
-        // follows the head near the board, or free-roam pans) and sized past
-        // the board edges so rain visibly reaches toward the horizon.
-        const rcx = cam.target.x, rcz = cam.target.z;
-        // Sandbox: cover the whole streamed terrain window so precipitation
-        // never stops at an arena-sized rectangular edge hanging in mid-world
-        // (Dusk review). Arena keeps the board + margin sizing.
-        const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
-        const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
-        for (let i = 0; i < rainCount; i++) {
-          const p = rainState[i];
-          if (rise) {
-            // Ascending luminous motes (ember fall, fireflies): slow climb with
-            // a gentle wander, recycled at the floor.
-            p.y += p.v * rainSpeed * dt;
-            p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
-            p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
-            if (p.y > 12.5) { p.y = 0.15; p.x = rcx + (Math.random() - 0.5) * 2 * halfX; p.z = rcz + (Math.random() - 0.5) * 2 * halfZ; weatherFx.onSettle(p.x, p.z, w); }
-          } else {
-            p.y -= p.v * rainSpeed * dt;
-            if (snow) {
-              const wind = w.wind || 0;
-              if (wind) {
-                // Blizzard: constant slant plus gusting horizontal drive from
-                // layered sines — wind-driven motion, not more particles.
-                const g = Math.sin(ts * 0.0007 + p.phase) * 0.5 + Math.sin(ts * 0.0023 + p.phase * 2.7) * 0.5;
-                p.x += wind * (0.62 + 0.38 * g) * dt;
-                p.z += wind * 0.34 * g * dt;
-              }
-              p.x += Math.sin(ts * 0.0016 + p.phase) * 0.5 * dt;
-              p.z += Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 * dt;
-            } else if (meteor) {
-              p.x += 2.6 * dt;
-              p.z += 0.9 * dt;
-            } else {
-              p.x += 0.6 * dt;
-            }
-            if (p.y < 0.06) { weatherFx.onLand(p.x, p.z, w); p.y = 8.5 + Math.random() * 4.5; p.x = rcx + (Math.random() - 0.5) * 2 * halfX; p.z = rcz + (Math.random() - 0.5) * 2 * halfZ; }
-          }
-          if (p.x > rcx + halfX) p.x = rcx - halfX; else if (p.x < rcx - halfX) p.x = rcx + halfX;
-          if (p.z > rcz + halfZ) p.z = rcz - halfZ; else if (p.z < rcz - halfZ) p.z = rcz + halfZ;
-          dummy.position.set(p.x, p.y, p.z);
-          dummy.rotation.set(0, 0, 0);
-          if (snow || rise) dummy.scale.set(0.085, 0.085, 0.085);
-          else if (meteor) dummy.scale.set(0.13, 0.18 + 0.12 * p.v, 0.13);
-          else dummy.scale.set(0.03, (0.5 + 0.35 * p.v) * (0.7 + 0.6 * (rainSpeed / 11)), 0.03);
-          dummy.updateMatrix();
-          rain.setMatrixAt(i, dummy.matrix);
-        }
-        rain.instanceMatrix.needsUpdate = true;
-        // Blizzard volume + gust sheets (SNOWSTORM only): the dedicated pool
-        // runs alongside the light-snow flakes for multi-layer depth.
-        if (w.blizzard) {
-          const wind = w.wind || 0;
-          const g0 = Math.sin(ts * 0.0007) * 0.5 + Math.sin(ts * 0.0023) * 0.5;
-          const drive = wind * (0.62 + 0.38 * g0) + (w.gust || 0) * g0 * 1.4;
-          blizzard.count = BLIZZARD_MAX;
-          gusts.count = GUST_SHEETS;
-          for (let i = 0; i < BLIZZARD_MAX; i++) {
-            const p = blizzardState[i];
-            const fall = p.v * rainSpeed;
-            p.y -= fall * dt;
-            const shear = p.front ? 0.5 : 1.25;
-            p.x += (drive * shear + Math.sin(ts * 0.0016 + p.phase) * 0.5) * dt;
-            p.z += (Math.cos(ts * 0.0011 + p.phase * 1.7) * 0.35 + drive * 0.22) * dt;
-            if (p.y < 0.06) {
-              weatherFx.onLand(p.x, p.z, w);
-              p.y = 8.5 + Math.random() * 5.5;
-              p.x = rcx + (Math.random() - 0.5) * 2 * halfX;
-              p.z = rcz + (Math.random() - 0.5) * 2 * halfZ;
-            }
-            if (p.x > rcx + halfX) p.x = rcx - halfX; else if (p.x < rcx - halfX) p.x = rcx + halfX;
-            if (p.z > rcz + halfZ) p.z = rcz - halfZ; else if (p.z < rcz - halfZ) p.z = rcz + halfZ;
-            dummy.position.set(p.x, p.y, p.z);
-            if (p.front) {
-              dummy.rotation.set(0, 0, 0);
-              dummy.scale.set(p.s, p.s, p.s);
-            } else {
-              // Streak elongated along the wind vector, leaning into the gust.
-              dummy.rotation.set(0, 0, Math.atan2(drive * shear, fall));
-              dummy.scale.set(p.s, p.len, p.s);
-            }
-            dummy.updateMatrix();
-            blizzard.setMatrixAt(i, dummy.matrix);
-          }
-          blizzard.instanceMatrix.needsUpdate = true;
-          const spanX = halfX + 4;
-          for (let i = 0; i < GUST_SHEETS; i++) {
-            const g = gustState[i];
-            g.x += (wind * 1.1 + (w.gust || 0) * g0 * 2.2) * g.spd * dt;
-            if (g.x > rcx + spanX) g.x -= spanX * 2; else if (g.x < rcx - spanX) g.x += spanX * 2;
-            dummy.position.set(g.x, g.y + Math.sin(ts * 0.0009 + g.phase) * 0.22, g.z);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(g.sx * (1 + Math.max(0, g0) * 0.4), g.sy, g.sz);
-            dummy.updateMatrix();
-            gusts.setMatrixAt(i, dummy.matrix);
-          }
-          gusts.instanceMatrix.needsUpdate = true;
-        } else if (blizzard.count) {
-          blizzard.count = 0;
-          gusts.count = 0;
         }
       }
 
@@ -1543,6 +1375,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           wFillTint.copy(tintOf(w.fillTint || w.lightTint));
           fillLight.color.lerp(wFillTint, kf);
         }
+        // Tuner overrides (worm#60) ride on top of the derived baseline —
+        // re-applied here so theme/weather/mood changes never drop them.
+        if (tune.fogColor) scene.fog.color.set(tune.fogColor);
+        if (tune.ambColor) ambient.color.set(tune.ambColor);
+        if (tune.sunColor) sun.color.set(tune.sunColor);
+        if (tune.fillColor) fillLight.color.set(tune.fillColor);
       }
       // Re-apply the one-shot look targets from a (possibly blended) pair.
       // Fog density stays weather-owned (baseFog * fogMul) so rain/snow
@@ -1551,7 +1389,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // the storm-flash block, so blending curAtm covers them.
       function applyMoodColors(pal, atm) {
         applySceneColors(pal, atm);
-        fillLight.intensity = atm.fillI;
+        fillLight.intensity = tune.fillI != null ? tune.fillI : atm.fillI;
         gridA.set(pal.grid);
         gridB.set(pal.grid).multiplyScalar(0.78);
         matHorizon.color.set(pal.grid).multiplyScalar(0.5);
@@ -1608,17 +1446,90 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         return m;
       }
 
+      // ---- Live tuner surface (worm#60: ?tune=1 / Shift+G) ------------------
+      // Overrides ride on top of the registry/theme baseline (null = follow
+      // it). The tuner (src/tuner.js) writes through applyTune and reads
+      // getTune; every look function re-applies the overrides so theme /
+      // weather / mood changes never drop a tuned value.
+      const tune = {
+        fogColor: null, fogDensity: null, decorFog: null,
+        ambColor: null, ambI: null, sunColor: null, sunI: null,
+        fillColor: null, fillI: null,
+        particleMul: 1, windSpeed: null, snowCover: null,
+      };
+      function applyFogTune() {
+        if (tune.fogColor) scene.fog.color.set(tune.fogColor);
+        if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
+      }
+      function applyLightTune() {
+        if (tune.ambColor) ambient.color.set(tune.ambColor);
+        if (tune.sunColor) sun.color.set(tune.sunColor);
+        if (tune.fillColor) fillLight.color.set(tune.fillColor);
+      }
+      function applyTune(patch) {
+        if (!patch) return getTune();
+        if (patch.fogColor !== undefined) tune.fogColor = patch.fogColor;
+        if (patch.fogDensity !== undefined) tune.fogDensity = patch.fogDensity;
+        if (patch.decorFog !== undefined) tune.decorFog = patch.decorFog;
+        if (patch.ambColor !== undefined) tune.ambColor = patch.ambColor;
+        if (patch.ambI !== undefined) tune.ambI = patch.ambI;
+        if (patch.sunColor !== undefined) tune.sunColor = patch.sunColor;
+        if (patch.sunI !== undefined) tune.sunI = patch.sunI;
+        if (patch.fillColor !== undefined) tune.fillColor = patch.fillColor;
+        if (patch.fillI !== undefined) tune.fillI = patch.fillI;
+        if (patch.particleMul !== undefined) tune.particleMul = patch.particleMul;
+        if (patch.windSpeed !== undefined) tune.windSpeed = patch.windSpeed;
+        if (patch.snowCover !== undefined) tune.snowCover = patch.snowCover;
+        applyFogTune();
+        applyLightTune();
+        if (patch.decorFog !== undefined) {
+          const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+          applyDecorFog(tune.decorFog != null ? tune.decorFog : !!w.decorFog);
+        }
+        if (patch.fx) for (const k of Object.keys(patch.fx)) postfx.setParam(k, patch.fx[k]);
+        if (patch.fxReset) postfx.resetParams();
+        return getTune();
+      }
+      // Live snapshot for the tuner GUI + "Copy Preset JSON" (data.js feed).
+      function getTune() {
+        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        return {
+          fogColor: "#" + scene.fog.color.getHexString(),
+          fogDensity: +scene.fog.density.toFixed(4),
+          decorFog: decorFogOn,
+          ambColor: "#" + ambient.color.getHexString(),
+          ambI: +ambient.intensity.toFixed(3),
+          sunColor: "#" + sun.color.getHexString(),
+          sunI: +sun.intensity.toFixed(3),
+          fillColor: "#" + fillLight.color.getHexString(),
+          fillI: +fillLight.intensity.toFixed(3),
+          particleMul: tune.particleMul,
+          windSpeed: tune.windSpeed != null ? tune.windSpeed : (w.wind || 0),
+          snowCover: tune.snowCover != null ? tune.snowCover : (w.snowCover || 0),
+          weather: game.env.weather,
+          theme: game.env.theme,
+          fx: postfx.params(),
+        };
+      }
+
       // ---- Theme rigs (src/rigs/*) ----------------------------------------
       // Meshes and per-frame animation for CYBER live in modules; the renderer
       // owns the shared box/dummy/tmpColor and passes them in as ctx.
       const cyberRig = createCyberRig(THREE, { box, dummy, scene, game, cx, cz, head, BODY_MAX });
-      const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz });
+      const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
       // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
-      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam });
+      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune });
+      // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
+      // mood color grading + horror FX hooks, built on three core classes only
+      // (no addons — three is CDN-loaded, no import map). Falls back to a
+      // direct renderer.render under software GL / missing WebGL2 / ?postfx=0
+      // (CI-safe) or on any runtime pipeline failure.
+      const postfx = createPostFx(THREE, renderer, {});
+      const dbsVec = new THREE.Vector2();   // drawing-buffer size for RT resize
       window.__cloudDebug = () => skyClouds.debug();
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
@@ -1647,9 +1558,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         baseFog = atm.fog;
 
         applySceneColors(pal, atm);
-        ambient.intensity = atm.ambI;
-        sun.intensity = atm.sunI;
-        fillLight.intensity = atm.fillI;
+        ambient.intensity = tune.ambI != null ? tune.ambI : atm.ambI;
+        sun.intensity = tune.sunI != null ? tune.sunI : atm.sunI;
+        fillLight.intensity = tune.fillI != null ? tune.fillI : atm.fillI;
 
         gridA.set(pal.grid);
         gridB.set(pal.grid).multiplyScalar(0.78);
@@ -1711,6 +1622,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           dust.setColorAt(idx, tmpColor);
         }
         dustDirty = true;
+        // Layer C (worm#60): crisp additive spark cubes ride the dust burst —
+        // the bloom threshold picks them up as emissive voxels.
+        weatherFx.sparkBurst(wx, 0.4, wz, colorHex, Math.max(3, n >> 1), power);
         // Big bursts (eat / death) kick off a floor ripple; sparks don't.
         // (Arena floor only — the sandbox window has no trail/ripple field.)
         if (power >= 0.9 && !game.sandbox) ripples.push({ x: gx, y: gy, t: performance.now() });
@@ -1720,6 +1634,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         burst(seg.x, seg.y, pal.head, 16, 1.5);
         burst(seg.x, seg.y, pal.body, 12, 1.2);
+        // Layer C (worm#60): chunky tumbling debris voxels at the death site.
+        weatherFx.debrisBurst(seg.x - cx, seg.y - cz, pal.body, 8);
         cam.shake = 0.9;
         deadUntil = performance.now() + 1100;
       }
@@ -1854,6 +1770,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         const w = Math.max(280, wrap.clientWidth);
         const h = Math.max(240, wrap.clientHeight || Math.round(w * ROWS / COLS));
         renderer.setSize(w, h, false);
+        // Post-processing targets follow the drawing buffer (pixel-ratio scaled).
+        renderer.getDrawingBufferSize(dbsVec);
+        postfx.setSize(dbsVec.x, dbsVec.y);
         canvas.style.height = h + "px";
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
@@ -2256,9 +2175,23 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         for (let i = fruitCount; i < APPLE_MAX; i++) glows[i].visible = false;
         glowMat.opacity = ((creatureGlow ? 0.85 : (fruitHaze ? 0.66 : 0.42)) + Math.sin(ts * 0.005) * 0.12) * (1 - far * 0.3);
 
+        // Snow kick-up (worm#60 Layer C): a moving head churns loose snow
+        // voxels behind it while the weather lays snow residue.
+        if (segPos[0] && !game.gameOver) {
+          const wk = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+          if (wk.residue === "snow") {
+            const hx = segPos[0].x, hz = segPos[0].z;
+            if (!Number.isFinite(kickX)) { kickX = hx; kickZ = hz; }
+            const kdx = hx - kickX, kdz = hz - kickZ;
+            if (kdx * kdx + kdz * kdz > 0.25) {
+              const kl = Math.sqrt(kdx * kdx + kdz * kdz) || 1;
+              weatherFx.kickUp(hx, hz, -kdx / kl, -kdz / kl, 2);
+              kickX = hx; kickZ = hz;
+            }
+          } else kickX = NaN;
+        }
         updateDust(dt);
         updateMotes(dt, ts);
-        updateRain(dt, ts);
         updatePockets(dt, ts);
         weatherFx.update(dt, ts);
         fireworks.update(dt);
@@ -2273,15 +2206,20 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           weatherFlash = 1;
           nextFlashAt = ts + 2200 + Math.random() * 4800;
           weatherFx.fireBolt();
+          postfx.jolt(0.45);   // bolt strike → brief glitch jolt (EERIE hook)
         }
         weatherFlash *= Math.exp(-dt * 8);
         if (curAtm) {
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
-          ambient.intensity = curAtm.ambI * lightMul * (1 + 2.8 * f);
-          sun.intensity = curAtm.sunI * lightMul * (1 + 1.2 * f);
+          // Tuner overrides ride the same per-frame derivation (null = baseline).
+          const ambBase = tune.ambI != null ? tune.ambI : curAtm.ambI;
+          const sunBase = tune.sunI != null ? tune.sunI : curAtm.sunI;
+          const fillBase = tune.fillI != null ? tune.fillI : curAtm.fillI;
+          ambient.intensity = ambBase * lightMul * (1 + 2.8 * f);
+          sun.intensity = sunBase * lightMul * (1 + 1.2 * f);
           // EERIE: the district fill sags with the grid crush (fillMul < 1
           // only when the registry sets an explicit lightMul).
-          if (fillMul !== 1) fillLight.intensity = curAtm.fillI * fillMul;
+          if (fillMul !== 1) fillLight.intensity = fillBase * fillMul;
           // Carry fill rides the flash too: bolt strikes lift the far
           // (non-magenta) side along with the rest of the scene.
           wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
@@ -2290,6 +2228,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           if (strobeOn) {
             if (ts > nextStrobeAt) {
               strobeEnv = 1;
+              postfx.jolt(0.9);   // power-surge glitch jolt (EERIE horror hook)
               nextStrobeAt = ts + 5200 + Math.random() * 9800;
             }
             strobeEnv *= Math.exp(-dt * 5.5);
@@ -2342,12 +2281,17 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + shZ);
         camera.lookAt(cam.target.x + shX * 0.5, cam.target.y + shY * 0.5, cam.target.z + shZ * 0.5);
 
-        renderer.render(scene, camera);
+        // Post-processing (worm#60): weather/mood grading sync + composed
+        // render. Bypasses to a plain renderer.render under software GL /
+        // missing WebGL2 / ?postfx=0 / runtime pipeline failure.
+        postfx.sync(game.env.weather, moodId, moodK);
+        postfx.render(scene, camera, dt);
       }
 
       function dispose() {
+        postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
         pocketConeGeo.dispose();
@@ -2374,10 +2318,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get clearColorHex() { return "#" + clearColor.getHexString(); },
         get wallsVisible() { return walls.visible; },
         get weather() { return game.env.weather; },
-        get rainAlive() { return rainCount; },
-        get rainColorHex() { return matRain.color.getHexString(); },
-        get blizzardAlive() { return blizzard.count; },
-        get gustAlive() { return gusts.count; },
+        // Weather particle getters delegate to the multi-layer rig (worm#60);
+        // the public contract (names + hex format) is unchanged for HUD/probes.
+        get rainAlive() { return weatherFx.precipCount(); },
+        get rainColorHex() { return weatherFx.precipColorHex(); },
+        get blizzardAlive() { return weatherFx.blizzardCount(); },
+        get gustAlive() { return weatherFx.sheetCount(); },
         get pocketsAlive() { return pocketGroup.visible ? pocketState.length : 0; },
         get decorFogOn() { return decorFogOn; },
         get headGlow() { return matHead.emissiveIntensity; },
@@ -2393,6 +2339,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
         get fruitCarried() { let c = 0; for (const e of carryState) if (e.on) c++; return c; },
         weatherFxDebug: () => weatherFx.debug(),
+        // Live tuner + post-processing surface (worm#60 ?tune=1 / Shift+G).
+        applyTune, getTune,
+        postfxDebug: () => postfx.debug(),
+        fxJolt: (s) => { postfx.jolt(s || 0.6); },
         // EERIE broken-city probe: windows dropping/surging + signs dead.
         cityFxDebug: () => cityLife.debug(),
         // EERIE animatronic-worm probe: pass state + light/material swaps.

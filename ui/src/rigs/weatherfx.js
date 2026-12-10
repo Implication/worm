@@ -35,7 +35,7 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz, cam } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -93,6 +93,242 @@ export function createWeatherFx(THREE, ctx) {
   boltMesh.count = 0;
   boltMesh.renderOrder = 6;
   scene.add(boltMesh);
+
+  // ---- Multi-layer voxel particle rig (worm#60) --------------------------
+  // Layer A — dense precipitation: one pooled typed-array field (streaks,
+  //   flakes, rising motes, meteor chunks) with per-weather counts, three
+  //   depth-parallax bands (near: big + fast, far: small + slow) and
+  //   velocity-aligned stretch on the streaks.
+  // Layer B — drifting atmospheric sheets/squalls: each sheet is a blob of
+  //   grid-snapped voxel cells (pixelated translucent slab) sweeping with
+  //   the wind; positions and pulses are quantized so the motion reads as
+  //   stepped voxels, never a smooth smudge.
+  // Layer C — burst/event voxels: additive spark cubes (bloom food), splash
+  //   droplets, snow kick-up and chunky death debris — pooled, gravity +
+  //   floor bounce, per-instance color.
+  // Allocation-free per frame: every pool is preallocated typed arrays and
+  //   the shared dummy writes instance matrices.
+  const PRECIP_MAX = 600;     // pool capacity (RAIN_MAX parity)
+  const PRECIP_BASE = 200;    // arena drop budget at rain=1.0
+  const PRECIP_SAND_MUL = 3;  // sandbox spreads precipitation over ~3.4x area
+  const BLIZZARD_MAX = 900;   // dedicated SNOWSTORM volume (front flakes + streaks)
+  const BLIZZARD_FRONT = 220; // first N instances = soft foreground flakes
+  const SHEET_MAX = 14;       // drifting sheet slabs
+  const SHEET_CELLS = 44;     // voxel cells per sheet (pixelated slab)
+  const SHEET_CELL = 0.5;     // world units per cell
+  const SHEET_STEP = 0.25;    // position quantization (stepped voxel motion)
+  const BURST_MAX = 240;      // Layer C pool (sparks + bits share capacity)
+  const B_SPARK = 0, B_DROP = 1, B_KICK = 2, B_DEBRIS = 3;
+
+  const matPrecip = new THREE.MeshBasicMaterial({ color: 0xbcd7ff, transparent: true, opacity: 0.5 });
+  const precip = new THREE.InstancedMesh(box, matPrecip, PRECIP_MAX);
+  precip.frustumCulled = false;
+  precip.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  precip.count = 0;
+  scene.add(precip);
+
+  // Dedicated blizzard volume (SNOWSTORM): large soft foreground flakes plus
+  // fast wind-sheared streaks elongated along the wind vector, running
+  // alongside the light-snow flakes for multi-layer depth.
+  const matBlizzard = new THREE.MeshBasicMaterial({ color: 0xf4f8fd, transparent: true, opacity: 0.92 });
+  const blizzard = new THREE.InstancedMesh(box, matBlizzard, BLIZZARD_MAX);
+  blizzard.frustumCulled = false;
+  blizzard.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  blizzard.count = 0;
+  scene.add(blizzard);
+
+  // Layer B: every cell of every sheet in one instanced mesh (per-sheet
+  // activity via the count window); crisp blowing-snow ribbons toned down
+  // so gusts read as fast white snow sweeping the dark city.
+  const matSheet = new THREE.MeshBasicMaterial({ color: 0xd9e8f8, transparent: true, opacity: 0.075, depthWrite: false });
+  const sheets = new THREE.InstancedMesh(box, matSheet, SHEET_MAX * SHEET_CELLS);
+  sheets.frustumCulled = false;
+  sheets.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sheets.count = 0;
+  scene.add(sheets);
+
+  // Layer C: additive spark cubes (toneMapped off → the bloom threshold
+  // picks them up as crisp emissive voxels) + per-instance-color bits.
+  const matSpark = new THREE.MeshBasicMaterial({
+    transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
+    depthWrite: false, toneMapped: false,
+  });
+  const sparks = new THREE.InstancedMesh(box, matSpark, BURST_MAX);
+  sparks.frustumCulled = false;
+  sparks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sparks.count = 0;
+  sparks.renderOrder = 6;
+  scene.add(sparks);
+  const matBit = new THREE.MeshBasicMaterial({});
+  const bits = new THREE.InstancedMesh(box, matBit, BURST_MAX);
+  bits.frustumCulled = false;
+  bits.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  bits.count = 0;
+  scene.add(bits);
+
+  // Layer A precipitation field (typed arrays; seeded once, recycled in place).
+  const pX = new Float32Array(PRECIP_MAX), pY = new Float32Array(PRECIP_MAX),
+        pZ = new Float32Array(PRECIP_MAX), pV = new Float32Array(PRECIP_MAX),
+        pS = new Float32Array(PRECIP_MAX), pPh = new Float32Array(PRECIP_MAX);
+  const pBand = new Uint8Array(PRECIP_MAX), pStyle = new Uint8Array(PRECIP_MAX);
+  for (let i = 0; i < PRECIP_MAX; i++) {
+    pX[i] = (Math.random() - 0.5) * (COLS + 10);
+    pY[i] = Math.random() * 12;
+    pZ[i] = (Math.random() - 0.5) * (ROWS + 10);
+    pPh[i] = Math.random() * Math.PI * 2;
+    pBand[i] = i % 3;   // deterministic depth-parallax band split
+  }
+  // Blizzard volume: front/streak split fixed at build time.
+  const bX = new Float32Array(BLIZZARD_MAX), bY = new Float32Array(BLIZZARD_MAX),
+        bZ = new Float32Array(BLIZZARD_MAX), bV = new Float32Array(BLIZZARD_MAX),
+        bS = new Float32Array(BLIZZARD_MAX), bLen = new Float32Array(BLIZZARD_MAX),
+        bPh = new Float32Array(BLIZZARD_MAX);
+  const bFront = new Uint8Array(BLIZZARD_MAX);
+  for (let i = 0; i < BLIZZARD_MAX; i++) {
+    const front = i < BLIZZARD_FRONT;
+    bFront[i] = front ? 1 : 0;
+    bX[i] = (Math.random() - 0.5) * (COLS + 24);
+    bY[i] = Math.random() * 14;
+    bZ[i] = (Math.random() - 0.5) * (ROWS + 20);
+    bV[i] = front ? 0.5 + Math.random() * 0.3 : 0.95 + Math.random() * 0.55;
+    bS[i] = front ? 0.13 + Math.random() * 0.06 : 0.045 + Math.random() * 0.02;
+    bLen[i] = front ? 0 : 0.4 + Math.random() * 0.45;
+    bPh[i] = Math.random() * Math.PI * 2;
+  }
+  // Layer B sheets: drift state + deterministic pixel-blob cell layout (LCG,
+  // snapped to the cell grid so each slab reads as a voxel cluster).
+  const shX = new Float32Array(SHEET_MAX), shY = new Float32Array(SHEET_MAX),
+        shZ = new Float32Array(SHEET_MAX), shSpd = new Float32Array(SHEET_MAX),
+        shPh = new Float32Array(SHEET_MAX);
+  const shCells = new Float32Array(SHEET_MAX * SHEET_CELLS * 2);
+  const shCellS = new Float32Array(SHEET_MAX * SHEET_CELLS);
+  for (let s = 0; s < SHEET_MAX; s++) {
+    shX[s] = (Math.random() - 0.5) * 52;
+    shY[s] = 0.3 + Math.random() * 1.9;
+    shZ[s] = (Math.random() - 0.5) * 30;
+    shSpd[s] = 0.7 + Math.random() * 0.6;
+    shPh[s] = Math.random() * Math.PI * 2;
+  }
+  {
+    let seed = 1337;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let s = 0; s < SHEET_MAX; s++) {
+      for (let c = 0; c < SHEET_CELLS; c++) {
+        const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd());
+        const o = (s * SHEET_CELLS + c) * 2;
+        shCells[o] = Math.round(Math.cos(a) * r * 9 / SHEET_CELL) * SHEET_CELL;
+        shCells[o + 1] = Math.round(Math.sin(a) * r * 4.5 / SHEET_CELL) * SHEET_CELL;
+        shCellS[s * SHEET_CELLS + c] = 0.7 + rnd() * 0.6;
+      }
+    }
+  }
+  // Layer C burst voxels.
+  const buX = new Float32Array(BURST_MAX), buY = new Float32Array(BURST_MAX),
+        buZ = new Float32Array(BURST_MAX), buVX = new Float32Array(BURST_MAX),
+        buVY = new Float32Array(BURST_MAX), buVZ = new Float32Array(BURST_MAX),
+        buLife = new Float32Array(BURST_MAX), buMax = new Float32Array(BURST_MAX),
+        buSize = new Float32Array(BURST_MAX),
+        buR = new Float32Array(BURST_MAX), buG = new Float32Array(BURST_MAX),
+        buB = new Float32Array(BURST_MAX);
+  const buKind = new Uint8Array(BURST_MAX);
+  let burstCursor = 0, dropBudget = 0, burstsAlive = 0;
+
+  // Pool configuration state: re-derived only when the weather entry, the
+  // sandbox flag or the tuner multiplier changes (never per frame).
+  let curW = null, cfgSandbox = null, cfgMul = -1;
+  let precipCount = 0, precipSpeed = 6;
+  let sheetActive = 0, sheetEnv = 0;
+
+  function windNow() {
+    const w = curW || WEATHER_REGISTRY.CLEAR;
+    return tune && tune.windSpeed != null ? tune.windSpeed : (w.wind || 0);
+  }
+
+  function configurePrecip(w, mul) {
+    precipCount = Math.min(PRECIP_MAX, Math.round((w.rain || 0) * PRECIP_BASE * (game.sandbox ? PRECIP_SAND_MUL : 1) * mul));
+    precip.count = precipCount;
+    precipSpeed = w.speed || (w.snow ? 1.15 : 6 + 5 * (w.rain || 0));
+    matPrecip.color.set(w.rainColor || (w.snow ? "#ffffff" : "#bcd7ff"));
+    matPrecip.opacity = w.snow ? 0.95 : (w.glow ? 0.85 : 0.5);
+    matPrecip.blending = w.glow ? THREE.AdditiveBlending : THREE.NormalBlending;
+    const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
+    for (let i = 0; i < PRECIP_MAX; i++) {
+      const band = pBand[i];
+      // Parallax bands: near band = big + fast, far band = small + slow.
+      const bandSize = band === 0 ? 1.3 : band === 1 ? 1.0 : 0.72;
+      const bandSpeed = band === 0 ? 1.22 : band === 1 ? 1.0 : 0.82;
+      pV[i] = (0.75 + Math.random() * 0.5) * bandSpeed;
+      pStyle[i] = meteor ? 2 : (snow || rise ? 1 : 0);
+      if (pStyle[i] === 1) pS[i] = (0.055 + Math.random() * 0.075) * bandSize;
+      else if (pStyle[i] === 2) pS[i] = (0.1 + Math.random() * 0.08) * bandSize;
+      else pS[i] = (0.026 + Math.random() * 0.012) * bandSize;
+    }
+  }
+
+  function configureSheets(weatherId, w) {
+    // Layer B rides storm-class weather: SNOWSTORM (gust sheets), HURRICANE
+    // (steel squalls), STORM (low drift sheets). Tint: blowing-snow white
+    // for the snow storms, the weather's rainColor for the rest.
+    let n = 0;
+    if (w.blizzard || w.gust) n = 12;
+    else if (weatherId === "HURRICANE") n = 14;
+    else if (weatherId === "STORM") n = 7;
+    sheetActive = n;
+    matSheet.color.set(w.blizzard || w.gust ? "#d9e8f8" : (w.rainColor || "#b8c8da"));
+  }
+
+  // ---- Layer C emitters (pooled; callers: renderer + this rig) -----------
+  function spawnBit(kind, x, y, z, vx, vy, vz, life, size, hex) {
+    const i = burstCursor;
+    burstCursor = (burstCursor + 1) % BURST_MAX;
+    buKind[i] = kind;
+    buX[i] = x; buY[i] = y; buZ[i] = z;
+    buVX[i] = vx; buVY[i] = vy; buVZ[i] = vz;
+    buMax[i] = buLife[i] = life;
+    buSize[i] = size;
+    tmpColor.set(hex);
+    buR[i] = tmpColor.r; buG[i] = tmpColor.g; buB[i] = tmpColor.b;
+  }
+  // Additive spark cubes — crisp emissive voxels the bloom pass picks up.
+  function sparkBurst(x, y, z, hex, n, power) {
+    const p = power || 1;
+    for (let k = 0; k < n; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const sp = (0.8 + Math.random() * 1.8) * p;
+      spawnBit(B_SPARK, x + (Math.random() - 0.5) * 0.2, y + Math.random() * 0.15, z + (Math.random() - 0.5) * 0.2,
+        Math.cos(ang) * sp, (1.2 + Math.random() * 2.2) * p, Math.sin(ang) * sp,
+        0.3 + Math.random() * 0.3, 0.045 + Math.random() * 0.045, hex);
+    }
+  }
+  // Splash droplets kicked up off wet landings (rate-limited by dropBudget).
+  function splashDrops(x, z, n, hex) {
+    for (let k = 0; k < n; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const sp = 0.5 + Math.random() * 1.1;
+      spawnBit(B_DROP, x, 0.08, z, Math.cos(ang) * sp, 1.4 + Math.random() * 1.4, Math.sin(ang) * sp,
+        0.35 + Math.random() * 0.25, 0.035 + Math.random() * 0.03, hex);
+    }
+  }
+  // Snow kick-up: the head churning loose snow voxels behind it.
+  function kickUp(x, z, dirX, dirZ, n) {
+    for (let k = 0; k < n; k++) {
+      const spread = (Math.random() - 0.5) * 0.9;
+      spawnBit(B_KICK, x + (Math.random() - 0.5) * 0.3, 0.06, z + (Math.random() - 0.5) * 0.3,
+        dirX * (0.7 + Math.random() * 1.1) + spread, 1.1 + Math.random() * 1.5,
+        dirZ * (0.7 + Math.random() * 1.1) + spread,
+        0.4 + Math.random() * 0.3, 0.05 + Math.random() * 0.05, "#eef4fb");
+    }
+  }
+  // Chunky debris (death bursts / impacts): tumbling voxels with hard bounces.
+  function debrisBurst(x, z, hex, n) {
+    for (let k = 0; k < n; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const sp = 1.4 + Math.random() * 2.6;
+      spawnBit(B_DEBRIS, x, 0.3 + Math.random() * 0.3, z,
+        Math.cos(ang) * sp, 2.2 + Math.random() * 2.8, Math.sin(ang) * sp,
+        0.7 + Math.random() * 0.5, 0.09 + Math.random() * 0.07, hex);
+    }
+  }
 
   // ---- Residue field (one decal slot per ground cell) ------------------
   const resKind = new Uint8Array(GROUND_N);
@@ -337,11 +573,254 @@ export function createWeatherFx(THREE, ctx) {
     stats.bolts++;
     // Ground light-up at the impact point — the bolt's own landing glow.
     spawnFlash(ix, surfY + 0.05, iz, 2.4);
+    // Impact spark cubes: crisp emissive voxels the bloom threshold picks up.
+    sparkBurst(ix, surfY + 0.25, iz, "#" + boltCol.getHexString(), 6, 1.2);
+  }
+
+  // ---- Layer updates (called from update(); allocation-free) -------------
+
+  // Layer A: dense precipitation. Per-band parallax (size/speed set at
+  // configure time), velocity-aligned streak stretch, Layer C splash-droplet
+  // hooks on wet landings. Volume centered on the camera target (follows the
+  // head near the board / free-roam pans), sized past the board edges.
+  function updatePrecip(dt, ts) {
+    if (!precipCount) return;
+    const w = curW || WEATHER_REGISTRY.CLEAR;
+    const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
+    const wind = windNow();
+    const rcx = cam.target.x, rcz = cam.target.z;
+    const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
+    const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
+    for (let i = 0; i < precipCount; i++) {
+      let vx = 0;
+      if (rise) {
+        // Ascending luminous motes (ember fall, fireflies): slow climb with
+        // a gentle wander, recycled at the floor.
+        pY[i] += pV[i] * precipSpeed * dt;
+        pX[i] += Math.sin(ts * 0.0016 + pPh[i]) * 0.5 * dt;
+        pZ[i] += Math.cos(ts * 0.0011 + pPh[i] * 1.7) * 0.35 * dt;
+        if (pY[i] > 12.5) {
+          pY[i] = 0.15;
+          pX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
+          pZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
+          onSettle(pX[i], pZ[i], w);
+        }
+      } else {
+        pY[i] -= pV[i] * precipSpeed * dt;
+        if (snow) {
+          if (wind) {
+            // Wind-driven slant + gusting horizontal drive from layered sines.
+            const g = Math.sin(ts * 0.0007 + pPh[i]) * 0.5 + Math.sin(ts * 0.0023 + pPh[i] * 2.7) * 0.5;
+            vx = wind * (0.62 + 0.38 * g);
+            pX[i] += vx * dt;
+            pZ[i] += wind * 0.34 * g * dt;
+          }
+          pX[i] += Math.sin(ts * 0.0016 + pPh[i]) * 0.5 * dt;
+          pZ[i] += Math.cos(ts * 0.0011 + pPh[i] * 1.7) * 0.35 * dt;
+        } else if (meteor) {
+          pX[i] += 2.6 * dt;
+          pZ[i] += 0.9 * dt;
+          vx = 2.6;
+        } else {
+          pX[i] += 0.6 * dt;
+          vx = 0.6;
+        }
+        if (pY[i] < 0.06) {
+          onLand(pX[i], pZ[i], w);
+          // Layer C hook: splash droplets kick up off wet landings.
+          if (w.splash && dropBudget > 0 && Math.random() < 0.3) {
+            dropBudget--;
+            splashDrops(pX[i], pZ[i], 1 + ((Math.random() * 2) | 0), w.rainColor || "#bcd7ff");
+          }
+          pY[i] = 8.5 + Math.random() * 4.5;
+          pX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
+          pZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
+        }
+      }
+      if (pX[i] > rcx + halfX) pX[i] = rcx - halfX; else if (pX[i] < rcx - halfX) pX[i] = rcx + halfX;
+      if (pZ[i] > rcz + halfZ) pZ[i] = rcz - halfZ; else if (pZ[i] < rcz - halfZ) pZ[i] = rcz + halfZ;
+      dummy.position.set(pX[i], pY[i], pZ[i]);
+      const st = pStyle[i];
+      if (st === 1) {
+        // Flakes / rising motes: crisp cubes, no stretch.
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(pS[i], pS[i], pS[i]);
+      } else if (st === 2) {
+        // Meteor chunks: blocky, slightly elongated down-range.
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(pS[i], 0.18 + 0.12 * pV[i], pS[i]);
+      } else {
+        // Streaks: velocity-aligned stretch, leaning into the drift.
+        const fall = pV[i] * precipSpeed;
+        dummy.rotation.set(0, 0, Math.atan2(-vx, fall));
+        dummy.scale.set(pS[i], (0.5 + 0.35 * pV[i]) * (0.7 + 0.6 * (precipSpeed / 11)), pS[i]);
+      }
+      dummy.updateMatrix();
+      precip.setMatrixAt(i, dummy.matrix);
+    }
+    precip.instanceMatrix.needsUpdate = true;
+  }
+
+  // Layer A (storm): the dedicated SNOWSTORM blizzard volume — soft front
+  // flakes plus wind-sheared streaks leaning into the gust, running alongside
+  // the light-snow flakes for multi-layer depth.
+  function updateBlizzard(dt, ts) {
+    const w = curW || WEATHER_REGISTRY.CLEAR;
+    if (!w.blizzard) {
+      if (blizzard.count) blizzard.count = 0;
+      return;
+    }
+    const wind = windNow();
+    const rcx = cam.target.x, rcz = cam.target.z;
+    const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
+    const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
+    const g0 = Math.sin(ts * 0.0007) * 0.5 + Math.sin(ts * 0.0023) * 0.5;
+    const drive = wind * (0.62 + 0.38 * g0) + (w.gust || 0) * g0 * 1.4;
+    blizzard.count = BLIZZARD_MAX;
+    for (let i = 0; i < BLIZZARD_MAX; i++) {
+      const front = bFront[i] === 1;
+      const fall = bV[i] * precipSpeed;
+      bY[i] -= fall * dt;
+      const shear = front ? 0.5 : 1.25;
+      bX[i] += (drive * shear + Math.sin(ts * 0.0016 + bPh[i]) * 0.5) * dt;
+      bZ[i] += (Math.cos(ts * 0.0011 + bPh[i] * 1.7) * 0.35 + drive * 0.22) * dt;
+      if (bY[i] < 0.06) {
+        onLand(bX[i], bZ[i], w);
+        bY[i] = 8.5 + Math.random() * 5.5;
+        bX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
+        bZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
+      }
+      if (bX[i] > rcx + halfX) bX[i] = rcx - halfX; else if (bX[i] < rcx - halfX) bX[i] = rcx + halfX;
+      if (bZ[i] > rcz + halfZ) bZ[i] = rcz - halfZ; else if (bZ[i] < rcz - halfZ) bZ[i] = rcz + halfZ;
+      dummy.position.set(bX[i], bY[i], bZ[i]);
+      if (front) {
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(bS[i], bS[i], bS[i]);
+      } else {
+        // Streak elongated along the wind vector, leaning into the gust.
+        dummy.rotation.set(0, 0, Math.atan2(drive * shear, fall));
+        dummy.scale.set(bS[i], bLen[i], bS[i]);
+      }
+      dummy.updateMatrix();
+      blizzard.setMatrixAt(i, dummy.matrix);
+    }
+    blizzard.instanceMatrix.needsUpdate = true;
+  }
+
+  // Layer B: drifting sheets/squalls. Each sheet is a blob of grid-snapped
+  // voxel cells; positions, bob and pulse are quantized so the sweep reads
+  // as stepped voxels (pixelated translucent planes), wind-driven and
+  // wrapping the camera volume. Envelope eases in/out; the fade is itself
+  // stepped (voxel pop-in, never a smooth dissolve).
+  function updateSheets(dt, ts) {
+    const want = sheetActive > 0 ? 1 : 0;
+    sheetEnv += (want - sheetEnv) * (1 - Math.exp(-dt * 2.2));
+    if (sheetEnv < 0.01) {
+      sheetEnv = 0;
+      if (sheets.count) sheets.count = 0;
+      return;
+    }
+    if (sheetEnv > 0.99) sheetEnv = 1;
+    const w = curW || WEATHER_REGISTRY.CLEAR;
+    const wind = windNow();
+    const g0 = Math.sin(ts * 0.0007) * 0.5 + Math.sin(ts * 0.0023) * 0.5;
+    const drive = wind * 1.1 + (w.gust || 0) * g0 * 2.2;
+    const rcx = cam.target.x, rcz = cam.target.z;
+    const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
+    const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
+    const spanX = halfX + 4, spanZ = halfZ + 3;
+    const envStep = Math.max(0.25, Math.round(sheetEnv * 4) / 4);
+    let inst = 0;
+    for (let s = 0; s < sheetActive; s++) {
+      shX[s] += drive * shSpd[s] * dt;
+      shZ[s] += drive * 0.18 * shSpd[s] * dt;
+      if (shX[s] > rcx + spanX) shX[s] -= spanX * 2; else if (shX[s] < rcx - spanX) shX[s] += spanX * 2;
+      if (shZ[s] > rcz + spanZ) shZ[s] -= spanZ * 2; else if (shZ[s] < rcz - spanZ) shZ[s] += spanZ * 2;
+      // Quantized position + bob: motion steps on the voxel grid.
+      const xq = Math.round(shX[s] / SHEET_STEP) * SHEET_STEP;
+      const zq = Math.round(shZ[s] / SHEET_STEP) * SHEET_STEP;
+      const yq = Math.round((shY[s] + Math.sin(ts * 0.0009 + shPh[s]) * 0.22) / 0.1) * 0.1;
+      // Stepped per-sheet pulse (breathing), gated by the stepped envelope.
+      const pulse = Math.round((0.75 + 0.25 * Math.sin(ts * 0.0013 + shPh[s])) * envStep * 4) / 4;
+      const base = s * SHEET_CELLS;
+      for (let c = 0; c < SHEET_CELLS; c++) {
+        const o = (base + c) * 2;
+        const sc = SHEET_CELL * shCellS[base + c] * pulse * (1 + Math.max(0, g0) * 0.25);
+        dummy.position.set(xq + shCells[o], yq, zq + shCells[o + 1]);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(sc, sc * 0.5, sc);
+        dummy.updateMatrix();
+        sheets.setMatrixAt(inst++, dummy.matrix);
+      }
+    }
+    sheets.count = inst;
+    sheets.instanceMatrix.needsUpdate = true;
+  }
+
+  // Layer C: burst voxels — gravity per kind, floor bounce (dust parity),
+  // shrink-with-life, tumble for debris. Sparks go to the additive mesh,
+  // droplets/kick-up/debris to the per-instance-color bits mesh.
+  function updateBursts(dt) {
+    let si = 0, bi = 0, alive = 0;
+    for (let i = 0; i < BURST_MAX; i++) {
+      if (buLife[i] <= 0) continue;
+      buLife[i] -= dt;
+      if (buLife[i] <= 0) continue;
+      alive++;
+      const kind = buKind[i];
+      const grav = kind === B_SPARK ? -5.5 : kind === B_DROP ? -9 : kind === B_KICK ? -7 : -8.5;
+      buVY[i] += grav * dt;
+      buX[i] += buVX[i] * dt;
+      buY[i] += buVY[i] * dt;
+      buZ[i] += buVZ[i] * dt;
+      const half = buSize[i] * 0.5;
+      if (buY[i] < half && buVY[i] < 0) {
+        buY[i] = half;
+        buVY[i] *= kind === B_DEBRIS ? -0.45 : -0.38;
+        buVX[i] *= 0.82;
+        buVZ[i] *= 0.82;
+      }
+      const k = buLife[i] / buMax[i];
+      const sc = buSize[i] * (0.35 + 0.65 * Math.min(1, k + 0.25));
+      dummy.position.set(buX[i], buY[i], buZ[i]);
+      if (kind === B_DEBRIS) dummy.rotation.set(buLife[i] * 5 + i, buLife[i] * 7, 0);
+      else dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      tmpColor.setRGB(buR[i], buG[i], buB[i]);
+      if (kind === B_SPARK) {
+        sparks.setMatrixAt(si, dummy.matrix);
+        sparks.setColorAt(si, tmpColor);
+        si++;
+      } else {
+        bits.setMatrixAt(bi, dummy.matrix);
+        bits.setColorAt(bi, tmpColor);
+        bi++;
+      }
+    }
+    sparks.count = si;
+    bits.count = bi;
+    burstsAlive = alive;
+    if (si) { sparks.instanceMatrix.needsUpdate = true; if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true; }
+    if (bi) { bits.instanceMatrix.needsUpdate = true; if (bits.instanceColor) bits.instanceColor.needsUpdate = true; }
   }
 
   // ---- Per-frame update --------------------------------------------------
   function update(dt, ts) {
     flashBudget = 5;
+    dropBudget = 4;   // Layer C splash-droplet budget per frame
+
+    // Weather/tuner config diff: re-derive pool counts, styles and sheet
+    // activity only when the weather entry, sandbox flag or tuner particle
+    // multiplier changes — never per frame.
+    const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+    const mul = tune && tune.particleMul != null ? tune.particleMul : 1;
+    if (w !== curW || game.sandbox !== cfgSandbox || mul !== cfgMul) {
+      curW = w; cfgSandbox = game.sandbox; cfgMul = mul;
+      rebuildColors(w);
+      configurePrecip(w, mul);
+      configureSheets(game.env.weather, w);
+    }
 
     // Residue decay.
     if (activeRes) {
@@ -488,6 +967,14 @@ export function createWeatherFx(THREE, ctx) {
     }
     boltMesh.count = bi;
 
+    // Multi-layer voxel particle rig (worm#60): precipitation, blizzard
+    // volume, drifting sheets and burst voxels ride alongside the residue /
+    // flash / bolt passes.
+    updatePrecip(dt, ts);
+    updateBlizzard(dt, ts);
+    updateSheets(dt, ts);
+    updateBursts(dt);
+
     matte.count = mi;
     glow.count = gi;
     flash.count = fi;
@@ -532,8 +1019,55 @@ export function createWeatherFx(THREE, ctx) {
       carryNear, carryFar,
       landings: stats.landings, flashes: stats.flashes,
       deposits: stats.deposits, ignitions: stats.ignitions, bolts: stats.bolts,
+      // Effective wind (tuner windSpeed override included) — probe-only.
+      wind: windNow(),
+      // Multi-layer rig snapshot (worm#60): live instance counts per layer.
+      layers: {
+        precip: precip.count,
+        blizzard: blizzard.count,
+        sheets: sheetActive,
+        sheetCells: sheets.count,
+        bursts: burstsAlive,
+        sparks: sparks.count,
+        bits: bits.count,
+      },
     };
   }
 
-  return { update, onLand, onSettle, fireBolt, debug, mats: [matMatte, matGlow, matFlash, boltMat] };
+  // NaN/Infinity audit over every particle array (debug/probe-only; O(n)
+  // scan, never called from the frame loop). Catches corrupted pool state
+  // in headless verification runs.
+  function validate() {
+    const bad = [];
+    const check = (arr, name) => {
+      for (let i = 0; i < arr.length; i++) {
+        if (!Number.isFinite(arr[i])) { bad.push(name + "[" + i + "]"); break; }
+      }
+    };
+    check(pX, "pX"); check(pY, "pY"); check(pZ, "pZ"); check(pV, "pV"); check(pS, "pS"); check(pPh, "pPh");
+    check(bX, "bX"); check(bY, "bY"); check(bZ, "bZ"); check(bV, "bV"); check(bS, "bS"); check(bLen, "bLen"); check(bPh, "bPh");
+    check(shX, "shX"); check(shY, "shY"); check(shZ, "shZ"); check(shSpd, "shSpd"); check(shPh, "shPh");
+    check(shCells, "shCells"); check(shCellS, "shCellS");
+    check(buX, "buX"); check(buY, "buY"); check(buZ, "buZ"); check(buVX, "buVX"); check(buVY, "buVY"); check(buVZ, "buVZ");
+    check(buLife, "buLife"); check(buMax, "buMax"); check(buSize, "buSize");
+    check(buR, "buR"); check(buG, "buG"); check(buB, "buB");
+    return {
+      ok: bad.length === 0, bad,
+      precip: precip.count, blizzard: blizzard.count,
+      sheets: sheets.count, bursts: burstsAlive,
+    };
+  }
+
+  return {
+    update, onLand, onSettle, fireBolt, debug, validate,
+    // Layer C emitters (renderer hooks: eat/death bursts, snow kick-up).
+    sparkBurst, splashDrops, kickUp, debrisBurst,
+    // Scalar layer getters (renderer getters delegate; no per-call allocation).
+    precipCount: () => precip.count,
+    blizzardCount: () => blizzard.count,
+    sheetCount: () => sheetActive,
+    layerCounts: () => ({ precip: precip.count, blizzard: blizzard.count, sheets: sheetActive, sheetCells: sheets.count, bursts: burstsAlive }),
+    precipColorHex: () => matPrecip.color.getHexString(),
+    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit],
+  };
 }
