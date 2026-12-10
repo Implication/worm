@@ -1,7 +1,7 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture } from './architecture.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
@@ -251,9 +251,27 @@ import { createPostFx } from './postfx.js';
       sandPlumes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       sandPlumes.visible = false;
       sandPlumes.count = 0;
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes);
+      // Street life (worm#86): parked cars + pedestrians on district avenue/
+      // plaza cells — static per rebuild (deterministic, seed-stable), unlit so
+      // they read against the night ground like the neon above them.
+      const SAND_CAR_MAX = 256;
+      const SAND_PERSON_MAX = 200;
+      const matStreetLife = new THREE.MeshBasicMaterial({ toneMapped: false });
+      const sandCars = new THREE.InstancedMesh(box, matStreetLife, SAND_CAR_MAX);
+      sandCars.frustumCulled = false;
+      sandCars.visible = false;
+      sandCars.count = 0;
+      const sandPeople = new THREE.InstancedMesh(box, matStreetLife, SAND_PERSON_MAX);
+      sandPeople.frustumCulled = false;
+      sandPeople.visible = false;
+      sandPeople.count = 0;
+      const CAR_BODY = [0x394a6b, 0x5b3a68, 0x3a6b58, 0x6b3a3a, 0x494a5e, 0x2c3a4d];
+      const CAR_GLASS = 0x9fd8ff;
+      const COAT = [0x6b5a8a, 0x8a5f5f, 0x5f8a6b, 0x8a7a5f, 0x5f6b8a, 0x7a5f6b];
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
+      const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color();
       const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
       const sandStructBody = new THREE.Color(), sandStructEdge = new THREE.Color();  // structure facade scratch (worm#83)
       let sandStream = null, sandSeed = NaN;
@@ -302,6 +320,7 @@ import { createPostFx } from './postfx.js';
         structCutMark.fill(0); prevStructCutMark.fill(0);
         sandTowers.count = 0; sandTowerCut.count = 0; sandCaps.count = 0; sandStrips.count = 0;
         sandWindows.count = 0;
+        sandCars.count = 0; sandPeople.count = 0;
         sandPlumes.count = 0;
       }
 
@@ -476,7 +495,7 @@ import { createPostFx } from './postfx.js';
         structDrawn.clear();
         structCount = 0; landmarkCount = 0;
         structSlotCount = 0; structCellMap.clear();
-        let bi = 0, pi = 0, ti = 0;
+        let bi = 0, pi = 0, ti = 0, cari = 0, pepi = 0;
         sandOvCount = 0;
         // Collect one generated structure into the kit pool (worm#83): the
         // writer pass (writeTowerKits) turns the slot into tiered setback
@@ -891,6 +910,63 @@ import { createPostFx } from './postfx.js';
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
                 }
+                // Street life (worm#86): parked cars ride the avenue cells,
+                // pedestrians cross the avenues and plazas. Deterministic per
+                // cell and static for the window's lifetime — the city reads
+                // occupied without a per-frame traffic sim.
+                const distr = districtOf(game.seed, x, y, obs);
+                if (distr === DIST.AVENUE && cari < SAND_CAR_MAX - 1) {
+                  const avStep = avenueStep(obs);
+                  const carHash = hashCell(game.seed ^ 0x51de51de, x, y);
+                  if (avStep > 0 && (carHash % 100) < 8) {
+                    const alongX = (y % avStep === 0);
+                    const carSide = ((carHash >>> 8) & 1) ? 0.26 : -0.26;
+                    const carWX = x - cx + (alongX ? 0 : carSide);
+                    const carWZ = y - cz + (alongX ? carSide : 0);
+                    const carRot = alongX ? 0 : Math.PI / 2;
+                    dummy.position.set(carWX, 0.13 + gy, carWZ);
+                    dummy.rotation.set(0, carRot, 0);
+                    dummy.scale.set(0.72, 0.22, 0.4);
+                    dummy.updateMatrix();
+                    sandCars.setMatrixAt(cari, dummy.matrix);
+                    const bodyCol = CAR_BODY[(carHash >>> 4) % CAR_BODY.length];
+                    sandCarsC.set(bodyCol).multiplyScalar(0.55);
+                    sandCars.setColorAt(cari, sandCarsC);
+                    cari++;
+                    dummy.position.set(carWX, 0.3 + gy, carWZ);
+                    dummy.rotation.set(0, carRot, 0);
+                    dummy.scale.set(0.36, 0.14, 0.34);
+                    dummy.updateMatrix();
+                    sandCars.setMatrixAt(cari, dummy.matrix);
+                    sandCarsC.set(CAR_GLASS).multiplyScalar(((carHash >>> 12) & 1) ? 0.7 : 0.28);
+                    sandCars.setColorAt(cari, sandCarsC);
+                    cari++;
+                  }
+                }
+                if ((distr === DIST.AVENUE || distr === DIST.PLAZA) && pepi < SAND_PERSON_MAX - 1) {
+                  const perHash = hashCell(game.seed ^ 0x9e7f3a1, x, y);
+                  if ((perHash % 100) < 5) {
+                    const perWX = x - cx + (((perHash >>> 6) % 5) - 2) * 0.15;
+                    const perWZ = y - cz + (((perHash >>> 9) % 5) - 2) * 0.15;
+                    const coat = COAT[(perHash >>> 12) % COAT.length];
+                    dummy.position.set(perWX, 0.2 + gy, perWZ);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.16, 0.3, 0.13);
+                    dummy.updateMatrix();
+                    sandPeople.setMatrixAt(pepi, dummy.matrix);
+                    sandPeopleC.set(coat).multiplyScalar(0.6);
+                    sandPeople.setColorAt(pepi, sandPeopleC);
+                    pepi++;
+                    dummy.position.set(perWX, 0.42 + gy, perWZ);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.12, 0.12, 0.12);
+                    dummy.updateMatrix();
+                    sandPeople.setMatrixAt(pepi, dummy.matrix);
+                    sandPeopleC.set(coat).multiplyScalar(1.25);
+                    sandPeople.setColorAt(pepi, sandPeopleC);
+                    pepi++;
+                  }
+                }
               }
             }
           }
@@ -901,6 +977,12 @@ import { createPostFx } from './postfx.js';
         if (sandBlocks.instanceColor) sandBlocks.instanceColor.needsUpdate = true;
         sandGlow.instanceMatrix.needsUpdate = true;
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
+        sandCars.count = cari;
+        sandPeople.count = pepi;
+        sandCars.instanceMatrix.needsUpdate = true;
+        if (sandCars.instanceColor) sandCars.instanceColor.needsUpdate = true;
+        sandPeople.instanceMatrix.needsUpdate = true;
+        if (sandPeople.instanceColor) sandPeople.instanceColor.needsUpdate = true;
         towerCount = ti;
         // worm#61: spatial index for the cutaway pass, then first kit write
         // (towers render in the same frame the window rebuilds). worm#83:
@@ -1352,7 +1434,7 @@ import { createPostFx } from './postfx.js';
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -3372,6 +3454,8 @@ import { createPostFx } from './postfx.js';
             windows: sandWindows.count,   // lit facade windows (worm#86)
             strips: sandStrips.count,     // bands + beacons + antenna tips + signs (worm#86)
             towerKits: sandTowers.count,  // body tiers + antenna masts (worm#86)
+            cars: sandCars.count,         // parked cars + cabins (worm#86)
+            people: sandPeople.count,     // pedestrians (worm#86)
           };
         },
       };
