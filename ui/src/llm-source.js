@@ -19,20 +19,34 @@ const ENGINES = ['halogen', 'vllm', 'all'];
 
 // Tier table: in-flight workers (+ queued strain) -> worm drive + bus severity.
 // idle is silent by design — a frozen worm needs no storm.
+// hunger (worm#72): fruit-seeking bias for the frantic tiers — busy/overload
+// read as urgency + hunger, never as suicide (chaos turns are safety-gated
+// in game.js; hunger steers back at the nearest fruit).
 const TIERS = [
-  { id: 'idle',     drive: { frozen: true,  speedMul: 1.0, chaos: 0.00 }, severity: null },
-  { id: 'active',   drive: { frozen: false, speedMul: 1.4, chaos: 0.06 }, severity: 'info' },
-  { id: 'busy',     drive: { frozen: false, speedMul: 2.2, chaos: 0.18 }, severity: 'warn' },
-  { id: 'overload', drive: { frozen: false, speedMul: 3.2, chaos: 0.35 }, severity: 'critical' },
+  { id: 'idle',     drive: { frozen: true,  speedMul: 1.0, chaos: 0.00, hunger: 0.00 }, severity: null },
+  { id: 'active',   drive: { frozen: false, speedMul: 1.4, chaos: 0.06, hunger: 0.00 }, severity: 'info' },
+  { id: 'busy',     drive: { frozen: false, speedMul: 2.2, chaos: 0.18, hunger: 0.45 }, severity: 'warn' },
+  { id: 'overload', drive: { frozen: false, speedMul: 3.2, chaos: 0.35, hunger: 0.80 }, severity: 'critical' },
 ];
 // Sustained-load re-fire cadence (in polls): "more workers = more chaotic
 // events". active never re-fires; transitions alone keep it calm.
 const REPEAT_POLLS = { active: 0, busy: 4, overload: 2 };
+// Tier hysteresis (worm#72): a single snapshot must not flip the drive —
+// worker counts oscillate around tier boundaries and single-snapshot flips
+// thrashed speed/chaos mid-run ("reacting way too fast respawning things").
+// A new workload tier applies only after this many CONSECUTIVE snapshots
+// agree on it; oscillation across a boundary never accumulates. The first
+// tier of a session (curTier null — right after enable or an engine switch)
+// and engine-down (a hard no-work state) apply immediately: hysteresis
+// guards transitions, not initialization or the freeze spec.
+const TIER_CONFIRM_POLLS = 2;
 
 let enabled = false;
 let engine = 'all';        // which local model(s) drive the worm
 let timer = null;
 let curTier = null;       // tier id, 'engine-down', or null
+let pendingTier = null;   // hysteresis: candidate tier id awaiting confirmation
+let pendingPolls = 0;     // hysteresis: consecutive snapshots agreeing on it
 let downWarned = false;   // one warn per proxy-outage episode
 let pollCount = 0;
 let lastSnapshot = null;
@@ -81,7 +95,18 @@ function recordSurge(tier, snap) {
   }, { seed: game.sandbox ? game.seed : null }));
 }
 
-function onSnapshot(snap) {
+function applyTier(tier, snap) {
+  curTier = tier.id;
+  pendingTier = null;
+  pendingPolls = 0;
+  game.llmDrive = { ...tier.drive };
+  if (tier.severity) emitTier(tier, snap);
+  recordSurge(tier, snap); // World Scribe (worm#66): beacon at the surge
+}
+
+// Exported for the headless probe (worm#72 acceptance): the tier-hysteresis
+// lane is driven by feeding snapshots directly instead of the poll timer.
+export function onSnapshot(snap) {
   lastSnapshot = snap;
   pollCount += 1;
 
@@ -100,6 +125,8 @@ function onSnapshot(snap) {
   if (!snap.engine_up) {
     if (curTier !== 'engine-down') {
       curTier = 'engine-down';
+      pendingTier = null; // a stale workload candidate must not leak through
+      pendingPolls = 0;
       game.llmDrive = { ...TIERS[0].drive };
       emit('warn', { tier: 'engine-down', detail: 'inference engine not up' });
     }
@@ -108,14 +135,27 @@ function onSnapshot(snap) {
 
   const tier = tierFor(snap);
   if (tier.id !== curTier) {
-    curTier = tier.id;
-    game.llmDrive = { ...tier.drive };
-    if (tier.severity) emitTier(tier, snap);
-    recordSurge(tier, snap); // World Scribe (worm#66): beacon at the surge
+    if (curTier === null) {
+      applyTier(tier, snap); // first tier of this session: immediate
+      return;
+    }
+    // worm#72 hysteresis: the new tier must hold for TIER_CONFIRM_POLLS
+    // consecutive snapshots before it applies — a boundary oscillation
+    // (busy→active→busy…) resets the candidate every time and never flips.
+    if (tier.id === pendingTier) {
+      pendingPolls += 1;
+      if (pendingPolls >= TIER_CONFIRM_POLLS) applyTier(tier, snap);
+    } else {
+      pendingTier = tier.id;
+      pendingPolls = 1;
+    }
     return;
   }
-  // Same tier: re-fire while load persists so busy/overload keeps the world
-  // reacting (edge-triggered transitions alone would go quiet).
+  // Same tier: clear any pending candidate, then re-fire while load persists
+  // so busy/overload keeps the world reacting (edge-triggered transitions
+  // alone would go quiet).
+  pendingTier = null;
+  pendingPolls = 0;
   const every = REPEAT_POLLS[tier.id];
   if (every && tier.severity && pollCount % every === 0) emitTier(tier, snap);
 }
@@ -135,6 +175,8 @@ export function setLlmEngine(next) {
   if (!ENGINES.includes(next) || next === engine) return;
   engine = next;
   curTier = null;
+  pendingTier = null; // fresh source → fresh transitions, no stale candidate
+  pendingPolls = 0;
   if (enabled) pollOnce();
 }
 
@@ -147,6 +189,8 @@ export function setLlmEnabled(on) {
     if (timer) { clearInterval(timer); timer = null; }
     game.llmDrive = null;
     curTier = null;
+    pendingTier = null;
+    pendingPolls = 0;
     downWarned = false;
     lastSnapshot = null;
     pollCount = 0;
@@ -162,5 +206,9 @@ export function llmState() {
     drive: game.llmDrive ? { ...game.llmDrive } : null,
     polls: pollCount,
     lastError: lastSnapshot && lastSnapshot.ok === false ? (lastSnapshot.error || 'unreachable') : null,
+    // worm#72 telemetry: per-run chaos-gate/hunger counters + the hysteresis
+    // candidate (preview + probe observability).
+    stats: { ...game.llmDriveStats },
+    pendingTier,
   };
 }
