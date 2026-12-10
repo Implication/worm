@@ -8,7 +8,8 @@
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
 import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY } from "../data.js";
-import { cellAt, SAND_HALF } from "../sandbox.js";
+import { cellAt, SAND_HALF, SAFE_RADIUS } from "../sandbox.js";
+import { overlayOf, OV } from "../chronicle.js";
 
 const GROUND_N = COLS * ROWS;
 const FLASH_MAX = 36;    // pooled ground glow flashes
@@ -34,7 +35,7 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -69,6 +70,7 @@ export function createWeatherFx(THREE, ctx) {
   // and fading instead of throwing particles into the air.
   const matFlash = new THREE.MeshBasicMaterial({
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
   const flash = new THREE.InstancedMesh(box, matFlash, FLASH_MAX);
   flash.frustumCulled = false;
@@ -146,17 +148,25 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // Sandbox terrain surface at cell (gx, gz): solid block top or the streamed
-  // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02).
+  // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02)
+  // and the World Scribe structures (worm#66): obelisks/ruins report their
+  // own heights so weather lands on the surface actually drawn.
   function sandboxSurface(gx, gz) {
-    const c = cellAt(game.seed, gx, gz);
-    return c.solid ? 0.88 + c.variant * 0.45 : 0;
+    const c = cellAt(game.seed, gx, gz, game.chron);
+    if (!c.solid) return 0;
+    const ov = game.chron ? overlayOf(game.chron, gx, gz, SAFE_RADIUS) : null;
+    if (ov && ov.code === OV.OBELISK) return 2.1 + ov.h * 1.7 - 0.02;
+    if (ov && ov.code === OV.RUIN) return 0.45 + ov.h * 0.8 - 0.02;
+    return 0.88 + c.variant * 0.45;
   }
 
   // True when cell (gx, gz) lies inside the streamed terrain window around
-  // the head — outside it there is no rendered surface to light up.
+  // the CAMERA focus — outside it there is no rendered surface to light up.
+  // (Issue #57: the window streams around the camera, not the head; in
+  // follow mode the focus trails the head, so play is unchanged.)
   function inSandWindow(gx, gz) {
-    const head = game.worm && game.worm[0];
-    return !!head && Math.abs(gx - head.x) <= SAND_HALF && Math.abs(gz - head.y) <= SAND_HALF;
+    const fx = Math.round(cam.target.x + cx), fz = Math.round(cam.target.z + cz);
+    return Math.abs(gx - fx) <= SAND_HALF && Math.abs(gz - fz) <= SAND_HALF;
   }
 
   function spawnFlash(x, y, z, power) {

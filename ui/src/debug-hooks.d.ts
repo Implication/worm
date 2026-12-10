@@ -18,6 +18,13 @@ interface Window {
   __stuckState?: () => any;
   __stuckCorpus?: () => string;
   __stuckCorpusClear?: () => void;
+  // World Scribe (worm#66): chronicle observability + deterministic world probes.
+  __chronicle?: () => any;
+  __chronicleClear?: () => number;
+  __chronicleAdd?: (kind: string, x: number, y: number, data?: Record<string, any>) => any;
+  __chronicleWorld?: (x: number, y: number) => any;
+
+  // Ecosystem & dream hooks (worm#67).
   __ecosystem?: () => any;
   __dreamState?: () => any;
   __dreamForce?: (id?: string) => any;

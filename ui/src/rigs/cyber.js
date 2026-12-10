@@ -23,24 +23,21 @@ export function createCyberRig(THREE, ctx) {
     const steamState = Array.from({ length: STEAM_MAX }, (_, i) => ({
       vent: STEAM_VENTS[i % STEAM_VENTS.length], t: Math.random(), rate: 0.28 + Math.random() * 0.2,
     }));
-    // Sandbox: the vents are street-corner props around the origin board, so
-    // they re-anchor to a smoothed offset that follows the roaming head.
-    let steamOX = 0, steamOZ = 0;
+    // Issue #57: the vents are FIXED world-coordinate district props (street
+    // corners around the origin board) — they never chase the roaming head.
+    // Past the origin district (same 40-cell rule as the decor/billboards/
+    // pockets) they hide, so the plumes never float over empty streamed
+    // terrain; the worm moves through an independent world.
     function updateSteam(dt) {
-      let tx = 0, tz = 0;
-      if (game.sandbox && game.worm.length) {
-        tx = game.worm[0].x - cx;
-        tz = game.worm[0].y - cz;
-      }
-      const kAnchor = Math.min(1, dt * 5);
-      steamOX += (tx - steamOX) * kAnchor;
-      steamOZ += (tz - steamOZ) * kAnchor;
+      const h = game.worm[0];
+      steam.visible = !game.sandbox || !h || Math.hypot(h.x - cx, h.y - cz) < 40;
+      if (!steam.visible) return;
       for (let i = 0; i < STEAM_MAX; i++) {
         const p = steamState[i];
         p.t += dt * p.rate;
         if (p.t > 1) p.t -= 1;
         const k = p.t;
-        dummy.position.set(p.vent[0] * 0.8 + steamOX + Math.sin(k * 7 + i) * 0.35 * k, 0.15 + k * 3.4, p.vent[1] * 0.8 + steamOZ + Math.cos(k * 5 + i) * 0.3 * k);
+        dummy.position.set(p.vent[0] * 0.8 + Math.sin(k * 7 + i) * 0.35 * k, 0.15 + k * 3.4, p.vent[1] * 0.8 + Math.cos(k * 5 + i) * 0.3 * k);
         dummy.rotation.set(0, k * 2, 0);
         const s = 0.18 + k * 0.5;
         dummy.scale.set(s, s * 0.8, s);
@@ -83,6 +80,7 @@ export function createCyberRig(THREE, ctx) {
     const reticleMat = new THREE.MeshBasicMaterial({
       color: 0x22d3ee, fog: false, transparent: true, opacity: 0.45,
       blending: THREE.AdditiveBlending, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     });
     cyber.mats.push(reticleMat);
     const reticles = new THREE.InstancedMesh(box, reticleMat, RET_MAX);

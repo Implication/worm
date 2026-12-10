@@ -5,7 +5,8 @@ import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream } from './game.js';
-import { cellSolid, SAFE_RADIUS } from './sandbox.js';
+import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
+import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
@@ -361,6 +362,33 @@ document.getElementById("btn-clouds").addEventListener("click", () => {
 });
 syncCloudsBtn();
 
+// World Scribe master toggle + history reset (worm#66). The chronicle gates
+// appends and overlay reads internally; flipping bumps its rev so chunk
+// caches and the renderer rebuild. Persistence mirrors the worm-clouds key.
+function syncChronicleBtn() {
+  const b = document.getElementById("btn-chronicle");
+  if (!b || !game.chron) return;
+  const on = game.chron.isEnabled();
+  b.textContent = on ? "Chronicle: On" : "Chronicle: Off";
+  b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+document.getElementById("btn-chronicle").addEventListener("click", () => {
+  sfx.play("ui");
+  const on = !game.chron.isEnabled();
+  game.chron.setEnabled(on);
+  try { localStorage.setItem(CHRONICLE_PREF_KEY, on ? "1" : "0"); } catch (e) { /* private mode */ }
+  syncChronicleBtn();
+  updateChroniclePanel();
+  showToast(on ? "World Scribe on — history layers back in" : "World Scribe off — base world");
+});
+document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
+  sfx.play("ui");
+  const n = game.chron.clear();
+  updateChroniclePanel();
+  showToast(n ? `Chronicle reset — ${n} play event${n === 1 ? "" : "s"} cleared (PR monuments kept)` : "Chronicle already clear — PR monuments kept");
+});
+syncChronicleBtn();
+
 // ---- Sandbox mode: infinite chunked world (phase 1: CYBER district skins).
 // Default OFF — the arena stays the default. The event bus remains the
 // integration point: toggling emits a {source:"sandbox"} event; the world
@@ -396,6 +424,18 @@ function updateSandboxStats() {
   const ch = d.chunks || { loaded: 0, generated: 0, evicted: 0 };
   el.textContent = `seed ${d.seed} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
+// World Chronicle panel (worm#66): milestone counts + the latest lore lines
+// (the same strings the billboard structures carry into the 3D world).
+function updateChroniclePanel() {
+  const el = document.getElementById("chronicle-stats");
+  const loreEl = document.getElementById("chronicle-lore");
+  if (!el || !loreEl || !game.chron) return;
+  const s = game.chron.stats();
+  el.textContent = `chronicle ${s.total} · pr ${s.byKind.MERGED_PR} · crash ${s.byKind.CRASH_SITE} · best ${s.byKind.HIGH_SCORE} · escape ${s.byKind.STUCK_ESCAPE} · surge ${s.byKind.LLM_SURGE}`;
+  const recent = game.chron.events().slice(-2).reverse();
+  loreEl.textContent = recent.length ? "latest: " + recent.map((e) => loreFor(e)).join(" · ") : "";
+}
+
 // Ecosystem + dream status lines (worm#67): same 600 ms cadence as the
 // sandbox stats. Ecosystem is sandbox-only (the NPC population lives in the
 // infinite world); dreams sweep every world, so the status line is global.
@@ -437,8 +477,9 @@ function applySandbox(on, seed) {
 }
 document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
 document.getElementById("btn-sandbox-seed").addEventListener("click", () => applySandbox(game.sandbox, sandboxSeedValue()));
-setInterval(() => { updateSandboxStats(); updateEcoStats(); updateDreamStatus(); }, 600);
+setInterval(() => { updateSandboxStats(); updateChroniclePanel(); updateEcoStats(); updateDreamStatus(); }, 600);
 syncSandboxBtn();
+updateChroniclePanel();
 
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
   game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
@@ -552,6 +593,32 @@ window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
 window.__stuckCorpus = () => corpusJSONL();
 window.__stuckCorpusClear = () => { clearCorpus(); };
 
+// World Scribe hooks (worm#66): chronicle observability + deterministic world
+// probes. __chronicle() = stats + recent lore lines; __chronicleClear() drops
+// local play events (GitOps seed stays); __chronicleWorld() reports base vs
+// mutated reads for a cell — the acceptance-criterion probe (same seed +
+// same chronicle ⇒ same world); __chronicleAdd() injects a milestone event
+// for headless drivers (same class as the __fireEvent debug hook).
+window.__chronicle = () => {
+  const s = game.chron.stats();
+  return {
+    ...s,
+    recent: game.chron.events().slice(-8).map((e) => ({ kind: e.kind, x: e.x, y: e.y, lore: loreFor(e) })),
+  };
+};
+window.__chronicleClear = () => game.chron.clear();
+window.__chronicleAdd = (kind, x, y, data) => {
+  const ev = makeEvent(kind, x, y, data || {});
+  if (!ev) return { appended: false, reason: "invalid event" };
+  const stored = game.chron.append(ev);
+  return stored ? { appended: true, id: stored.id, seq: stored.seq } : { appended: false, reason: "duplicate id" };
+};
+window.__chronicleWorld = (x, y) => ({
+  base: cellAt(game.seed, x, y),
+  mutated: cellAt(game.seed, x, y, game.chron),
+  overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
+});
+
 // Ecosystem & dream hooks (worm#67): headless verification + demo lane.
 // __ecosystem(): sandbox NPC population + per-species telemetry (the #9 A/B
 // bridge data plane — brainVariant tags ride along). __dreamState(): the
@@ -630,7 +697,7 @@ window.onload = async () => {
       for (let dx = -r; dx <= r && !target; dx++) {
         for (let dy = -r; dy <= r && !target; dy++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (cellSolid(game.seed, head0.x + dx, head0.y + dy)) { target = { x: head0.x + dx, y: head0.y + dy }; }
+          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron)) { target = { x: head0.x + dx, y: head0.y + dy }; }
         }
       }
     }
