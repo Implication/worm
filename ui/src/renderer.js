@@ -1163,6 +1163,75 @@ import { createPostFx } from './postfx.js';
             sandStrips.setColorAt(si, sandGlowC);
             si++;
           }
+          // worm#86: vertical blade signs — the Shinjuku stack. Thin neon slabs
+          // mounted perpendicular to the facade so they read from the street; a
+          // 2-4 panel vertical rig in cycling theme neon on ~1/3 of grid/strips
+          // towers, white glyph caps on some panels. Deterministic per structure;
+          // skipped while phased so the cutaway stays clean.
+          if (skin.glowProps && !s.cut && si < SAND_STRIP_MAX - 8 &&
+              (s.facade === "grid" || s.facade === "strips")) {
+            const sgSeed = (s.ax * 211 + s.ay * 73) | 0;
+            if (((hashCell(sgSeed, 11, 0x8e) >>> 4) % 1000) < 340) {
+              const face = (hashCell(sgSeed, 13, 0x8f) >>> 6) % 4;
+              const nBlades = 2 + ((hashCell(sgSeed, 17, 0x90) >>> 8) % 3);
+              const signCols = [cpal.head, cpal.border, cpal.food];
+              const baseY = s.gy + 0.7 + ((hashCell(sgSeed, 19, 0x91) >>> 10) % 100) / 100 * Math.max(0.4, s.height * 0.35);
+              const halfW = s.fw * (0.62 + 0.38 * s.taper) / 2;
+              const halfD = s.fh * (0.62 + 0.38 * s.taper) / 2;
+              const lat = ((hashCell(sgSeed, 23, 0x92) >>> 12) % 1000) / 1000 - 0.5;
+              const depth = 0.46, thin = 0.14;
+              for (let k = 0; k < nBlades && si < SAND_STRIP_MAX - 2; k++) {
+                const py = baseY + k * 0.5;
+                const col = signCols[(k + (sgSeed & 3)) % 3];
+                let px, pz, sx, sz;
+                if (face === 0) { px = ccx - cx + halfW + depth / 2; pz = ccz - cz + lat * halfD; sx = depth; sz = thin; }
+                else if (face === 1) { px = ccx - cx - halfW - depth / 2; pz = ccz - cz + lat * halfD; sx = depth; sz = thin; }
+                else if (face === 2) { px = ccx - cx + lat * halfW; pz = ccz - cz + halfD + depth / 2; sx = thin; sz = depth; }
+                else { px = ccx - cx + lat * halfW; pz = ccz - cz - halfD - depth / 2; sx = thin; sz = depth; }
+                dummy.position.set(px, py, pz);
+                dummy.rotation.set(0, 0, 0);
+                dummy.scale.set(sx, 0.42, sz);
+                dummy.updateMatrix();
+                sandStrips.setMatrixAt(si, dummy.matrix);
+                sandGlowC.set(col);
+                sandStrips.setColorAt(si, sandGlowC);
+                si++;
+                if ((k + sgSeed) % 3 === 0 && si < SAND_STRIP_MAX) {
+                  // white glyph cap at the blade's outward tip
+                  let gx = px, gz = pz;
+                  if (face === 0) gx += depth / 2 + 0.03;
+                  else if (face === 1) gx -= depth / 2 + 0.03;
+                  else if (face === 2) gz += depth / 2 + 0.03;
+                  else gz -= depth / 2 + 0.03;
+                  dummy.position.set(gx, py, gz);
+                  dummy.scale.set(face < 2 ? 0.06 : 0.16, 0.2, face < 2 ? 0.16 : 0.06);
+                  dummy.updateMatrix();
+                  sandStrips.setMatrixAt(si, dummy.matrix);
+                  sandGlowC.set("#f8fafc");
+                  sandStrips.setColorAt(si, sandGlowC);
+                  si++;
+                }
+              }
+            }
+          }
+          // worm#86: rooftop holo-signs on low-rise — an upright glowing panel
+          // perched on the roof, the street-level shopfront energy of the arena's
+          // holo signs. Deterministic; skipped while phased.
+          if (skin.glowProps && !s.cut && si < SAND_STRIP_MAX - 2 && s.height < 3.2 &&
+              ((hashCell((s.ax * 149 + s.ay * 83) | 0, 29, 0x93) >>> 5) % 1000) < 360) {
+            const rSeed = (s.ax * 149 + s.ay * 83) | 0;
+            const cols = [cpal.head, cpal.border, cpal.food];
+            const col = cols[(hashCell(rSeed, 31, 0x94) >>> 7) % 3];
+            const sw = Math.max(0.4, s.fw * (0.62 + 0.38 * s.taper)) * 0.6;
+            dummy.position.set(ccx - cx, topY + 0.34, ccz - cz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sw, 0.46, 0.12);
+            dummy.updateMatrix();
+            sandStrips.setMatrixAt(si, dummy.matrix);
+            sandGlowC.set(col);
+            sandStrips.setColorAt(si, sandGlowC);
+            si++;
+          }
         }
         sandTowers.count = bi;
         sandTowerCut.count = ci;
@@ -3301,6 +3370,8 @@ import { createPostFx } from './postfx.js';
             vents: ventCount,
             plumes: sandPlumes.count,
             windows: sandWindows.count,   // lit facade windows (worm#86)
+            strips: sandStrips.count,     // bands + beacons + antenna tips + signs (worm#86)
+            towerKits: sandTowers.count,  // body tiers + antenna masts (worm#86)
           };
         },
       };
