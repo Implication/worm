@@ -28,4 +28,8 @@ interface Window {
   __ecosystem?: () => any;
   __dreamState?: () => any;
   __dreamForce?: (id?: string) => any;
+  __ecoToggle?: (on: boolean) => any;
+  __speciesCycle?: (dir?: number) => any;
+  __ecoReset?: () => any;
+  __ecoState?: () => any;
 }

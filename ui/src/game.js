@@ -9,10 +9,15 @@ import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
 // Ecosystem & dream events (worm#67): species warps, the seeded dream
 // timeline, and the sandbox NPC population.
-import { SPECIES_BY_ID, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
+import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
 import { createDreamScheduler } from './dreams.js';
 import { createEcosystem, stepEcosystem } from './ecosystem.js';
 import { showToast } from './toast.js';
+
+// Ecosystem pref keys (Dusk review on PR #75) — declared before the game
+// object because loadEcoPref()/loadSpeciesPref() run during its init.
+const ECO_PREF_KEY = "worm-ecosystem";
+const SPECIES_PREF_KEY = "worm-species";
 
 const game = {
   worm: [],
@@ -65,6 +70,10 @@ const game = {
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
   dream: /** @type {{ id: string, def: object, startedAt: number, endsAt: number, weather: string, fruit: object } | null} */ (null),
   speciesEaten: 0, // player meals under the resident species — #9 A/B telemetry
+  // Master switch + user species pick (Dusk review): persisted prefs,
+  // opt-out (default ON) — same pattern as the chronicle/clouds toggles.
+  ecoEnabled: loadEcoPref(),
+  speciesOverride: loadSpeciesPref(),
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -261,13 +270,15 @@ function resetGame() {
 // cleanly instead of being orphaned by a respawn.
 
 function newWorldSchedule() {
-  game.species = residentSpeciesFor(game.sandbox, game.seed);
-  game.eco = game.sandbox
+  applySpecies();
+  game.eco = (game.sandbox && game.ecoEnabled)
     ? createEcosystem({ seed: game.seed, focus: game.worm[0] || { x: 0, y: 0 } })
     : null;
   // Arena worlds have no seed of their own — a fixed seed keeps the default
   // mode's timeline reproducible for probes.
-  game.dreamScheduler = createDreamScheduler({ seed: game.sandbox ? game.seed : 0 });
+  game.dreamScheduler = game.ecoEnabled
+    ? createDreamScheduler({ seed: game.sandbox ? game.seed : 0 })
+    : null;
   game.dream = null;
   game.speciesEaten = 0;
 }
@@ -361,6 +372,89 @@ function forceDream(id) {
   const r = sched.force(performance.now(), id);
   if (r.ok) applyDream(r.fired, performance.now());
   return r;
+}
+
+// ---- Ecosystem controls (Dusk review on PR #75) --------------------------------
+// Master toggle, species flip, reset. Pref pattern mirrors the chronicle/clouds
+// toggles: persisted, opt-out (default ON), feature-detected + quota-guarded.
+
+function loadEcoPref() {
+  try { return localStorage.getItem(ECO_PREF_KEY) !== "0"; } catch { return true; }
+}
+function saveEcoPref(on) {
+  try { localStorage.setItem(ECO_PREF_KEY, on ? "1" : "0"); } catch { /* private mode / quota */ }
+}
+function loadSpeciesPref() {
+  try {
+    const id = localStorage.getItem(SPECIES_PREF_KEY);
+    return id && SPECIES_BY_ID[id] ? id : null;
+  } catch { return null; }
+}
+function saveSpeciesPref(id) {
+  try {
+    if (id) localStorage.setItem(SPECIES_PREF_KEY, id);
+    else localStorage.removeItem(SPECIES_PREF_KEY);
+  } catch { /* private mode / quota */ }
+}
+
+/** The species this world runs as: user pick wins; eco off ⇒ identity Forager. */
+function applySpecies() {
+  game.species = game.ecoEnabled
+    ? (game.speciesOverride || residentSpeciesFor(game.sandbox, game.seed))
+    : "FORAGER";
+}
+
+/** Master switch (persisted). Off = vanilla pre-#67 world: identity Forager
+ *  warp, no NPC population, no dream sweeps — an active dream resolves to its
+ *  captured baseline first. On rebuilds the world schedule (seeded resident,
+ *  NPC population, dream timeline). */
+function setEcoEnabled(on) {
+  const next = !!on;
+  if (game.ecoEnabled === next) return { on: next };
+  game.ecoEnabled = next;
+  saveEcoPref(next);
+  if (next) {
+    newWorldSchedule();
+  } else {
+    resolveDream(); // restore weather/mood/audio baseline if a sweep is active
+    game.species = "FORAGER";
+    game.eco = null;
+    game.dreamScheduler = null;
+    game.dream = null;
+  }
+  return { on: next };
+}
+
+/** Flip the resident species ("flip between the different worms"). The warp
+ *  pipeline reads game.species every pilot step, so the new personality
+ *  applies from the next tick — no respawn needed. The pick persists. */
+function cycleSpecies(dir = 1) {
+  if (!game.ecoEnabled) return { ok: false, reason: "ecosystem is off" };
+  const ids = SPECIES_IDS;
+  const cur = game.speciesOverride || game.species;
+  const i = Math.max(0, ids.indexOf(cur));
+  const next = ids[(i + (dir < 0 ? -1 : 1) + ids.length) % ids.length];
+  game.speciesOverride = next;
+  saveSpeciesPref(next);
+  applySpecies();
+  const sp = SPECIES_BY_ID[next];
+  return { ok: true, species: next, label: sp.label, blurb: sp.blurb };
+}
+
+/** Reset ecosystem state: resolve any active dream, respawn the NPC
+ *  population, restart the dream timeline, zero the meal counters. The user's
+ *  species pick survives (a preference, not stuck state). */
+function resetEco() {
+  resolveDream();
+  newWorldSchedule(); // respects speciesOverride; eco off stays vanilla
+  return { on: game.ecoEnabled, species: game.species, npcs: game.eco ? game.eco.worms.length : 0 };
+}
+
+/** End an active dream now — early resolve, captured baseline restored. */
+function clearDream() {
+  if (!game.dream) return { ok: false, reason: "no active dream" };
+  resolveDream();
+  return { ok: true };
 }
 
 // Dream fruit morph, per tick: migration drift re-homes one fruit with
@@ -902,4 +996,4 @@ function gameLoop(ts) {
 // setSandbox rebuilds both when the player switches worlds or reseeds.
 newWorldSchedule();
 
-export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream };
+export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled };
