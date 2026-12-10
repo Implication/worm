@@ -323,7 +323,7 @@ function emitDream(type, def) {
 // Apply a sweep: capture the baseline, then morph weather, palette (mood
 // blend), the audio rig and the fruit field. The captured baseline is what
 // resolveDream restores — "fires and resolves cleanly".
-function applyDream(def, nowMs) {
+function applyDream(def, nowMs, forced = false) {
   if (!def || game.dream) return;
   const prevWeather = game.env.weather;
   game.dream = {
@@ -346,9 +346,9 @@ function applyDream(def, nowMs) {
   // Audio: the dream rig overrides the theme rig; setTheme queues while a
   // sweep holds and resolveDream rebuilds from the current theme.
   sfx.setDreamAudio(def.audio, def.id);
-  // Weather sting = transition signal: only when the sweep changes the weather,
-  // never when it re-enters the one the player is already in (Dusk).
-  if (game.env.weather !== prevWeather) sfx.play("weather");
+  // Weather sting = deliberate-transition feedback: only a FORCED sweep sounds
+  // it; automatic timeline sweeps stay silent (their cadence read as a loop).
+  if (forced) sfx.play("weather");
   showToast(`DREAM — ${def.label}: the world shifts for ${Math.round(def.durationMs / 1000)}s`);
   emitDream("dream_started", def);
   syncFoodCount(); // fruit field follows the sweep's spawnMul
@@ -390,7 +390,7 @@ function forceDream(id) {
   const sched = game.dreamScheduler;
   if (!sched) return { ok: false, reason: "no dream scheduler" };
   const r = sched.force(performance.now(), id);
-  if (r.ok) applyDream(r.fired, performance.now());
+  if (r.ok) applyDream(r.fired, performance.now(), true);
   return r;
 }
 
