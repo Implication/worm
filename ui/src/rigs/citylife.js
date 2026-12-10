@@ -603,6 +603,14 @@ export function createCityLife(THREE, ctx) {
       pedHeads.count = on ? PED_TOTAL : 0;
       for (const d of drones) d.visible = on;
       if (!on) {
+        // worm#93: spring back the FULL eerie state when the rig leaves
+        // CYBER (theme switch) or the district (roam away) — not just the
+        // derelict pass. The spark pool rides the scene directly, so a
+        // stalled count would keep rendering frozen short-circuit bursts in
+        // the next theme; the window/decor restores also keep the shared
+        // registries honest for the next EERIE pass.
+        if (eerieApplied) restoreCityWindows();
+        if (distortApplied) restoreEerieDistort();
         if (derelictApplied) restoreDerelict();
         return;
       }
@@ -831,6 +839,7 @@ export function createCityLife(THREE, ctx) {
       windows,
       dropped: eerieDropped,
       deadSigns: eerieDead,
+      sparks: sparks.count,
       snowCover: +citySnow.cover.toFixed(3),
       snowCaps: citySnow.mesh ? citySnow.mesh.count : 0,
       gen: cityWindows.gen,

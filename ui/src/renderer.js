@@ -969,6 +969,12 @@ import { createPostFx } from './postfx.js';
           sandPedSlots = 0; sandCarSlots = 0;
           sandPeds.count = sandHeads.count = 0;
           sandCars.count = sandCanopies.count = sandThrusters.count = 0;
+          // M2 (worm#93): the dash/window counts ride the same springback —
+          // the visible gate flips off in this same call, but a stale count
+          // is one visibility-path bug away from drawing the dead district's
+          // instances before the next rebuild.
+          sandDash.count = 0;
+          sandWin.count = 0;
           // Reset the ambient-cue edge state (issue #62) so re-entering the
           // sandbox never machine-guns a district cue.
           districtIn = null;
@@ -2212,6 +2218,14 @@ import { createPostFx } from './postfx.js';
         const isCyber = game.env.theme === "CYBER";
         if (sandOn !== appliedSandbox) { appliedSandbox = sandOn; applySandboxMode(sandOn); }
         if (sandOn) {
+          // worm#93: the M2/M3 city-life layers (dashes, windows, peds,
+          // traffic) are CYBER-isolated by THEME, not just by the sandbox
+          // gate — assert first every frame so no path (transition frame,
+          // future multi-theme sandbox unlock) can draw them off-CYBER
+          // while game.sandbox is on; the update* helpers below skip on the
+          // same flag.
+          sandDash.visible = sandWin.visible = isCyber;
+          sandPeds.visible = sandHeads.visible = sandCars.visible = sandCanopies.visible = sandThrusters.visible = isCyber;
           updateSandbox();
           updateSandWindows(ts);
           updateSandActors(ts);
