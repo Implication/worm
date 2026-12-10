@@ -18,4 +18,7 @@ interface Window {
   __stuckState?: () => any;
   __stuckCorpus?: () => string;
   __stuckCorpusClear?: () => void;
+  // World chronicle (worm#68): timeline scrubber + spectator hopper controllers.
+  __scrubber?: any;
+  __spectator?: any;
 }

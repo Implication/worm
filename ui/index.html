@@ -118,6 +118,11 @@
       #side-panel { position: absolute; top: 14px; right: 14px; width: 390px; max-height: calc(100% - 28px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--w-border) transparent; }
     }
     @media (max-width: 1023px) { #side-panel { margin-top: 12px; } }
+    /* World chronicle — timeline scrubber (worm#68) */
+    .scrub-track-wrap { position: relative; padding: 4px 0 16px; }
+    .scrub-slider { width: 100%; margin: 0; cursor: pointer; accent-color: var(--w-accent); }
+    .scrub-markers { position: absolute; left: 2px; right: 2px; bottom: 4px; height: 9px; pointer-events: none; }
+    .scrub-marker { position: absolute; top: 0; width: 3px; height: 9px; border-radius: 1.5px; transform: translateX(-50%); }
   </style>
 </head>
 <body class="w-body min-h-screen antialiased">
@@ -418,6 +423,36 @@
                   </div>
                   <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
                   <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in a themed glitch-hologram phase. CYBER-only for now; skins + phase treatment are per-theme data (SANDBOX_SKINS in data.js).</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section data-collapsible-section="chronicle" data-collapsible-section-label="World Chronicle">
+            <div class="w-sec-head">
+              <h3 class="w-head text-xs tx-strong">World Chronicle</h3>
+              <button id="collapse-sec-chronicle" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-chronicle-body" title="Collapse World Chronicle">▾</button>
+            </div>
+            <div class="w-sec-body" id="sec-chronicle-body">
+              <div class="w-sec-inner">
+                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+                  <div class="flex items-center justify-between gap-2">
+                    <span id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</span>
+                    <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
+                  </div>
+                  <div class="scrub-track-wrap">
+                    <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world chronicle to any tick" />
+                    <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
+                  </div>
+                  <p class="text-[11px] tx-dim leading-relaxed">Rewind this world's chronicle to any tick. Every Tick N reproduces exactly from the seed + recorded headings — drag to review; the living sim freezes and is restored when you press Live.</p>
+                  <div class="pt-2.5" style="border-top:1px solid var(--w-border)">
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                      <span class="text-[11px] font-mono tx-dim">Spectator worlds</span>
+                      <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach the camera and hop worlds">Spectate: Off</button>
+                    </div>
+                    <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
+                    <p class="text-[11px] tx-dim leading-relaxed mt-1.5">Hop between evolving worlds in Free Cam. The living simulation keeps running while you switch — a hop only swaps the world's presentation.</p>
+                  </div>
                 </div>
               </div>
             </div>

@@ -10,6 +10,8 @@ import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
+import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
+import { createSpectator, mountSpectatorUI } from './spectator.js';
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -325,6 +327,31 @@ document.getElementById("btn-freecam").addEventListener("click", () => {
   syncFreeCamBtn();
 });
 
+// ---- World chronicle UI (worm#68): timeline scrubber + spectator hopper ----
+// The scrubber rewinds this world's chronicle (deterministic replay from the
+// seed + recorded headings); the spectator hops between evolving worlds in Free
+// Cam WITHOUT pausing the living simulation (a hop is a presentation swap).
+let scrubberUI = null;
+let spectatorUI = null;
+function mountChronicleUI() {
+  const scrubber = createScrubber(game, {
+    // Snap the 3D camera/segments so a scrub jump doesn't lerp across worlds.
+    onRender: () => { if (rendererMode === "3d" && voxel3D && voxel3D.snapSegments) voxel3D.snapSegments(); },
+  });
+  scrubberUI = mountScrubberUI(scrubber, game);
+  const spectator = createSpectator(game, {
+    // applyWorld swaps theme/chrome; it is NOT a sim-affecting attr, so the
+    // chronicle keeps stepping and the run's determinism is untouched.
+    onHop: (theme) => { applyWorld({ theme }); if (spectatorUI) spectatorUI.refresh(); },
+    enableFreeCam: () => { if (voxel3D && !voxel3D.freeCam) { voxel3D.toggleFreeCam(); syncFreeCamBtn(); } },
+    onToggle: (active) => { sfx.play("ui"); showToast(active ? "Spectator mode — Free Cam on, hop worlds below" : "Spectator off — camera reattached"); },
+  });
+  spectatorUI = mountSpectatorUI(spectator, game);
+  // Expose for the headless e2e harness + debug hooks.
+  window.__scrubber = scrubber;
+  window.__spectator = spectator;
+}
+
 // Cloud-bank toggle (CYBER-only rig; the renderer gates the theme regardless).
 // Persisted under the same key the renderer reads at init.
 function cloudsPref() {
@@ -628,6 +655,7 @@ window.onload = async () => {
   resizeCanvas();
   syncWorldUI();
   resetGame();
+  mountChronicleUI();
   await applyEnvironmentPrompt(false);
   if (game.rafId) cancelAnimationFrame(game.rafId);
   game.rafId = requestAnimationFrame(gameLoop);
