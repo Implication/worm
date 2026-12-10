@@ -614,10 +614,10 @@ import { createPostFx } from './postfx.js';
             tmpColor.setRGB(sandBase[ci], sandBase[ci + 1], sandBase[ci + 2]);
             if (cyber) {
               const te = sandTrail.energyAt(x, y);
-              if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
+              if (te > 0.01) tmpColor.lerp(cyberTrail, te * tune.trailGain);
             }
             const rk = sandTrail.resKindAt(x, y);
-            if (rk) tmpColor.lerp(resTints[rk], sandTrail.resAmtAt(x, y) * resTintGain[rk]);
+            if (rk) tmpColor.lerp(resTints[rk], sandTrail.resAmtAt(x, y) * resTintGain[rk] * tune.resGain);
             sandGround.setColorAt(gi, tmpColor);
           }
         }
@@ -1546,6 +1546,9 @@ import { createPostFx } from './postfx.js';
         ambColor: null, ambI: null, sunColor: null, sunI: null,
         fillColor: null, fillI: null,
         particleMul: 1, windSpeed: null, snowCover: null,
+        // Reactive floor (issue #62): trail/residue tint strength, mood-wash
+        // strength on the streamed floor, and the ambient-cue master toggle.
+        trailGain: 0.55, resGain: 1, moodFloor: 1, cues: true,
       };
       function applyFogTune() {
         if (tune.fogColor) scene.fog.color.set(tune.fogColor);
@@ -1570,6 +1573,10 @@ import { createPostFx } from './postfx.js';
         if (patch.particleMul !== undefined) tune.particleMul = patch.particleMul;
         if (patch.windSpeed !== undefined) tune.windSpeed = patch.windSpeed;
         if (patch.snowCover !== undefined) tune.snowCover = patch.snowCover;
+        if (patch.trailGain !== undefined) tune.trailGain = patch.trailGain;
+        if (patch.resGain !== undefined) tune.resGain = patch.resGain;
+        if (patch.moodFloor !== undefined) tune.moodFloor = patch.moodFloor;
+        if (patch.cues !== undefined) tune.cues = patch.cues;
         applyFogTune();
         applyLightTune();
         if (patch.decorFog !== undefined) {
@@ -1596,6 +1603,10 @@ import { createPostFx } from './postfx.js';
           particleMul: tune.particleMul,
           windSpeed: tune.windSpeed != null ? tune.windSpeed : (w.wind || 0),
           snowCover: tune.snowCover != null ? tune.snowCover : (w.snowCover || 0),
+          trailGain: tune.trailGain,
+          resGain: tune.resGain,
+          moodFloor: tune.moodFloor,
+          cues: tune.cues,
           weather: game.env.weather,
           theme: game.env.theme,
           fx: postfx.params(),
@@ -1920,7 +1931,7 @@ import { createPostFx } from './postfx.js';
           if (hCell) {
             const dist = Math.hypot(hCell.x - cx, hCell.y - cz);
             const inside = districtIn === null ? dist < 40 : (districtIn ? dist < 41 : dist < 39);
-            if (districtIn !== null && inside !== districtIn) sfx.play("district");
+            if (districtIn !== null && inside !== districtIn && tune.cues) sfx.play("district");
             districtIn = inside;
           }
 
@@ -1934,7 +1945,7 @@ import { createPostFx } from './postfx.js';
             for (let ti = 0; ti < 2; ti++) {
               const tr = cityLife.trains[ti];
               const near = tr.visible && Math.hypot(hx - tr.position.x, hz - tr.position.z) < 3.2;
-              if (near && !trainNear[ti]) sfx.play("transit");
+              if (near && !trainNear[ti] && tune.cues) sfx.play("transit");
               trainNear[ti] = near;
             }
           } else {
@@ -1966,7 +1977,7 @@ import { createPostFx } from './postfx.js';
           // bake the theme palette at rebuild time, so the mood rides here as
           // a multiplicative material tint instead (see updateSandMoodTint).
           // moodK === 0 on the release frame drives the reset-to-identity path.
-          if (sandOn) updateSandMoodTint(moodK, moodK > 0 && m ? m.palette.grid : null, themePal.grid);
+          if (sandOn) updateSandMoodTint(moodK * tune.moodFloor, moodK > 0 && m ? m.palette.grid : null, themePal.grid);
           livePal = pal;
           updateCreatureGlow();
         }
@@ -2055,7 +2066,7 @@ import { createPostFx } from './postfx.js';
         // flicker is sfx-throttled anyway.
         if (game.sandbox) {
           const pn = phaseIdx.length;
-          if (pn > 0 && prevPhaseN === 0) sfx.play("phase");
+          if (pn > 0 && prevPhaseN === 0 && tune.cues) sfx.play("phase");
           prevPhaseN = pn;
         } else if (prevPhaseN !== 0) {
           prevPhaseN = 0;

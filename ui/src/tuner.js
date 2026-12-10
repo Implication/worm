@@ -97,13 +97,14 @@ export function initTuner(getVoxel3D, opts) {
       sunColor: t.sunColor, sunI: t.sunI,
       fillColor: t.fillColor, fillI: t.fillI,
       particleMul: t.particleMul, windSpeed: t.windSpeed, snowCover: t.snowCover,
+      trailGain: t.trailGain, resGain: t.resGain, moodFloor: t.moodFloor, cues: t.cues,
       bloomStrength: t.fx.bloomStrength, bloomThreshold: t.fx.bloomThreshold, bloomRadius: t.fx.bloomRadius,
       brightness: t.fx.brightness, contrast: t.fx.contrast, saturation: t.fx.saturation, tint: t.fx.tint,
       grain: t.fx.grain, scanline: t.fx.scanline, vignette: t.fx.vignette, chromaticAberration: t.fx.chromaticAberration,
     };
     const g = new GUI({ title: "Worm Tuner — Shift+G" });
     g.domElement.style.zIndex = "55";   // above the sticky header, below toasts
-    // Offset from the viewport corner + scroll cap: the six folders can
+    // Offset from the viewport corner + scroll cap: the seven folders can
     // outgrow a short viewport, and the title bar must stay reachable.
     g.domElement.style.top = "8px";
     g.domElement.style.right = "8px";
@@ -146,6 +147,14 @@ export function initTuner(getVoxel3D, opts) {
     fPart.add(s, "particleMul", 0, 3, 0.05).name("particleCount").onChange((x) => v.applyTune({ particleMul: x }));
     fPart.add(s, "windSpeed", 0, 6, 0.1).onChange((x) => v.applyTune({ windSpeed: x }));
     fPart.add(s, "snowCover", 0, 1, 0.01).onChange((x) => v.applyTune({ snowCover: x }));
+
+    // Reactive sandbox floor (issue #62): trail/residue tint strength, mood
+    // wash on the streamed ground, and the ambient-cue master toggle.
+    const fFloor = g.addFolder("Reactive Floor");
+    fFloor.add(s, "trailGain", 0, 1, 0.01).name("trailTint").onChange((x) => v.applyTune({ trailGain: x }));
+    fFloor.add(s, "resGain", 0, 2, 0.05).name("residueTint").onChange((x) => v.applyTune({ resGain: x }));
+    fFloor.add(s, "moodFloor", 0, 1, 0.01).name("moodWash").onChange((x) => v.applyTune({ moodFloor: x }));
+    fFloor.add(s, "cues").name("ambientCues").onChange((x) => v.applyTune({ cues: x }));
 
     g.add({ copy: copyPreset }, "copy").name("Copy Preset JSON");
 
