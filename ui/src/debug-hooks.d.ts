@@ -13,6 +13,9 @@ interface Window {
   __stepWeather?: (n?: number, dt?: number) => void;
   __sandboxToggle?: (on?: boolean) => any;
   __sandboxState?: () => any;
+  // Per-world architecture (worm#83): spec-override hook for A/B proofs.
+  // patch: null (theme default) | spec-id string | partial spec object.
+  __sandboxArch?: (patch?: any) => any;
   __stepSandbox?: (n?: number) => any;
   __sfxCue?: (name: string) => any;
   // Per-source volume mixer (audio trims + persistence probe).

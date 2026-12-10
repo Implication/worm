@@ -4,7 +4,7 @@ import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTR
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
@@ -170,6 +170,10 @@ function applyWorld(patch, showFeedback = true) {
   // applyPhaseSkinIfNeeded pick up the new theme's SANDBOX_SKINS on the next
   // frame, so no arena restore is needed here anymore (the old CYBER-only
   // phase-1 gate used to force setSandbox(false) on theme change).
+  // Per-world architecture (worm#83): a theme change re-resolves the
+  // generator's spec (theme default + per-world override); the renderer
+  // rebuilds the streamed window when the spec object identity changes.
+  if (patch.theme && prevTheme !== game.env.theme) refreshArch();
   if (prevObs !== game.env.obstacles) spawnRocks();
   syncFoodCount();
   syncWorldUI();
@@ -421,7 +425,8 @@ function updateSandboxStats() {
   const d = voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null;
   if (!d) { el.textContent = `seed ${game.seed} — 2D fallback viewport`; return; }
   const ch = d.chunks || { loaded: 0, generated: 0, evicted: 0 };
-  el.textContent = `seed ${d.seed} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
+  const st = d.structures || { towers: 0, landmarks: 0 };
+  el.textContent = `seed ${d.seed} · arch ${d.arch || "DEFAULT"} · towers ${st.towers} · landmarks ${st.landmarks} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
 // World Chronicle panel (worm#66): milestone counts + the latest lore lines
 // (the same strings the billboard structures carry into the 3D world).
@@ -684,8 +689,8 @@ window.__chronicleAdd = (kind, x, y, data) => {
   return stored ? { appended: true, id: stored.id, seq: stored.seq } : { appended: false, reason: "duplicate id" };
 };
 window.__chronicleWorld = (x, y) => ({
-  base: cellAt(game.seed, x, y),
-  mutated: cellAt(game.seed, x, y, game.chron),
+  base: cellAt(game.seed, x, y, null, game.env.obstacles, game.arch),
+  mutated: cellAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch),
   overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
 });
 
@@ -792,6 +797,27 @@ window.onload = async () => {
     mode: rendererMode,
     sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
   });
+  // Per-world architecture (worm#83): override the generator's spec — the
+  // customization-proof hook. patch: null ⇒ theme default; a string ⇒ another
+  // registry spec id ("ARCADE"); an object ⇒ partial spec deep-merged over the
+  // theme default. Returns the resolved spec summary; the renderer rebuilds
+  // the streamed window on the next frame (spec identity changed).
+  window.__sandboxArch = (patch) => {
+    if (patch !== null && patch !== undefined && typeof patch !== "string" && typeof patch !== "object") {
+      return { ok: false, reason: "patch must be null, a spec id string, or a spec object" };
+    }
+    game.archOverride = patch === undefined ? null : patch;
+    const a = refreshArch();
+    return {
+      ok: true,
+      arch: a.id,
+      override: game.archOverride,
+      slot: a.slot,
+      structures: a.structures.length,
+      landmarks: a.landmarks.length,
+      densities: { landmarkPct: a.landmarkPct, structurePct: a.structurePct, basePct: a.basePct },
+    };
+  };
   window.__stepSandbox = (n = 1) => {
     const t0 = performance.now();
     for (let i = 0; i < n; i++) {
@@ -830,7 +856,7 @@ window.onload = async () => {
       for (let dx = -r; dx <= r && !target; dx++) {
         for (let dy = -r; dy <= r && !target; dy++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron, game.env.obstacles)) { target = { x: head0.x + dx, y: head0.y + dy }; }
+          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron, game.env.obstacles, game.arch)) { target = { x: head0.x + dx, y: head0.y + dy }; }
         }
       }
     }
@@ -889,6 +915,15 @@ window.onload = async () => {
       phaseStepsWhileInside: phaseWhileInside, phaseAfterExit,
     };
   };
+  // Per-world architecture (worm#83): ?arch=<specId|json> seeds a spec
+  // override before the first frame — headless A/B screenshots and probes can
+  // swap the world's generated content without touching the UI.
+  const archParam = new URLSearchParams(location.search).get("arch");
+  if (archParam) {
+    let patch = /** @type {string|object} */ (archParam);
+    if (archParam.startsWith("{")) { try { patch = JSON.parse(archParam); } catch { /* keep the raw string */ } }
+    window.__sandboxArch(patch);
+  }
   await pickRenderer();
   // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget. The
   // Audio folder drives the sfx per-source volume mixer (passed as opts.audio).

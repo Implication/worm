@@ -15,6 +15,7 @@
 //     beats) that exists purely so sim.replayTo can reproduce a run.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY } from './data.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
+import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep } from './pilot.js';
@@ -54,6 +55,11 @@ const game = {
   // the arena (COLS×ROWS grid + border walls) remains the default mode.
   sandbox: false,
   seed: 1337,
+  // Per-world architecture (worm#83): the resolved spec the chunk generator
+  // consumes. Theme default overridable per world (archOverride: a spec id or
+  // partial spec); refreshArch() re-resolves on theme/override change.
+  archOverride: null,
+  arch: resolveArchitecture("CYBER", null),
   allowIo: true,
   lastTick: 0,
   rafId: null,
@@ -150,6 +156,11 @@ function simConfig() {
     fruits: (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"],
     aiMode: game.aiMode,
     chron: game.chron,
+    // Architecture spec (worm#83): sensors/food reads see the live world
+    // content. NOT part of simConfigKey — the sandbox is 100% phase-through
+    // (solidity feeds sensors only, never collision), so a mid-run spec swap
+    // can't trap the worm and a spectator theme-hop keeps its simulation.
+    arch: game.arch,
   };
 }
 
@@ -173,8 +184,10 @@ function isOccupied(x, y) {
 // phaseable/blocking set, boulevards and reclaim patches leave it.
 // District-aware (worm#61): the Obstacles preset is part of the world read,
 // so phasing sees exactly the structures the renderer draws.
+// Architecture-aware (worm#83): generated spec structures are terrain too —
+// food placement phases exactly what the renderer streams.
 function isPhaseable(pos) {
-  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles);
+  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles, game.arch);
 }
 
 // Sandbox food spot: a ring around the head on non-phaseable, unoccupied
@@ -552,6 +565,14 @@ function morphFruits(df) {
     const s = spot();
     if (s) { f.x = s.x; f.y = s.y; }
   }
+}
+
+// Per-world architecture (worm#83): re-resolve the generator's spec from the
+// active theme + override. Called on theme change / override set; the renderer
+// notices the new spec object by identity and rebuilds the streamed window.
+function refreshArch() {
+  game.arch = resolveArchitecture(game.env.theme, game.archOverride);
+  return game.arch;
 }
 
 // Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run:
@@ -953,7 +974,9 @@ function stepGame() {
     stepEcosystem(game.eco, {
       foods: game.foods,
       focus: game.worm[0],
-      blocked: (x, y) => cellBlocked(game.seed, x, y),
+      // Live world read: districts + arch spec keep eco food out of streamed
+      // terrain (worm#61×#83); chron stays null — the eco ring is milestone-agnostic.
+      blocked: (x, y) => cellBlocked(game.seed, x, y, null, game.env.obstacles, game.arch),
       onEat: (worm, idx) => { game.foods.splice(idx, 1); syncFoodCount(); },
       nowMs: performance.now(),
     });
@@ -985,7 +1008,7 @@ function drawGame(ts = 0) {
     ctx.fillStyle = pal.rock;
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (!cellSolid(game.seed, x, y, game.chron, game.env.obstacles)) continue;
+        if (!cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch)) continue;
         const pad = 2;
         ctx.beginPath();
         ctx.roundRect((x - vx) * cellSize + pad, (y - vy) * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
@@ -996,8 +1019,8 @@ function drawGame(ts = 0) {
     // layer rejects, so the fallback view matches collision.
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (cellSolid(game.seed, x, y, game.chron, game.env.obstacles)) continue;
-        const p = propAt(game.seed, x, y, game.chron, game.env.obstacles);
+        if (cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch)) continue;
+        const p = propAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch);
         if (p.kind !== 1 && p.kind !== 3) continue;
         const s = p.kind === 1 ? cellSize * 0.3 : cellSize * 0.62;
         ctx.fillStyle = p.kind === 1 ? pal.border : pal.rock;
@@ -1159,4 +1182,4 @@ function gameLoop(ts) {
 // setSandbox rebuilds both when the player switches worlds or reseeds.
 newWorldSchedule();
 
-export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval };
+export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval };

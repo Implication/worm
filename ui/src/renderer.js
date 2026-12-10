@@ -1,7 +1,8 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, structureAt, towerAt, monorailDeckAt, DIST, ST, MONORAIL } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
+import { hasArchitecture } from './architecture.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
@@ -188,8 +189,8 @@ import { createPostFx } from './postfx.js';
       // tiles/blocks/props to per-cell ground heights (flat themes: 0).
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
       const SAND_TAPER = 7;                 // outer cells whose tiles/blocks dissolve into the horizon (issue #57)
-      const SAND_BLOCK_MAX = 1536;
-      const SAND_GLOW_MAX = 896;
+      const SAND_BLOCK_MAX = 1536;          // worm#83: structure tiers push the block census past the legacy 6%-terrain budget
+      const SAND_GLOW_MAX = 896;            // worm#83: structure beacons join pylons/studs in the glow pool
       // worm#61 district tower pools: bodies (opaque + holographic cutaway),
       // rooftop snow caps and facade window strips get dedicated meshes so
       // the cutaway pass can swap a whole tower kit between them per frame.
@@ -245,11 +246,15 @@ import { createPostFx } from './postfx.js';
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
       const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
+      const sandStructBody = new THREE.Color(), sandStructEdge = new THREE.Color();  // structure facade scratch (worm#83)
       let sandStream = null, sandSeed = NaN;
+      let sandArch = null;               // resolved architecture spec at last stream build (worm#83)
       let sandOX = 1e9, sandOY = 1e9;   // window origin = camera-focus cell at last rebuild
       let sandRev = -1;                 // chronicle rev at last rebuild (worm#66)
       let sandOvCount = 0;              // overlay cells drawn in the last rebuild (worm#66)
       let sandObs = null;               // obstacles preset the stream was built with (worm#61)
+      let structCount = 0, landmarkCount = 0;   // structures drawn in the last rebuild (worm#83 census)
+      const structDrawn = new Set();           // structure keys drawn in the last rebuild (dedup, worm#83)
       let appliedSandbox = false;
       // ---- worm#61 district state (pooled; zero per-frame allocation) -------
       // Tower records for the cutaway pass: the streamed window's solid cells
@@ -328,16 +333,18 @@ import { createPostFx } from './postfx.js';
 
       function ensureSandStream() {
         const obs = game.env.obstacles || null;
-        if (!sandStream || sandSeed !== game.seed || sandObs !== obs) {
-          // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
-          // cells from the focus chunk needs chunks fcx-5..fcx+5). Chronicle-
-          // aware (worm#66): chunk payloads carry the overlay layer and the
-          // cache invalidates when the chronicle rev bumps. District-aware
-          // (worm#61): the Obstacles preset is part of the world function —
-          // flipping MAZE/CLEAR rebuilds the stream (and the district state).
-          sandStream = createChunkStream(game.seed, 5, game.chron, obs);
+        // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
+        // cells from the focus chunk needs chunks fcx-5..fcx+5). Chronicle-
+        // aware (worm#66): chunk payloads carry the overlay layer and the
+        // cache invalidates when the chronicle rev bumps. The world function
+        // is (seed, obstacles, arch): flipping MAZE/CLEAR rebuilds the stream
+        // (and the district state), and swapping the resolved architecture
+        // spec (worm#83) rebuilds the cache from scratch.
+        if (!sandStream || sandSeed !== game.seed || sandObs !== obs || sandArch !== game.arch) {
+          sandStream = createChunkStream(game.seed, 5, game.chron, obs, game.arch);
           sandSeed = game.seed;
           sandObs = obs;
+          sandArch = game.arch;
           sandOX = 1e9; sandOY = 1e9;
           resetDistrictState();
         }
@@ -402,7 +409,8 @@ import { createPostFx } from './postfx.js';
             }
             // Chronicle-aware terrain (worm#66): ruins darken the floor, the
             // solid read already includes overlay mutations via cellAt.
-            if (cellAt(game.seed, x, y, game.chron, obs).solid) tmpColor.multiplyScalar(skin.solidDim);
+            // Architecture-aware (worm#83): structure cells read solid too.
+            if (cellAt(game.seed, x, y, game.chron, obs, game.arch).solid) tmpColor.multiplyScalar(skin.solidDim);
             // Ground tint under chronicle structures (worm#66): boulevards
             // light up as neon road, reclamations heal toward the head tint,
             // beacon pools glow, ruins stay scoured dark.
@@ -435,8 +443,64 @@ import { createPostFx } from './postfx.js';
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
+        // Per-world architecture (worm#83): when the resolved spec defines
+        // structures/landmarks, structure cells are drawn from their blueprint
+        // profile instead of base terrain — deduped per structure key, and
+        // chronicle overlays never carve them (documented POC boundary).
+        const hasArch = hasArchitecture(game.arch);
+        structDrawn.clear();
+        structCount = 0; landmarkCount = 0;
         let bi = 0, pi = 0, ti = 0;
         sandOvCount = 0;
+        // Instance one structure from its blueprint profile (worm#83): tiered
+        // setback boxes — `height` split across `tiers` segments, each narrower
+        // than the one below — plus an optional neon beacon on landmarks.
+        // Facade colors are THEME SKIN data (palette + landmark flag), not spec
+        // content: the spec decides WHAT exists and HOW BIG, the theme decides
+        // how it's painted (same split as #77's skins). Closes over the rebuild
+        // scope (bi/pi, window origin, scratch colors); called once per
+        // structure key per rebuild.
+        function drawStructure(st) {
+          const ccx = st.ax + (st.fw - 1) / 2, ccz = st.ay + (st.fh - 1) / 2;
+          // Same horizon dissolve as base terrain: border structures shrink
+          // and dim into the fog instead of ending at a hard window edge.
+          const edge = Math.min(ccx - x0, x0 + SAND_WIN - 1 - ccx, ccz - y0, y0 + SAND_WIN - 1 - ccz);
+          let taper = 1;
+          if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
+          const lit = 0.45 + 0.55 * taper;
+          sandStructBody.set(st.isLandmark ? cpal.border : cpal.body).multiplyScalar(0.55);
+          sandStructEdge.set(st.isLandmark ? cpal.head : cpal.border);
+          const nT = Math.max(1, st.tiers | 0);
+          const segH = st.height / nT;
+          const yaw = st.facade === "spire" ? Math.PI / 4 : 0;
+          let topY = 0;
+          for (let t = 0; t < nT; t++) {
+            const h = Math.max(0.18, segH * (0.5 + 0.5 * taper));
+            if (bi >= SAND_BLOCK_MAX) break;
+            const setback = 1 - t * 0.16;   // upper tiers step in — tiered silhouette
+            dummy.position.set(ccx - cx, topY + h / 2 - 0.02, ccz - cz);
+            dummy.rotation.set(0, yaw, 0);
+            dummy.scale.set(Math.max(0.1, st.fw * setback * (0.62 + 0.38 * taper)), h, Math.max(0.1, st.fh * setback * (0.62 + 0.38 * taper)));
+            dummy.updateMatrix();
+            sandBlocks.setMatrixAt(bi, dummy.matrix);
+            tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * t) * lit);
+            if (t === nT - 1) tmpColor.lerp(sandStructEdge, 0.22 * lit);   // crown tier catches the neon edge
+            sandBlocks.setColorAt(bi, tmpColor);
+            bi++;
+            topY += h;
+          }
+          if (st.beacon && pi < SAND_GLOW_MAX) {
+            dummy.position.set(ccx - cx, topY + 0.35, ccz - cz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.16, 0.7, 0.16);
+            dummy.updateMatrix();
+            sandGlow.setMatrixAt(pi, dummy.matrix);
+            sandGlowC.set(cpal.head);
+            sandGlow.setColorAt(pi, sandGlowC);
+            pi++;
+          }
+          if (st.isLandmark) landmarkCount++; else structCount++;
+        }
         for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
           for (let ly = 0; ly < CHUNK; ly++) {
             for (let lx = 0; lx < CHUNK; lx++) {
@@ -446,6 +510,23 @@ import { createPostFx } from './postfx.js';
               // Issue #63 groundY hook: blocks, props and chronicle monuments
               // anchor to the cell's ground height (flat themes: gy = 0).
               const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
+              // ---- Per-world architecture (worm#83): the resolved spec owns
+              // this cell — a generated structure (tower tier or landmark).
+              // Drawn from the blueprint profile; base terrain AND chronicle
+              // overlays are suppressed (structures are permanent — documented
+              // POC boundary). Sensors see the same solidity via cellAt — and
+              // via the SAME archStructureAt query (spec structures yield on
+              // district streets; authored placements are immune).
+              if (hasArch) {
+                const st = archStructureAt(game.seed, x, y, obs, game.arch);
+                if (st) {
+                  if (!structDrawn.has(st.key)) {
+                    structDrawn.add(st.key);
+                    drawStructure(st);
+                  }
+                  continue;
+                }
+              }
               // ---- World Scribe (worm#66): a chronicle structure owns this
               // cell. Same deterministic footprints the sensors read through
               // cellAt/cellBlocked — the base block/prop is suppressed so
@@ -615,7 +696,12 @@ import { createPostFx } from './postfx.js';
               if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
               const shrink = 0.3 + 0.7 * taper;
               if (ch.solid[i]) {
-                if (districts) {
+                // District towers only in spec-less worlds (worm#83): with an
+                // active architecture spec the generated towers own the
+                // skyline, and the remaining solid cells are the sparse
+                // filler between them — drawn as legacy base blocks, never
+                // as competing district towers.
+                if (districts && !hasArch) {
                   // worm#61: solid cells ARE the district — multi-height
                   // towers (rooftop snow caps + facade window strips ride
                   // dedicated pools; the cutaway pass rewrites kits per frame).
@@ -704,7 +790,7 @@ import { createPostFx } from './postfx.js';
               // pieces (billboard, pylon) registered the cell in cellBlocked
               // (structureAt), so phasing always glitches them.
               if (districts && !ch.solid[i]) {
-                const st = structureAt(game.seed, x, y, game.chron, obs);
+                const st = structureAt(game.seed, x, y, game.chron, obs, game.arch);
                 if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                   // post + glowing lore panel (district furniture; the
                   // chronicle's own billboards keep their overlay footprint)
@@ -1146,10 +1232,12 @@ import { createPostFx } from './postfx.js';
         phaseIdx.length = 0;
         phaseCells.length = 0;
         if (!game.sandbox) return;
-        // District-aware (worm#61): the ghosts ride the same world reads the
-        // renderer draws — with the Obstacles preset, volumetric district
-        // structures (billboards, monorail pylons) join the phase zone.
-        phasingSegments(game.seed, game.worm, phaseIdx, game.chron, game.env.obstacles);
+        // District-aware (worm#61) + architecture-aware (worm#83): the ghosts
+        // ride the same world reads the renderer draws — with the Obstacles
+        // preset, volumetric district structures (billboards, monorail pylons)
+        // join the phase zone, and with an active spec the generated towers
+        // join it too (same world function as the chunk stream).
+        phasingSegments(game.seed, game.worm, phaseIdx, game.chron, game.env.obstacles, game.arch);
         for (let k = 0; k < phaseIdx.length; k++) {
           const i = phaseIdx[k];
           if (i < phaseFlag.length) phaseFlag[i] = 1;
@@ -1410,7 +1498,7 @@ import { createPostFx } from './postfx.js';
             const r = 3 + Math.random() * 9;
             const gx = Math.round(headW.x + Math.cos(ang) * r + cx);
             const gy = Math.round(headW.z + Math.sin(ang) * r + cz);
-            if (cellBlocked(game.seed, gx, gy, game.chron)) continue;
+            if (cellBlocked(game.seed, gx, gy, game.chron, game.env.obstacles, game.arch)) continue;
             wx = gx - cx; wz = gy - cz;
             break;
           }
@@ -2990,6 +3078,10 @@ import { createPostFx } from './postfx.js';
             blocks: sandBlocks.count,
             props: sandGlow.count,
             overlayCells: sandOvCount,          // World Scribe (worm#66)
+            // Per-world architecture (worm#83): resolved spec + structures
+            // drawn in the last streamed-window rebuild.
+            arch: game.arch ? game.arch.id : null,
+            structures: { towers: structCount, landmarks: landmarkCount },
             chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
             wallsVisible: walls.visible,
             groundVisible: ground.visible,

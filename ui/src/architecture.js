@@ -1,0 +1,340 @@
+// Per-world architecture specs (worm#83 POC).
+//
+// The chunk generator (sandbox.js) consumes a RESOLVED architecture spec; no
+// world content (which structures exist, how tall, how dense, which props) is
+// hardcoded in the generator. A spec is pure data:
+//
+//   slot         — district slot size in cells. Structures/landmarks anchor one
+//                  per slot (a slot holds at most one structure), so footprints
+//                  never overlap across slots and every cell's structure is a
+//                  pure function of its slot's hash.
+//   salt         — hash salt for the slot/structure layer (independent of the
+//                  base-terrain hash, so the two layers don't correlate).
+//   landmarkPct  — % of slots that carry a landmark (checked first, rare).
+//   structurePct — % of the REMAINING slots that carry a structure blueprint.
+//   basePct      — % of open (non-structure) cells that carry a base block —
+//                  the sparse filler between towers (legacy SOLID_PCT lever).
+//   structures   — structure blueprints (weighted): footprint options, height
+//                  range, tier count, facade style.
+//   landmarks    — rare distinctive blueprints (weighted), optionally beacons.
+//   props        — decor prop set on open cells: { salt, pct, mix, heightScale }.
+//
+// resolveArchitecture(themeId, override) merges an override over the theme's
+// default spec over ARCH_REGISTRY.DEFAULT and NORMALIZES every field, so the
+// generator only ever reads complete, clamped data — a partial override spec
+// can never crash or under-define the world.
+//
+// Determinism: every decision is a pure function of (seed, slot coords, spec)
+// via hashCell (32-bit integer math, identical across engines). Same seed +
+// same spec ⇒ same world, whether or not chunks are cached.
+//
+// The DEFAULT spec reproduces the pre-#83 world bit-identically: no structures
+// (structureAt always null) and basePct/props matching the legacy constants,
+// so the generic district is just "a spec with no architecture". Pinned by
+// test/fixtures/legacy-world.json.
+
+import { hashCell } from "./chronicle.js";
+
+// Spawn clearing: Chebyshev radius around (0,0) that stays open so a reset
+// never traps the worm. Owned by the placement rules — no structure/landmark
+// footprint may intersect it (slotPlan rejects such plans), so sensors and
+// renderer agree by construction. sandbox.js re-exports it for legacy callers.
+export const SAFE_RADIUS = 3;
+
+// Does the footprint rectangle [ax, ax+fw-1] × [ay, ay+fh-1] intersect the
+// spawn clearing square [-R, R]²?
+function hitsSafeZone(ax, ay, fw, fh) {
+  return ax <= SAFE_RADIUS && ax + fw - 1 >= -SAFE_RADIUS
+    && ay <= SAFE_RADIUS && ay + fh - 1 >= -SAFE_RADIUS;
+}
+
+// ---------------------------------------------------------------------------
+// Spec factory: fill a partial spec with DEFAULT-derived fields so callers
+// (and overrides) only spell out what they change.
+// ---------------------------------------------------------------------------
+const DEFAULT_SPEC = {
+  id: "DEFAULT",
+  slot: 1,                 // per-cell placement (no district grouping)
+  salt: 0,
+  landmarkPct: 0,
+  structurePct: 0,
+  basePct: 6,              // legacy SOLID_PCT
+  structures: [],          // no architecture layer ⇒ structureAt always null
+  landmarks: [],
+  props: { salt: 0x5f3a7c11, pct: 10, mix: [[1, 4], [2, 7], [3, 10]], heightScale: 1 },
+};
+
+// A structure/landmark blueprint. footprints are [w,h] cell options (clamped to
+// the slot at resolve time); height is a continuous range in world units; tiers
+// is an inclusive [min,max] setback count; facades is the style pool the
+// renderer reads (strips/grid/spire/plain).
+function bp(id, footprints, hMin, hMax, tiers, facades, weight, beacon) {
+  return { id, footprints, hMin, hMax, tiers, facades, weight, beacon: !!beacon };
+}
+
+export const ARCH_REGISTRY = {
+  // CYBER — the proof case (worm#83): tiered neon towers, a tall data-spire
+  // landmark, dense neon props. Tall slim footprints + high tier counts read as
+  // a vertical cyber-city; the spire is unmistakable on the horizon.
+  CYBER: {
+    id: "CYBER",
+    slot: 4,
+    salt: 0x1f2e3d4c,
+    landmarkPct: 3,
+    structurePct: 33,
+    basePct: 2,
+    structures: [
+      bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 2.4, 4.4, [2, 3], ["strips", "grid"], 5),
+      bp("slab-tower", [[2, 2], [3, 3]], 1.8, 3.0, [1, 2], ["grid"], 3),
+      bp("needle", [[2, 2]], 3.2, 4.8, [3, 4], ["strips"], 2),
+    ],
+    landmarks: [
+      bp("data-spire", [[2, 2]], 6.0, 7.6, [3, 4], ["spire"], 1, true),
+    ],
+    props: { salt: 0x5f3a7c11, pct: 12, mix: [[1, 5], [2, 8], [3, 12]], heightScale: 1.1 },
+  },
+  // ARCADE — the override contrast: few, wide, SHORT chunky megablocks with a
+  // wide totem landmark and slab-heavy props. Same seed as CYBER ⇒ a visibly
+  // different world (short/wide vs tall/slim, different landmark, different
+  // prop density) — the customization proof.
+  ARCADE: {
+    id: "ARCADE",
+    slot: 5,
+    salt: 0x77aa11bb,
+    landmarkPct: 2,
+    structurePct: 22,
+    basePct: 4,
+    structures: [
+      bp("megablock", [[3, 3], [2, 2]], 1.4, 2.6, [1, 1], ["grid", "plain"], 5),
+      bp("arcade-pad", [[2, 2], [3, 2]], 1.0, 1.8, [1, 2], ["plain"], 3),
+    ],
+    landmarks: [
+      bp("totem", [[3, 3]], 3.0, 4.2, [2, 3], ["grid"], 1, true),
+    ],
+    props: { salt: 0x2b6e1a03, pct: 8, mix: [[3, 4], [2, 6], [1, 8]], heightScale: 0.9 },
+  },
+  // MATRIX — a second real theme-default (green code-column towers) so the
+  // "theme default" resolution path is exercised by more than one theme.
+  MATRIX: {
+    id: "MATRIX",
+    slot: 4,
+    salt: 0x0d15e5a3,
+    landmarkPct: 2,
+    structurePct: 30,
+    basePct: 3,
+    structures: [
+      bp("code-column", [[2, 2], [2, 3]], 2.6, 4.6, [2, 4], ["strips"], 5),
+      bp("stack", [[2, 2], [3, 3]], 1.6, 2.8, [1, 2], ["grid"], 3),
+    ],
+    landmarks: [
+      bp("root-node", [[2, 2]], 5.4, 6.8, [3, 4], ["spire"], 1, true),
+    ],
+    props: { salt: 0x4411aa22, pct: 10, mix: [[2, 4], [1, 7], [3, 10]], heightScale: 1.0 },
+  },
+  DEFAULT: DEFAULT_SPEC,
+};
+
+// Clamp a footprint to the slot so a bad override can't overflow a slot (which
+// would let two slots' structures overlap). Returns [w,h] with w,h ≤ slot.
+function clampFootprint(fp, slot) {
+  const w = Math.max(1, Math.min(slot, Math.floor(fp[0]) || 1));
+  const h = Math.max(1, Math.min(slot, Math.floor(fp[1]) || 1));
+  return [w, h];
+}
+
+function normalizeBlueprint(b, slot) {
+  const footprints = (Array.isArray(b.footprints) && b.footprints.length ? b.footprints : [[1, 1]])
+    .map((fp) => clampFootprint(fp, slot));
+  return {
+    id: String(b.id || "structure"),
+    footprints,
+    hMin: Math.max(0.5, +b.hMin || 1),
+    hMax: Math.max(1, +b.hMax || 2),
+    tiers: [Math.max(1, Math.floor(b.tiers ? b.tiers[0] : 1) || 1), Math.max(1, Math.floor(b.tiers ? b.tiers[1] : 1) || 1)],
+    facades: (Array.isArray(b.facades) && b.facades.length ? b.facades : ["plain"]).map(String),
+    weight: Math.max(1, Math.floor(+b.weight) || 1),
+    beacon: !!b.beacon,
+  };
+}
+
+function normalizeProps(p, fallback) {
+  const src = p && typeof p === "object" ? p : {};
+  const mix = (Array.isArray(src.mix) && src.mix.length ? src.mix : fallback.mix)
+    .map((m) => [Math.max(0, Math.floor(m[0]) || 0), Math.max(0, Math.floor(m[1]) || 0)]);
+  return {
+    salt: (src.salt === undefined ? fallback.salt : (src.salt | 0)) | 0,
+    pct: Math.max(0, Math.min(100, Math.floor(src.pct === undefined ? fallback.pct : +src.pct) || 0)),
+    mix,
+    heightScale: Math.max(0, +src.heightScale || fallback.heightScale || 1),
+  };
+}
+
+/**
+ * Resolve the architecture spec for a world.
+ * @param {string} [themeId] theme whose registry spec is the default
+ * @param {string|object|null} [override] a spec id (ARCH_REGISTRY key) or a
+ *   partial spec object merged over the theme default
+ * @returns {object} a fully-normalized spec (never undefined fields)
+ */
+export function resolveArchitecture(themeId, override) {
+  let base = ARCH_REGISTRY[themeId] || ARCH_REGISTRY.DEFAULT;
+  // An override that is a known spec id swaps the whole base spec.
+  if (typeof override === "string" && ARCH_REGISTRY[override]) base = ARCH_REGISTRY[override];
+  // Merge: a partial object override deep-merges over the base (props too).
+  const merged = { ...base };
+  if (override && typeof override === "object") {
+    for (const k of Object.keys(override)) {
+      if (k === "props" && override.props && typeof override.props === "object") {
+        merged.props = { ...(base.props || DEFAULT_SPEC.props), ...override.props };
+      } else {
+        merged[k] = override[k];
+      }
+    }
+  }
+  // Normalize every field so the generator reads complete data.
+  const slot = Math.max(1, Math.floor(merged.slot) || 1);
+  const structures = (Array.isArray(merged.structures) ? merged.structures : []).map((b) => normalizeBlueprint(b, slot));
+  const landmarks = (Array.isArray(merged.landmarks) ? merged.landmarks : []).map((b) => normalizeBlueprint(b, slot));
+  return {
+    id: String(merged.id || base.id || "DEFAULT"),
+    slot,
+    salt: (merged.salt | 0) | 0,
+    landmarkPct: Math.max(0, Math.min(100, Math.floor(merged.landmarkPct) || 0)),
+    structurePct: Math.max(0, Math.min(100, Math.floor(merged.structurePct) || 0)),
+    basePct: Math.max(0, Math.min(100, Math.floor(merged.basePct) || 0)),
+    structures,
+    landmarks,
+    props: normalizeProps(merged.props, DEFAULT_SPEC.props),
+  };
+}
+
+// The resolved default spec (memoized — resolveArchitecture is cheap but the
+// sandbox world function calls it for the no-arch path on every cell read).
+let _defaultArch = null;
+export function defaultArchitecture() {
+  if (!_defaultArch) _defaultArch = resolveArchitecture(null, null);
+  return _defaultArch;
+}
+
+/**
+ * True when the spec defines any structure/landmark blueprints (an active
+ * architecture layer). sandbox.js uses this to decide who owns block/prop
+ * density: an active spec owns it (basePct / props.pct); otherwise an
+ * obstacles district preset modulates the legacy levers instead.
+ */
+export function hasArchitecture(arch) {
+  const a = arch || defaultArchitecture();
+  return a.structures.length > 0 || a.landmarks.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Pure placement. slotPlan(seed, sx, sy, arch) decides what a district slot
+// holds and the full profile of its structure/landmark (or null). Every cell
+// of a structure reads the SAME slot plan, so the profile is identical across
+// the footprint — the renderer can draw the tower from any of its cells.
+// ---------------------------------------------------------------------------
+
+// Weighted pick from a blueprint list using a uniform roll in [0, totalWeight).
+function weightedPick(list, roll) {
+  let total = 0;
+  for (const b of list) total += b.weight;
+  let acc = 0;
+  const r = roll % total;
+  for (const b of list) { acc += b.weight; if (r < acc) return b; }
+  return list[list.length - 1];
+}
+
+/**
+ * What does district slot (sx, sy) hold? Returns null for an empty slot, else
+ * the structure/landmark profile (pure: same seed+spec ⇒ same plan).
+ * @param {number} seed
+ * @param {number} sx slot column (floor(x / slot))
+ * @param {number} sy slot row
+ * @param {object} arch resolved spec
+ */
+export function slotPlan(seed, sx, sy, arch) {
+  const a = arch || defaultArchitecture();
+  if (!a.structures.length && !a.landmarks.length) return null; // no architecture layer
+  const S = a.slot;
+  // Category roll (density). Landmarks are checked first and are rarer.
+  const hCat = hashCell((seed | 0) ^ a.salt, sx, sy);
+  const r = hCat % 100;
+  let category, list;
+  if (r < a.landmarkPct && a.landmarks.length) {
+    category = 2; list = a.landmarks;
+  } else if (r < a.landmarkPct + a.structurePct && a.structures.length) {
+    category = 1; list = a.structures;
+  } else {
+    return null; // empty slot
+  }
+  // Detail hash (independent salt) drives blueprint pick + geometry.
+  const hDet = hashCell((seed | 0) ^ (a.salt ^ 0x9e3779b1), sx, sy);
+  const blueprint = weightedPick(list, (hDet >>> 3) % 1000);
+  // Footprint option + in-slot offset.
+  const fp = blueprint.footprints[(hDet >>> 0) % blueprint.footprints.length];
+  const fw = fp[0], fh = fp[1];
+  const ox = (S - fw) > 0 ? (hDet >>> 5) % (S - fw + 1) : 0;
+  const oy = (S - fh) > 0 ? (hDet >>> 12) % (S - fh + 1) : 0;
+  const ax = sx * S + ox, ay = sy * S + oy;
+  // Placement rule: the spawn clearing stays open — a structure whose
+  // footprint would touch it is dropped (the slot reads as empty). Sensors
+  // and renderer agree by construction; reset never traps the worm.
+  if (hitsSafeZone(ax, ay, fw, fh)) return null;
+  // Continuous height within the blueprint range.
+  const frac = ((hDet >>> 18) & 1023) / 1023;
+  const height = blueprint.hMin + frac * (blueprint.hMax - blueprint.hMin);
+  // Tier count (setbacks) within the blueprint range.
+  const tMin = blueprint.tiers[0], tMax = Math.max(tMin, blueprint.tiers[1]);
+  const tiers = tMax > tMin ? tMin + ((hDet >>> 10) % (tMax - tMin + 1)) : tMin;
+  const facade = blueprint.facades[(hDet >>> 14) % blueprint.facades.length];
+  return {
+    id: blueprint.id,
+    category,                       // 1 structure, 2 landmark
+    isLandmark: category === 2,
+    fw, fh,
+    ox, oy,
+    ax,                                 // anchor (min corner) in world cells
+    ay,
+    height,
+    tiers,
+    facade,
+    beacon: blueprint.beacon,
+    // Unique per-instance key for renderer dedup (sx,sy identify the slot).
+    key: (sx + 32768) * 65536 + (sy + 32768),
+  };
+}
+
+/**
+ * The structure profile covering cell (x, y), or null if the cell is open base
+ * terrain. Pure; all cells of one structure return the same profile (same slot
+ * plan). The generator uses this for solidity; the renderer for drawing.
+ * @param {number} seed
+ * @param {number} x
+ * @param {number} y
+ * @param {object} [arch] resolved spec (default: the no-architecture spec)
+ */
+export function structureAt(seed, x, y, arch) {
+  const a = arch || defaultArchitecture();
+  if (!a.structures.length && !a.landmarks.length) return null;
+  const S = a.slot;
+  const sx = Math.floor(x / S), sy = Math.floor(y / S);
+  const plan = slotPlan(seed, sx, sy, a);
+  if (!plan) return null;
+  const lx = x - sx * S, ly = y - sy * S;   // local cell within the slot [0, S)
+  if (lx < plan.ox || lx >= plan.ox + plan.fw) return null;
+  if (ly < plan.oy || ly >= plan.oy + plan.fh) return null;
+  return plan;
+}
+
+/**
+ * Resolve a prop kind from a 0..99 roll and the spec's cumulative mix.
+ * mix entries are [kind, cumulativePercent]; the first entry whose cumulative
+ * percent exceeds the roll wins. Returns 0 (no prop) if the roll is past the
+ * mix's reach.
+ */
+export function propMixKind(roll, mix) {
+  for (const [kind, cum] of mix) { if (roll < cum) return kind; }
+  return 0;
+}
+
+export { DEFAULT_SPEC };

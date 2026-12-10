@@ -30,17 +30,34 @@
 // read 0, so it is inert unless a skin ships a strata profile. Nothing here
 // imports DOM, three.js, or the event bus — the bus stays the integration
 // point for cluster logic.
+//
+// Architecture specs (worm#83): every world read takes an optional resolved
+// architecture spec (architecture.js resolveArchitecture()). The spec decides
+// the generated world's CONTENT — structure blueprints (footprint/height/
+// facade), landmarks, prop mix, densities — so the generator never hardcodes
+// world content. Absent spec ⇒ the DEFAULT spec, which reproduces the pre-#83
+// world bit-identically (pinned by test/fixtures/legacy-world.json).
+// Structures are permanent terrain: chronicle overlays layer on base terrain
+// only (a structure cell is always solid — documented POC boundary). An
+// obstacles district preset (worm#61) lays the street grid over the same spec
+// world: avenue/plaza cells carve base blocks open, and a PROCEDURAL
+// structure never stands on a street (its whole footprint yields — sensors
+// and renderer agree by construction); authored placements are immune.
 
 import { hashCell, overlayOf, OV } from './chronicle.js';
+import { SAFE_RADIUS, structureAt as specStructureAt, propMixKind, defaultArchitecture, hasArchitecture } from './architecture.js';
+
+export { SAFE_RADIUS };   // owned by architecture.js (placement rule); re-exported for legacy callers
 
 export { hashCell }; // single source of truth moved to chronicle.js (worm#66)
 
 export const CHUNK = 8;          // cells per chunk side
-export const SAFE_RADIUS = 3;    // Chebyshev clear zone around spawn (0,0)
+// SAFE_RADIUS (spawn clearing) is owned by architecture.js — placement rules
+// keep structures out of it — and re-exported above for legacy callers.
 export const SAND_WIN = 72;      // streamed render window size in cells (issue #57: widened from 64 so the tapered horizon ring stays off-screen)
 export const SAND_HALF = SAND_WIN >> 1;   // ±half around the camera focus (shared: renderer + weatherfx)
-const SOLID_PCT = 6;             // % of cells that are district blocks
-const PROP_PCT = 10;             // % of open cells that carry a decor prop
+// Densities/prop mix are NOT here anymore (worm#83): they live in the resolved
+// architecture spec (architecture.js) — DEFAULT keeps the legacy 6%/10% values.
 
 // ---- District layer (worm#61) ---------------------------------------------
 // `Obstacles: MAZE | CLEAR` wires into chunk structure/prop density:
@@ -86,6 +103,29 @@ export function avenueStep(obstacles) {
   return d ? d.avenueStep : 0;
 }
 
+/**
+ * Merged spec-structure query (worm#83 × worm#61): the architecture spec's
+ * structure profile covering cell (x, y), with the district street grid
+ * respected. A PROCEDURAL structure whose footprint touches an avenue/plaza
+ * cell yields entirely — a half-street tower reads worse than a gap, and
+ * sensors/renderer stay in agreement by construction (both read this).
+ * Authored placements (the CYBER downtown retention set) carry
+ * `placed: true` and are immune: the spawn neighborhood is stable regardless
+ * of the obstacles dial.
+ */
+export function archStructureAt(seed, x, y, obstacles, arch) {
+  const a = arch || defaultArchitecture();
+  const st = specStructureAt(seed, x, y, a);
+  if (!st || st.placed) return st;
+  if (!districtPreset(obstacles)) return st;
+  for (let fx = st.ax; fx < st.ax + st.fw; fx++) {
+    for (let fy = st.ay; fy < st.ay + st.fh; fy++) {
+      if (districtOf(seed, fx, fy, obstacles) !== DIST.NONE) return null;
+    }
+  }
+  return st;
+}
+
 // Terrain for one cell. `solid` cells are district blocks the worm must
 // avoid (they feed game.js isDanger); `variant` 0..3 shapes the block look.
 // Cells inside the spawn safe zone are always open so a reset never traps —
@@ -95,14 +135,25 @@ export function avenueStep(obstacles) {
 // up. Absent chron ⇒ pure base world (unchanged behavior for all callers).
 // `obstacles` (optional, worm#61): district density preset. With a usable
 // preset the avenue/plaza grid carves solid cells back open (streets read
-// clear to sensors and renderer alike) and solidPct/propPct shift with the
-// preset; without one the legacy base world is returned byte-identically.
-export function cellAt(seed, x, y, chron, obstacles) {
-  if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return { solid: false, variant: 0 };
+// clear to sensors and renderer alike). Block density: an active architecture
+// spec owns the filler (basePct — sparse blocks between towers); without
+// spec structures the preset's solidPct modulates the legacy lever instead.
+// `arch` (optional, worm#83): resolved architecture spec. When the spec
+// defines structures/landmarks, a cell covered by one is solid terrain (the
+// generator reads the blueprint, never hardcodes it); `struct` carries the
+// profile so the renderer can draw the tower. Structures are permanent —
+// chron overlay codes do not carve them (documented POC boundary). Absent
+// arch ⇒ DEFAULT spec, bit-identical to the pre-#83 world.
+export function cellAt(seed, x, y, chron, obstacles, arch) {
+  if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return { solid: false, variant: 0, struct: null };
+  const a = arch || defaultArchitecture();
   const d = districtPreset(obstacles);
   const h = hashCell(seed, x, y);
-  let solid = (h % 100) < (d ? d.solidPct : SOLID_PCT);
   const variant = (h >>> 8) & 3;
+  // Spec structures (worm#83) own their cells: permanent solid terrain.
+  const struct = archStructureAt(seed, x, y, obstacles, a);
+  if (struct) return { solid: true, variant, struct };
+  let solid = (h % 100) < (hasArchitecture(a) ? a.basePct : (d ? d.solidPct : a.basePct));
   // District carving (worm#61): avenue/plaza cells are open street corridors.
   if (d && districtOf(seed, x, y, obstacles) !== DIST.NONE) solid = false;
   if (chron) {
@@ -112,11 +163,11 @@ export function cellAt(seed, x, y, chron, obstacles) {
       else if (ov.code === OV.BOULEVARD || ov.code === OV.RECLAIM) solid = false;
     }
   }
-  return { solid, variant };
+  return { solid, variant, struct: null };
 }
 
-export function cellSolid(seed, x, y, chron, obstacles) {
-  return cellAt(seed, x, y, chron, obstacles).solid;
+export function cellSolid(seed, x, y, chron, obstacles, arch) {
+  return cellAt(seed, x, y, chron, obstacles, arch).solid;
 }
 
 // Per-cell elevation hook (issue #63 work item 3). `strata` is the active
@@ -144,21 +195,27 @@ export function groundYAt(seed, x, y, strata) {
 
 // Decor prop for one open cell. kind: 0 none, 1 neon pylon (glow),
 // 2 floor stud (glow), 3 low slab (solid-looking decor). `tint` 0..3 and
-// `h` 0..1 (rounded to a byte) vary look/height deterministically.
-// Chronicle-solid cells (worm#66 ruins/obelisks) carry no base props.
-// District cells (worm#61 avenues/plazas) carry none either — streets stay
-// clear; `obstacles` also shifts the prop density with the preset.
-export function propAt(seed, x, y, chron, obstacles) {
-  if (cellSolid(seed, x, y, chron, obstacles)) return { kind: 0, tint: 0, h: 0 };
+// `h` 0..1 (rounded to a byte) vary look/height deterministically. Which
+// kinds appear and how densely is spec data (worm#83): props.pct + props.mix
+// (cumulative percent per kind) + props.heightScale — an active spec owns
+// prop content and density; without one an obstacles preset (worm#61) shifts
+// density with its propPct over the legacy kind mix (DEFAULT's mix reproduces
+// that mix exactly). Chronicle-solid cells (worm#66 ruins/obelisks) and
+// structure cells (worm#83 towers) carry no props; district street cells
+// (avenues/plazas) carry none either — streets stay clear.
+export function propAt(seed, x, y, chron, obstacles, arch) {
+  if (cellSolid(seed, x, y, chron, obstacles, arch)) return { kind: 0, tint: 0, h: 0 };
   const d = districtPreset(obstacles);
   if (d && districtOf(seed, x, y, obstacles) !== DIST.NONE) return { kind: 0, tint: 0, h: 0 };
-  const h = hashCell(seed ^ 0x5f3a7c11, x, y);
+  const a = arch || defaultArchitecture();
+  const h = hashCell((seed | 0) ^ a.props.salt, x, y);
   const r = h % 100;
   const tint = (h >>> 8) & 3;
   const hv = ((h >>> 10) & 255) / 255;
-  if (r >= (d ? d.propPct : PROP_PCT)) return { kind: 0, tint, h: hv };
-  const kind = r < 4 ? 1 : r < 7 ? 2 : 3;
-  return { kind, tint, h: hv };
+  if (r >= (hasArchitecture(a) ? a.props.pct : (d ? d.propPct : a.props.pct))) return { kind: 0, tint, h: hv };
+  const spec = hasArchitecture(a);
+  const kind = spec ? propMixKind(r, a.props.mix) : (r < 4 ? 1 : r < 7 ? 2 : 3);
+  return { kind, tint, h: spec ? hv * a.props.heightScale : hv };
 }
 
 // ---- District layer queries (worm#61) --------------------------------------
@@ -211,13 +268,15 @@ export function monorailDeckAt(x, y, obstacles) {
  * open ground; ST.MONORAIL_PYLON — track support every fourth cell of an
  * elevated line; ST.STEAM_VENT — flush street grate on avenue cells;
  * ST.SNOW_POCKET — lit-snow drift over plazas and ordinary open ground.
+ * `arch` (optional, worm#83): the live architecture spec, so the solid/prop
+ * gates read the same world the sensors do.
  */
-export function structureAt(seed, x, y, chron, obstacles) {
+export function structureAt(seed, x, y, chron, obstacles, arch) {
   const d = districtPreset(obstacles);
   if (!d) return ST.NONE;
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return ST.NONE;
   if (chron && overlayOf(chron, x, y, SAFE_RADIUS)) return ST.NONE;
-  if (cellSolid(seed, x, y, chron, obstacles)) return ST.NONE;
+  if (cellSolid(seed, x, y, chron, obstacles, arch)) return ST.NONE;
   if (districtOf(seed, x, y, obstacles) === DIST.AVENUE) {
     const av = d.avenueStep;
     if ((monorailXLine(y, av) && fmod(x, 4) === 0) || (monorailZLine(x, av) && fmod(y, 4) === 0)) {
@@ -232,7 +291,7 @@ export function structureAt(seed, x, y, chron, obstacles) {
   const ccx = Math.floor(x / CHUNK), ccy = Math.floor(y / CHUNK);
   const hc = hashCell(seed ^ 0x3c9b41d, ccx, ccy);
   if (x === ccx * CHUNK + (hc & (CHUNK - 1)) && y === ccy * CHUNK + ((hc >>> 8) & (CHUNK - 1))) {
-    if (districtOf(seed, x, y, obstacles) === DIST.NONE && propAt(seed, x, y, chron, obstacles).kind === 0) {
+    if (districtOf(seed, x, y, obstacles) === DIST.NONE && propAt(seed, x, y, chron, obstacles, arch).kind === 0) {
       return ST.BILLBOARD;
     }
   }
@@ -272,9 +331,10 @@ export function towerAt(seed, x, y) {
 // `chron` (optional, worm#66): chronicle mutations count as terrain — a ruin
 // cell is phase-zone blocked, a boulevard cell food can spawn on.
 // `obstacles` (optional, worm#61): district density preset — with it, the
-// district structures join the phase zone.
-export function cellBlocked(seed, x, y, chron, obstacles) {
-  if (cellSolid(seed, x, y, chron, obstacles)) return true;
+// district structures join the phase zone. `arch` (optional, worm#83): spec
+// structures are solid cells, inherited via cellSolid like any block.
+export function cellBlocked(seed, x, y, chron, obstacles, arch) {
+  if (cellSolid(seed, x, y, chron, obstacles, arch)) return true;
   if (chron) {
     const ov = overlayOf(chron, x, y, SAFE_RADIUS);
     // Cleared cells (boulevard/reclaim) are open ground: the overlay
@@ -282,9 +342,9 @@ export function cellBlocked(seed, x, y, chron, obstacles) {
     // a phantom blocker there either.
     if (ov && (ov.code === OV.BOULEVARD || ov.code === OV.RECLAIM)) return false;
   }
-  const k = propAt(seed, x, y, chron, obstacles).kind;
+  const k = propAt(seed, x, y, chron, obstacles, arch).kind;
   if (k === 1 || k === 3) return true;
-  const s = structureAt(seed, x, y, chron, obstacles);
+  const s = structureAt(seed, x, y, chron, obstacles, arch);
   return s === ST.BILLBOARD || s === ST.MONORAIL_PYLON;
 }
 
@@ -298,13 +358,14 @@ export function cellBlocked(seed, x, y, chron, obstacles) {
  * @param {number[]} [out]
  * @param {object} [chron]
  * @param {string} [obstacles] worm#61: district density preset
+ * @param {object} [arch] resolved architecture spec (worm#83)
  * @returns {number[]}
  */
-export function phasingSegments(seed, worm, out, chron, obstacles) {
+export function phasingSegments(seed, worm, out, chron, obstacles, arch) {
   const res = out || [];
   res.length = 0;
   for (let i = 0; i < worm.length; i++) {
-    if (cellBlocked(seed, worm[i].x, worm[i].y, chron, obstacles)) res.push(i);
+    if (cellBlocked(seed, worm[i].x, worm[i].y, chron, obstacles, arch)) res.push(i);
   }
   return res;
 }
@@ -330,12 +391,16 @@ export function phasingSegments(seed, worm, out, chron, obstacles) {
  * solid/prop layers decode through the district-aware cell functions, so a
  * streamed chunk always matches what the sensors read for the same setting
  * (rebuild the stream when the setting flips — the renderer does).
+ * `arch` (optional, worm#83): resolved architecture spec — spec structures
+ * are solid cells in the payload like any block (the struct profile itself
+ * is read per-cell by the renderer from the same world function).
  */
-export function createChunkStream(seed, radius = 4, chron = null, obstacles = null) {
+export function createChunkStream(seed, radius = 4, chron = null, obstacles = null, arch = null) {
   /** @type {Map<string, {cx:number, cy:number, solid:Uint8Array, variant:Uint8Array, props:Int8Array, propTint:Uint8Array, propH:Uint8Array, overlay:Uint8Array, ovH:Uint8Array, ovTint:Uint8Array, ovFlags:Uint8Array}>} */
   const chunks = new Map();
   let generated = 0, evicted = 0;
   let lastCX = NaN, lastCY = NaN;
+  const archId = arch ? arch.id : "DEFAULT";
   let seenRev = chron && typeof chron.rev === "function" ? chron.rev() : -1;
   const key = (cx, cy) => cx + ":" + cy;
 
@@ -366,10 +431,10 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
     for (let ly = 0; ly < CHUNK; ly++) {
       for (let lx = 0; lx < CHUNK; lx++) {
         const x = cx * CHUNK + lx, y = cy * CHUNK + ly, i = ly * CHUNK + lx;
-        const c = cellAt(seed, x, y, chron, obstacles);
+        const c = cellAt(seed, x, y, chron, obstacles, arch);
         solid[i] = c.solid ? 1 : 0;
         variant[i] = c.variant;
-        const p = propAt(seed, x, y, chron, obstacles);
+        const p = propAt(seed, x, y, chron, obstacles, arch);
         props[i] = p.kind;
         propTint[i] = p.tint;
         propH[i] = Math.round(p.h * 255);
@@ -394,7 +459,7 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
   }
 
   function stats() {
-    return { loaded: chunks.size, generated, evicted, radius };
+    return { loaded: chunks.size, generated, evicted, radius, arch: archId };
   }
 
   return {
@@ -433,7 +498,7 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
       return out;
     },
     stats() {
-      return { loaded: chunks.size, generated, evicted, radius };
+      return { loaded: chunks.size, generated, evicted, radius, arch: archId };
     },
   };
 }
