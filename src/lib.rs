@@ -1,16 +1,23 @@
 //! Worm Lab brains as a Spin HTTP component.
 //! The two trained MLPs (autopilot + environment director) behind a JSON API,
 //! plus the Rust/wgpu voxel renderer page, a batch compare endpoint, a
-//! self-test, request stats, and a rolling prompt board.
+//! self-test, request stats, a rolling prompt board, and headless living
+//! worlds (worm#65: lazy-tick simulation persisted to the Spin key-value
+//! store, served at /api/world/:theme).
 use http_body_util::{BodyExt, Full};
 use spin_sdk::http::{IntoResponse, Request, Response, StatusCode};
 use spin_sdk::http_service;
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use std::time::Duration;
 
 mod brains;
 mod weights;
 mod weights_director;
+mod world_sim;
+
+use world_sim::World;
 
 /// Concrete WASI HTTP response type. Text and binary asset routes share this
 /// one handler return type: every branch converts its `http::Response<_>` via
@@ -96,17 +103,34 @@ mod stats {
     pub static META: AtomicUsize = AtomicUsize::new(0);
     pub static SELFTEST: AtomicUsize = AtomicUsize::new(0);
     pub static STATS: AtomicUsize = AtomicUsize::new(0);
+    pub static WORLD: AtomicUsize = AtomicUsize::new(0);
     pub static HTML: AtomicUsize = AtomicUsize::new(0);
     pub static OTHER: AtomicUsize = AtomicUsize::new(0);
     pub fn bump(c: &AtomicUsize) { c.fetch_add(1, Ordering::Relaxed); }
 }
 static PROMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// In-memory headless worlds (worm#65), keyed "{theme}/{seed}". The registry
+/// is a cache in front of the authoritative KV checkpoint: worlds are advanced
+/// lazily on request and checkpointed after any advance. Registered worlds
+/// are never evicted; once the registry is full, further worlds are served
+/// transiently (KV load → advance → checkpoint → respond) — see world_route.
+const MAX_WORLDS: usize = 16;
+static WORLDS: std::sync::LazyLock<Mutex<HashMap<String, World>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
 #[http_service]
 async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
     stats::TOTAL.fetch_add(1, Ordering::Relaxed);
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+    // Headless worlds (worm#65): /api/world/:theme[/stream] — prefix-routed
+    // before the exact-match table below.
+    if method.as_str() == "GET" {
+        if let Some(rest) = path.strip_prefix("/api/world/") {
+            return world_route(rest, req.uri().query()).await;
+        }
+    }
     match (method.as_str(), path.as_str()) {
         ("GET", "/") | ("GET", "/index.html") => {
             stats::bump(&stats::HTML);
@@ -161,6 +185,8 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                     "POST /api/director/compare {texts:[..]} -> [patches]",
                     "GET /api/selftest  curated-prompt + sensor parity check",
                     "GET /api/stats   in-component request counters",
+                    "GET /api/world/:theme        headless world snapshot — ?seed=N (default: FNV-1a of the theme)",
+                    "GET /api/world/:theme/stream spectator feed — ?since=<tick>&wait_ms=0..3000 (bounded long-poll)",
                     "POST /api/prompt  {text} -> append to prompt board",
                     "GET /api/prompt   last 10 prompt-board entries"
                 ],
@@ -256,6 +282,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "meta": stats::META.load(Ordering::Relaxed),
                 "selftest": stats::SELFTEST.load(Ordering::Relaxed),
                 "stats": stats::STATS.load(Ordering::Relaxed),
+                "world": stats::WORLD.load(Ordering::Relaxed),
                 "other": stats::OTHER.load(Ordering::Relaxed),
                 "prompt_board": PROMPTS.lock().unwrap().len()
             }))
@@ -284,6 +311,7 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 <li><code>curl -X POST HOST/api/director/compare -d '{"texts":["slow zen garden","turbo cyberpunk feast"]}'</code></li>
 <li><code>curl HOST/api/selftest</code> &middot; <code>curl HOST/api/meta</code> &middot; <code>curl HOST/api/stats</code></li>
 <li><code>curl -X POST HOST/api/prompt -d '{"text":"matrix hacker terminal with food frenzy"}'</code> then <code>curl HOST/api/prompt</code></li>
+<li>Headless living worlds (worm#65): <code>curl HOST/api/world/CYBER</code> &middot; <code>curl 'HOST/api/world/CYBER/stream?wait_ms=1000'</code> &middot; <code>curl HOST/api/world/CYBER?seed=42</code></li>
 </ul>
 <p><a href="/">back to the game</a></p>
 "#;
@@ -357,6 +385,218 @@ fn engine_of(query: Option<&str>) -> &'static str {
         }
     }
     "all"
+}
+
+// ---------------------------------------------------------------------------
+// Headless worlds (worm#65)
+// ---------------------------------------------------------------------------
+
+/// Monotonic clock in milliseconds — the only time source for lazy ticks.
+/// Its epoch is host-defined, so anchors are only meaningful within a
+/// process; `World::recover` re-anchors after a checkpoint load.
+fn monotonic_now_ms() -> u64 {
+    spin_sdk::wasip3::clocks::monotonic_clock::now() / 1_000_000
+}
+
+/// Wall clock (epoch ms) — stable across processes and instances, so it is
+/// the only clock that can measure downtime between checkpoint saves
+/// (`World::recover` catches the world up on it).
+fn wall_now_ms() -> u64 {
+    let now = spin_sdk::wasip3::clocks::system_clock::now();
+    let secs = now.seconds.max(0) as u64;
+    secs.saturating_mul(1000) + u64::from(now.nanoseconds) / 1_000_000
+}
+
+/// Theme vocabulary straight from the HEADS wire contract (single source of
+/// truth shared with /api/meta and the client).
+fn theme_values() -> &'static [&'static str] {
+    HEADS.iter().find(|(n, _)| *n == "theme").map(|(_, v)| *v).unwrap_or(&[])
+}
+
+fn known_theme(t: &str) -> bool {
+    theme_values().contains(&t)
+}
+
+/// Default world seed per theme: FNV-1a of the theme name (the same constant
+/// the director featurizer uses), so every theme gets a distinct default
+/// world. `?seed=` overrides.
+fn default_seed(theme: &str) -> i32 {
+    let mut h: u32 = 2166136261;
+    for b in theme.as_bytes() {
+        h = (h ^ (*b as u32)).wrapping_mul(16777619);
+    }
+    h as i32
+}
+
+/// First value of a `name=value` query parameter (engine_of style).
+fn query_param<'q>(query: Option<&'q str>, name: &str) -> Option<&'q str> {
+    for part in query.unwrap_or("").split('&') {
+        if let Some(v) = part.strip_prefix(name).and_then(|v| v.strip_prefix('=')) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+async fn load_world(key: &str) -> anyhow::Result<Option<World>> {
+    let store = spin_sdk::key_value::Store::open_default().await?;
+    match store.get(key).await? {
+        Some(bytes) => Ok(Some(World::from_checkpoint(&String::from_utf8(bytes)?)?)),
+        None => Ok(None),
+    }
+}
+
+async fn save_world(key: &str, checkpoint: &str) -> anyhow::Result<()> {
+    let store = spin_sdk::key_value::Store::open_default().await?;
+    store.set(key, checkpoint.as_bytes()).await?;
+    Ok(())
+}
+
+/// GET /api/world/:theme — live snapshot of a headless world.
+/// GET /api/world/:theme/stream — spectator feed (?since=<tick>&wait_ms=0..3000).
+///
+/// Both advance the world lazily on request (zero idle CPU), checkpoint to
+/// the KV default store after any advance, and recover from that checkpoint
+/// after a restart. Unknown themes / bad params are 400s. KV failures degrade
+/// the world to in-memory-only and are reported via `persistence.kv`.
+///
+/// Concurrency model: wasip2 tasks share one instance, so the registry Mutex
+/// is only ever held for synchronous work (never across an await — a blocked
+/// lock on this single-threaded executor would deadlock the instance).
+/// Registered worlds are never evicted; once the registry is full, further
+/// worlds are served transiently (KV load → advance → checkpoint → respond),
+/// which keeps the cached path free of mid-request eviction races.
+async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipResponse> {
+    stats::bump(&stats::WORLD);
+    let (theme, stream) = match rest.strip_suffix("/stream") {
+        Some(t) => (t, true),
+        None => (rest, false),
+    };
+    if !known_theme(theme) {
+        return json(400, serde_json::json!({
+            "error": format!("unknown theme '{theme}'"),
+            "valid_themes": theme_values(),
+        }));
+    }
+    let seed = match query_param(query, "seed") {
+        Some(s) => match s.parse::<i32>() {
+            Ok(v) => v,
+            Err(_) => return json(400, serde_json::json!({"error": "seed must be a 32-bit integer"})),
+        },
+        None => default_seed(theme),
+    };
+    let since = if stream {
+        query_param(query, "since").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0)
+    } else {
+        0
+    };
+    let wait_ms = if stream {
+        query_param(query, "wait_ms").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).min(3000)
+    } else {
+        0
+    };
+    let key = format!("{theme}/{seed}");
+    let now_ms = monotonic_now_ms();
+    let mut persistence = "ok".to_string();
+
+    // Cached path probe: is this world already registered?
+    let cached = {
+        let mut reg = WORLDS.lock().unwrap();
+        match reg.get_mut(&key) {
+            Some(w) => {
+                w.last_seen_ms = now_ms;
+                true
+            }
+            None => false,
+        }
+    };
+
+    if !cached {
+        // Transient path: first touch (or registry full). KV is the source
+        // of truth; process without holding any lock across awaits. A
+        // reload catches the world up on wall-clock downtime (clamped);
+        // sub-threshold downtime re-anchors silently — under instance
+        // churn every request looks like a "restart", and the world must
+        // keep advancing regardless.
+        let wall_now = wall_now_ms();
+        let mut recovered_ticks = 0u64;
+        let mut world = match load_world(&key).await {
+            Ok(Some(mut w)) => {
+                recovered_ticks = w.recover(now_ms, wall_now);
+                w
+            }
+            Ok(None) => World::new(theme, seed, now_ms, wall_now),
+            Err(e) => {
+                persistence = format!("error: {e}");
+                World::new(theme, seed, now_ms, wall_now)
+            }
+        };
+        let advanced = recovered_ticks;
+        let body = if stream {
+            world.stream_view(since, advanced, 0, &persistence)
+        } else {
+            world.snapshot(advanced, &persistence)
+        };
+        // Checkpoint fresh and advanced worlds alike (also persists the
+        // "recovered" event of a reloaded world).
+        if let Ok(cp) = world.to_checkpoint() {
+            let _ = save_world(&key, &cp).await;
+        }
+        // Register for future requests if there is room.
+        let mut reg = WORLDS.lock().unwrap();
+        if reg.len() < MAX_WORLDS && !reg.contains_key(&key) {
+            world.last_seen_ms = monotonic_now_ms();
+            reg.insert(key.clone(), world);
+        }
+        return json(200, body);
+    }
+
+    // Bounded long-poll for spectators: wake every 150 ms, lazily advance on
+    // each wake, return as soon as new chronicle events appear (or the
+    // wait_ms budget — capped at 3 s server-side — runs out).
+    let mut advanced_total = 0u64;
+    let mut waited_ms = 0u64;
+    if stream && wait_ms > 0 {
+        while waited_ms < wait_ms {
+            let has_new = {
+                let reg = WORLDS.lock().unwrap();
+                reg.get(&key).map(|w| w.has_events_since(since)).unwrap_or(false)
+            };
+            if has_new {
+                break;
+            }
+            spin_sdk::time::sleep(Duration::from_millis(150)).await;
+            waited_ms += 150;
+            let now = monotonic_now_ms();
+            let mut reg = WORLDS.lock().unwrap();
+            if let Some(w) = reg.get_mut(&key) {
+                advanced_total += w.advance_to(now);
+            }
+        }
+    }
+
+    // Advance + build + serialize the checkpoint in one tight, await-free
+    // lock scope. The wall anchor is refreshed here so the next request —
+    // possibly on a different instance — measures its downtime correctly.
+    let (body, checkpoint) = {
+        let mut reg = WORLDS.lock().unwrap();
+        let w = reg.get_mut(&key).expect("registered worlds are never evicted");
+        advanced_total += w.advance_to(monotonic_now_ms());
+        w.wall_ms = wall_now_ms();
+        let body = if stream {
+            w.stream_view(since, advanced_total, waited_ms, &persistence)
+        } else {
+            w.snapshot(advanced_total, &persistence)
+        };
+        let checkpoint = if advanced_total > 0 { Some(w.to_checkpoint()?) } else { None };
+        (body, checkpoint)
+    };
+    // Persist outside the lock. A failed save degrades this world to
+    // in-memory-only until the next successful checkpoint.
+    if let Some(cp) = checkpoint {
+        let _ = save_world(&key, &cp).await;
+    }
+    json(200, body)
 }
 
 /// Same-origin proxy for inference activity: {ok, engine, workers, deferred,
