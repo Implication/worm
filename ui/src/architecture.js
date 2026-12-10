@@ -84,13 +84,13 @@ export const ARCH_REGISTRY = {
     structurePct: 65,
     basePct: 2,
     structures: [
-      bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 2.6, 5.6, [2, 3], ["strips", "grid"], 5),
-      bp("slab-tower", [[2, 2], [3, 3]], 1.8, 3.0, [1, 2], ["grid"], 3),
-      bp("needle", [[2, 2]], 3.4, 6.4, [3, 4], ["strips"], 2),
-      bp("low-rise", [[2, 2], [3, 2]], 1.2, 2.2, [1, 2], ["grid", "plain"], 4),
+      bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 4.0, 9.5, [2, 4], ["strips", "grid"], 5),
+      bp("slab-tower", [[2, 2], [3, 3]], 3.0, 6.5, [2, 3], ["grid"], 3),
+      bp("needle", [[2, 2]], 6.5, 13.5, [4, 6], ["strips"], 2),
+      bp("low-rise", [[2, 2], [3, 2]], 1.4, 2.8, [1, 2], ["grid", "plain"], 4),
     ],
     landmarks: [
-      bp("data-spire", [[2, 2]], 6.0, 7.6, [3, 4], ["spire"], 1, true),
+      bp("data-spire", [[2, 2]], 11.0, 16.0, [4, 5], ["spire"], 1, true),
     ],
     // Downtown retention set (worm#83): main's hand-built arena skyline
     // (decor/cyber.js tower list) ported to authored placements — fixed

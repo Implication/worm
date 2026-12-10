@@ -1138,6 +1138,31 @@ import { createPostFx } from './postfx.js';
             sandStrips.setColorAt(si, sandGlowC);
             si++;
           }
+          // worm#86: rooftop antenna masts + tip lights on tall towers — the
+          // Tokyo skyline signature (main's arena wears the same masts). Dark
+          // needle + one accent tip per building, deterministic from the cell
+          // seed. Only the tallest non-landmark towers carry one; landmarks keep
+          // their beacon. Skipped while phased so the cutaway stays clean.
+          if (skin.glowProps && !s.cut && !s.isLandmark && s.height >= 8 &&
+              bi < SAND_TOWER_MAX && si < SAND_STRIP_MAX) {
+            const aSeed = (s.ax * 313 + s.ay * 57) | 0;
+            const mastH = 0.5 + ((hashCell(aSeed, 3, 0x8c) >>> 7) % 100) / 100 * 1.2;
+            dummy.position.set(ccx - cx, topY + mastH / 2, ccz - cz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.07, mastH, 0.07);
+            dummy.updateMatrix();
+            sandTowers.setMatrixAt(bi, dummy.matrix);
+            tmpColor.set(cpal.border).multiplyScalar(0.5);
+            sandTowers.setColorAt(bi, tmpColor);
+            bi++;
+            dummy.position.set(ccx - cx, topY + mastH + 0.07, ccz - cz);
+            dummy.scale.set(0.13, 0.13, 0.13);
+            dummy.updateMatrix();
+            sandStrips.setMatrixAt(si, dummy.matrix);
+            sandGlowC.set(((hashCell(aSeed, 7, 0x8d) >>> 2) & 1) ? cpal.head : cpal.food);
+            sandStrips.setColorAt(si, sandGlowC);
+            si++;
+          }
         }
         sandTowers.count = bi;
         sandTowerCut.count = ci;
