@@ -325,12 +325,13 @@ function emitDream(type, def) {
 // resolveDream restores — "fires and resolves cleanly".
 function applyDream(def, nowMs) {
   if (!def || game.dream) return;
+  const prevWeather = game.env.weather;
   game.dream = {
     id: def.id,
     def,
     startedAt: nowMs,
     endsAt: nowMs + def.durationMs,
-    weather: game.env.weather, // baseline captured here
+    weather: prevWeather, // baseline captured here
     fruit: def.fruit || {},
   };
   // Weather morph. Fog stays weather-owned (renderer mood contract): the
@@ -345,7 +346,9 @@ function applyDream(def, nowMs) {
   // Audio: the dream rig overrides the theme rig; setTheme queues while a
   // sweep holds and resolveDream rebuilds from the current theme.
   sfx.setDreamAudio(def.audio, def.id);
-  sfx.play("weather"); // the sweep's own weather sound — registry key just swapped
+  // Weather sting = transition signal: only when the sweep changes the weather,
+  // never when it re-enters the one the player is already in (Dusk).
+  if (game.env.weather !== prevWeather) sfx.play("weather");
   showToast(`DREAM — ${def.label}: the world shifts for ${Math.round(def.durationMs / 1000)}s`);
   emitDream("dream_started", def);
   syncFoodCount(); // fruit field follows the sweep's spawnMul
