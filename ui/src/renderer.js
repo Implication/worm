@@ -268,10 +268,28 @@ import { createPostFx } from './postfx.js';
       const CAR_BODY = [0x394a6b, 0x5b3a68, 0x3a6b58, 0x6b3a3a, 0x494a5e, 0x2c3a4d];
       const CAR_GLASS = 0x9fd8ff;
       const COAT = [0x6b5a8a, 0x8a5f5f, 0x5f8a6b, 0x8a7a5f, 0x5f6b8a, 0x7a5f6b];
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople);
+      // Monorail trains (worm#86): voxel consists gliding along the elevated
+      // deck lines, re-derived every frame from the camera focus. Overhead
+      // cables (worm#86): static thin spans strung between nearby tall towers
+      // — the cyberpunk wiring layer.
+      const SAND_TRAIN_MAX = 96;
+      const SAND_CABLE_MAX = 192;
+      const matTrain = new THREE.MeshBasicMaterial({ toneMapped: false });
+      const sandTrains = new THREE.InstancedMesh(box, matTrain, SAND_TRAIN_MAX);
+      sandTrains.frustumCulled = false;
+      sandTrains.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      sandTrains.visible = false;
+      sandTrains.count = 0;
+      const matCable = new THREE.MeshBasicMaterial({ color: 0x46527e, toneMapped: false });
+      const sandCables = new THREE.InstancedMesh(box, matCable, SAND_CABLE_MAX);
+      sandCables.frustumCulled = false;
+      sandCables.visible = false;
+      sandCables.count = 0;
+      const TRAIN_COL = 0xa8b4d8;
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandTrains, sandCables);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
-      const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color();
+      const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color(), sandTrainC = new THREE.Color();
       const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
       const sandStructBody = new THREE.Color(), sandStructEdge = new THREE.Color();  // structure facade scratch (worm#83)
       let sandStream = null, sandSeed = NaN;
@@ -320,7 +338,7 @@ import { createPostFx } from './postfx.js';
         structCutMark.fill(0); prevStructCutMark.fill(0);
         sandTowers.count = 0; sandTowerCut.count = 0; sandCaps.count = 0; sandStrips.count = 0;
         sandWindows.count = 0;
-        sandCars.count = 0; sandPeople.count = 0;
+        sandCars.count = 0; sandPeople.count = 0; sandCables.count = 0; sandTrains.count = 0;
         sandPlumes.count = 0;
       }
 
@@ -1315,6 +1333,40 @@ import { createPostFx } from './postfx.js';
             si++;
           }
         }
+        // Overhead cables (worm#86): thin spans strung between nearby tall
+        // towers — the cyberpunk wiring layer. Deterministic pairs within
+        // range, hash-gated to keep density readable; skipped while either
+        // endpoint is phased so the holographic cutaway stays clean.
+        let ai = 0;
+        const tallIdx = [];
+        for (let t = 0; t < structSlotCount && tallIdx.length < 64; t++) {
+          const s = structSlots[t];
+          if (s.cut || s.height < 6) continue;
+          tallIdx.push(t);
+        }
+        for (let i = 0; i < tallIdx.length && ai < SAND_CABLE_MAX - 1; i++) {
+          const sa = structSlots[tallIdx[i]];
+          const axc = sa.ax + (sa.fw - 1) / 2 - cx, azc = sa.ay + (sa.fh - 1) / 2 - cz;
+          for (let j = i + 1; j < tallIdx.length && ai < SAND_CABLE_MAX - 1; j++) {
+            const sb = structSlots[tallIdx[j]];
+            if (sb.cut) continue;
+            const bxc = sb.ax + (sb.fw - 1) / 2 - cx, bzc = sb.ay + (sb.fh - 1) / 2 - cz;
+            const dx = bxc - axc, dz = bzc - azc;
+            const dist = Math.sqrt(dx * dx + dz * dz);
+            if (dist < 4 || dist > 15) continue;
+            const pairSeed = (sa.ax * 131 + sa.ay * 197 + sb.ax * 211 + sb.ay * 89) | 0;
+            if ((hashCell(pairSeed, 37, 0xcab) >>> 5) % 100 >= 30) continue;
+            const attachY = sa.gy + Math.min(sa.height, sb.height) * 0.72;
+            dummy.position.set((axc + bxc) / 2, attachY, (azc + bzc) / 2);
+            dummy.rotation.set(0, Math.atan2(-dz, dx), 0);
+            dummy.scale.set(dist, 0.07, 0.07);
+            dummy.updateMatrix();
+            sandCables.setMatrixAt(ai, dummy.matrix);
+            ai++;
+          }
+        }
+        sandCables.count = ai;
+        sandCables.instanceMatrix.needsUpdate = true;
         sandTowers.count = bi;
         sandTowerCut.count = ci;
         sandCaps.count = pi;
@@ -1380,6 +1432,74 @@ import { createPostFx } from './postfx.js';
         sandPlumes.instanceMatrix.needsUpdate = true;
       }
 
+      // Monorail trains (worm#86): voxel consists gliding along the elevated
+      // deck lines (X-running: world y = k*AV, k ≡ 1 mod 3; Z-running: world
+      // x = k*AV, k ≡ 2 mod 3). Re-derived every frame from the camera focus so
+      // trains always ride inside the streamed window; each line's train glides
+      // across the view and wraps at the far (tapered) edge. Direction/speed/
+      // phase are deterministic per line.
+      function updateSandTrains(ts) {
+        sandTrains.count = 0;
+        if (!game.sandbox) return;
+        const obs = game.env.obstacles;
+        const av = avenueStep(obs);
+        if (av <= 0 || !districtActive(obs)) return;
+        const strata = sandboxSkin(game.env.theme).groundY || null;
+        const seed = game.seed;
+        const t = ts * 0.001;
+        const span = 2 * SAND_HALF;
+        let ti = 0;
+        const kLo = Math.ceil((sandOY - SAND_HALF) / av), kHi = Math.floor((sandOY + SAND_HALF) / av);
+        for (let k = kLo; k <= kHi && ti < SAND_TRAIN_MAX; k++) {
+          if (((k % 3) + 3) % 3 !== 1) continue;
+          const wy = k * av;
+          const lineZ = wy - cz;
+          const h = hashCell(seed ^ 0x70a11c, k, 0);
+          const dir = (h & 1) ? 1 : -1;
+          const speed = 3.5 + ((h >>> 3) % 5);
+          const glide = (((h >>> 7) % 1000) / 1000) * span + dir * speed * t;
+          const headX = cam.target.x - SAND_HALF + ((glide % span) + span) % span;
+          const gy = strata ? groundYAt(seed, Math.round(headX + cx), wy, strata) : 0;
+          const y = 3.43 + gy;
+          for (let c = 0; c < 4 && ti < SAND_TRAIN_MAX; c++) {
+            dummy.position.set(headX - dir * c * 0.98, y, lineZ);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.86, 0.5, 0.52);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(TRAIN_COL).multiplyScalar(c === 0 ? 1 : 0.8);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+          }
+        }
+        const kLo2 = Math.ceil((sandOX - SAND_HALF) / av), kHi2 = Math.floor((sandOX + SAND_HALF) / av);
+        for (let k = kLo2; k <= kHi2 && ti < SAND_TRAIN_MAX; k++) {
+          if (((k % 3) + 3) % 3 !== 2) continue;
+          const wx = k * av;
+          const lineX = wx - cx;
+          const h = hashCell(seed ^ 0x70a11c, k, 1);
+          const dir = (h & 1) ? 1 : -1;
+          const speed = 3.5 + ((h >>> 3) % 5);
+          const glide = (((h >>> 7) % 1000) / 1000) * span + dir * speed * t;
+          const headZ = cam.target.z - SAND_HALF + ((glide % span) + span) % span;
+          const gy = strata ? groundYAt(seed, wx, Math.round(headZ + cz), strata) : 0;
+          const y = 3.43 + gy;
+          for (let c = 0; c < 4 && ti < SAND_TRAIN_MAX; c++) {
+            dummy.position.set(lineX, y, headZ - dir * c * 0.98);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.52, 0.5, 0.86);
+            dummy.updateMatrix();
+            sandTrains.setMatrixAt(ti, dummy.matrix);
+            sandTrainC.set(TRAIN_COL).multiplyScalar(c === 0 ? 1 : 0.8);
+            sandTrains.setColorAt(ti, sandTrainC);
+            ti++;
+          }
+        }
+        sandTrains.count = ti;
+        sandTrains.instanceMatrix.needsUpdate = true;
+        if (sandTrains.instanceColor) sandTrains.instanceColor.needsUpdate = true;
+      }
+
       // Per-frame sand floor color path (issue #62): cached base tile colors
       // (written by rebuildSandWindow) + reactive trail energy (CYBER-gated,
       // arena parity: lerp toward cyberTrail at te*0.55) + weather residue
@@ -1434,7 +1554,7 @@ import { createPostFx } from './postfx.js';
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandTrains.visible = sandCables.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -2780,6 +2900,7 @@ import { createPostFx } from './postfx.js';
           decorGroup.visible = false;
           updateTowerCutaway();
           updateSandPlumes(ts);
+          updateSandTrains(ts);
 
           const hCell = game.worm[0];
           // Reactive floor (issue #62): deposit under the head (arena parity:
@@ -3456,6 +3577,8 @@ import { createPostFx } from './postfx.js';
             towerKits: sandTowers.count,  // body tiers + antenna masts (worm#86)
             cars: sandCars.count,         // parked cars + cabins (worm#86)
             people: sandPeople.count,     // pedestrians (worm#86)
+            cables: sandCables.count,     // overhead wire spans (worm#86)
+            trains: sandTrains.count,     // monorail cars (worm#86)
           };
         },
       };
