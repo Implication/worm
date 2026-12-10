@@ -87,11 +87,13 @@ function withDeathCounter(fn) {
 
 test("chaos gate: a 90° turn into lethal matter is refused; the safe side is taken", () => {
   reseed(SEED + 1);
+  // Config keys precede resetGame — worm#68's replay guard stamps _replayCfg
+  // there, so a later walls/aiMode change would reset the run mid-scenario.
+  game.aiMode = false;             // manual lane: no pilot/guard, chaos only
+  game.env.walls = "SOLID";
   resetGame();
   game.dreamScheduler = null;      // isolate: no dream morphs in the RNG stream
-  game.aiMode = false;             // manual lane: no pilot/guard, chaos only
   game.pendingDir = null;
-  game.env.walls = "SOLID";
   // Head pinned at the right wall facing RIGHT: straight = bounds (lethal),
   // UP = rock (lethal), DOWN = open. The rolled turn is UP.
   game.worm = [{ x: 21, y: 8 }, { x: 20, y: 8 }, { x: 19, y: 8 }, { x: 18, y: 8 }];
@@ -115,11 +117,11 @@ test("chaos gate: a 90° turn into lethal matter is refused; the safe side is ta
 
 test("chaos gate: both sides lethal → heading held (never a suicide turn)", () => {
   reseed(SEED + 2);
+  game.aiMode = false;             // config keys precede resetGame (replay guard)
+  game.env.walls = "SOLID";
   resetGame();
   game.dreamScheduler = null;
-  game.aiMode = false;
   game.pendingDir = null;
-  game.env.walls = "SOLID";
   // Corridor: straight (11,8) open, UP (10,7) and DOWN (10,9) both rocks.
   game.worm = [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }];
   game.rocks = [{ x: 10, y: 7 }, { x: 10, y: 9 }];

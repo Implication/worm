@@ -1,4 +1,18 @@
 // Live worm game engine: state, ticks, spawning, wrap logic.
+//
+// worm#68 (rewindable world chronicle): the world transition lives in sim.js —
+// a pure, deterministic, SEEDED module that is the single source of truth for
+// how one tick advances. This module keeps orchestration only: the AI pilot,
+// the stuck guard, the World Scribe emitters, LLM chaos, DOM and the renderer.
+// Every tick records its chosen heading into a per-run replay log (replay.js),
+// so the Timeline Scrubber can rewind to any Tick N and reproduce it exactly.
+//
+// The two logs are deliberately separate:
+//   * game.chron — World Scribe (worm#66): a PERSISTENT, wall-clock-stamped
+//     architectural memory (crash ruins, high-score boulevards, obelisks) that
+//     survives across runs and decorates sandbox terrain.
+//   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
+//     beats) that exists purely so sim.replayTo can reproduce a run.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, SANDBOX_THEMES, WEATHER_REGISTRY } from './data.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
@@ -13,6 +27,9 @@ import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeActio
 import { createDreamScheduler } from './dreams.js';
 import { createEcosystem, stepEcosystem } from './ecosystem.js';
 import { showToast } from './toast.js';
+// worm#68: the deterministic world sim + the per-run replay log.
+import * as sim from './sim.js';
+import { createReplayLog } from './replay.js';
 
 // Ecosystem pref keys (Dusk review on PR #75) — declared before the game
 // object because loadEcoPref()/loadSpeciesPref() run during its init.
@@ -85,6 +102,19 @@ const game = {
   // opt-out (default ON) — same pattern as the chronicle/clouds toggles.
   ecoEnabled: loadEcoPref(),
   speciesOverride: loadSpeciesPref(),
+  // ---- worm#68: rewindable world chronicle ------------------------------
+  // Per-run replay log (headings + beats). Distinct from game.chron above:
+  // this is the tick-indexed input record the Timeline Scrubber rewinds.
+  replay: createReplayLog(),
+  // Mirrors the sim world tick (sim.js owns the authoritative counter; it is
+  // copied in by resetGame and advanced in place by sim.stepWorld).
+  tick: 0,
+  // Governing sim config the current replay run started with. It carries a
+  // LIVE reference to game.chron, so a scrubbed sandbox world renders the same
+  // decorated cells the live world did. _replayCfg is its sim-affecting key:
+  // when the key changes, a fresh run starts so replay stays exact.
+  _replayCfg: "",
+  _runConfig: /** @type {any} */ (null),
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -101,27 +131,58 @@ function resizeCanvas() {
   drawGame();
 }
 
+// ---- sim.js bridge (worm#68) ---------------------------------------------
+// sim.js is the single source of truth for the world transition. These helpers
+// build the governing config from live game state and expose the few sim entry
+// points the orchestration (and main.js) still call by their historical names.
+//
+// `chron` rides along so SIM SENSORS are chronicle-aware (the AI sees World
+// Scribe ruins/obelisks as solid, worm#66). Food placement deliberately stays
+// on BASE terrain inside sim.js, which is what makes a replay reproduce Tick N
+// exactly even as the persistent chronicle keeps growing underneath the run.
+function simConfig() {
+  return {
+    seed: game.seed,
+    sandbox: game.sandbox,
+    walls: game.env.walls,
+    obstacles: game.env.obstacles,
+    food: game.env.food,
+    fruits: (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"],
+    aiMode: game.aiMode,
+    chron: game.chron,
+  };
+}
+
+// The sim-affecting subset of the config. theme / weather / speed / fruit
+// shapes are presentation: changing them must NOT reset the run, otherwise a
+// spectator world-hop would interrupt the living simulation (worm#68) and wipe
+// the replay log. A change to any key here starts a fresh run in stepGame.
+function simConfigKey(c) {
+  return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode].join("|");
+}
+
 function isOccupied(x, y) {
   return game.worm.some(s => s.x === x && s.y === y)
     || game.rocks.some(r => r.x === x && r.y === y)
     || game.foods.some(f => f.x === x && f.y === y);
 }
 
-// ---- Sandbox world helpers ------------------------------------------------
-// The sandbox world is infinite and deterministic: terrain solidity is a pure
-// function of (seed, x, y) (sandbox.js). The 8-sensor contract is unchanged —
-// sensors call isDanger/nextPos like always, and those consult the pure world
-// function, so chunk streaming (a renderer concern) is fully transparent here.
+// Phaseable matter: the sandbox cellBlocked zone (solid district blocks plus
+// cell-occupying pylons/slabs). Always false in the arena (no phase terrain).
+// Chronicle-aware (worm#66): overlay mutations are terrain — ruins join the
+// phaseable/blocking set, boulevards and reclaim patches leave it.
+function isPhaseable(pos) {
+  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron);
+}
 
+// Sandbox food spot: a ring around the head on non-phaseable, unoccupied
+// ground. Math.random draws — the seeded replay path uses sim.syncFoodCount.
 function sandboxFoodSpot(head) {
   for (let t = 0; t < 60; t++) {
     const ang = Math.random() * Math.PI * 2;
     const r = 3 + Math.random() * 9;
     const x = head.x + Math.round(Math.cos(ang) * r);
     const y = head.y + Math.round(Math.sin(ang) * r);
-    // Never spawn food under phaseable matter — chronicle mutations count as
-    // terrain (worm#66): ruins block food, boulevards open it up (isPhaseable
-    // reads cellBlocked with the chronicle).
     if (isPhaseable({ x, y })) continue;
     if (isOccupied(x, y)) continue;
     return { x, y };
@@ -211,16 +272,18 @@ function recordStuckEscape(ep) {
 // End-of-run milestones: the crash site (every run ends somewhere; "epic"
 // scales with score + body length) and — when the run beat the previous best
 // — the high-score boulevard inscribing the sampled trail. `deathPos` is the
-// cell the worm died ON (sandbox phase-through kills on self-collision there).
-function recordRunEnd(deathPos) {
+// cell the worm died ON. Score/length are passed in (not read off `game`)
+// because sim.stepWorld resets the field on AI auto-respawn before returning;
+// stepGame captures them immediately before the step.
+function recordRunEnd(deathPos, score, length) {
   const head = deathPos || game.worm[0];
   if (!head) return;
   game.chron.append(makeEvent("CRASH_SITE", head.x, head.y,
-    { intensity: crashIntensity(game.score, game.worm.length), score: game.score, length: game.worm.length },
+    { intensity: crashIntensity(score, length), score, length },
     { seed: game.sandbox ? game.seed : null }));
-  if (game.score > 0 && game.score > game.bestAtRunStart) {
+  if (score > 0 && score > game.bestAtRunStart) {
     game.chron.append(makeEvent("HIGH_SCORE", head.x, head.y,
-      { score: game.score, trail: interpolateTrail(game.trail, TRAIL_PATH_CAP) },
+      { score, trail: interpolateTrail(game.trail, TRAIL_PATH_CAP) },
       { seed: game.sandbox ? game.seed : null }));
   }
 }
@@ -237,27 +300,12 @@ function resetGame() {
     seed: game.sandbox ? game.seed : null,
     onEpisodeClose: recordStuckEscape,
   });
-  if (game.sandbox) {
-    // Infinite world: spawn at the origin (inside the deterministic safe
-    // zone from sandbox.js) heading right.
-    game.worm = [
-      { x: 0, y: 0 },
-      { x: -1, y: 0 },
-      { x: -2, y: 0 },
-      { x: -3, y: 0 },
-    ];
-  } else {
-    game.worm = [
-      { x: 10, y: 8 },
-      { x: 9, y: 8 },
-      { x: 8, y: 8 },
-      { x: 7, y: 8 },
-    ];
-  }
-  game.dirIdx = 0;
+  // worm#68: a fresh deterministic world from the seed. sim.js owns the world
+  // transition, so the live world and any replay start from identical state
+  // (spawnRocks + food placement happen inside createWorld's field reset).
+  const config = simConfig();
+  Object.assign(game, sim.createWorld(config));
   game.pendingDir = null;
-  game.score = 0;
-  game.gameOver = false;
   game.particles = [];
   // LLM drive telemetry (worm#72): fresh run, fresh counters.
   game.llmDriveStats.chaosTurns = 0;
@@ -270,11 +318,16 @@ function resetGame() {
   game.bestAtRunStart = game.best;
   game.trail = [];
   game.trailStep = 0;
+  // Replay log (worm#68): open a fresh run stamped with the governing config.
+  game._replayCfg = simConfigKey(config);
+  game._runConfig = config;
+  game.replay.beginRun({
+    seed: config.seed, sandbox: config.sandbox, walls: config.walls,
+    obstacles: config.obstacles, food: config.food, aiMode: config.aiMode,
+    theme: game.env.theme,
+  });
   document.getElementById("score-val").textContent = "0";
   document.getElementById("gameover-overlay").classList.add("hidden");
-  spawnRocks();
-  game.foods = [];
-  syncFoodCount();
   if (voxel3D) voxel3D.snapSegments();
   if (rendererMode === "2d") drawGame();
 }
@@ -527,126 +580,22 @@ function setSandbox(on, seed) {
   return { on: game.sandbox, seed: game.seed, changed };
 }
 
-function nextPos(head, dIdx) {
-  let nx = head.x + DIRS[dIdx].x;
-  let ny = head.y + DIRS[dIdx].y;
-  if (game.sandbox) return { x: nx, y: ny }; // infinite world: no wrap, no bounds
-  if (game.env.walls === "WRAP") {
-    nx = (nx + COLS) % COLS;
-    ny = (ny + ROWS) % ROWS;
-  }
-  return { x: nx, y: ny };
-}
-
-function hitsBody(x, y) {
-  // Ignore tail tip since it moves away unless growing
-  for (let i = 0; i < game.worm.length - 1; i++) {
-    if (game.worm[i].x === x && game.worm[i].y === y) return true;
-  }
-  return false;
-}
-
-// ---- LETHAL vs PHASEABLE matter (worm#58) --------------------------------
-// Two domains, deliberately separate (issue #58's sensor/phase split-brain):
-//
-// LETHAL — kills on contact, and is the ONLY thing the escape probe reports:
-//   sandbox: self-body only (terrain is phase-through);
-//   arena:   bounds walls, rocks, self-body.
-// PHASEABLE — the sandbox cellBlocked zone (district blocks, neon pylons,
-//   low slabs). Movement phases straight through it and sensors keep reading
-//   it as danger on purpose (the pilot's avoidance reflexes are intentional —
-//   issue #58 red herring: do NOT add hard terrain collision), but escapes
-//   must be free to steer THROUGH it toward fruit.
-//
-// isDanger is the SENSOR domain (lethal + phaseable); isLethal is the
-// COLLISION/ESCAPE domain (lethal only). Movement and the stuck guard use
-// isLethal; computeSensors keeps isDanger unchanged.
-function isLethal(pos) {
-  if (!game.sandbox) {
-    if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
-    if (game.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
-  }
-  return hitsBody(pos.x, pos.y);
-}
-
-// Phaseable matter: the sandbox cellBlocked zone (solid district blocks plus
-// cell-occupying pylons/slabs). Always false in the arena (no phase terrain).
-// Chronicle-aware (worm#66): overlay mutations are terrain — ruins join the
-// phaseable/blocking set, boulevards and reclaim patches leave it.
-function isPhaseable(pos) {
-  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron);
-}
-
-function isDanger(pos) {
-  if (game.sandbox) {
-    // Infinite world: no bounds, no wrap, no arena rocks. Terrain solidity
-    // comes from the pure world function (chronicle mutations included,
-    // worm#66), so sensor reads are correct even for cells whose chunk was
-    // never streamed in (or was evicted).
-    // SENSOR domain (worm#58): phaseable terrain reads as danger HERE on
-    // purpose — the pilot's avoidance reflexes fight phase-through reality
-    // and that friction is exactly what the stuck guard exists to catch.
-    // Movement and escape headings use isLethal, never this.
-    if (cellSolid(game.seed, pos.x, pos.y, game.chron)) return true;
-  } else {
-    if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
-    if (game.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
-  }
-  return hitsBody(pos.x, pos.y);
-}
-
-// Lethal-only probe for the stuck guard (worm#45, phase-aware since worm#58):
-// is the cell `steps` ahead of `head` in direction `dIdx` LETHAL (bounds/
-// rocks/body)? Reuses nextPos so WRAP/SOLID coordinate rules stay defined in
-// exactly one place. Phaseable matter is deliberately NOT reported: movement
-// phases through it, so escape headings stay free to punch straight through
-// phase-zone blocks toward the fruit — the old isDanger-reading probe treated
-// them as hard walls and made the guard circle terrain it could move through.
-function blockedAhead(head, dIdx, steps) {
-  let p = head;
-  for (let i = 0; i < steps; i++) p = nextPos(p, dIdx);
-  return isLethal(p);
-}
-
-// Bounded self-body flood-fill (worm#58): how much NON-LETHAL space is
-// reachable from the cell ahead of `head` in direction `dIdx`? BFS over
-// lethal-free cells (phaseable terrain included — the worm moves through it),
-// capped at FLOOD_CAP cells so the score stays cheap during escapes. A
-// heading that coils into the worm's own body (or a pocket) reaches far less
-// area; the guard uses the score only to break fruit-alignment ties (its
-// FRUIT_WEIGHT dominates any capped area value).
-const FLOOD_CAP = 48;
-function openArea(head, dIdx) {
-  const start = nextPos(head, dIdx);
-  if (isLethal(start)) return 0;
-  const seen = new Set([`${start.x},${start.y}`]);
-  const queue = [start];
-  let reached = 0;
-  while (queue.length > 0 && reached < FLOOD_CAP) {
-    const p = queue.shift();
-    reached++;
-    for (let d = 0; d < 4; d++) {
-      const np = nextPos(p, d);
-      const k = `${np.x},${np.y}`;
-      if (seen.has(k) || isLethal(np)) continue;
-      seen.add(k);
-      queue.push(np);
-    }
-  }
-  return reached;
-}
-
-// Nearest fruit to `head` (Manhattan), or null when the field is empty. Feeds
-// the stuck guard's phase-aware escape steering (worm#58) and the sensors.
-function nearestFood(head) {
-  let best = null;
-  let bestDist = 1e9;
-  for (const f of game.foods) {
-    const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
-    if (d < bestDist) { bestDist = d; best = { x: f.x, y: f.y }; }
-  }
-  return best;
-}
+// ---- Collision / sensor helpers delegate to sim.js (worm#68) --------------
+// The authoritative movement, collision (LETHAL vs PHASEABLE, worm#58), food
+// and escape-scoring logic lives in sim.js so the live tick and any replay
+// share ONE implementation. These thin wrappers keep the historical game.js
+// call signatures the stuck guard and computeSensors use, building the config
+// (chronicle-aware sensors) from live state on each call.
+function nextPos(head, dIdx) { return sim.nextPos(game, simConfig(), head, dIdx); }
+function isDanger(pos) { return sim.isDanger(game, simConfig(), pos); }
+function blockedAhead(head, dIdx, steps) { return sim.blockedAhead(game, simConfig(), head, dIdx, steps); }
+function openArea(head, dIdx) { return sim.openArea(game, simConfig(), head, dIdx); }
+function nearestFood(head) { return sim.nearestFood(game, head); }
+// worm#72 graceful-degradation movement predicates: the same LETHAL domain
+// sim.js uses inside stepWorld, so the LLM-drive phase/slide/hold path and
+// the replayed sim path agree exactly on what is fatal.
+function isLethal(pos) { return sim.isLethal(game, simConfig(), pos); }
+function hitsBody(x, y) { return sim.hitsBody(game, x, y); }
 
 function computeSensors() {
   const head = game.worm[0];
@@ -739,7 +688,6 @@ function moveHead(cell) {
   game.trailStep++;
   appendTrailSample(game.trail, game.worm[0], game.trailStep);
 }
-
 function stepGame() {
   if (game.paused || game.gameOver) return;
   // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
@@ -747,6 +695,12 @@ function stepGame() {
   // Dream clock (worm#67): world-time — frozen with the world above, so a
   // sweep never fires or resolves while the sim is stopped.
   tickDreams();
+
+  // Replay determinism (worm#68): a change to any sim-affecting rule starts a
+  // fresh run so the scrubber's replay stays exact. Presentation-only attrs
+  // (theme/weather/speed) never reset the run.
+  const config = simConfig();
+  if (simConfigKey(config) !== game._replayCfg) { resetGame(); return; }
 
   let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
@@ -833,8 +787,11 @@ function stepGame() {
   }
 
   // Sandbox: food left far behind the roaming head is re-homed onto a fresh
-  // ring spot so there is always something reachable to chase.
-  if (game.sandbox && game.worm.length) {
+  // ring spot so there is always something reachable to chase. On the sim
+  // path sim.stepWorld re-homes deterministically (seeded); this game.js
+  // re-home serves only the LLM graceful-degradation path, which bypasses
+  // sim.stepWorld entirely.
+  if (game.llmDrive && game.sandbox && game.worm.length) {
     const head = game.worm[0];
     for (const f of game.foods) {
       if (Math.abs(f.x - head.x) + Math.abs(f.y - head.y) > 22) {
@@ -848,7 +805,6 @@ function stepGame() {
   // fruit through the sweep's descriptors — world-owned, no user input.
   const df = dreamFruit();
   if (df && (df.drift || df.glitch)) morphFruits(df);
-
   // Stuck guard (worm#45), AI runs only: the pilot is stateless over the
   // 8-sensor contract and cannot see "I am going in circles" — with sandbox
   // phase-through terrain its danger-avoidance fights reality and the worm
@@ -872,57 +828,122 @@ function stepGame() {
     if (verdict.dir !== null) game.dirIdx = verdict.dir;
   }
 
-  // Movement. Sandbox: terrain is phase-THROUGH — the worm glides straight
-  // over solid cells and the renderer sells it with a themed glitch-hologram
-  // phase effect (SANDBOX_SKINS.phase); only LETHAL matter kills (sandbox:
-  // self-body; arena: bounds/rocks/body — see isLethal), classic-snake style.
-  // Sensors (isDanger/computeSensors) read the chronicle-mutated world
-  // (worm#66) — the AI sees solids, it just phases through them.
-  const next = nextPos(game.worm[0], game.dirIdx);
-  if (isLethal(next)) {
-    if (!game.llmDrive) { killWorm(next); return; }
-    // ---- worm#72 fix direction 5 (Dusk's option a): under LLM drive the
-    // worm cannot fail — a lethal collision degrades gracefully instead of
-    // a game-over. Measured residual (headless probe): the stateless pilot
-    // cannot out-steer its own growing coil at LLM tick rates — body
-    // self-traps dominate the deaths that survive chaos gating — so the
-    // drive is BOUNDED instead:
+  // Replay log (worm#68): record the heading chosen for this tick BEFORE the
+  // step. Tick N is reproduced by replaying these recorded headings through
+  // the deterministic sim — no AI re-run, no re-rolled randomness. LLM-drive
+  // runs are approximate under replay by nature (the drive is non-deterministic
+  // and degrades collisions); the record still feeds the scrubber's chronicle.
+  game.replay.recordTick(game.dirIdx);
+
+  if (game.llmDrive) {
+    // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85: under LLM
+    // drive the worm cannot fail — a lethal collision degrades gracefully
+    // instead of a game-over. Measured residual (headless probe): the
+    // stateless pilot cannot out-steer its own growing coil at LLM tick rates
+    // — body self-traps dominate the deaths that survive chaos gating — so
+    // the drive is BOUNDED instead:
     //  - own body  -> phase through the coil (transient overlap; the tail
     //    keeps popping — the worm slides across its own tail);
     //  - rock / SOLID bounds -> slide along: perpendicular first, then
     //    retreat, when one is free; else hold this tick (no head-on into
     //    stone, no wall-clip).
-    // Manual play (LLM off) keeps the full death semantics untouched.
-    const head = game.worm[0];
-    const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
-    // Bounds only exist in the arena — the sandbox is an infinite world where
-    // coordinates beyond COLS/ROWS are ordinary cells (holding there froze
-    // the worm against its own coil instead of phasing through it).
-    const outOfBounds = !game.sandbox &&
-      (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
-    if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
-      game.llmDriveStats.phases += 1;
-      moveHead(next);
-    } else {
-      let slid = false;
-      for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
-        const alt = nextPos(head, d);
-        if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
-      }
-      if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
-      else if (onRock && !outOfBounds) {
-        // Fully boxed against stone: the boulder yields — the LLM drive
-        // phases through it rather than freeze (a held tick never pops the
-        // tail, so a hold would seal the coil tighter every tick).
+    // Movement. Sandbox: terrain is phase-THROUGH — the worm glides straight
+    // over solid cells and the renderer sells it with a themed glitch-hologram
+    // phase effect (SANDBOX_SKINS.phase); only LETHAL matter kills (sandbox:
+    // self-body; arena: bounds/rocks/body — see isLethal), classic-snake style.
+    // Manual play (LLM off) keeps the full death semantics via sim.stepWorld.
+    const next = nextPos(game.worm[0], game.dirIdx);
+    if (isLethal(next)) {
+      const head = game.worm[0];
+      const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
+      // Bounds only exist in the arena — the sandbox is an infinite world where
+      // coordinates beyond COLS/ROWS are ordinary cells (holding there froze
+      // the worm against its own coil instead of phasing through it).
+      const outOfBounds = !game.sandbox &&
+        (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
+      if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
         game.llmDriveStats.phases += 1;
         moveHead(next);
       } else {
-        game.llmDriveStats.holds += 1;
-        return; // boxed against a SOLID wall: hold — never a game-over
+        let slid = false;
+        for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
+          const alt = nextPos(head, d);
+          if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
+        }
+        if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
+        else if (onRock && !outOfBounds) {
+          // Fully boxed against stone: the boulder yields — the LLM drive
+          // phases through it rather than freeze (a held tick never pops the
+          // tail, so a hold would seal the coil tighter every tick).
+          game.llmDriveStats.phases += 1;
+          moveHead(next);
+        } else {
+          game.llmDriveStats.holds += 1;
+          return; // boxed against a SOLID wall: hold — never a game-over
+        }
       }
+    } else {
+      moveHead(next);
     }
   } else {
-    moveHead(next);
+    // Capture pre-step stats for the World Scribe run-end emitters:
+    // sim.stepWorld resets the field on AI auto-respawn, so record
+    // score/length BEFORE stepping.
+    const scoreBefore = game.score;
+    const lenBefore = game.worm.length;
+
+    // World transition — sim.js is the single source of truth (deterministic,
+    // seeded, chronicle-aware sensors). It owns sandbox food re-homing,
+    // movement collision (LETHAL domain), eating, growth and AI auto-respawn.
+    const outcome = sim.stepWorld(game, config, game.dirIdx);
+
+    if (outcome.ate) {
+      const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+      spawnBurst(outcome.atePos.x, outcome.atePos.y, pal.food);
+      if (rendererMode === "3d" && voxel3D) voxel3D.chew();
+      if (game.stuck) game.stuck.onFruit(outcome.atePos);
+      game.speciesEaten++; // resident-species meal count — #9 A/B telemetry lane
+      if (game.score > game.best) game.best = game.score;
+      document.getElementById("score-val").textContent = String(game.score);
+      document.getElementById("best-val").textContent = String(game.best);
+      sfx.play("eat", { step: Math.floor(game.score / 10) });
+      game.replay.recordEvent("eat", { score: game.score });
+    }
+    if (outcome.died) {
+      // World Scribe (worm#66): run-end milestones BEFORE any state clears —
+      // the crash site (and high-score boulevard, if this run beat the best).
+      recordRunEnd(outcome.deathPos, scoreBefore, lenBefore);
+      sfx.play("death");
+      if (rendererMode === "3d" && voxel3D) voxel3D.death(outcome.deathPos);
+      if (game.stuck) game.stuck.onDeath(outcome.deathPos);
+      game.replay.recordEvent("death", { score: scoreBefore });
+      if (outcome.respawned) {
+        // sim.js already reset the field (the rng stream + replay tick
+        // continue, so the run never dies and the scrubber counts across
+        // generations). Fold the open stuck episode, fresh guard next gen.
+        if (game.stuck) game.stuck.onReset(outcome.deathPos);
+        game.stuck = createStuckGuard({
+          world: game.sandbox ? "sandbox" : "arena",
+          seed: game.sandbox ? game.seed : null,
+          onEpisodeClose: recordStuckEscape,
+        });
+        game.bestAtRunStart = game.best;
+        game.trail = [];
+        game.trailStep = 0;
+        document.getElementById("score-val").textContent = "0";
+        if (voxel3D) voxel3D.snapSegments();
+        if (rendererMode === "2d") drawGame();
+        game.replay.recordEvent("respawn", {});
+      } else {
+        document.getElementById("gameover-score").textContent = "Score: " + scoreBefore;
+        document.getElementById("gameover-overlay").classList.remove("hidden");
+      }
+    } else if (outcome.moved) {
+      // World Scribe (worm#66): sample the run trail (bounded: stride + cap)
+      // for the high-score boulevard; recordRunEnd bakes it in at death.
+      game.trailStep++;
+      appendTrailSample(game.trail, game.worm[0], game.trailStep);
+    }
   }
 
   // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
