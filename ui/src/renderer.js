@@ -226,8 +226,44 @@ import { createPostFx } from './postfx.js';
       sandWin.frustumCulled = false;
       sandWin.visible = false;
       sandWin.count = 0;
-      scene.add(sandGround, sandBlocks, sandGlow, sandDash, sandWin);
-      const sandDashC = new THREE.Color(), sandWinC = new THREE.Color();
+      // M3b street life: pooled pedestrians + hovercars. Arena vocabulary
+      // (pedBodies/pedHeads jackets, car/canopy/thruster), fog-immune basic
+      // materials, hard caps. Slots derive deterministically from (seed,
+      // block) on each window rebuild; only matrices rewrite per frame.
+      const SAND_PED_MAX = 120, SAND_CAR_MAX = 40;
+      const SAND_PED_PCT = 40;   // % of ped slots per block that spawn
+      const SAND_CAR_PCT = 20;   // % of blocks that get a car pair
+      const PED_JACKETS = ["#22d3ee", "#ec4899", "#f59e0b", "#6366f1", "#4ade80", "#e2e8f0", "#f97316"];
+      const PED_HEADS = ["#c9b394", "#8d6e56", "#d9c6a8"];
+      const CAR_COLORS = ["#22d3ee", "#6366f1", "#ec4899", "#22d3ee", "#818cf8", "#22d3ee"];
+      // Block sidewalk ring, per side: travel dir (tx,tz) then outward
+      // normal (ox,oz). Cars ride the outer 0.22 lane, peds the inner
+      // 0.4 shoulder — opposite traffic on a shared street line falls out
+      // of the ring direction (right-hand traffic).
+      const RING_TD = [1, 0, 0, 1, -1, 0, 0, -1];
+      const RING_OD = [0, -1, 1, 0, 0, 1, -1, 0];
+      const matSandPed = new THREE.MeshBasicMaterial({ fog: false });
+      const matSandCar = new THREE.MeshBasicMaterial({ fog: false });
+      const matSandCanopy = new THREE.MeshBasicMaterial({ color: "#bae6fd", fog: false });
+      const matSandThruster = new THREE.MeshBasicMaterial({ color: "#7dd3fc", fog: false, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+      const sandPeds = new THREE.InstancedMesh(box, matSandPed, SAND_PED_MAX);
+      const sandHeads = new THREE.InstancedMesh(box, matSandPed, SAND_PED_MAX);
+      const sandCars = new THREE.InstancedMesh(box, matSandCar, SAND_CAR_MAX);
+      const sandCanopies = new THREE.InstancedMesh(box, matSandCanopy, SAND_CAR_MAX);
+      const sandThrusters = new THREE.InstancedMesh(box, matSandThruster, SAND_CAR_MAX);
+      for (const am of [sandPeds, sandHeads, sandCars, sandCanopies, sandThrusters]) {
+        am.frustumCulled = false; am.visible = false; am.count = 0;
+      }
+      scene.add(sandGround, sandBlocks, sandGlow, sandDash, sandWin, sandPeds, sandHeads, sandCars, sandCanopies, sandThrusters);
+      const sandDashC = new THREE.Color(), sandWinC = new THREE.Color(), sandPedC = new THREE.Color();
+      // Actor slot pools (filled by rebuildSandActors). Instance i == slot i,
+      // so colors are written once per rebuild and matrices per frame.
+      const pedSlotM = new Int32Array(300), pedSlotN = new Int32Array(300);
+      const pedSlotPh = new Float32Array(300), pedSlotSp = new Float32Array(300);
+      const pedSlotDir = new Int8Array(300), pedSlotCol = new Uint8Array(300), pedSlotHead = new Uint8Array(300);
+      const carSlotM = new Int32Array(64), carSlotN = new Int32Array(64);
+      const carSlotPh = new Float32Array(64), carSlotSp = new Float32Array(64), carSlotCol = new Uint8Array(64);
+      let sandPedSlots = 0, sandCarSlots = 0;
       // Window flicker rig (cityFlicker pattern, instanced): base colors +
       // per-window flag/phase; colors rewrite only when the ~6 Hz quantum
       // advances, so idle windows cost nothing per frame.
@@ -722,6 +758,7 @@ import { createPostFx } from './postfx.js';
         if (sandDash.instanceColor) sandDash.instanceColor.needsUpdate = true;
         sandWin.instanceMatrix.needsUpdate = true;
         if (sandWin.instanceColor) sandWin.instanceColor.needsUpdate = true;
+        rebuildSandActors(x0, y0);   // M3b: actor slots follow the window
       }
 
       // M2 window flicker (cityFlicker pattern, instanced): quantized ~6 Hz
@@ -743,6 +780,122 @@ import { createPostFx } from './postfx.js';
           arr[i * 3 + 2] = winBase[i * 3 + 2] * k;
         }
         sandWin.instanceColor.needsUpdate = true;
+      }
+
+      // M3b: deterministic actor slots for the window's blocks. Peds patrol
+      // the block sidewalk ring (free deterministic turns at the corner
+      // intersections); cars loop the same ring in the outer lane. All
+      // attributes derive from hashCell(seed, block) — stable across reload
+      // and chunk eviction; slots exist only for window blocks, so actors
+      // spawn on chunk entry and despawn on eviction. Render-only: the
+      // sensor contract (cellAt/cellSolid/propAt) is untouched.
+      function rebuildSandActors(x0, y0) {
+        sandPedSlots = 0; sandCarSlots = 0;
+        const bm0 = Math.floor(x0 / CHUNK), bm1 = Math.floor((x0 + SAND_WIN - 1) / CHUNK);
+        const bn0 = Math.floor(y0 / CHUNK), bn1 = Math.floor((y0 + SAND_WIN - 1) / CHUNK);
+        for (let m = bm0; m <= bm1; m++) {
+          for (let n = bn0; n <= bn1; n++) {
+            for (let s = 0; s < 3 && sandPedSlots < 300; s++) {
+              const h = hashCell(game.seed ^ (0x5ed3 + s * 0x79), m, n);
+              if ((h >>> 0) % 100 >= SAND_PED_PCT) continue;
+              const k = sandPedSlots++;
+              pedSlotM[k] = m; pedSlotN[k] = n;
+              pedSlotPh[k] = ((h >>> 7) % 1000) * 0.032;      // ring position 0..32
+              pedSlotSp[k] = 0.7 + ((h >>> 17) % 10) * 0.09;  // cells/sec
+              pedSlotDir[k] = (h >>> 27) & 1 ? 1 : -1;
+              pedSlotCol[k] = (h >>> 13) % 7;
+              pedSlotHead[k] = (h >>> 21) % 3;
+              sandPeds.setColorAt(k, sandPedC.set(PED_JACKETS[pedSlotCol[k]]));
+              sandHeads.setColorAt(k, sandPedC.set(PED_HEADS[pedSlotHead[k]]));
+            }
+            const hc = hashCell(game.seed ^ 0x9a17, m, n);
+            if ((hc >>> 0) % 100 < SAND_CAR_PCT) {
+              for (let j = 0; j < 2 && sandCarSlots < 64; j++) {
+                const k = sandCarSlots++;
+                carSlotM[k] = m; carSlotN[k] = n;
+                // Pair slots share a speed and sit half a lap apart — steady
+                // spacing without closed-form overtaking collisions.
+                carSlotPh[k] = ((hc >>> 7) % 400) * 0.01 + j * 16;
+                carSlotSp[k] = 2.2 + ((hc >>> 17) % 10) * 0.25;
+                carSlotCol[k] = (hc >>> (21 + j * 4)) % 6;
+                sandCars.setColorAt(k, sandPedC.set(CAR_COLORS[carSlotCol[k]]));
+              }
+            }
+          }
+        }
+        if (sandPeds.instanceColor) sandPeds.instanceColor.needsUpdate = true;
+        if (sandHeads.instanceColor) sandHeads.instanceColor.needsUpdate = true;
+        if (sandCars.instanceColor) sandCars.instanceColor.needsUpdate = true;
+      }
+
+      // Per-frame actor motion: ring parameterization is closed-form in
+      // (slot, t) — no state, no allocation. Instance i == slot i; caps
+      // hard-stop the pools. Bob uses the arena |sin| walk cadence.
+      function updateSandActors(ts) {
+        if (!sandPeds.visible) return;
+        const tSec = ts * 0.001;
+        let pi = 0;
+        for (let k = 0; k < sandPedSlots && pi < SAND_PED_MAX; k++) {
+          const X0 = pedSlotM[k] * CHUNK - cx, Z0 = pedSlotN[k] * CHUNK - cz;
+          let u = (pedSlotPh[k] + tSec * pedSlotSp[k]) % 32;
+          if (pedSlotDir[k] < 0) u = 32 - u;
+          const side = (u / 8) | 0, f = u - side * 8;
+          // Ring point + inner shoulder (peds keep the building-side edge;
+          // 0.4 still lands on the street cell, clear of 0.94-wide footings).
+          let rx, rz;
+          if (side === 0) { rx = X0 + f; rz = Z0; }
+          else if (side === 1) { rx = X0 + 8; rz = Z0 + f; }
+          else if (side === 2) { rx = X0 + 8 - f; rz = Z0 + 8; }
+          else { rx = X0; rz = Z0 + 8 - f; }
+          rx -= RING_OD[side * 2] * 0.4; rz -= RING_OD[side * 2 + 1] * 0.4;
+          const bob = Math.abs(Math.sin(u * 5 + pedSlotPh[k])) * 0.025;
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(0.13, 0.26, 0.13);
+          dummy.position.set(rx, 0.13 + bob, rz);
+          dummy.updateMatrix();
+          sandPeds.setMatrixAt(pi, dummy.matrix);
+          dummy.position.y += 0.178;
+          dummy.scale.setScalar(0.095);
+          dummy.updateMatrix();
+          sandHeads.setMatrixAt(pi, dummy.matrix);
+          pi++;
+        }
+        sandPeds.count = pi; sandHeads.count = pi;
+        sandPeds.instanceMatrix.needsUpdate = true;
+        sandHeads.instanceMatrix.needsUpdate = true;
+        let ci = 0;
+        for (let k = 0; k < sandCarSlots && ci < SAND_CAR_MAX; k++) {
+          const X0 = carSlotM[k] * CHUNK - cx, Z0 = carSlotN[k] * CHUNK - cz;
+          const u = (carSlotPh[k] + tSec * carSlotSp[k]) % 32;
+          const side = (u / 8) | 0, f = u - side * 8;
+          const tx = RING_TD[side * 2], tz = RING_TD[side * 2 + 1];
+          const ox = RING_OD[side * 2] * 0.22, oz = RING_OD[side * 2 + 1] * 0.22;
+          let rx, rz;
+          if (side === 0) { rx = X0 + f; rz = Z0; }
+          else if (side === 1) { rx = X0 + 8; rz = Z0 + f; }
+          else if (side === 2) { rx = X0 + 8 - f; rz = Z0 + 8; }
+          else { rx = X0; rz = Z0 + 8 - f; }
+          const alongX = tz === 0;   // arena isX look: long axis swaps with travel
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(alongX ? 0.5 : 0.24, 0.14, alongX ? 0.24 : 0.5);
+          dummy.position.set(rx + ox, 0.15, rz + oz);
+          dummy.updateMatrix();
+          sandCars.setMatrixAt(ci, dummy.matrix);
+          // Canopy rides forward-up; thrusters glow at the tail (additive).
+          dummy.scale.set(alongX ? 0.18 : 0.14, 0.07, alongX ? 0.14 : 0.18);
+          dummy.position.set(rx + tx * 0.08 + ox, 0.235, rz + tz * 0.08 + oz);
+          dummy.updateMatrix();
+          sandCanopies.setMatrixAt(ci, dummy.matrix);
+          dummy.scale.set(alongX ? 0.07 : 0.12, 0.06, alongX ? 0.12 : 0.07);
+          dummy.position.set(rx - tx * 0.27 + ox, 0.14, rz - tz * 0.27 + oz);
+          dummy.updateMatrix();
+          sandThrusters.setMatrixAt(ci, dummy.matrix);
+          ci++;
+        }
+        sandCars.count = ci; sandCanopies.count = ci; sandThrusters.count = ci;
+        sandCars.instanceMatrix.needsUpdate = true;
+        sandCanopies.instanceMatrix.needsUpdate = true;
+        sandThrusters.instanceMatrix.needsUpdate = true;
       }
 
       // Per-frame sand floor color path (issue #62): cached base tile colors
@@ -804,11 +957,18 @@ import { createPostFx } from './postfx.js';
         walls.visible = !on && game.env.walls === "SOLID";
         decorGroup.visible = !on;
         sandGround.visible = sandBlocks.visible = sandGlow.visible = sandDash.visible = sandWin.visible = on;
+        // M3b street life rides the same gate — nothing leaks into the arena.
+        sandPeds.visible = sandHeads.visible = sandCars.visible = sandCanopies.visible = sandThrusters.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
         } else {
           sandStream = null; sandSeed = NaN;
+          // M3b: drop actor slots + counts so a re-entry never draws stale
+          // instances before the next window rebuild.
+          sandPedSlots = 0; sandCarSlots = 0;
+          sandPeds.count = sandHeads.count = 0;
+          sandCars.count = sandCanopies.count = sandThrusters.count = 0;
           // Reset the ambient-cue edge state (issue #62) so re-entering the
           // sandbox never machine-guns a district cue.
           districtIn = null;
@@ -2054,6 +2214,7 @@ import { createPostFx } from './postfx.js';
         if (sandOn) {
           updateSandbox();
           updateSandWindows(ts);
+          updateSandActors(ts);
           weatherWX = cam.target.x; weatherWZ = cam.target.z;
           sun.position.set(cam.target.x + 11, 19, cam.target.z + 8);
           sun.target.position.set(cam.target.x, 0, cam.target.z);
@@ -2697,6 +2858,8 @@ import { createPostFx } from './postfx.js';
             props: sandGlow.count,
             dashes: sandDash.count,        // M2 lane dashes (instanced)
             windows: sandWin.count,        // M2 window lights (instanced)
+            peds: sandPeds.count,          // M3b streamed pedestrians (instanced)
+            cars: sandCars.count,          // M3b streamed hovercars (instanced)
             overlayCells: sandOvCount,          // World Scribe (worm#66)
             chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
             wallsVisible: walls.visible,
