@@ -28,7 +28,6 @@ interface Window {
   __chronicleClear?: () => number;
   __chronicleAdd?: (kind: string, x: number, y: number, data?: Record<string, any>) => any;
   __chronicleWorld?: (x: number, y: number) => any;
-
   // Ecosystem & dream hooks (worm#67).
   __ecosystem?: () => any;
   __dreamState?: () => any;
@@ -37,4 +36,8 @@ interface Window {
   __speciesCycle?: (dir?: number) => any;
   __ecoReset?: () => any;
   __ecoState?: () => any;
+  // worm#68: Timeline Scrubber + spectator free-roam. These are objects with
+  // methods (seek/enter/exit/replay; hop/toggle/state) for the headless e2e.
+  __scrubber?: any;
+  __spectator?: any;
 }

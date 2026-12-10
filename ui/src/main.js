@@ -14,6 +14,8 @@ import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initTuner } from './tuner.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
+import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
+import { createSpectator, mountSpectatorUI } from './spectator.js';
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -733,6 +735,36 @@ window.__ecoState = () => ({
   playerMeals: game.speciesEaten,
 });
 
+// ---- Timeline Scrubber + Free-Cam spectator (worm#68) ---------------------
+// The scrubber rewinds this run's replay log — a deterministic re-simulation
+// from the seed + recorded headings, so every Tick N reproduces exactly. The
+// spectator hops between evolving worlds (CYBER / GARDEN / VOLCANO /
+// HALLOWEEN) in Free Cam WITHOUT pausing the living simulation: a hop swaps
+// theme/chrome only (presentation), so the run and its replay log keep stepping
+// uninterrupted. This is worm#68's per-run replay + hop UI; World Scribe's
+// persistent chronicle panel (updateChroniclePanel) is a separate system.
+let scrubberUI = null;
+let spectatorUI = null;
+function mountTimelineUI() {
+  const scrubber = createScrubber(game, {
+    // Snap the 3D camera/segments so a scrub jump doesn't lerp across worlds.
+    onRender: () => { if (rendererMode === "3d" && voxel3D && voxel3D.snapSegments) voxel3D.snapSegments(); },
+  });
+  scrubberUI = mountScrubberUI(scrubber, game);
+  const spectator = createSpectator(game, {
+    // applyWorld swaps theme/chrome; theme is NOT a sim-affecting attr (see
+    // simConfigKey in game.js), so the run keeps stepping and replay
+    // determinism is untouched — the spectator never interrupts the sim.
+    onHop: (theme) => { applyWorld({ theme }); if (spectatorUI) spectatorUI.refresh(); },
+    enableFreeCam: () => { if (voxel3D && !voxel3D.freeCam) { voxel3D.toggleFreeCam(); syncFreeCamBtn(); } },
+    onToggle: (active) => { sfx.play("ui"); showToast(active ? "Spectator mode — Free Cam on, hop worlds below" : "Spectator off — camera reattached"); },
+  });
+  spectatorUI = mountSpectatorUI(spectator, game);
+  // Expose for the headless e2e harness + debug hooks.
+  window.__scrubber = scrubber;
+  window.__spectator = spectator;
+}
+
 // Boot
 window.onload = async () => {
   await initWasm();
@@ -875,6 +907,7 @@ window.onload = async () => {
   resizeCanvas();
   syncWorldUI();
   resetGame();
+  mountTimelineUI();
   await applyEnvironmentPrompt(false);
   if (game.rafId) cancelAnimationFrame(game.rafId);
   game.rafId = requestAnimationFrame(gameLoop);
