@@ -454,6 +454,9 @@ function resetEco() {
 function clearDream() {
   if (!game.dream) return { ok: false, reason: "no active dream" };
   resolveDream();
+  // Release the scheduler too — otherwise the next force is refused
+  // ("already active") until the natural endsAt passes inside tick().
+  if (game.dreamScheduler) game.dreamScheduler.resolve(performance.now());
   return { ok: true };
 }
 

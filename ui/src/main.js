@@ -278,20 +278,10 @@ document.getElementById("btn-pulse").addEventListener("click", () => {
   }
 });
 
-// Dream events (worm#67): the Force button cycles DREAM_REGISTRY so every
-// sweep can be demoed/verified on demand; the seeded timeline keeps firing
-// them on its own. While a sweep holds, force reports the refusal (two
-// morphs never stack).
+// Dream cycle order for the Force button (worm#67): each press demos the next
+// registry sweep. The click handler lives with the other ecosystem controls.
 const DREAM_CYCLE = Object.keys(DREAM_REGISTRY);
 let dreamIdx = 0;
-document.getElementById("btn-dream").addEventListener("click", () => {
-  const id = DREAM_CYCLE[dreamIdx % DREAM_CYCLE.length];
-  dreamIdx += 1;
-  const r = forceDream(id);
-  sfx.play("ui");
-  if (!r.ok) showToast(r.reason);
-  updateDreamStatus();
-});
 
 // Engine source selector: which local model drives the worm. "All" sums
 // both engines' in-flight workers (the default).
@@ -496,7 +486,12 @@ function syncEcoControls() {
     spBtn.disabled = !game.ecoEnabled;
   }
   if (dreamBtn) {
-    dreamBtn.textContent = game.dream ? "Dream: Clear" : "Dream: Force";
+    if (game.dream) {
+      dreamBtn.textContent = "Dream: Clear";
+    } else {
+      const nextDef = DREAM_REGISTRY[DREAM_CYCLE[dreamIdx % DREAM_CYCLE.length]];
+      dreamBtn.textContent = `Dream: Force ▸ ${nextDef ? nextDef.label : "next"}`;
+    }
     dreamBtn.disabled = !game.ecoEnabled;
   }
   if (blurb) {
@@ -523,11 +518,20 @@ document.getElementById("btn-species").addEventListener("click", () => {
   sfx.play("ui");
   syncEcoControls();
 });
+// Held sweep → clear; idle → force the next dream in the cycle.
 document.getElementById("btn-dream").addEventListener("click", () => {
-  const r = game.dream ? clearDream() : forceDream();
+  let r;
+  if (game.dream) {
+    r = clearDream();
+  } else {
+    const id = DREAM_CYCLE[dreamIdx % DREAM_CYCLE.length];
+    r = forceDream(id);
+    if (r.ok) dreamIdx += 1; // a refused force keeps its cycle slot
+  }
   if (!r.ok && r.reason) showToast(`Dream — ${r.reason}`);
   sfx.play("ui");
   syncEcoControls();
+  updateDreamStatus();
 });
 document.getElementById("btn-eco-reset").addEventListener("click", () => {
   const r = resetEco();

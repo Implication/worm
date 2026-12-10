@@ -47,6 +47,7 @@ const STALE_PULL_MS = 45000;   // re-baseline breather before the next sweep
  * @property {number} firstDelayMs
  * @property {(nowMs: number) => { fired: object|null, resolved: object|null, active: object|null, nextInMs: number, count: number }} tick
  * @property {(nowMs: number, id?: string) => { ok: boolean, reason?: string, fired?: object }} force
+ * @property {(nowMs: number) => boolean} resolve
  * @property {(score: number, nowMs: number) => boolean} notifyScore
  * @property {(nowMs: number) => object} state
  */
@@ -136,6 +137,21 @@ function createDreamScheduler(opts = {}) {
   }
 
   /**
+   * End an active sweep early (user cleared it). Mirrors the tick resolve
+   * path, then re-baselines the timeline a full gap after the clear moment.
+   * @param {number} nowMs
+   * @returns {boolean} whether a sweep was released
+   */
+  function resolve(nowMs) {
+    if (!active) return false;
+    active = null;
+    lastEndedAt = nowMs;
+    nextAt = nowMs + minGap;
+    lastBand = 0;
+    return true;
+  }
+
+  /**
    * Reactive score lane: every new SCORE_BAND band pulls the next sweep 20%
    * closer (floored). Returns true when a pull-forward happened.
    * @param {number} score
@@ -168,7 +184,7 @@ function createDreamScheduler(opts = {}) {
     };
   }
 
-  return { tick, force, notifyScore, state, seed, minGapMs: minGap, firstDelayMs: firstDelay };
+  return { tick, force, resolve, notifyScore, state, seed, minGapMs: minGap, firstDelayMs: firstDelay };
 }
 
 export { createDreamScheduler, mulberry32, SCORE_BAND, PULL_FRACTION, PULL_FLOOR_MS, STALL_MS, STALE_PULL_MS };

@@ -136,6 +136,18 @@ test("force: fires a named event immediately, refuses while active or unknown", 
   assert.ok(sched.force(130000, "SOLAR_FLARE").ok);
 });
 
+test("resolve: ends an active sweep early and re-baselines the timeline", () => {
+  const sched = createDreamScheduler({ seed: 11, firstDelayMs: 10 ** 9, minGapMs: 60000 }); // never auto-fires
+  assert.equal(sched.resolve(1000), false, "resolve on an idle scheduler is a no-op");
+  const f = sched.force(2000, "SOLAR_FLARE");
+  assert.ok(f.ok);
+  assert.equal(sched.resolve(2500), true, "resolve should report the cleared sweep");
+  const st = sched.state(2500);
+  assert.equal(st.activeId, null, "sweep still active after resolve");
+  assert.equal(st.nextInMs, 60000, "timeline should re-baseline a full gap after the clear");
+  assert.ok(sched.force(2600, "NEON_BLACKOUT").ok, "force right after resolve was refused");
+});
+
 test("reactive score lane: new bands pull the next sweep forward, with a floor", () => {
   const sched = createDreamScheduler({ seed: 3, firstDelayMs: 200000, minGapMs: 200000 });
   const before = sched.state(0).nextAt;
