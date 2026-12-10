@@ -789,7 +789,7 @@ window.onload = async () => {
   window.__setAudioMix = (m) => {
     if (!m || typeof m !== "object") return sfx.getSourceVolumes();
     if (typeof m.master === "number") sfx.setMasterVolume(m.master);
-    for (const k of ["eat", "death", "theme", "weather", "phase", "transit", "district", "reset", "ui"]) {
+    for (const k of ["eat", "death", "theme", "weather", "transit", "district", "reset", "ui"]) {
       if (typeof m[k] === "number") sfx.setSourceVolume(k, m[k]);
     }
     return sfx.getSourceVolumes();
@@ -842,9 +842,9 @@ window.onload = async () => {
       }
       stepGame();
       if (game.gameOver) { gameOver = true; break; }
-      // Render per step (issue #62): keeps the renderer's phase-edge state in
-      // sync so the phase-through shimmer cue rides the real rising edge, and
-      // trail deposits track the driven head exactly like __stepSandbox.
+      // Render per step (issue #62): keeps the renderer's phase state in sync
+      // so the probe samples real phasing cells every step, and trail deposits
+      // track the driven head exactly like __stepSandbox.
       if (rendererMode === "3d" && voxel3D) voxel3D.render(performance.now(), 1 / 60);
       const nh = game.worm[0];
       const onTarget = nh.x === target.x && nh.y === target.y;

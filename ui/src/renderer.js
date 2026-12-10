@@ -231,11 +231,10 @@ import { createPostFx } from './postfx.js';
       ];
       const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.68, 0.75];
       // Ambient-cue edge state (issue #62): district-ring membership with a
-      // hysteresis band, per-train proximity, phase-episode count. Reset when
-      // sandbox mode flips so re-entry never machine-guns a cue.
+      // hysteresis band, per-train proximity. Reset when sandbox mode flips
+      // so re-entry never machine-guns a cue.
       let districtIn = null;
       const trainNear = [false, false];
-      let prevPhaseN = 0;
 
       // Live mood-morph tint for the streamed floor (issue #62). The sand
       // tiles bake the theme palette at rebuild time, so a held mood would
@@ -657,10 +656,9 @@ import { createPostFx } from './postfx.js';
         } else {
           sandStream = null; sandSeed = NaN;
           // Reset the ambient-cue edge state (issue #62) so re-entering the
-          // sandbox never machine-guns a district/transit/phase cue.
+          // sandbox never machine-guns a district/transit cue.
           districtIn = null;
           trainNear[0] = trainNear[1] = false;
-          prevPhaseN = 0;
           // Hide phase ghosts immediately instead of waiting for the next
           // frame's updatePhaseGhosts to notice sandbox is off.
           for (const g of phasePool) {
@@ -2061,16 +2059,6 @@ import { createPostFx } from './postfx.js';
         const glide = 1 - Math.exp(-dt * 16);
         let bodyCount = 0;
         refreshPhaseFlags(); // phase-zone membership for this frame (pooled)
-        // Phase-through shimmer (issue #62): one soft sparkle on the episode
-        // rising edge (the head starts phasing), not per segment — boundary
-        // flicker is sfx-throttled anyway.
-        if (game.sandbox) {
-          const pn = phaseIdx.length;
-          if (pn > 0 && prevPhaseN === 0 && tune.cues) sfx.play("phase");
-          prevPhaseN = pn;
-        } else if (prevPhaseN !== 0) {
-          prevPhaseN = 0;
-        }
         for (let i = 0; i < n; i++) {
           const seg = game.worm[i];
           const tx = seg.x - cx, tz = seg.y - cz;
