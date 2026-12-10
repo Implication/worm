@@ -19,6 +19,11 @@ the `containerd-shim-spin` runtime class.
 - `ui/renderer/` — committed wasm-bindgen bundle (`worm_renderer.js` + `worm_renderer_bg.wasm`)
 - `renderer/` — the Rust browser client: a standalone cargo workspace (see [How the Rust renderer works](#how-the-rust-renderer-works))
 - `spin.toml` — Spin manifest (component source + build command)
+- `.cargo/config.toml` — defaults the build target to `wasm32-wasip2` (this crate is a
+  Spin/WASI component; native x86_64 linking of the spin-sdk exports is unsupported).
+  Native host tests: `cargo t` (root crate) and `cargo rt` (renderer workspace) — plain
+  `cargo test` targets wasm and cannot execute there, and the default target also
+  applies inside `renderer/` (cargo config discovery is cwd-based).
 - `Dockerfile` — scratch image carrying `spin.toml` + the compiled wasm
 - `deploy/` — kustomize manifests consumed by Argo CD (app `local-platform-worm-lab`
   in [local-platform-control](https://github.com/Implication/local-platform-control))
@@ -140,14 +145,16 @@ cd .. && cargo build --release --target wasm32-wasip2   # embeds the new assets
 
 ### Testing
 
-- `cd renderer && cargo test` — 29 host-side unit tests (game sim, cue
-  matcher, JSON parser, math). Browser-only modules are `cfg`-gated to
+- `cargo rt` — 50 host-side unit tests for the renderer workspace (alias for
+  `cargo test --manifest-path renderer/Cargo.toml --target x86_64-unknown-linux-gnu`;
+  `cd renderer && cargo test` inherits the wasm default target and cannot run).
+  Browser-only modules are `cfg`-gated to
   `wasm32` so the pure logic stays testable on the host.
 - Headless smoke test: load `/` in Chromium (SwiftShader → WebGL2 path) and
   assert the engine pill leaves "booting", no fatal banner appears,
   `/api/step` traffic flows, keyboard/dpad controls don't error, and the
   arena pixels vary (i.e. something is actually drawn).
-- `cargo test` (root crate) — headless world sim: terrain parity against the
+- `cargo t` (root crate) — headless world sim: terrain parity against the
   JS fixture, byte-identical same-seed worlds, lazy-tick clamp/re-anchor,
   checkpoint restart with wall-clock catch-up, stuck-guard behavior, and the
   8-sensor → MLP contract.
@@ -181,7 +188,7 @@ silently. KV failures degrade the world to in-memory-only and are reported via `
 `ui/src/sandbox.js` — browser client and headless sim build byte-identical worlds from the same
 seed. Parity is pinned by `ui/test/hash-parity.json` (765 vectors generated from `sandbox.js` via
 `ui/test/gen-hash-parity.mjs`) and asserted on both sides: `npm --prefix ui run check` and
-`cargo test` (`terrain_matches_js_fixture`). The fixture stores integers only — serde_json's
+`cargo t` (`terrain_matches_js_fixture`). The fixture stores integers only — serde_json's
 default float parser is not correctly rounded for every input.
 
 Each world runs the browser pilot's exact 8-sensor contract: `compute_sensors` feeds the same

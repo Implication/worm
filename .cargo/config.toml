@@ -1,0 +1,15 @@
+# worm-lab-spin is a Spin/WASI component: the cdylib target is wasm32-wasip2.
+# Native (x86_64) linking of the spin-sdk component exports is unsupported —
+# rust-lld rejects the generated `[async-lift]…` version script. Default the
+# build target so plain `cargo build` does the right thing (matches CI and
+# the spin.toml build command).
+[build]
+target = "wasm32-wasip2"
+
+[alias]
+# Native host tests run on the Linux target (plain `cargo test` targets wasm):
+#   cargo t   root crate (world_sim parity fixtures etc.)
+#   cargo rt  renderer/ workspace — the default target above leaks into it
+#             (cargo config discovery is cwd-based), so pin it explicitly.
+t = "test --target x86_64-unknown-linux-gnu"
+rt = "test --manifest-path renderer/Cargo.toml --target x86_64-unknown-linux-gnu"
