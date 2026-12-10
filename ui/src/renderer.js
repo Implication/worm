@@ -199,6 +199,8 @@ import { createPostFx } from './postfx.js';
       const PLUME_MAX = 64;                 // pooled steam plumes over street vents
       const PLUME_RANGE = 13;               // vents within this radius of the focus steam
       const VENT_LIST_MAX = 512;
+      const SAND_STRUCT_MAX = 512;          // generated spec structures per window (worm#83):
+                                            // slot=4 caps a 72-cell window at (72/4)^2 = 324
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
       const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.5, metalness: 0.05 });
@@ -268,14 +270,29 @@ import { createPostFx } from './postfx.js';
       const towerCellMap = new Map();    // window-offset cell key -> tower slot index
       const cutMark = new Uint8Array(SAND_TOWER_MAX);
       const prevCutMark = new Uint8Array(SAND_TOWER_MAX);
+      // ---- worm#83: generated-structure kit (worm#61 cutaway parity) --------
+      // Spec structures are collected per rebuild into pooled slots, indexed
+      // by footprint cell, and written through the SAME tower pools — so a
+      // generated tower overlapping the worm ghosts into the holographic
+      // cutaway mesh exactly like a district tower.
+      const structSlots = [];
+      for (let i = 0; i < SAND_STRUCT_MAX; i++) {
+        structSlots.push({ key: "", ax: 0, ay: 0, fw: 1, fh: 1, height: 0, tiers: 1, facade: "", beacon: false, isLandmark: false, taper: 1, gy: 0, cut: 0, tall: false });
+      }
+      let structSlotCount = 0;
+      const structCellMap = new Map();   // window-offset cell key -> struct slot index
+      const structCutMark = new Uint8Array(SAND_STRUCT_MAX);
+      const prevStructCutMark = new Uint8Array(SAND_STRUCT_MAX);
       const ventSlots = [];              // street-vent world positions for the plume pool
       for (let i = 0; i < VENT_LIST_MAX; i++) ventSlots.push({ wx: 0, wz: 0, wy: 0 });
       let ventCount = 0;
 
       function resetDistrictState() {
-        towerCount = 0; ventCount = 0;
-        towerCellMap.clear();
+        towerCount = 0; ventCount = 0; structSlotCount = 0;
+        structCount = 0; landmarkCount = 0;
+        towerCellMap.clear(); structCellMap.clear(); structDrawn.clear();
         cutMark.fill(0); prevCutMark.fill(0);
+        structCutMark.fill(0); prevStructCutMark.fill(0);
         sandTowers.count = 0; sandTowerCut.count = 0; sandCaps.count = 0; sandStrips.count = 0;
         sandPlumes.count = 0;
       }
@@ -450,56 +467,46 @@ import { createPostFx } from './postfx.js';
         const hasArch = hasArchitecture(game.arch);
         structDrawn.clear();
         structCount = 0; landmarkCount = 0;
+        structSlotCount = 0; structCellMap.clear();
         let bi = 0, pi = 0, ti = 0;
         sandOvCount = 0;
-        // Instance one structure from its blueprint profile (worm#83): tiered
-        // setback boxes — `height` split across `tiers` segments, each narrower
-        // than the one below — plus an optional neon beacon on landmarks.
-        // Facade colors are THEME SKIN data (palette + landmark flag), not spec
-        // content: the spec decides WHAT exists and HOW BIG, the theme decides
-        // how it's painted (same split as #77's skins). Closes over the rebuild
-        // scope (bi/pi, window origin, scratch colors); called once per
-        // structure key per rebuild.
-        function drawStructure(st) {
-          const ccx = st.ax + (st.fw - 1) / 2, ccz = st.ay + (st.fh - 1) / 2;
+        // Collect one generated structure into the kit pool (worm#83): the
+        // writer pass (writeTowerKits) turns the slot into tiered setback
+        // boxes + an optional neon beacon through the SHARED tower pools, so
+        // the cutaway pass ghosts a generated tower exactly like a district
+        // tower when the worm phases through. Facade colors are THEME SKIN
+        // data (palette + landmark flag), not spec content: the spec decides
+        // WHAT exists and HOW BIG, the theme decides how it's painted (same
+        // split as #77's skins). Closes over the rebuild scope (window
+        // origin, strata); called once per structure key per rebuild.
+        function collectStructure(st) {
+          if (structSlotCount >= SAND_STRUCT_MAX) return;
+          const s = structSlots[structSlotCount];
+          s.key = st.key; s.ax = st.ax; s.ay = st.ay; s.fw = st.fw; s.fh = st.fh;
+          s.height = st.height; s.tiers = st.tiers; s.facade = st.facade;
+          s.beacon = !!st.beacon; s.isLandmark = !!st.isLandmark;
           // Same horizon dissolve as base terrain: border structures shrink
           // and dim into the fog instead of ending at a hard window edge.
+          const ccx = st.ax + (st.fw - 1) / 2, ccz = st.ay + (st.fh - 1) / 2;
           const edge = Math.min(ccx - x0, x0 + SAND_WIN - 1 - ccx, ccz - y0, y0 + SAND_WIN - 1 - ccz);
           let taper = 1;
           if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
-          const lit = 0.45 + 0.55 * taper;
-          sandStructBody.set(st.isLandmark ? cpal.border : cpal.body).multiplyScalar(0.55);
-          sandStructEdge.set(st.isLandmark ? cpal.head : cpal.border);
-          const nT = Math.max(1, st.tiers | 0);
-          const segH = st.height / nT;
-          const yaw = st.facade === "spire" ? Math.PI / 4 : 0;
-          let topY = 0;
-          for (let t = 0; t < nT; t++) {
-            const h = Math.max(0.18, segH * (0.5 + 0.5 * taper));
-            if (bi >= SAND_BLOCK_MAX) break;
-            const setback = 1 - t * 0.16;   // upper tiers step in — tiered silhouette
-            dummy.position.set(ccx - cx, topY + h / 2 - 0.02, ccz - cz);
-            dummy.rotation.set(0, yaw, 0);
-            dummy.scale.set(Math.max(0.1, st.fw * setback * (0.62 + 0.38 * taper)), h, Math.max(0.1, st.fh * setback * (0.62 + 0.38 * taper)));
-            dummy.updateMatrix();
-            sandBlocks.setMatrixAt(bi, dummy.matrix);
-            tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * t) * lit);
-            if (t === nT - 1) tmpColor.lerp(sandStructEdge, 0.22 * lit);   // crown tier catches the neon edge
-            sandBlocks.setColorAt(bi, tmpColor);
-            bi++;
-            topY += h;
-          }
-          if (st.beacon && pi < SAND_GLOW_MAX) {
-            dummy.position.set(ccx - cx, topY + 0.35, ccz - cz);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.16, 0.7, 0.16);
-            dummy.updateMatrix();
-            sandGlow.setMatrixAt(pi, dummy.matrix);
-            sandGlowC.set(cpal.head);
-            sandGlow.setColorAt(pi, sandGlowC);
-            pi++;
-          }
+          s.taper = taper;
+          // worm#63 doctrine: the structure rides its anchor cell's groundY
+          // (flat themes: 0). Cutaway rule mirrors district towers — only
+          // tall silhouettes (>= 2.5) ghost when the worm phases through.
+          s.gy = strata ? groundYAt(game.seed, st.ax, st.ay, strata) : 0;
+          s.tall = st.height >= 2.5;
+          s.cut = 0;
+          const idx = structSlotCount++;
           if (st.isLandmark) landmarkCount++; else structCount++;
+          // Footprint cells index the slot for the cutaway pass (same
+          // window-offset encoding as towerCellMap).
+          for (let fx = st.ax; fx < st.ax + st.fw; fx++) {
+            for (let fy = st.ay; fy < st.ay + st.fh; fy++) {
+              structCellMap.set((fx - x0 + 8) * 256 + (fy - y0 + 8), idx);
+            }
+          }
         }
         for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
           for (let ly = 0; ly < CHUNK; ly++) {
@@ -522,7 +529,7 @@ import { createPostFx } from './postfx.js';
                 if (st) {
                   if (!structDrawn.has(st.key)) {
                     structDrawn.add(st.key);
-                    drawStructure(st);
+                    collectStructure(st);
                   }
                   continue;
                 }
@@ -888,15 +895,18 @@ import { createPostFx } from './postfx.js';
         if (sandGlow.instanceColor) sandGlow.instanceColor.needsUpdate = true;
         towerCount = ti;
         // worm#61: spatial index for the cutaway pass, then first kit write
-        // (towers render in the same frame the window rebuilds).
+        // (towers render in the same frame the window rebuilds). worm#83:
+        // generated structures join the same index + first write.
         towerCellMap.clear();
         for (let t = 0; t < towerCount; t++) {
           const tw = towerSlots[t];
           towerCellMap.set((tw.x - x0 + 8) * 256 + (tw.y - y0 + 8), t);
         }
         computeTowerCutMarks();
+        computeStructCutMarks();
         writeTowerKits();
         prevCutMark.set(cutMark);
+        prevStructCutMark.set(structCutMark);
       }
 
       // ---- worm#61: tall-structure cutaway ----------------------------------
@@ -916,6 +926,26 @@ import { createPostFx } from './postfx.js';
             for (let dx = -1; dx <= 1; dx++) {
               const t = towerCellMap.get((s.x + dx - x0 + 8) * 256 + (s.y + dy - y0 + 8));
               if (t !== undefined && towerSlots[t].tall) cutMark[t] = 1;
+            }
+          }
+        }
+      }
+
+      // worm#83: same pass for generated spec structures — tall ones
+      // (>= 2.5) overlapping the worm ghost into the holographic mesh so a
+      // phased run through the generated skyline never blinds the camera.
+      function computeStructCutMarks() {
+        structCutMark.fill(0, 0, structSlotCount);
+        if (!game.sandbox || !game.worm.length || structSlotCount === 0) return;
+        const x0 = sandOX - SAND_HALF, y0 = sandOY - SAND_HALF;
+        const worm = game.worm;
+        for (let i = 0; i < worm.length; i++) {
+          const s = worm[i];
+          if (s.x < x0 - 2 || s.x > x0 + SAND_WIN + 1 || s.y < y0 - 2 || s.y > y0 + SAND_WIN + 1) continue;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const t = structCellMap.get((s.x + dx - x0 + 8) * 256 + (s.y + dy - y0 + 8));
+              if (t !== undefined && structSlots[t].tall) structCutMark[t] = 1;
             }
           }
         }
@@ -977,6 +1007,54 @@ import { createPostFx } from './postfx.js';
             }
           }
         }
+        // worm#83: generated spec structures — tiered setback kits through the
+        // SAME pools (body → opaque/cutaway tower meshes, beacon → the glow
+        // strip mesh), so the cutaway pass swaps a whole structure between
+        // them per frame exactly like a district tower kit.
+        for (let t = 0; t < structSlotCount; t++) {
+          const s = structSlots[t];
+          const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
+          const lit = 0.45 + 0.55 * s.taper;
+          sandStructBody.set(s.isLandmark ? cpal.border : cpal.body).multiplyScalar(0.55);
+          sandStructEdge.set(s.isLandmark ? cpal.head : cpal.border);
+          const nT = Math.max(1, s.tiers | 0);
+          const segH = s.height / nT;
+          const yaw = s.facade === "spire" ? Math.PI / 4 : 0;
+          let topY = s.gy;
+          for (let k = 0; k < nT; k++) {
+            const h = Math.max(0.18, segH * (0.5 + 0.5 * s.taper));
+            const setback = 1 - k * 0.16;   // upper tiers step in — tiered silhouette
+            dummy.position.set(ccx - cx, topY + h / 2 - 0.02, ccz - cz);
+            dummy.rotation.set(0, yaw, 0);
+            dummy.scale.set(Math.max(0.1, s.fw * setback * (0.62 + 0.38 * s.taper)), h, Math.max(0.1, s.fh * setback * (0.62 + 0.38 * s.taper)));
+            dummy.updateMatrix();
+            tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * k) * lit);
+            if (k === nT - 1) tmpColor.lerp(sandStructEdge, 0.22 * lit);   // crown tier catches the neon edge
+            if (s.cut) {
+              // hologram ghost: body tiers only, no beacon (pure hologram).
+              if (ci < SAND_TOWER_MAX) {
+                sandTowerCut.setMatrixAt(ci, dummy.matrix);
+                sandTowerCut.setColorAt(ci, tmpColor);
+                ci++;
+              }
+            } else if (bi < SAND_TOWER_MAX) {
+              sandTowers.setMatrixAt(bi, dummy.matrix);
+              sandTowers.setColorAt(bi, tmpColor);
+              bi++;
+            }
+            topY += h;
+          }
+          if (s.beacon && !s.cut && si < SAND_STRIP_MAX) {
+            dummy.position.set(ccx - cx, topY + 0.35, ccz - cz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0.16, 0.7, 0.16);
+            dummy.updateMatrix();
+            sandStrips.setMatrixAt(si, dummy.matrix);
+            sandGlowC.set(cpal.head);
+            sandStrips.setColorAt(si, sandGlowC);
+            si++;
+          }
+        }
         sandTowers.count = bi;
         sandTowerCut.count = ci;
         sandCaps.count = pi;
@@ -992,14 +1070,21 @@ import { createPostFx } from './postfx.js';
       }
 
       function updateTowerCutaway() {
-        if (!game.sandbox || towerCount === 0) return;
+        if (!game.sandbox || (towerCount === 0 && structSlotCount === 0)) return;
         computeTowerCutMarks();
+        computeStructCutMarks();
         let changed = false;
         for (let t = 0; t < towerCount; t++) {
           if (cutMark[t] !== prevCutMark[t]) { changed = true; break; }
         }
+        if (!changed) {
+          for (let t = 0; t < structSlotCount; t++) {
+            if (structCutMark[t] !== prevStructCutMark[t]) { changed = true; break; }
+          }
+        }
         if (!changed) return;
         prevCutMark.set(cutMark);
+        prevStructCutMark.set(structCutMark);
         writeTowerKits();
       }
 
@@ -3068,6 +3153,8 @@ import { createPostFx } from './postfx.js';
           refreshPhaseFlags(); // always-fresh phase state for probes/HUD
           let cut = 0;
           for (let t = 0; t < towerCount; t++) if (cutMark[t]) cut++;
+          let structCut = 0;
+          for (let t = 0; t < structSlotCount; t++) if (structCutMark[t]) structCut++;
           return {
             on: !!game.sandbox,
             seed: game.seed,
@@ -3081,7 +3168,7 @@ import { createPostFx } from './postfx.js';
             // Per-world architecture (worm#83): resolved spec + structures
             // drawn in the last streamed-window rebuild.
             arch: game.arch ? game.arch.id : null,
-            structures: { towers: structCount, landmarks: landmarkCount },
+            structures: { towers: structCount, landmarks: landmarkCount, cut: structCut },
             chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
             wallsVisible: walls.visible,
             groundVisible: ground.visible,
