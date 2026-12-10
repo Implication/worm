@@ -3,8 +3,9 @@
 // The sandbox world is an infinite integer grid. Every cell's terrain is a
 // pure function of (seed, x, y) — no borders, no wrap, no stored map. Chunk
 // streaming is a *presentation* concern only: the chunk cache below decodes
-// and caches terrain + district props per CHUNK×CHUNK block around the worm
-// and evicts whatever falls behind, but the sensor path (game.js isDanger /
+// and caches terrain + district props per CHUNK×CHUNK block around the
+// camera focus (issue #57: the view streams, not the worm) and evicts
+// whatever falls behind, but the sensor path (game.js isDanger /
 // computeSensors) reads the pure cellAt()/cellSolid() directly. That keeps
 // the WASM brain's 8-sensor contract unchanged: sensors always see the same
 // world the renderer will stream in, whether or not a chunk is cached.
@@ -34,8 +35,8 @@ export { hashCell }; // single source of truth moved to chronicle.js (worm#66)
 
 export const CHUNK = 8;          // cells per chunk side
 export const SAFE_RADIUS = 3;    // Chebyshev clear zone around spawn (0,0)
-export const SAND_WIN = 64;      // streamed render window size in cells
-export const SAND_HALF = SAND_WIN >> 1;   // ±half around the head (shared: renderer + weatherfx)
+export const SAND_WIN = 72;      // streamed render window size in cells (issue #57: widened from 64 so the tapered horizon ring stays off-screen)
+export const SAND_HALF = SAND_WIN >> 1;   // ±half around the camera focus (shared: renderer + weatherfx)
 const SOLID_PCT = 6;             // % of cells that are district blocks
 const PROP_PCT = 10;             // % of open cells that carry a decor prop
 
