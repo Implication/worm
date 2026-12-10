@@ -582,13 +582,12 @@ export function createCityLife(THREE, ctx) {
     }
 
     function updateCityLife(dt, ts) {
-      // Sandbox: the city is a fixed landmark around the origin board. It
-      // stays visible near spawn (the district you launched from) but hides
-      // once the worm roams far enough that it would float over the void.
-      let nearOrigin = true;
-      if (game.sandbox && game.worm.length) {
-        nearOrigin = Math.hypot(game.worm[0].x - cx, game.worm[0].y - cz) < 40;
-      }
+      // Sandbox (worm#61): the fixed-origin city life NEVER mounts — the
+      // district streams per chunk inside the sand window (towers, decks,
+      // steam plumes). Trains/cars/drones/peds pinned to origin coordinates
+      // would float over the void as the terrain streams away, so sandbox
+      // hides all of it regardless of roam distance.
+      const nearOrigin = !game.sandbox;
       const on = game.env.theme === "CYBER" && nearOrigin;
       const wEnv = WEATHER_REGISTRY[game.env.weather];
       const eerie = on && !!(wEnv && wEnv.brokenCity);

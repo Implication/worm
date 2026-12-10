@@ -60,7 +60,10 @@ function sandboxFoodSpot(state, config, head) {
     const r = SANDBOX_RING_MIN + rng.next() * SANDBOX_RING_SPAN;
     const x = head.x + Math.round(Math.cos(ang) * r);
     const y = head.y + Math.round(Math.sin(ang) * r);
-    if (cellBlocked(config.seed, x, y)) continue; // never under a block/pylon/slab
+    // Full world read (worm#61/#66/#83): never under a block/pylon/slab —
+    // district structures, chronicle ruins and generated spec towers all
+    // count as terrain (same read the renderer draws and sensors avoid).
+    if (cellBlocked(config.seed, x, y, config.chron, config.obstacles, config.arch)) continue;
     if (isOccupied(state, x, y)) continue;
     return { x, y };
   }
@@ -140,7 +143,12 @@ export function isDanger(state, config, pos) {
     // Chronicle-aware (World Scribe / worm#66): sensors see chronicle-decorated
     // cells as solid, matching game.js isDanger. Food placement stays on base
     // terrain, so a replay is unaffected by chronicle drift.
-    if (cellSolid(config.seed, pos.x, pos.y, config.chron)) return true;
+    // District-aware (worm#61): sensors read the same world the renderer
+    // streams (Obstacles preset included) — no phantom walls over carved
+    // avenues, no blind spots where district towers stand.
+    // Architecture-aware (worm#83): generated spec structures are terrain
+    // too — sensors see exactly what the renderer streams.
+    if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles, config.arch)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
     if (state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;

@@ -1,10 +1,10 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES, DREAM_REGISTRY } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
@@ -165,12 +165,15 @@ function applyWorld(patch, showFeedback = true) {
     if (hint) patch = { ...patch, weather: hint };
   }
   game.env = { ...game.env, ...patch };
-  // Sandbox is CYBER-only (phase 1 gate): leaving CYBER while sandbox is on
-  // cleanly restores arena mode. Non-CYBER themes never run sandbox paths.
-  if (game.sandbox && prevTheme !== game.env.theme && !SANDBOX_THEMES.includes(game.env.theme)) {
-    setSandbox(false);
-    if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: "off", seed: game.seed, reason: "theme-gate" } });
-  }
+  // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps
+  // the infinite world and simply reskins it. rebuildSandWindow /
+  // applyPhaseSkinIfNeeded pick up the new theme's SANDBOX_SKINS on the next
+  // frame, so no arena restore is needed here anymore (the old CYBER-only
+  // phase-1 gate used to force setSandbox(false) on theme change).
+  // Per-world architecture (worm#83): a theme change re-resolves the
+  // generator's spec (theme default + per-world override); the renderer
+  // rebuilds the streamed window when the spec object identity changes.
+  if (patch.theme && prevTheme !== game.env.theme) refreshArch();
   if (prevObs !== game.env.obstacles) spawnRocks();
   syncFoodCount();
   syncWorldUI();
@@ -394,14 +397,15 @@ document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
 });
 syncChronicleBtn();
 
-// ---- Sandbox mode: infinite chunked world (phase 1: CYBER district skins).
+// ---- Sandbox mode: infinite chunked world (per-theme SANDBOX_SKINS skins).
 // Default OFF — the arena stays the default. The event bus remains the
 // integration point: toggling emits a {source:"sandbox"} event; the world
 // modules (sandbox.js / game.js) never import the bus or cluster logic.
-// Phase-1 gate: the infinite world only ships for CYBER (other themes' decor
-// and rigs are origin-locked and break under a roaming head). The toggle is
-// disabled elsewhere; switching theme away from CYBER auto-restores arena.
-function sandboxAllowed() { return SANDBOX_THEMES.includes(game.env.theme); }
+// Issue #63 unlocked every theme: the infinite world ships for ALL themes
+// with each one's own skin + default biome rules (the old CYBER-only
+// phase-1 gate is gone). The toggle is never disabled.
+// sandboxAllowed() stays as the __sandboxState contract — always true now.
+function sandboxAllowed() { return true; }
 // Phase-through: sandbox movement never blocks on terrain — solid cells are
 // phased (renderer glitch-hologram effect). Probes verify phase state via
 // sandboxDebug().phasing / .phaseCells (renderer-side, pooled).
@@ -411,14 +415,8 @@ function sandboxSeedValue() {
 }
 function syncSandboxBtn() {
   const b = /** @type {HTMLButtonElement} */ (document.getElementById("btn-sandbox"));
-  const rb = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-sandbox-seed"));
-  const hint = document.getElementById("sandbox-theme-hint");
-  const allowed = sandboxAllowed();
-  b.disabled = !allowed;
-  if (rb) rb.disabled = !allowed;
   b.textContent = game.sandbox ? "Sandbox: On" : "Sandbox: Off";
   b.className = game.sandbox ? "w-btn w-btn-primary w-full" : "w-btn w-full";
-  if (hint) hint.textContent = allowed ? "" : "CYBER only — switch theme to CYBER to enable";
 }
 function updateSandboxStats() {
   const el = document.getElementById("sandbox-stats");
@@ -427,7 +425,8 @@ function updateSandboxStats() {
   const d = voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null;
   if (!d) { el.textContent = `seed ${game.seed} — 2D fallback viewport`; return; }
   const ch = d.chunks || { loaded: 0, generated: 0, evicted: 0 };
-  el.textContent = `seed ${d.seed} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
+  const st = d.structures || { towers: 0, landmarks: 0 };
+  el.textContent = `seed ${d.seed} · arch ${d.arch || "DEFAULT"} · towers ${st.towers} · landmarks ${st.landmarks} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
 // World Chronicle panel (worm#66): milestone counts + the latest lore lines
 // (the same strings the billboard structures carry into the 3D world).
@@ -473,11 +472,6 @@ function applySandbox(on, seed) {
   syncSandboxBtn();
   updateSandboxStats();
   sfx.play("ui");
-  if (res.blocked) {
-    // Theme gate refused the switch (non-CYBER theme): arena stays as-is.
-    showToast("Sandbox is CYBER-only — switch the theme to CYBER first");
-    return res;
-  }
   showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
   if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: res.on ? "on" : "off", seed: res.seed } });
   return res;
@@ -695,8 +689,8 @@ window.__chronicleAdd = (kind, x, y, data) => {
   return stored ? { appended: true, id: stored.id, seq: stored.seq } : { appended: false, reason: "duplicate id" };
 };
 window.__chronicleWorld = (x, y) => ({
-  base: cellAt(game.seed, x, y),
-  mutated: cellAt(game.seed, x, y, game.chron),
+  base: cellAt(game.seed, x, y, null, game.env.obstacles, game.arch),
+  mutated: cellAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch),
   overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
 });
 
@@ -803,6 +797,27 @@ window.onload = async () => {
     mode: rendererMode,
     sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
   });
+  // Per-world architecture (worm#83): override the generator's spec — the
+  // customization-proof hook. patch: null ⇒ theme default; a string ⇒ another
+  // registry spec id ("ARCADE"); an object ⇒ partial spec deep-merged over the
+  // theme default. Returns the resolved spec summary; the renderer rebuilds
+  // the streamed window on the next frame (spec identity changed).
+  window.__sandboxArch = (patch) => {
+    if (patch !== null && patch !== undefined && typeof patch !== "string" && typeof patch !== "object") {
+      return { ok: false, reason: "patch must be null, a spec id string, or a spec object" };
+    }
+    game.archOverride = patch === undefined ? null : patch;
+    const a = refreshArch();
+    return {
+      ok: true,
+      arch: a.id,
+      override: game.archOverride,
+      slot: a.slot,
+      structures: a.structures.length,
+      landmarks: a.landmarks.length,
+      densities: { landmarkPct: a.landmarkPct, structurePct: a.structurePct, basePct: a.basePct },
+    };
+  };
   window.__stepSandbox = (n = 1) => {
     const t0 = performance.now();
     for (let i = 0; i < n; i++) {
@@ -841,7 +856,7 @@ window.onload = async () => {
       for (let dx = -r; dx <= r && !target; dx++) {
         for (let dy = -r; dy <= r && !target; dy++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron)) { target = { x: head0.x + dx, y: head0.y + dy }; }
+          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron, game.env.obstacles, game.arch)) { target = { x: head0.x + dx, y: head0.y + dy }; }
         }
       }
     }
@@ -851,7 +866,7 @@ window.onload = async () => {
     const dbg = () => (voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null);
     const targetPhasing = (d) => !!(d && d.phaseCells && d.phaseCells.some((c) => c.x === target.x && c.y === target.y));
     let entered = false, passedThrough = false, maxStall = 0, stallRun = 0;
-    let phaseWhileInside = 0, phaseAfterExit = 0, gameOver = false;
+    let phaseWhileInside = 0, phaseAfterExit = 0, gameOver = false, cutWhileInside = 0;
     let prev = { ...head0 }, steps = 0;
     for (; steps < maxSteps; steps++) {
       const h = game.worm[0];
@@ -889,6 +904,9 @@ window.onload = async () => {
       const d = dbg();
       const inside = game.worm.some((s) => s.x === target.x && s.y === target.y);
       if (inside && targetPhasing(d)) phaseWhileInside++;
+      // Holographic cutaway parity (worm#83): while segments sit inside a
+      // tall generated structure, the renderer must ghost it (cut > 0).
+      if (inside && d && d.structures && d.structures.cut > 0) cutWhileInside++;
       if (passedThrough && !inside && targetPhasing(d)) phaseAfterExit++; // must stay 0
       prev = { ...nh };
       if (passedThrough && !inside) break; // glided through and clear of the cell
@@ -897,9 +915,18 @@ window.onload = async () => {
     return {
       target, headStart: head0, headEnd: { ...game.worm[0] }, steps,
       enteredSolidCell: entered, passedThrough, maxStall, gameOver,
-      phaseStepsWhileInside: phaseWhileInside, phaseAfterExit,
+      phaseStepsWhileInside: phaseWhileInside, phaseAfterExit, cutWhileInside,
     };
   };
+  // Per-world architecture (worm#83): ?arch=<specId|json> seeds a spec
+  // override before the first frame — headless A/B screenshots and probes can
+  // swap the world's generated content without touching the UI.
+  const archParam = new URLSearchParams(location.search).get("arch");
+  if (archParam) {
+    let patch = /** @type {string|object} */ (archParam);
+    if (archParam.startsWith("{")) { try { patch = JSON.parse(archParam); } catch { /* keep the raw string */ } }
+    window.__sandboxArch(patch);
+  }
   await pickRenderer();
   // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget. The
   // Audio folder drives the sfx per-source volume mixer (passed as opts.audio).
