@@ -8,7 +8,7 @@
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
 import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY } from "../data.js";
-import { cellAt, SAND_HALF, SAFE_RADIUS } from "../sandbox.js";
+import { cellAt, SAND_HALF, SAFE_RADIUS, districtActive, towerAt } from "../sandbox.js";
 import { overlayOf, OV } from "../chronicle.js";
 
 const GROUND_N = COLS * ROWS;
@@ -151,12 +151,15 @@ export function createWeatherFx(THREE, ctx) {
   // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02)
   // and the World Scribe structures (worm#66): obelisks/ruins report their
   // own heights so weather lands on the surface actually drawn.
+  // District-aware (worm#61): with an Obstacles preset the solid cells are
+  // multi-height towers — weather lands on the tower roof actually drawn.
   function sandboxSurface(gx, gz) {
-    const c = cellAt(game.seed, gx, gz, game.chron);
+    const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles);
     if (!c.solid) return 0;
     const ov = game.chron ? overlayOf(game.chron, gx, gz, SAFE_RADIUS) : null;
     if (ov && ov.code === OV.OBELISK) return 2.1 + ov.h * 1.7 - 0.02;
     if (ov && ov.code === OV.RUIN) return 0.45 + ov.h * 0.8 - 0.02;
+    if (districtActive(game.env.obstacles)) return towerAt(game.seed, gx, gz).h - 0.02;
     return 0.88 + c.variant * 0.45;
   }
 

@@ -25,12 +25,11 @@ export function createCyberRig(THREE, ctx) {
     }));
     // Issue #57: the vents are FIXED world-coordinate district props (street
     // corners around the origin board) — they never chase the roaming head.
-    // Past the origin district (same 40-cell rule as the decor/billboards/
-    // pockets) they hide, so the plumes never float over empty streamed
-    // terrain; the worm moves through an independent world.
+    // Sandbox (worm#61): hidden entirely — the streamed district carries its
+    // own street vents (structureAt STEAM_VENT + the renderer's plume pool),
+    // and origin-pinned plumes would float over void as terrain streams away.
     function updateSteam(dt) {
-      const h = game.worm[0];
-      steam.visible = !game.sandbox || !h || Math.hypot(h.x - cx, h.y - cz) < 40;
+      steam.visible = !game.sandbox;
       if (!steam.visible) return;
       for (let i = 0; i < STEAM_MAX; i++) {
         const p = steamState[i];

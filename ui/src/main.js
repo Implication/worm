@@ -635,7 +635,7 @@ window.onload = async () => {
       for (let dx = -r; dx <= r && !target; dx++) {
         for (let dy = -r; dy <= r && !target; dy++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron)) { target = { x: head0.x + dx, y: head0.y + dy }; }
+          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron, game.env.obstacles)) { target = { x: head0.x + dx, y: head0.y + dy }; }
         }
       }
     }
