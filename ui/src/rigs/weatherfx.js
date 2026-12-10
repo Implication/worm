@@ -34,7 +34,7 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -154,10 +154,12 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // True when cell (gx, gz) lies inside the streamed terrain window around
-  // the head — outside it there is no rendered surface to light up.
+  // the CAMERA focus — outside it there is no rendered surface to light up.
+  // (Issue #57: the window streams around the camera, not the head; in
+  // follow mode the focus trails the head, so play is unchanged.)
   function inSandWindow(gx, gz) {
-    const head = game.worm && game.worm[0];
-    return !!head && Math.abs(gx - head.x) <= SAND_HALF && Math.abs(gz - head.y) <= SAND_HALF;
+    const fx = Math.round(cam.target.x + cx), fz = Math.round(cam.target.z + cz);
+    return Math.abs(gx - fx) <= SAND_HALF && Math.abs(gz - fz) <= SAND_HALF;
   }
 
   function spawnFlash(x, y, z, power) {
