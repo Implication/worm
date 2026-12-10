@@ -11,6 +11,7 @@
 // punish the game: the last known drive stays in effect.
 
 import { game } from './game.js';
+import { makeEvent } from './chronicle.js';
 
 const POLL_MS = 3500;
 const STATUS_URL = '/llm-status';
@@ -62,6 +63,24 @@ function emitTier(tier, snap) {
   });
 }
 
+// World Scribe (worm#66): reactive LLM surge milestone. When inference load
+// spikes (busy/overload tier TRANSITION), the worm's current cell gains a
+// beacon pillar — the world reacts to cluster state, not just the HUD.
+// Edge-triggered only (transitions, not the repeat-poll re-fire) so surges
+// stay bounded without a rate limiter; the beacon footprint is deterministic
+// from (kind, x, y, tier intensity) like every other chronicle event.
+function recordSurge(tier, snap) {
+  if (tier.id !== 'busy' && tier.id !== 'overload') return;
+  const head = game.worm && game.worm[0];
+  if (!head || !game.chron || typeof game.chron.append !== 'function') return;
+  game.chron.append(makeEvent('LLM_SURGE', head.x, head.y, {
+    tier: tier.id,
+    workers: Math.round(snap.workers || 0),
+    severity: tier.severity || tier.id,
+    intensity: tier.id === 'overload' ? 1 : 0.65,
+  }, { seed: game.sandbox ? game.seed : null }));
+}
+
 function onSnapshot(snap) {
   lastSnapshot = snap;
   pollCount += 1;
@@ -92,6 +111,7 @@ function onSnapshot(snap) {
     curTier = tier.id;
     game.llmDrive = { ...tier.drive };
     if (tier.severity) emitTier(tier, snap);
+    recordSurge(tier, snap); // World Scribe (worm#66): beacon at the surge
     return;
   }
   // Same tier: re-fire while load persists so busy/overload keeps the world

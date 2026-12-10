@@ -1,6 +1,8 @@
 // Live worm game engine: state, ticks, spawning, wrap logic.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, SANDBOX_THEMES } from './data.js';
-import { cellSolid, cellBlocked, propAt } from './sandbox.js';
+import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
+import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
+import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
@@ -34,6 +36,18 @@ const game = {
   // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
   // Recreated per run in resetGame(); owns the stuck-episode training corpus.
   stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
+  // The World Scribe (worm#66): persistent ChronicleEvent log — play history
+  // (crash sites, high-score trails, stuck escapes, LLM surges) plus the
+  // committed GitOps seed (merged-PR monuments baked at CI build time).
+  // Terrain reads (sandbox.js) layer its deterministic overlays on the world.
+  chron: createChronicle({ seedEvents: GITOPS_CHRONICLE }),
+  // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
+  // (bounded), baked into the HIGH_SCORE event when a new best run ends.
+  trail: /** @type {{x:number, y:number}[]} */ ([]),
+  trailStep: 0,
+  // Best score when the current run started — a run only inscribes a
+  // boulevard when it beats it (new personal best, not mere participation).
+  bestAtRunStart: 0,
 };
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -68,7 +82,9 @@ function sandboxFoodSpot(head) {
     const r = 3 + Math.random() * 9;
     const x = head.x + Math.round(Math.cos(ang) * r);
     const y = head.y + Math.round(Math.sin(ang) * r);
-    if (cellBlocked(game.seed, x, y)) continue; // never spawn food under a block/pylon/slab
+    // Never spawn food under a block/pylon/slab — chronicle mutations count
+    // as terrain (worm#66): ruins block food, boulevards open it up.
+    if (cellBlocked(game.seed, x, y, game.chron)) continue;
     if (isOccupied(x, y)) continue;
     return { x, y };
   }
@@ -121,13 +137,54 @@ function syncFoodCount() {
   }
 }
 
+// ---- The World Scribe (worm#66): milestone emitters -----------------------
+// Every milestone appends a typed ChronicleEvent; sandbox.js terrain reads
+// layer the events' deterministic overlays on the world (crash ruins solid,
+// boulevards open, obelisks monument). Emitters run inside the game loop and
+// must never throw — makeEvent/append return null on anything invalid.
+
+// STUCK_ESCAPE: fired by the stuck guard when an episode closes (after the
+// guard's state is fully reset). Only successful breakouts become architecture
+// — wedges that ended in death/reset are memorialized by the CRASH_SITE at
+// the death cell instead.
+function recordStuckEscape(ep) {
+  if (!ep || !ep.endHead) return;
+  const broke = ep.resolution === "escaped" || (ep.resolution === "ate" && ep.escaped);
+  if (!broke) return;
+  game.chron.append(makeEvent("STUCK_ESCAPE", ep.endHead.x, ep.endHead.y,
+    { ticks: ep.ticks, trigger: ep.trigger, resolution: ep.resolution },
+    { seed: ep.seed === undefined ? null : ep.seed }));
+}
+
+// End-of-run milestones: the crash site (every run ends somewhere; "epic"
+// scales with score + body length) and — when the run beat the previous best
+// — the high-score boulevard inscribing the sampled trail. `deathPos` is the
+// cell the worm died ON (sandbox phase-through kills on self-collision there).
+function recordRunEnd(deathPos) {
+  const head = deathPos || game.worm[0];
+  if (!head) return;
+  game.chron.append(makeEvent("CRASH_SITE", head.x, head.y,
+    { intensity: crashIntensity(game.score, game.worm.length), score: game.score, length: game.worm.length },
+    { seed: game.sandbox ? game.seed : null }));
+  if (game.score > 0 && game.score > game.bestAtRunStart) {
+    game.chron.append(makeEvent("HIGH_SCORE", head.x, head.y,
+      { score: game.score, trail: interpolateTrail(game.trail, TRAIL_PATH_CAP) },
+      { seed: game.sandbox ? game.seed : null }));
+  }
+}
+
 function resetGame() {
   // Stuck guard (worm#45): fold any open stuck episode into the corpus, then
   // start the new run with a fresh detector. World tag marks the lane —
   // infinite sandbox world vs bounded arena — and the sandbox seed rides
-  // along so corpus episodes stay reproducible.
+  // along so corpus episodes stay reproducible. onEpisodeClose (worm#66)
+  // records successful breakouts as STUCK_ESCAPE chronicle milestones.
   if (game.stuck) game.stuck.onReset(game.worm[0] || null);
-  game.stuck = createStuckGuard({ world: game.sandbox ? "sandbox" : "arena", seed: game.sandbox ? game.seed : null });
+  game.stuck = createStuckGuard({
+    world: game.sandbox ? "sandbox" : "arena",
+    seed: game.sandbox ? game.seed : null,
+    onEpisodeClose: recordStuckEscape,
+  });
   if (game.sandbox) {
     // Infinite world: spawn at the origin (inside the deterministic safe
     // zone from sandbox.js) heading right.
@@ -150,6 +207,11 @@ function resetGame() {
   game.score = 0;
   game.gameOver = false;
   game.particles = [];
+  // World Scribe (worm#66): fresh run — the boulevard trail restarts empty and
+  // the high-score bar for this run is the best standing at run start.
+  game.bestAtRunStart = game.best;
+  game.trail = [];
+  game.trailStep = 0;
   document.getElementById("score-val").textContent = "0";
   document.getElementById("gameover-overlay").classList.add("hidden");
   spawnRocks();
@@ -198,9 +260,10 @@ function hitsBody(x, y) {
 function isDanger(pos) {
   if (game.sandbox) {
     // Infinite world: no bounds, no wrap, no arena rocks. Terrain solidity
-    // comes from the pure world function, so sensor reads are correct even
-    // for cells whose chunk was never streamed in (or was evicted).
-    if (cellSolid(game.seed, pos.x, pos.y)) return true;
+    // comes from the pure world function (chronicle mutations included,
+    // worm#66), so sensor reads are correct even for cells whose chunk was
+    // never streamed in (or was evicted).
+    if (cellSolid(game.seed, pos.x, pos.y, game.chron)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
     if (game.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
@@ -270,7 +333,11 @@ function spawnBurst(gx, gy, color) {
   }
 }
 
-function killWorm() {
+function killWorm(deathPos) {
+  // World Scribe (worm#66): the run's crash site (and high-score boulevard,
+  // if this run beat the standing best) is appended BEFORE the respawn reset
+  // clears score/worm state.
+  recordRunEnd(deathPos);
   sfx.play("death");
   if (rendererMode === "3d" && voxel3D) voxel3D.death(game.worm[0]);
   if (game.stuck) game.stuck.onDeath(game.worm[0]);
@@ -356,8 +423,8 @@ function stepGame() {
   // cellSolid unchanged — the AI sees solids, it just phases through them.
   const next = nextPos(game.worm[0], game.dirIdx);
   if (game.sandbox) {
-    if (hitsBody(next.x, next.y)) { killWorm(); return; }
-  } else if (isDanger(next)) { killWorm(); return; }
+    if (hitsBody(next.x, next.y)) { killWorm(next); return; }
+  } else if (isDanger(next)) { killWorm(next); return; }
 
   game.worm.unshift(next);
   const fIdx = game.foods.findIndex(f => f.x === next.x && f.y === next.y);
@@ -376,6 +443,11 @@ function stepGame() {
   } else {
     game.worm.pop();
   }
+
+  // World Scribe (worm#66): sample the run trail (bounded: stride + cap) for
+  // the high-score boulevard; recordRunEnd bakes it into the event at death.
+  game.trailStep++;
+  appendTrailSample(game.trail, game.worm[0], game.trailStep);
 }
 
 function drawGame(ts = 0) {
@@ -396,11 +468,14 @@ function drawGame(ts = 0) {
 
   // Sandbox terrain: deterministic district blocks inside the head-centered
   // window (pure world function — no chunk cache needed for the 2D fallback).
+  // Chronicle mutations are part of the world function (worm#66), so the
+  // fallback view matches the sensor/renderer truth: ruins read solid,
+  // boulevards read open.
   if (game.sandbox) {
     ctx.fillStyle = pal.rock;
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (!cellSolid(game.seed, x, y)) continue;
+        if (!cellSolid(game.seed, x, y, game.chron)) continue;
         const pad = 2;
         ctx.beginPath();
         ctx.roundRect((x - vx) * cellSize + pad, (y - vy) * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
@@ -411,12 +486,50 @@ function drawGame(ts = 0) {
     // layer rejects, so the fallback view matches collision.
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (cellSolid(game.seed, x, y)) continue;
-        const p = propAt(game.seed, x, y);
+        if (cellSolid(game.seed, x, y, game.chron)) continue;
+        const p = propAt(game.seed, x, y, game.chron);
         if (p.kind !== 1 && p.kind !== 3) continue;
         const s = p.kind === 1 ? cellSize * 0.3 : cellSize * 0.62;
         ctx.fillStyle = p.kind === 1 ? pal.border : pal.rock;
         ctx.fillRect((x - vx + 0.5) * cellSize - s / 2, (y - vy + 0.5) * cellSize - s / 2, s, s);
+      }
+    }
+    // World Scribe (worm#66): chronicle overlay markers — compact 2D reads of
+    // the same deterministic footprints the 3D renderer instances.
+    for (let y = vy; y < vy + ROWS; y++) {
+      for (let x = vx; x < vx + COLS; x++) {
+        const ov = overlayOf(game.chron, x, y, SAFE_RADIUS);
+        if (!ov) continue;
+        const cx = (x - vx + 0.5) * cellSize, cy = (y - vy + 0.5) * cellSize;
+        ctx.save();
+        if (ov.code === OV.RUIN) {
+          if (ov.flags & 1) { // spark: overgrown ruin still crackles
+            ctx.fillStyle = pal.border;
+            ctx.fillRect(cx - cellSize * 0.09, cy - cellSize * 0.09, cellSize * 0.18, cellSize * 0.18);
+          }
+        } else if (ov.code === OV.BOULEVARD) {
+          ctx.globalAlpha = 0.4;
+          ctx.fillStyle = pal.border; // neon boulevard strip
+          ctx.fillRect(cx - cellSize * 0.4, cy - cellSize * 0.12, cellSize * 0.8, cellSize * 0.24);
+        } else if (ov.code === OV.OBELISK) {
+          ctx.fillStyle = pal.head; // merged-PR monument
+          ctx.fillRect(cx - cellSize * 0.14, cy - cellSize * 0.46, cellSize * 0.28, cellSize * 0.92);
+          ctx.fillStyle = pal.food;
+          ctx.fillRect(cx + cellSize * 0.16, cy - cellSize * 0.1, cellSize * 0.16, cellSize * 0.2);
+        } else if (ov.code === OV.BILLBOARD) {
+          ctx.fillStyle = pal.food; // lore panel
+          ctx.fillRect(cx - cellSize * 0.24, cy - cellSize * 0.3, cellSize * 0.48, cellSize * 0.34);
+        } else if (ov.code === OV.RECLAIM) {
+          ctx.globalAlpha = 0.2;
+          ctx.fillStyle = pal.head; // stuck-escape reclaim patch
+          ctx.fillRect(cx - cellSize * 0.35, cy - cellSize * 0.35, cellSize * 0.7, cellSize * 0.7);
+        } else if (ov.code === OV.BEACON) {
+          ctx.fillStyle = pal.food; // LLM-surge beacon
+          ctx.beginPath();
+          ctx.arc(cx, cy, cellSize * 0.16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
     }
   }

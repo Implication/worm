@@ -5,7 +5,8 @@ import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox } from './game.js';
-import { cellSolid, SAFE_RADIUS } from './sandbox.js';
+import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
+import { makeEvent, loreFor, overlayOf } from './chronicle.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
@@ -380,6 +381,17 @@ function updateSandboxStats() {
   const ch = d.chunks || { loaded: 0, generated: 0, evicted: 0 };
   el.textContent = `seed ${d.seed} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
+// World Chronicle panel (worm#66): milestone counts + the latest lore lines
+// (the same strings the billboard structures carry into the 3D world).
+function updateChroniclePanel() {
+  const el = document.getElementById("chronicle-stats");
+  const loreEl = document.getElementById("chronicle-lore");
+  if (!el || !loreEl || !game.chron) return;
+  const s = game.chron.stats();
+  el.textContent = `chronicle ${s.total} · pr ${s.byKind.MERGED_PR} · crash ${s.byKind.CRASH_SITE} · best ${s.byKind.HIGH_SCORE} · escape ${s.byKind.STUCK_ESCAPE} · surge ${s.byKind.LLM_SURGE}`;
+  const recent = game.chron.events().slice(-2).reverse();
+  loreEl.textContent = recent.length ? "latest: " + recent.map((e) => loreFor(e)).join(" · ") : "";
+}
 function applySandbox(on, seed) {
   const res = setSandbox(on, seed);
   syncSandboxBtn();
@@ -396,8 +408,9 @@ function applySandbox(on, seed) {
 }
 document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
 document.getElementById("btn-sandbox-seed").addEventListener("click", () => applySandbox(game.sandbox, sandboxSeedValue()));
-setInterval(updateSandboxStats, 600);
+setInterval(() => { updateSandboxStats(); updateChroniclePanel(); }, 600);
 syncSandboxBtn();
+updateChroniclePanel();
 
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
   game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
@@ -511,6 +524,32 @@ window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
 window.__stuckCorpus = () => corpusJSONL();
 window.__stuckCorpusClear = () => { clearCorpus(); };
 
+// World Scribe hooks (worm#66): chronicle observability + deterministic world
+// probes. __chronicle() = stats + recent lore lines; __chronicleClear() drops
+// local play events (GitOps seed stays); __chronicleWorld() reports base vs
+// mutated reads for a cell — the acceptance-criterion probe (same seed +
+// same chronicle ⇒ same world); __chronicleAdd() injects a milestone event
+// for headless drivers (same class as the __fireEvent debug hook).
+window.__chronicle = () => {
+  const s = game.chron.stats();
+  return {
+    ...s,
+    recent: game.chron.events().slice(-8).map((e) => ({ kind: e.kind, x: e.x, y: e.y, lore: loreFor(e) })),
+  };
+};
+window.__chronicleClear = () => game.chron.clear();
+window.__chronicleAdd = (kind, x, y, data) => {
+  const ev = makeEvent(kind, x, y, data || {});
+  if (!ev) return { appended: false, reason: "invalid event" };
+  const stored = game.chron.append(ev);
+  return stored ? { appended: true, id: stored.id, seq: stored.seq } : { appended: false, reason: "duplicate id" };
+};
+window.__chronicleWorld = (x, y) => ({
+  base: cellAt(game.seed, x, y),
+  mutated: cellAt(game.seed, x, y, game.chron),
+  overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
+});
+
 // Boot
 window.onload = async () => {
   await initWasm();
@@ -569,7 +608,7 @@ window.onload = async () => {
       for (let dx = -r; dx <= r && !target; dx++) {
         for (let dy = -r; dy <= r && !target; dy++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (cellSolid(game.seed, head0.x + dx, head0.y + dy)) { target = { x: head0.x + dx, y: head0.y + dy }; }
+          if (cellSolid(game.seed, head0.x + dx, head0.y + dy, game.chron)) { target = { x: head0.x + dx, y: head0.y + dy }; }
         }
       }
     }
