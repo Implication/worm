@@ -20,7 +20,7 @@ spec:
       runtimeClassName: wasmtime-spin-v2
       containers:
         - name: worm-lab-spin
-          image: ghcr.io/implication/worm-lab-spin@sha256:651989bc63ed7ebe389045a3776142e195e4b1a18210580abf4fc39c16b7e6cc
+          image: ghcr.io/implication/worm-lab-spin@sha256:4b34fe2f936f18542497b82e7c226fc32d5809c50189f3ab1c48a40ceb96222d
           imagePullPolicy: IfNotPresent
           command: ["/"]
           ports:
