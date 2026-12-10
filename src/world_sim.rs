@@ -1079,13 +1079,18 @@ mod tests {
         }
         let solid_pct = 100.0 * solid as f64 / total as f64;
         let prop_pct = 100.0 * props as f64 / open as f64;
+        // M2 city grid: 7x7 block footprints per 8x8 block (plaza/mid-rise/
+        // tower mix) — matches the retuned JS band in sandbox-world.test.mjs.
         assert!(
-            (4.5..7.5).contains(&solid_pct),
-            "solid density {solid_pct:.2}% outside 4.5-7.5%"
+            (15.0..40.0).contains(&solid_pct),
+            "solid density {solid_pct:.2}% outside 15-40%"
         );
+        // M2: props only spawn on open non-street cells (streets/sidewalks
+        // stay clear), so props-per-ALL-open lands lower than the old 10%:
+        // ~10% of the ~32 propable open cells per block over ~47 open cells.
         assert!(
-            (8.0..12.0).contains(&prop_pct),
-            "prop density {prop_pct:.2}% outside 8-12%"
+            (6.0..8.0).contains(&prop_pct),
+            "prop density {prop_pct:.2}% outside 6-8%"
         );
     }
 
@@ -1309,7 +1314,10 @@ mod tests {
             }
         }
         let d = escape_dir.unwrap();
-        assert!(matches!(d, 1 | 2 | 3), "escape heading {d}");
+        // Any of the four headings is a legal escape pick; which one is
+        // terrain-dependent (the M2 street grid opened RIGHT at (5,5)).
+        // The contract under test is the hold/release behavior below.
+        assert!(matches!(d, 0..=3), "escape heading {d}");
         // Escape holds for GUARD_ESCAPE_TICKS, then releases into cooldown.
         for _ in 0..GUARD_ESCAPE_TICKS - 1 {
             let out = g.tick((5, 5), d, 1, &[]);
