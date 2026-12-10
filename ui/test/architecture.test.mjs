@@ -472,19 +472,21 @@ test("cityLife is strictly isolated to CYBER (zero bleed into other themes)", ()
   }
 });
 
-test("cyberNeighborhood splits downtown neon core vs rougher south & tiles deterministically", () => {
-  assert.equal(cyberNeighborhood(1337, 0, -10), "neon", "north downtown near Tokyo gate is neon");
-  assert.equal(cyberNeighborhood(1337, 0, 14), "rough", "south downtown Flats is rough");
-  let neon = 0, rough = 0;
-  for (let x = -200; x <= 200; x += 24) {
-    for (let y = -200; y <= 200; y += 24) {
+test("cyberNeighborhood keeps mainly cyan/magenta with purple & yellow accent pockets", () => {
+  assert.equal(cyberNeighborhood(1337, 0, -10), "purple", "pocket near north Tokyo gate is purple");
+  assert.equal(cyberNeighborhood(1337, -8, 14), "yellow", "compact south-west pocket is yellow");
+  assert.equal(cyberNeighborhood(1337, 16, 0), "cyber", "most of downtown stays main cyan/magenta");
+  let cyber = 0, purple = 0, yellow = 0;
+  for (let x = -240; x <= 240; x += 18) {
+    for (let y = -240; y <= 240; y += 18) {
       const z1 = cyberNeighborhood(1337, x, y);
       const z2 = cyberNeighborhood(1337, x, y);
       assert.equal(z1, z2, "neighborhood must be deterministic");
-      if (z1 === "neon") neon++; else rough++;
+      if (z1 === "cyber") cyber++; else if (z1 === "purple") purple++; else yellow++;
     }
   }
-  assert.ok(neon > 10 && rough > 10, `expected both neon (${neon}) and rough (${rough}) macro-districts`);
+  assert.ok(cyber > purple + yellow, `expected cyber (${cyber}) to dominate over purple (${purple}) + yellow (${yellow})`);
+  assert.ok(purple > 5 && yellow > 5, `expected both purple (${purple}) and yellow (${yellow}) accent pockets`);
 });
 
 test("surgical chronicle invalidation only re-decodes affected chunks and reports touchedInRect", () => {

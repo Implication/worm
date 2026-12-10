@@ -449,20 +449,25 @@ export function propMixKind(roll, mix) {
 }
 
 /**
- * Deterministic CYBER neighborhood zone for cell (x, y):
- *   "neon"  — Tokyo Gate / Neon Core (purple/violet/indigo + cyan/pink windows)
- *   "rough" — Flats / rougher side of town (warm yellow/amber/gold windows)
- * Mirrors the non-sandbox CYBER layout around spawn (north/core = neon Tokyo
- * gate, south = rougher yellow-tinted Flats) and tiles deterministically across
- * 24×24 macro-districts for infinite free-roam.
+ * Deterministic CYBER accent pocket for cell (x, y):
+ *   "cyber"  — main cyan/magenta Tokyo skyline (~76% of the city)
+ *   "purple" — purple/violet highlight pockets (near the downtown Tokyo Torii
+ *              gate and sparse outer sights, ~12%)
+ *   "yellow" — warm yellow/amber rougher-pocket sights (a small pocket south
+ *              of downtown and sparse outer pockets, ~12%)
  */
 export function cyberNeighborhood(seed, x, y) {
-  if (Math.abs(x) <= 26 && y >= -26 && y <= 28) {
-    return y > 5 ? "rough" : "neon";
-  }
-  const mx = Math.floor(x / 24);
-  const my = Math.floor(y / 24);
-  return (hashCell((seed | 0) ^ 0x51a7b3, mx, my) % 100) < 44 ? "rough" : "neon";
+  // Small authored sight pockets near downtown: purple right around the north
+  // Tokyo gate, yellow in a compact rougher pocket to the south-west.
+  if (Math.abs(x) <= 9 && y >= -18 && y <= -5) return "purple";
+  if (x >= -16 && x <= -2 && y >= 10 && y <= 22) return "yellow";
+  if (Math.abs(x) <= 26 && y >= -26 && y <= 28) return "cyber";
+  const mx = Math.floor(x / 18);
+  const my = Math.floor(y / 18);
+  const r = hashCell((seed | 0) ^ 0x51a7b3, mx, my) % 100;
+  if (r < 12) return "yellow";
+  if (r < 24) return "purple";
+  return "cyber";
 }
 
 export { DEFAULT_SPEC };

@@ -295,10 +295,12 @@ import { createPostFx } from './postfx.js';
       const PED_JACKET = [0x22d3ee, 0xec4899, 0xf59e0b, 0x6366f1, 0x4ade80, 0xe2e8f0, 0xf97316];
       const PED_SKIN = [0xc9b394, 0x8d6e56, 0xd9c6a8];
       const TRAFFIC_BODY = [0x5a76a8, 0x8a5a9e, 0x5aa886, 0xa85a5a, 0x6e7099, 0x4a8aa8];
-      const LAMP_COL_NEON = [0x22d3ee, 0xa855f7, 0xec4899, 0x6fe3ff];
-      const LAMP_COL_ROUGH = [0xf59e0b, 0xfbbf24, 0xffd9a0, 0xd97706];
-      const WIN_COL_NEON = [0xa855f7, 0xc084fc, 0x818cf8, 0x22d3ee, 0xec4899];
-      const WIN_COL_ROUGH = [0xf59e0b, 0xfbbf24, 0xfde047, 0xd97706, 0xfef08a];
+      const LAMP_COL_CYBER = [0x22d3ee, 0x6fe3ff, 0xec4899, 0x22d3ee];
+      const LAMP_COL_PURPLE = [0xa855f7, 0xc084fc, 0x22d3ee, 0xec4899];
+      const LAMP_COL_YELLOW = [0xf59e0b, 0xfbbf24, 0x22d3ee, 0xffd9a0];
+      const WIN_COL_CYBER = [0x22d3ee, 0xec4899, 0x9be7ff, 0x22d3ee, 0x6366f1];
+      const WIN_COL_PURPLE = [0xa855f7, 0xc084fc, 0x818cf8, 0x22d3ee, 0xec4899];
+      const WIN_COL_YELLOW = [0xf59e0b, 0xfbbf24, 0xfde047, 0x22d3ee];
       // Monorail trains (worm#86): multi-part voxel consists gliding in true
       // world space along the elevated deck lines. Overhead cables: static thin
       // spans strung between nearby tall towers (CYBER cityLife only).
@@ -1039,17 +1041,18 @@ import { createPostFx } from './postfx.js';
                   const avStep = avenueStep(obs);
                   const isAv = distr === DIST.AVENUE;
                   const zone = cyberNeighborhood(game.seed, x, y);
-                  const isRough = zone === "rough";
+                  const isYellow = zone === "yellow";
+                  const isPurple = zone === "purple";
                   const carHash = hashCell(game.seed ^ 0x51de51de, x, y);
                   let cellHasCar = false;
                   const fxm = avStep > 0 ? (((x % avStep) + avStep) % avStep) : 0;
                   const fym = avStep > 0 ? (((y % avStep) + avStep) % avStep) : 0;
                   const junction = isAv && avStep > 0 && fxm === 0 && fym === 0;
                   const alongX = fym === 0;
-                  // Neon Torii Gate spanning Neon-Core avenue corridors (including
-                  // the downtown gate north of spawn) — mirrors decor/cyber.js.
+                  // Neon Torii Gate spanning avenue corridors (including the
+                  // downtown gate north of spawn) — mirrors decor/cyber.js.
                   const isDowntownGate = isAv && avStep > 0 && x === 0 && y === -avStep;
-                  const isProcGate = isAv && !isRough && !junction && avStep > 0 &&
+                  const isProcGate = isAv && !isYellow && !junction && avStep > 0 &&
                     Math.max(Math.abs(x), Math.abs(y)) > SAFE_RADIUS + 2 &&
                     (((alongX ? fxm : fym) === Math.floor(avStep / 2)) &&
                     (hashCell(game.seed ^ 0x70f11e, x, y) % 100) < 12);
@@ -1128,12 +1131,12 @@ import { createPostFx } from './postfx.js';
                       if (taper < 1) tmpColor.lerp(matHorizon.color, 1 - taper);
                       sandBlocks.setColorAt(bi, tmpColor);
                       bi++;
-                      // glowing metro transit bar (cyan in neon core, amber in rough district)
+                      // glowing metro transit bar (cyan default, amber in yellow pockets, purple in purple pockets)
                       dummy.position.set(sx, 0.78 + gy, sz);
                       dummy.scale.set(0.62, 0.08, 0.14);
                       dummy.updateMatrix();
                       sandGlow.setMatrixAt(pi, dummy.matrix);
-                      sandGlowC.set(isRough ? 0xf59e0b : 0x22d3ee);
+                      sandGlowC.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : 0x22d3ee);
                       if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                       sandGlow.setColorAt(pi, sandGlowC);
                       pi++;
@@ -1234,7 +1237,7 @@ import { createPostFx } from './postfx.js';
                       dummy.scale.set(0.16, 0.1, 0.16);
                       dummy.updateMatrix();
                       sandLamps.setMatrixAt(lmpi, dummy.matrix);
-                      const lPal = isRough ? LAMP_COL_ROUGH : LAMP_COL_NEON;
+                      const lPal = isYellow ? LAMP_COL_YELLOW : isPurple ? LAMP_COL_PURPLE : LAMP_COL_CYBER;
                       sandCarsC.set(lPal[(lampHash >>> 11) % lPal.length]);
                       sandLamps.setColorAt(lmpi, sandCarsC);
                       lmpi++;
@@ -1249,7 +1252,7 @@ import { createPostFx } from './postfx.js';
                       dummy.scale.set(alongX ? 0.5 : 0.1, 0.03, alongX ? 0.1 : 0.5);
                       dummy.updateMatrix();
                       sandMarks.setMatrixAt(mki, dummy.matrix);
-                      sandCarsC.set(isRough ? 0x9a7b4f : 0x22a7c8);
+                      sandCarsC.set(isYellow ? 0x9a7b4f : 0x22a7c8);
                       sandMarks.setColorAt(mki, sandCarsC);
                       mki++;
                     }
@@ -1484,10 +1487,11 @@ import { createPostFx } from './postfx.js';
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
           const lit = 0.45 + 0.55 * s.taper;
           const zone = cyberCity ? cyberNeighborhood(game.seed, s.ax, s.ay) : null;
-          const isRough = zone === "rough";
+          const isYellow = zone === "yellow";
+          const isPurple = zone === "purple";
           if (cyberCity) {
-            sandStructBody.set(isRough ? 0x161a29 : (s.isLandmark ? 0x1e254d : 0x151d36));
-            sandStructEdge.set(isRough ? 0xf59e0b : (s.isLandmark ? 0x22d3ee : 0xa855f7));
+            sandStructBody.set(isYellow ? 0x141826 : (s.isLandmark ? 0x1e254d : 0x151d36));
+            sandStructEdge.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : (s.isLandmark ? 0x22d3ee : 0xec4899));
           } else {
             sandStructBody.set(s.isLandmark ? cpal.border : cpal.body).multiplyScalar(0.55);
             sandStructEdge.set(s.isLandmark ? cpal.head : cpal.border);
@@ -1535,7 +1539,9 @@ import { createPostFx } from './postfx.js';
               dummy.updateMatrix();
               sandStrips.setMatrixAt(si, dummy.matrix);
               if (cyberCity) {
-                sandGlowC.set(isRough ? (((n2 >>> 4) & 1) ? 0xf59e0b : 0xfbbf24) : (((n2 >>> 4) & 1) ? 0xa855f7 : 0x22d3ee));
+                sandGlowC.set(isYellow ? (((n2 >>> 4) & 1) ? 0xf59e0b : 0x22d3ee)
+                  : isPurple ? (((n2 >>> 4) & 1) ? 0xa855f7 : 0xec4899)
+                  : (((n2 >>> 4) & 1) ? 0xec4899 : 0x22d3ee));
               } else {
                 sandGlowC.set(((n2 >>> 4) & 1) ? cpal.border : cpal.head);
               }
@@ -1546,14 +1552,13 @@ import { createPostFx } from './postfx.js';
             }
           }
           // Lit window grids on "grid"-facade towers. In CYBER cityLife,
-          // window tint follows the neighborhood zone: purple/violet/indigo +
-          // cyan/pink near the Tokyo Gate, vs warm yellow/amber in rougher
-          // districts (non-sandbox CYBER parity).
+          // mainly cyan/magenta with occasional purple (near Torii / sight
+          // pockets) and warm yellow (rougher pockets) sprinklings.
           if (skin.glowProps && !isCut && s.facade === "grid") {
             const wSeed = (s.ax * 977 + s.ay * 131) | 0;
-            const baseDens = isRough ? 0.22 : 0.32;
+            const baseDens = isYellow ? 0.25 : 0.32;
             const density = baseDens + ((hashCell(wSeed, 5, 0x88) >>> 3) % 1000) / 1000 * 0.45;
-            const winPal = cyberCity ? (isRough ? WIN_COL_ROUGH : WIN_COL_NEON) : null;
+            const winPal = cyberCity ? (isYellow ? WIN_COL_YELLOW : isPurple ? WIN_COL_PURPLE : WIN_COL_CYBER) : null;
             const baseWinCol = winPal
               ? winPal[(hashCell(wSeed, 9, 0x89) >>> 5) % winPal.length]
               : [cpal.head, cpal.border, cpal.food][(hashCell(wSeed, 9, 0x89) >>> 5) % 3];
@@ -1608,7 +1613,7 @@ import { createPostFx } from './postfx.js';
             dummy.scale.set(0.16, 0.7, 0.16);
             dummy.updateMatrix();
             sandStrips.setMatrixAt(si, dummy.matrix);
-            sandGlowC.set(cyberCity && isRough ? 0xf59e0b : cpal.head);
+            sandGlowC.set(cyberCity && isYellow ? 0xf59e0b : cpal.head);
             sandStrips.setColorAt(si, sandGlowC);
             si++;
           }
@@ -1632,7 +1637,7 @@ import { createPostFx } from './postfx.js';
             dummy.scale.set(0.13, 0.13, 0.13);
             dummy.updateMatrix();
             sandStrips.setMatrixAt(si, dummy.matrix);
-            sandGlowC.set(isRough ? 0xf59e0b : (((hashCell(aSeed, 7, 0x8d) >>> 2) & 1) ? 0x22d3ee : 0xec4899));
+            sandGlowC.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : (((hashCell(aSeed, 7, 0x8d) >>> 2) & 1) ? 0x22d3ee : 0xec4899));
             sandStrips.setColorAt(si, sandGlowC);
             si++;
           }
@@ -1643,7 +1648,9 @@ import { createPostFx } from './postfx.js';
             if (((hashCell(sgSeed, 11, 0x8e) >>> 4) % 1000) < 380) {
               const face = (hashCell(sgSeed, 13, 0x8f) >>> 6) % 4;
               const nBlades = 2 + ((hashCell(sgSeed, 17, 0x90) >>> 8) % 3);
-              const signCols = isRough ? [0xf59e0b, 0xec4899, 0xfbbf24] : [0x22d3ee, 0xec4899, 0xa855f7];
+              const signCols = isYellow ? [0xf59e0b, 0x22d3ee, 0xec4899]
+                : isPurple ? [0xa855f7, 0x22d3ee, 0xec4899]
+                : [0x22d3ee, 0xec4899, 0x6366f1];
               const baseY = s.gy + 0.7 + ((hashCell(sgSeed, 19, 0x91) >>> 10) % 100) / 100 * Math.max(0.4, s.height * 0.35);
               const halfW = s.fw * (0.62 + 0.38 * s.taper) / 2;
               const halfD = s.fh * (0.62 + 0.38 * s.taper) / 2;
@@ -1686,7 +1693,9 @@ import { createPostFx } from './postfx.js';
           if (cyberCity && !isCut && si < SAND_STRIP_MAX - 2 && s.height < 3.6) {
             const rSeed = (s.ax * 149 + s.ay * 83) | 0;
             if (((hashCell(rSeed, 29, 0x93) >>> 5) % 1000) < 420) {
-              const cols = isRough ? [0xf59e0b, 0xfbbf24, 0xec4899] : [0x22d3ee, 0xec4899, 0xa855f7];
+              const cols = isYellow ? [0xf59e0b, 0x22d3ee, 0xec4899]
+                : isPurple ? [0xa855f7, 0x22d3ee, 0xec4899]
+                : [0x22d3ee, 0xec4899, 0x6366f1];
               const col = cols[(hashCell(rSeed, 31, 0x94) >>> 7) % 3];
               const sw = Math.max(0.4, s.fw * (0.62 + 0.38 * s.taper)) * 0.6;
               dummy.position.set(ccx - cx, topY + 0.34, ccz - cz);
@@ -1707,7 +1716,7 @@ import { createPostFx } from './postfx.js';
               dummy.scale.set(Math.max(0.5, s.fw * 0.55), 0.18, 0.12);
               dummy.updateMatrix();
               sandStrips.setMatrixAt(si, dummy.matrix);
-              sandGlowC.set(isRough ? 0xf59e0b : (((rSeed >>> 4) & 1) ? 0x22d3ee : 0xec4899));
+              sandGlowC.set(isYellow ? 0xf59e0b : isPurple ? 0xa855f7 : (((rSeed >>> 4) & 1) ? 0x22d3ee : 0xec4899));
               sandStrips.setColorAt(si, sandGlowC);
               si++;
             }
