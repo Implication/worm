@@ -424,6 +424,28 @@
               </div>
             </div>
           </section>
+          <section data-collapsible-section="ecosystem" data-collapsible-section-label="Ecosystem & Dreams">
+            <div class="w-sec-head">
+              <h3 class="w-head text-xs tx-strong">Ecosystem &amp; Dreams</h3>
+              <button id="collapse-sec-ecosystem" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-ecosystem-body" title="Collapse Ecosystem &amp; Dreams">▾</button>
+            </div>
+            <div class="w-sec-body" id="sec-ecosystem-body">
+              <div class="w-sec-inner">
+                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+                  <button id="btn-eco" type="button" class="w-btn w-full">Ecosystem: On</button>
+                  <button id="btn-species" type="button" class="w-btn w-full disabled:opacity-40" title="Cycle the resident species personality">Species: ▸</button>
+                  <div id="species-blurb" class="text-[11px] font-mono" style="min-height:14px"></div>
+                  <div class="flex items-center gap-2">
+                    <button id="btn-dream" type="button" class="w-btn flex-1 disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
+                    <button id="btn-eco-reset" type="button" class="w-btn flex-1" title="Respawn NPCs, restart the dream timeline, reset meal counters">Reset Eco</button>
+                  </div>
+                  <div id="eco-stats" class="text-[11px] tx-dim font-mono">ecosystem: —</div>
+                  <div id="dream-status" class="text-[11px] tx-dim font-mono">dreams: —</div>
+                  <p class="text-[11px] tx-dim leading-relaxed">Five species warp the pilot's senses and turns — Forager, Cautious, Greedy Sprinter, Scavenger, Apex Glitch-Eater. Sandbox worlds also host one NPC per species and a seeded dream timeline that sweeps weather, palette and the fruit field. Off returns to the vanilla world; your species pick persists across refreshes.</p>
+                </div>
+              </div>
+            </div>
+          </section>
           <section data-collapsible-section="chronicle" data-collapsible-section-label="World Chronicle">
             <div class="w-sec-head">
               <h3 class="w-head text-xs tx-strong">World Chronicle</h3>

@@ -1,13 +1,15 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES, DREAM_REGISTRY } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
+import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
+import { SPECIES_BY_ID } from './species.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
@@ -276,6 +278,11 @@ document.getElementById("btn-pulse").addEventListener("click", () => {
   }
 });
 
+// Dream cycle order for the Force button (worm#67): each press demos the next
+// registry sweep. The click handler lives with the other ecosystem controls.
+const DREAM_CYCLE = Object.keys(DREAM_REGISTRY);
+let dreamIdx = 0;
+
 // Engine source selector: which local model drives the worm. "All" sums
 // both engines' in-flight workers (the default).
 const ENGINE_IDS = ["halogen", "vllm", "all"];
@@ -419,6 +426,34 @@ function updateChroniclePanel() {
   const recent = game.chron.events().slice(-2).reverse();
   loreEl.textContent = recent.length ? "latest: " + recent.map((e) => loreFor(e)).join(" · ") : "";
 }
+
+// Ecosystem + dream status lines (worm#67): same 600 ms cadence as the
+// sandbox stats. Ecosystem is sandbox-only (the NPC population lives in the
+// infinite world); dreams sweep every world, so the status line is global.
+function updateEcoStats() {
+  const el = document.getElementById("eco-stats");
+  if (!el) return;
+  if (!game.ecoEnabled) {
+    el.textContent = "ecosystem: off — vanilla world";
+  } else if (game.sandbox && game.eco) {
+    const alive = game.eco.worms.filter((w) => w.alive).length;
+    const eaten = game.eco.worms.reduce((s, w) => s + w.eaten, 0);
+    el.textContent = `ecosystem: ${alive}/${game.eco.worms.length} NPCs · resident ${game.species} · NPC meals ${eaten} · player meals ${game.speciesEaten}`;
+  } else {
+    el.textContent = `resident ${game.species} · player meals ${game.speciesEaten}`;
+  }
+}
+function updateDreamStatus() {
+  const el = document.getElementById("dream-status");
+  if (!el) return;
+  if (game.dream) {
+    const left = Math.max(0, Math.round((game.dream.endsAt - performance.now()) / 1000));
+    el.textContent = `dream: ${game.dream.def.label} — ${left}s left`;
+  } else {
+    const st = game.dreamScheduler ? game.dreamScheduler.state(performance.now()) : null;
+    el.textContent = `dreams: next sweep ~${st ? Math.round(st.nextInMs / 1000) : "?"}s · fired ${st ? st.count : 0}`;
+  }
+}
 function applySandbox(on, seed) {
   const res = setSandbox(on, seed);
   syncSandboxBtn();
@@ -435,9 +470,81 @@ function applySandbox(on, seed) {
 }
 document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
 document.getElementById("btn-sandbox-seed").addEventListener("click", () => applySandbox(game.sandbox, sandboxSeedValue()));
-setInterval(() => { updateSandboxStats(); updateChroniclePanel(); }, 600);
+
+// Ecosystem controls (Dusk review on PR #75): master toggle, species flip,
+// dream force/clear, reset. Labels track game state; the 600 ms status
+// interval re-syncs so an async dream sweep never leaves a stale label.
+function syncEcoControls() {
+  const ecoBtn = document.getElementById("btn-eco");
+  const spBtn = /** @type {HTMLButtonElement} */ (document.getElementById("btn-species"));
+  const dreamBtn = /** @type {HTMLButtonElement} */ (document.getElementById("btn-dream"));
+  const blurb = document.getElementById("species-blurb");
+  if (ecoBtn) ecoBtn.textContent = `Ecosystem: ${game.ecoEnabled ? "On" : "Off"}`;
+  if (spBtn) {
+    const sp = SPECIES_BY_ID[game.species];
+    spBtn.textContent = game.ecoEnabled && sp ? `Species: ${sp.label} ▸` : "Species: —";
+    spBtn.disabled = !game.ecoEnabled;
+  }
+  if (dreamBtn) {
+    if (game.dream) {
+      dreamBtn.textContent = "Dream: Clear";
+    } else {
+      const nextDef = DREAM_REGISTRY[DREAM_CYCLE[dreamIdx % DREAM_CYCLE.length]];
+      dreamBtn.textContent = `Dream: Force ▸ ${nextDef ? nextDef.label : "next"}`;
+    }
+    dreamBtn.disabled = !game.ecoEnabled;
+  }
+  if (blurb) {
+    const sp = SPECIES_BY_ID[game.species];
+    if (!game.ecoEnabled) {
+      blurb.textContent = "ecosystem off — vanilla world: identity Forager warp, no NPCs, no dream sweeps";
+    } else if (sp) {
+      const picked = game.speciesOverride === game.species ? " · picked" : "";
+      blurb.textContent = `${sp.label} — ${sp.blurb}${picked}`;
+    }
+  }
+}
+document.getElementById("btn-eco").addEventListener("click", () => {
+  const r = setEcoEnabled(!game.ecoEnabled);
+  showToast(r.on
+    ? "Ecosystem on — species warp, NPC population and dream sweeps resume"
+    : "Ecosystem off — vanilla world (Forager identity, no NPCs, no dreams)");
+  sfx.play("ui");
+  syncEcoControls();
+});
+document.getElementById("btn-species").addEventListener("click", () => {
+  const r = cycleSpecies(1);
+  if (r.ok) showToast(`${r.label} — ${r.blurb}`);
+  sfx.play("ui");
+  syncEcoControls();
+});
+// Held sweep → clear; idle → force the next dream in the cycle.
+document.getElementById("btn-dream").addEventListener("click", () => {
+  let r;
+  if (game.dream) {
+    r = clearDream();
+  } else {
+    const id = DREAM_CYCLE[dreamIdx % DREAM_CYCLE.length];
+    r = forceDream(id);
+    if (r.ok) dreamIdx += 1; // a refused force keeps its cycle slot
+  }
+  if (!r.ok && r.reason) showToast(`Dream — ${r.reason}`);
+  sfx.play("ui");
+  syncEcoControls();
+  updateDreamStatus();
+});
+document.getElementById("btn-eco-reset").addEventListener("click", () => {
+  const r = resetEco();
+  showToast(r.on
+    ? `Ecosystem reset — ${r.npcs ? r.npcs + " NPCs respawned · " : ""}dream timeline restarted · meals zeroed`
+    : "Ecosystem reset — world schedule refreshed (ecosystem still off)");
+  sfx.play("ui");
+  syncEcoControls();
+});
+setInterval(() => { updateSandboxStats(); updateChroniclePanel(); updateEcoStats(); updateDreamStatus(); syncEcoControls(); }, 600);
 syncSandboxBtn();
 updateChroniclePanel();
+syncEcoControls();
 
 document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
   game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
@@ -575,6 +682,41 @@ window.__chronicleWorld = (x, y) => ({
   base: cellAt(game.seed, x, y),
   mutated: cellAt(game.seed, x, y, game.chron),
   overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
+});
+
+// Ecosystem & dream hooks (worm#67): headless verification + demo lane.
+// __ecosystem(): sandbox NPC population + per-species telemetry (the #9 A/B
+// bridge data plane — brainVariant tags ride along). __dreamState(): the
+// seeded timeline + active sweep. __dreamForce(id): fire a named sweep now.
+window.__ecosystem = () => (game.eco ? {
+  resident: game.species,
+  playerMeals: game.speciesEaten,
+  telemetry: ecosystemTelemetry(game.eco),
+  summary: ecosystemSummary(game.eco),
+} : null);
+window.__dreamState = () => ({
+  active: game.dream
+    ? { id: game.dream.id, label: game.dream.def.label, endsInMs: Math.max(0, Math.round(game.dream.endsAt - performance.now())) }
+    : null,
+  schedule: game.dreamScheduler ? game.dreamScheduler.state(performance.now()) : null,
+  species: game.species,
+  playerMeals: game.speciesEaten,
+});
+window.__dreamForce = (id) => { const r = forceDream(id); syncEcoControls(); return r; };
+
+// Ecosystem control hooks (Dusk review on PR #75): headless verification of
+// the toggle / species-flip / reset surface.
+window.__ecoToggle = (on) => { const r = setEcoEnabled(on); syncEcoControls(); return r; };
+window.__speciesCycle = (dir) => { const r = cycleSpecies(dir == null ? 1 : dir); syncEcoControls(); return r; };
+window.__ecoReset = () => { const r = resetEco(); syncEcoControls(); return r; };
+window.__ecoState = () => ({
+  enabled: game.ecoEnabled,
+  species: game.species,
+  override: game.speciesOverride,
+  npcs: game.eco ? game.eco.worms.filter((w) => w.alive).length : 0,
+  dreamActive: game.dream ? game.dream.id : null,
+  scheduler: !!game.dreamScheduler,
+  playerMeals: game.speciesEaten,
 });
 
 // Boot

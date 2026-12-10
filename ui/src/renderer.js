@@ -1,6 +1,6 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, sandboxSkin } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS } from './sandbox.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
@@ -602,6 +602,17 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       body.count = 0;
       scene.add(body);
 
+      // Ecosystem NPC pool (worm#67): one instanced mesh shared by the whole
+      // sandbox population — species color rides instanceColor, so five
+      // species cost one draw call. No shadows/glide: background life, not
+      // the player's worm. 160 = 5 worms × max length 18 + headroom.
+      const NPC_MAX = 160;
+      const matNpc = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.08 });
+      const npcBody = new THREE.InstancedMesh(box, matNpc, NPC_MAX);
+      npcBody.frustumCulled = false;
+      npcBody.count = 0;
+      scene.add(npcBody);
+
       const head = new THREE.Mesh(box, matHead);
       head.castShadow = true;
       head.scale.set(0.95, 0.95, 0.95);
@@ -1199,11 +1210,16 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // against the washed-out scene (food already rides fruitHaze).
         glowBase.body = (creatureGlow ? 0.85 : (w.blizzard ? 0.3 : 0.05)) * glowLift;
         matBody.emissiveIntensity = glowBase.body;
-        glowBase.apple = creatureGlow ? 1.7 : (fruitHaze ? 1.35 : 0.55);
+        // Dream-event fruit morph (worm#67): glowMul scales fruit emissives —
+        // Solar Flare ripens bright, Neon Blackout gutters the field. Weather
+        // and mood changes both re-run this function, so a sweep picks the
+        // multiplier up on apply and drops it on resolve.
+        const fruitGlowMul = (game.dream && game.dream.fruit && game.dream.fruit.glowMul) || 1;
+        glowBase.apple = (creatureGlow ? 1.7 : (fruitHaze ? 1.35 : 0.55)) * fruitGlowMul;
         matApple.emissiveIntensity = glowBase.apple;
-        glowBase.lite = creatureGlow ? 1.15 : (fruitHaze ? 0.85 : 0.35);
+        glowBase.lite = (creatureGlow ? 1.15 : (fruitHaze ? 0.85 : 0.35)) * fruitGlowMul;
         matAppleLite.emissiveIntensity = glowBase.lite;
-        matGold.emissiveIntensity = creatureGlow ? 1.2 : (fruitHaze ? 0.9 : 0.4);
+        matGold.emissiveIntensity = (creatureGlow ? 1.2 : (fruitHaze ? 0.9 : 0.4)) * fruitGlowMul;
         headLight.color.set(pal.head);
         // EERIE: the omnidirectional beacon becomes a very dim close rim —
         // the narrow headSpot flashlight cuts the beam through the dark.
@@ -1879,7 +1895,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           moodK += (moodTargetK - moodK) * (1 - Math.exp(-dt * 2.4));
           if (moodTargetK === 0 && moodK < 0.002) moodK = 0;
           if (moodTargetK === 1 && moodK > 0.998) moodK = 1;
-          const m = MOODS[moodId];
+          const m = MOODS[moodId] || DREAM_MOODS[moodId];
           if (moodK > 0 && m) {
             pal = blendInto(palScratch, themePal, m.palette, moodK);
             blendInto(atmScratch, themeAtm, m.atmosphere, moodK);
@@ -2044,6 +2060,39 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         if (body.instanceColor) body.instanceColor.needsUpdate = true;
         // Phase-through ghosts ride the segments just placed (segPos fresh).
         updatePhaseGhosts(ts);
+
+        // Ecosystem NPC worms (worm#67, sandbox only): the population shares
+        // one instanced pool; species color per instance, heads lifted +
+        // brightened so the world reads as creatures, not debris. Direct
+        // placement (no glide) — they step at tick cadence in the background.
+        if (game.sandbox && game.eco) {
+          let npcCount = 0;
+          for (const w of game.eco.worms) {
+            if (!w.alive) continue;
+            const len = w.segments.length;
+            for (let i = 0; i < len && npcCount < NPC_MAX; i++) {
+              const seg = w.segments[i];
+              const isHead = i === 0;
+              const t = i / Math.max(1, len - 1);
+              const s = isHead ? 0.9 : 0.7 - 0.25 * t;
+              dummy.position.set(seg.x - cx, s * 0.5 + (isHead ? 0.05 : 0), seg.y - cz);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(s, s, s);
+              dummy.updateMatrix();
+              npcBody.setMatrixAt(npcCount, dummy.matrix);
+              tmpColor.set(w.color);
+              if (isHead) tmpColor.lerp(WHITE, 0.3);
+              else tmpColor.multiplyScalar(1 - 0.35 * t);
+              npcBody.setColorAt(npcCount, tmpColor);
+              npcCount++;
+            }
+          }
+          npcBody.count = npcCount;
+          npcBody.instanceMatrix.needsUpdate = true;
+          if (npcBody.instanceColor) npcBody.instanceColor.needsUpdate = true;
+        } else if (npcBody.count !== 0) {
+          npcBody.count = 0;
+        }
 
         // Neural-link spine: pulsing energy strip along the worm's back.
         if (isCyber && bodyCount > 0) {
@@ -2385,7 +2434,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           haloFogPunch: !glowMat.fog,
         }),
         setMood(id) {
-          if (id !== null && !MOODS[id]) return false;
+          // Dream-event sweeps (worm#67) ride the same blend machinery as
+          // reactive moods: DREAM_MOODS entries have the palette/atmosphere
+          // shape and are validated here too.
+          if (id !== null && !MOODS[id] && !DREAM_MOODS[id]) return false;
           moodId = id;
           moodTargetK = id ? 1 : 0;
           return moodId;

@@ -89,6 +89,7 @@ export function initReactive(opts = {}) {
   let lastEvent = null;
   let reactions = 0;
   let moodTimer = 0;     // holds the severity mood, then fades back to theme
+  let heldMood = null;   // the mood THIS reaction set (self-clear guard)
 
   function captureBaseline() {
     const v = vox();
@@ -100,12 +101,17 @@ export function initReactive(opts = {}) {
 
   function restoreBaseline() {
     if (!baseline) return;
-    g.env.weather = baseline.weather;
-    syncWeatherPill(baseline.weather);
     const v = vox();
-    if (v && v.scene && v.scene.fog && baseline.fog) v.scene.fog.color.set(baseline.fog);
-    clearTimeout(moodTimer);
-    if (v && v.setMood) v.setMood(null);
+    // A dream sweep (worm#67) owns the morph while it holds — its resolve
+    // restores the true baseline. A reactive capture taken mid-sweep would
+    // stomp the sweep's weather; skip the restore and let the sweep land.
+    if (!g.dream) {
+      g.env.weather = baseline.weather;
+      syncWeatherPill(baseline.weather);
+      if (v && v.scene && v.scene.fog && baseline.fog) v.scene.fog.color.set(baseline.fog);
+      clearTimeout(moodTimer);
+      if (v && v.setMood) v.setMood(null);
+    }
     baseline = null;
     syncFrame();
   }
@@ -121,6 +127,11 @@ export function initReactive(opts = {}) {
   function react(evt) {
     lastEvent = evt;
     if (!enabled) return;                  // OFF: the bus logged it; the world ignores it
+    // Dream events (worm#67) own the morph: the bus still logs them, but
+    // reactive reactions never touch a dream-sourced event — not mid-sweep
+    // (g.dream holds) and not on resolve (the dream's own baseline swap
+    // lands cleanly instead of being re-stacked with AURORA/THINKING).
+    if (evt.source === "dream" || g.dream) return;
     if (g.env.theme !== "CYBER") return;   // CYBER-first; other themes subscribe later
     const r = REACTIONS[evt.severity] || REACTIONS.info;
     const v = vox();
@@ -135,10 +146,15 @@ export function initReactive(opts = {}) {
     // toward the severity mood and holds, then fades back to the theme.
     if (r.mood && v.setMood) {
       v.setMood(r.mood);
+      heldMood = r.mood;
       clearTimeout(moodTimer);
       moodTimer = setTimeout(() => {
         const vx = vox();
-        if (vx && vx.setMood) vx.setMood(null);
+        // Only clear the mood if it is still ours — a dream sweep (or a newer
+        // reaction) may own the blend now; clobbering it would cut a sweep
+        // short mid-hold.
+        if (vx && vx.setMood && vx.mood && vx.mood.id === heldMood) vx.setMood(null);
+        heldMood = null;
       }, r.holdMs);
     }
     if (g.worm && g.worm.length && r.bursts) {

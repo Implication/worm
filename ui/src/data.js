@@ -209,6 +209,80 @@ const MOODS = {
     atmosphere: { sun: "#fca5a5", sunI: 1.15, amb: "#450a0a", ambI: 0.60, fill: "#dc2626", fillI: 0.36 },
   },
 };
+// ---------------------------------------------------------------------------
+// Dream events (issue #67). Rare world-spanning sweeps: the scheduler in
+// dreams.js picks one on a seeded deterministic timeline (~90 s each) and the
+// wiring in game.js applies the morph with NO user input, then resolves back
+// to the captured baseline. Each entry is a full morph descriptor:
+//   weather     — WEATHER_REGISTRY key applied for the sweep (restored after)
+//   mood        — palette + atmosphere blend targets (same shape as MOODS —
+//                 fog stays weather-owned per the renderer's mood contract,
+//                 so atmospheres carry color + light intensities only;
+//                 DREAM_MOODS below is the renderer-facing view)
+//   audio       — synth rig override ({synth, scale, base, fx, death}); synth
+//                 keys must exist in SYNTH_PROFILES (audio-profiles.js) — the
+//                 golden-locked voices are referenced, never modified
+//   fruit       — behavior morph: spawnMul (target-count multiplier),
+//                 drift (per-tick probability of re-homing one fruit — a
+//                 migration wave, not a synchronous jump),
+//                 glitch (per-tick chance one fruit teleports),
+//                 glowMul (fruit emissive multiplier)
+// Adding a dream = adding one entry here (scheduler + validation tests pick
+// it up automatically).
+// ---------------------------------------------------------------------------
+const DREAM_REGISTRY = {
+  SOLAR_FLARE: {
+    id: "SOLAR_FLARE", label: "Solar Flare",
+    blurb: "A corona of warm light floods the world — fruit ripens twice as fast.",
+    durationMs: 90000,
+    weather: "EMBERFALL",
+    mood: {
+      palette: { bg: "#1a0e02", grid: "#3a2408", head: "#fde68a", body: "#f59e0b", food: "#fff7d6", rock: "#57432a", border: "#fb923c" },
+      atmosphere: { sun: "#ffd9a0", sunI: 1.25, amb: "#4a2c10", ambI: 0.72, fill: "#fb923c", fillI: 0.34 },
+    },
+    audio: { synth: "membrane", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.22, del: 0.08 }, death: "rumble" },
+    fruit: { spawnMul: 2, glowMul: 1.8 },
+  },
+  NEON_BLACKOUT: {
+    id: "NEON_BLACKOUT", label: "Neon Blackout",
+    blurb: "The grid browns out — neon gutters, fruit goes scarce, the city holds its breath.",
+    durationMs: 90000,
+    weather: "FOG",
+    mood: {
+      palette: { bg: "#020408", grid: "#0a1220", head: "#155e75", body: "#1e293b", food: "#334155", rock: "#0f172a", border: "#164e63" },
+      atmosphere: { sun: "#334155", sunI: 0.5, amb: "#0b1220", ambI: 0.35, fill: "#0ea5e9", fillI: 0.12 },
+    },
+    audio: { synth: "eerie", scale: [0, 3, 5, 7, 10], base: "A2", fx: { rev: 0.6, del: 0.4 }, death: "glitch" },
+    fruit: { spawnMul: 0.5, glowMul: 0.35 },
+  },
+  BLOSSOM_MIGRATION: {
+    id: "BLOSSOM_MIGRATION", label: "Blossom Migration",
+    blurb: "A warm front of petals crosses the world — and the fruit migrates with it.",
+    durationMs: 90000,
+    weather: "PETALS",
+    mood: {
+      palette: { bg: "#160b14", grid: "#2c1626", head: "#f9a8d4", body: "#c4b5fd", food: "#fbcfe8", rock: "#3f2a3d", border: "#f0abfc" },
+      atmosphere: { sun: "#ffe4f1", sunI: 1.15, amb: "#3a2030", ambI: 0.70, fill: "#f0abfc", fillI: 0.28 },
+    },
+    audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "G4", fx: { rev: 0.5, del: 0.2 }, death: "pluckDown" },
+    fruit: { spawnMul: 1.5, drift: 0.02 },
+  },
+  GLITCH_ECLIPSE: {
+    id: "GLITCH_ECLIPSE", label: "Glitch Eclipse",
+    blurb: "An eclipse of corrupted light — matter stutters and fruit teleports through the static.",
+    durationMs: 90000,
+    weather: "STORM",
+    mood: {
+      palette: { bg: "#05010d", grid: "#1b0530", head: "#22d3ee", body: "#6d28d9", food: "#34d399", rock: "#2a1042", border: "#a3e635" },
+      atmosphere: { sun: "#a5f3fc", sunI: 0.9, amb: "#241040", ambI: 0.55, fill: "#a855f7", fillI: 0.40 },
+    },
+    audio: { synth: "square", scale: [0, 3, 6, 7, 10], base: "C4", fx: { rev: 0.3, del: 0.35 }, death: "glitch" },
+    fruit: { spawnMul: 1, glitch: 0.06 },
+  },
+};
+// Renderer-facing view: dream id -> mood blend target (same shape MOODS uses,
+// so setMood("SOLAR_FLARE") rides the existing palette-blend machinery).
+const DREAM_MOODS = Object.fromEntries(Object.entries(DREAM_REGISTRY).map(([k, v]) => [k, v.mood]));
 // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
 const FRUIT_SHAPES = {
   apple:  [[0.52, 0.48, 0.52, 0, 0.30, 0, "food"], [0.30, 0.22, 0.30, 0.06, 0.58, 0.02, "lite"], [0.08, 0.18, 0.08, -0.02, 0.70, 0, "stem"], [0.18, 0.06, 0.12, 0.14, 0.68, 0, "leaf"]],
@@ -370,4 +444,4 @@ const WORLD_CUES = [
   [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
 ];
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_THEMES, SANDBOX_SKINS, sandboxSkin };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_THEMES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS };
