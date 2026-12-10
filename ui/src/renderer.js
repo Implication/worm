@@ -1,13 +1,14 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
-// Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, sandboxSkin } from './data.js';
+// Engine only (worm#59): theme identity lives in the ThemeCartridge layer
+// (src/themes) — this file knows the grid, the worm, weather physics and the
+// draw loop, and never compares theme ids. Theme decor + shared rigs are
+// modules (src/decor, src/rigs); theme cartridges bind them to a theme.
+import { COLS, ROWS, DIRS, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS } from './sandbox.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { showToast } from './toast.js';
-import { buildThemeDecor } from './decor/index.js';
-import { createCyberRig } from './rigs/cyber.js';
-import { createCityLife } from './rigs/citylife.js';
+import { cartridgeFor, emptyTownContract } from './themes/index.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
@@ -21,8 +22,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
     let rendererMode = "2d";   // flips to "3d" once initVoxel3D() succeeds
     let voxel3D = null;
 
-    // THEME_PALETTES / THEME_ATMOSPHERE are derived from THEME_REGISTRY (section
-    // 1), so this renderer picks up new themes automatically.
+    // Palette/atmosphere/skins/audio all flow through the active theme
+    // cartridge (src/themes), so this renderer picks up new themes without
+    // a code change here.
 
     function setRendererBadge(text) {
       const badge = document.getElementById("renderer-badge");
@@ -230,12 +232,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       function rebuildSandWindow(hx, hy) {
         ensureSandStream();
         const x0 = hx - SAND_HALF, y0 = hy - SAND_HALF;
-        // The ground/skin template is per-theme data (SANDBOX_SKINS in
-        // data.js): CYBER's neon-grid treatment today, plain fallback for any
-        // theme enabled later. Skins change looks only — collision comes from
-        // sandbox.js no matter the skin.
-        const skin = sandboxSkin(game.env.theme);
-        const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        // The ground/skin template is per-theme cartridge data (sandboxSkin
+        // on the ThemeCartridge): CYBER's neon-grid treatment today, plain
+        // fallback for any theme enabled later. Skins change looks only —
+        // collision comes from sandbox.js no matter the skin.
+        const skin = activeCart.sandboxSkin;
+        const cpal = activeCart.palette;
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
         let gi = 0;
@@ -290,6 +292,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         let bi = 0, pi = 0;
         sandOvCount = 0;
         for (const ch of sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN)) {
+          // Theme cartridge gets a procedural pass over the chunk before the
+          // engine instances it (worm#59): collision tags, prop kinds and
+          // tints may be rewritten in place. Default: no-op.
+          activeCart.generateChunk(game.seed, ch.cx, ch.cy, ch);
           for (let ly = 0; ly < CHUNK; ly++) {
             for (let lx = 0; lx < CHUNK; lx++) {
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
@@ -617,6 +623,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       headSpot.castShadow = false;
       scene.add(headSpot, headSpot.target);
 
+      // Active theme cartridge (worm#59): the single source of theme identity
+      // for the whole renderer. Swapped in applyWorldLook when the theme
+      // changes; everything theme-specific (palette, atmosphere, sandbox
+      // skin, arena decor, rig) flows through it.
+      let activeCart = cartridgeFor(game.env.theme);
+
       // ---- Phase-through effect (sandbox): pooled hologram ghosts ----------
       // Segments standing on phase-zone cells (solid district blocks +
       // cell-occupying props) render a themed phase state instead of the
@@ -635,7 +647,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       const phaseCellObjs = [];
       for (let i = 0; i < PHASE_MAX; i++) phaseCellObjs.push({ x: 0, y: 0 });
       const phaseTintC = new THREE.Color();
-      let phaseCfg = sandboxSkin(game.env.theme).phase;
+      let phaseCfg = activeCart.sandboxSkin.phase;
       let phaseGhostCount = 0;
       let phaseClockTs = 0;                 // stutter clock, frozen while paused/game-over
       let phaseSkinKey = "";
@@ -670,7 +682,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         const key = game.env.theme;
         if (key === phaseSkinKey) return;
         phaseSkinKey = key;
-        const ph = sandboxSkin(key).phase;
+        const ph = activeCart.sandboxSkin.phase;
         for (const g of phasePool) {
           g.core.material.color.set(ph.color);
           g.wire.material.color.set(ph.wire || ph.color);
@@ -682,7 +694,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // phaseCells (all pooled). Pure world read — safe between frames, so
       // sandboxDebug()/probes always see fresh state.
       function refreshPhaseFlags() {
-        phaseCfg = sandboxSkin(game.env.theme).phase;
+        phaseCfg = activeCart.sandboxSkin.phase;
         phaseTintC.set(phaseCfg.color);
         phaseFlag.fill(0);
         phaseIdx.length = 0;
@@ -991,14 +1003,18 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       let rainCount = 0, rainSpeed = 6, flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, fillMul = 1, wetFillI = 0;
       // EERIE emergency strobe: rare deep-crimson wash timer (brokenCity only).
       let strobeOn = false, strobeEnv = 0, nextStrobeAt = 0;
-      // Vegas lit-snow pockets (SNOW/SNOWSTORM, CYBER): localized hotspots at
-      // landmark spots — an upward cool-white light cone plus dense bright
-      // artificial snow falling inside it onto the street below. Glowing
-      // winter pockets inside the dark neon city, never general sky
-      // brightening. Fully preallocated (3 cone meshes sharing one geometry +
-      // one instanced flake pool), gated by the registry `pockets` flag and
-      // hidden the instant the weather leaves it.
-      const POCKET_SPOTS = [[5.5, -20.2], [0, -10.9], [-11, -16.2]]; // avenue at the torii, portal cross street, tallest-tower base (east side, clear footprint)
+      // Vegas lit-snow pockets (SNOW/SNOWSTORM, themes with landmark light
+      // spots): localized hotspots — an upward cool-white light cone plus
+      // dense bright artificial snow falling inside it onto the street below.
+      // Glowing winter pockets inside the dark neon city, never general sky
+      // brightening. The pool is theme-agnostic (worm#59): a fixed cap of
+      // cones sharing one geometry + one instanced flake pool; the active
+      // spot list comes from the cartridge's TownContract.lights, gated by
+      // the registry `pockets` flag and hidden the instant the weather leaves
+      // it. Spot flake state seeds lazily per spot, in spot order, so the
+      // init theme's Math.random consumption matches the pre-cartridge
+      // renderer exactly.
+      const MAX_POCKET_SPOTS = 8;
       const POCKET_PER = 54;
       const POCKET_H = 5.2;   // cone height
       const POCKET_R = 1.5;   // cone top radius (narrows to 0.3 at the base)
@@ -1008,24 +1024,31 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       pocketGroup.visible = false;
       scene.add(pocketGroup);
       const pocketConeGeo = new THREE.CylinderGeometry(POCKET_R, 0.3, POCKET_H, 14, 1, true);
-      for (const [px, pz] of POCKET_SPOTS) {
+      const pocketCones = [];
+      for (let i = 0; i < MAX_POCKET_SPOTS; i++) {
         const cone = new THREE.Mesh(pocketConeGeo, matPocketCone);
-        cone.position.set(px, POCKET_H / 2 - 0.4, pz);
+        cone.visible = false;
         pocketGroup.add(cone);
+        pocketCones.push(cone);
       }
-      const pocketFlakes = new THREE.InstancedMesh(box, matPocketFlake, POCKET_SPOTS.length * POCKET_PER);
+      const pocketFlakes = new THREE.InstancedMesh(box, matPocketFlake, MAX_POCKET_SPOTS * POCKET_PER);
       pocketFlakes.frustumCulled = false;
       pocketFlakes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      pocketFlakes.count = 0;
       pocketGroup.add(pocketFlakes);
       const pocketState = [];
-      {
-        // Seed matrices off-screen at zero scale: a stray visibility toggle
-        // can never show unit cubes at the origin.
+      let pocketSeeded = 0;     // spots seeded into pocketState (grows only)
+      let pocketActive = 0;     // spots the active contract declares (capped at MAX)
+      let pocketSpots = [];     // active contract's spot list ([x, z] pairs)
+      // Seed flake state for spots [from, to). Matrices start off-screen at
+      // zero scale: a stray visibility toggle can never show unit cubes at
+      // the origin.
+      function seedPocketSpots(from, to) {
         dummy.position.set(0, -50, 0);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(0.001, 0.001, 0.001);
         dummy.updateMatrix();
-        for (let p = 0; p < POCKET_SPOTS.length; p++) {
+        for (let p = from; p < to; p++) {
           for (let i = 0; i < POCKET_PER; i++) {
             pocketFlakes.setMatrixAt(p * POCKET_PER + i, dummy.matrix);
             pocketState.push({
@@ -1036,7 +1059,20 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             });
           }
         }
+        pocketSeeded = to;
         pocketFlakes.instanceMatrix.needsUpdate = true;
+      }
+      // Place the contract's spots: cones ride the spot list, the flake count
+      // tracks the active spots.
+      function applyPocketSpots() {
+        for (let i = 0; i < MAX_POCKET_SPOTS; i++) {
+          const cone = pocketCones[i];
+          if (i < pocketActive) {
+            cone.position.set(pocketSpots[i][0], POCKET_H / 2 - 0.4, pocketSpots[i][1]);
+            cone.visible = true;
+          } else cone.visible = false;
+        }
+        pocketFlakes.count = pocketActive * POCKET_PER;
       }
       // Weather/mote volume origin (world x/z): 0 in the arena; follows the
       // head in sandbox so motes stream with the worm instead of being left
@@ -1153,7 +1189,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // The palette/emissions currently on screen: theme colors, or a mood
       // blend while reactive events hold. updateCreatureGlow reads this so
       // worm/food emissives follow the morph instead of fighting it.
-      let livePal = THEME_PALETTES.CYBER;
+      let livePal = activeCart.palette;
       // Base emissive intensities, set by updateCreatureGlow on theme/weather
       // changes. The render loop lifts them with camera distance (zoomed-out
       // readability) — stored as absolutes so the per-frame lift never
@@ -1171,7 +1207,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // treatment; creatureGlow (eerie/dark) already covers its own case.
         fruitHaze = !creatureGlow && (!!w.residue || (w.fogMul || 1) >= 1.5);
         const wetSheen = w.residue === "wet" || w.residue === "lava";
-        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        const pumpkin = activeCart.headStyle === "pumpkin";
         // Animatronic horror pass (brokenCity): tarnished bruised shell,
         // hollow dark sockets with pinpoint glow pupils, sickly muted
         // emissives. Everything below recomputes from the palette/registry
@@ -1357,10 +1393,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // streamed void.
         const nearOrigin = !game.sandbox || !game.worm.length ||
           Math.hypot(game.worm[0].x - cx, game.worm[0].y - cz) < 40;
-        const on = !!w.pockets && game.env.theme === "CYBER" && nearOrigin;
+        // Theme gate is now contract-driven (worm#59): a theme with landmark
+        // light spots gets pockets; themes without them never do.
+        const on = !!w.pockets && pocketActive > 0 && nearOrigin;
         if (pocketGroup.visible !== on) pocketGroup.visible = on;
         if (!on) return;
-        const n = pocketState.length;
+        const n = pocketActive * POCKET_PER;
         for (let i = 0; i < n; i++) {
           const p = pocketState[i];
           p.y -= p.v * dt;
@@ -1369,7 +1407,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             p.a = Math.random() * Math.PI * 2;
             p.rf = Math.sqrt(Math.random()) * 0.85;
           }
-          const spot = POCKET_SPOTS[p.p];
+          const spot = pocketSpots[p.p];
           const rr = (0.3 + (POCKET_R - 0.3) * (p.y / POCKET_H)) * p.rf;
           dummy.position.set(
             spot[0] + Math.cos(p.a) * rr + Math.sin(ts * 0.0021 + p.ph) * 0.06,
@@ -1462,10 +1500,13 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
       const occ = new Uint8Array(GROUND_N);
-      const trailEnergy = new Float32Array(GROUND_N); // CYBER reactive-floor decay field
-      const ripples = [];  // expanding square shockwaves (eat / death)
-      const cyberTrail = new THREE.Color("#22d3ee");
-      const cyberTrace = new THREE.Color("#155e75");
+      // Active cartridge rig + arena contract (worm#59): the rig owns every
+      // theme-specific runtime layer (reactive floor, neural spine, ambient
+      // actors); the contract exposes the decor registries the engine treats
+      // generically. Both stand up in applyWorldLook / the init cartridge
+      // block below.
+      let activeRig = null;
+      let townContract = emptyTownContract();
       let appliedTheme = "", appliedWalls = "";
       const gridA = new THREE.Color(), gridB = new THREE.Color();
       // Mood morph state: severity palettes (MOODS) blend over the active
@@ -1557,7 +1598,6 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       scene.add(decorGroup);
       const decorMats = [];
       const decorMatCache = new Map();
-      let builtDecor = "";
 
       function dmat(color, emissive, ei) {
         const k = color + "|" + (emissive || "") + "|" + (ei || 0);
@@ -1592,11 +1632,25 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         return m;
       }
 
-      // ---- Theme rigs (src/rigs/*) ----------------------------------------
-      // Meshes and per-frame animation for CYBER live in modules; the renderer
-      // owns the shared box/dummy/tmpColor and passes them in as ctx.
-      const cyberRig = createCyberRig(THREE, { box, dummy, scene, game, cx, cz, head, BODY_MAX });
-      const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz });
+      // ---- Cartridge contexts + init rig (worm#59) -------------------------
+      // Stable pools the theme cartridges build with. The decor ctx feeds
+      // buildArenaDecor; the rig ctx feeds createRig (theme-owned worm
+      // attachments & ambient actors). The init theme's cartridge stands up
+      // here — the same construction stream position the pre-cartridge
+      // renderer used for its rigs, so random consumption is unchanged.
+      const decorCtx = { db, THREE, box, dummy, decorGroup, decorMats, tmpColor };
+      const rigCtx = { THREE, box, dummy, scene, game, cx, cz, head, BODY_MAX, tmpColor, segPos, burst, eerieHash };
+      townContract = activeCart.buildArenaDecor(decorCtx) || emptyTownContract();
+      pocketSpots = townContract.lights || [];
+      pocketActive = Math.min(pocketSpots.length, MAX_POCKET_SPOTS);
+      if (pocketSeeded < pocketActive) seedPocketSpots(pocketSeeded, pocketActive);
+      applyPocketSpots();
+      activeRig = activeCart.createRig ? activeCart.createRig(THREE, rigCtx, townContract) : null;
+
+      // ---- Shared weather/season rigs (src/rigs/*) -------------------------
+      // Multi-theme, self-gating modules the engine drives every frame —
+      // not cartridge-owned (fireworks: JULY4/NEWYEAR bursts; skyClouds:
+      // CYBER/MATRIX decks; hurricane: storm chases; weatherFx: all weathers).
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
@@ -1611,21 +1665,30 @@ import { createWeatherFx } from './rigs/weatherfx.js';
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem("worm-clouds") !== "0"); } catch (e) { /* private mode */ }
 
-      function buildDecor(themeId) {
-        if (themeId === builtDecor) return;
-        builtDecor = themeId;
-        for (const m of decorMats) m.dispose();
-        decorMats.length = 0;
-        decorMatCache.clear();
-        decorGroup.clear();
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor });
-      }
-
       function applyWorldLook() {
-        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-        const atm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
+        const cart = cartridgeFor(game.env.theme);
         appliedTheme = game.env.theme;
         appliedWalls = game.env.walls;
+        if (cart !== activeCart) {
+          // Theme cartridge swap (worm#59): tear down the outgoing rig,
+          // recycle the decor pools, build the new theme's arena decor +
+          // contract, then stand up the incoming rig. Cartridge identity is
+          // the only theme gate the renderer core knows.
+          if (activeRig) { activeRig.dispose(); activeRig = null; }
+          for (const m of decorMats) m.dispose();
+          decorMats.length = 0;
+          decorMatCache.clear();
+          decorGroup.clear();
+          townContract = cart.buildArenaDecor(decorCtx) || emptyTownContract();
+          pocketSpots = townContract.lights || [];
+          pocketActive = Math.min(pocketSpots.length, MAX_POCKET_SPOTS);
+          if (pocketSeeded < pocketActive) seedPocketSpots(pocketSeeded, pocketActive);
+          applyPocketSpots();
+          activeRig = cart.createRig ? cart.createRig(THREE, rigCtx, townContract) : null;
+          activeCart = cart;
+        }
+        const pal = cart.palette;
+        const atm = cart.atmosphere;
         curAtm = atm;
         livePal = pal;
         baseFog = atm.fog;
@@ -1639,7 +1702,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         gridB.set(pal.grid).multiplyScalar(0.78);
         matHorizon.color.set(pal.grid).multiplyScalar(0.5);
         matWall.color.set(pal.border);
-        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        const pumpkin = activeCart.headStyle === "pumpkin";
         matHead.color.set(pumpkin ? "#f97316" : pal.head);
         head.scale.set(pumpkin ? 1.05 : 0.95, pumpkin ? 0.88 : 0.95, pumpkin ? 1.05 : 0.95);
         pumpkinStem.visible = pumpkin;
@@ -1652,9 +1715,6 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         matAppleLite.emissive.set(pal.food);
         glowMat.color.set(pal.food);
         walls.visible = !game.sandbox && game.env.walls === "SOLID";
-        const isCyber = game.env.theme === "CYBER";
-        cyberRig.group.visible = isCyber;
-        cyberRig.headRig.visible = isCyber;
 
         moteMode = atm.motes;
         for (let i = 0; i < MOTE_MAX; i++) {
@@ -1667,7 +1727,6 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         }
         if (motes.instanceColor) motes.instanceColor.needsUpdate = true;
 
-        buildDecor(game.env.theme);
         applyWeatherLook();
       }
 
@@ -1697,11 +1756,12 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         dustDirty = true;
         // Big bursts (eat / death) kick off a floor ripple; sparks don't.
         // (Arena floor only — the sandbox window has no trail/ripple field.)
-        if (power >= 0.9 && !game.sandbox) ripples.push({ x: gx, y: gy, t: performance.now() });
+        // The ripple field itself is cartridge-owned (worm#59).
+        if (power >= 0.9 && !game.sandbox && activeRig && activeRig.addRipple) activeRig.addRipple(gx, gy);
       }
 
       function death(seg) {
-        const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const pal = activeCart.palette;
         burst(seg.x, seg.y, pal.head, 16, 1.5);
         burst(seg.x, seg.y, pal.body, 12, 1.2);
         cam.shake = 0.9;
@@ -1710,7 +1770,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       function chew() {
         chewUntil = performance.now() + 380;
-        cyberRig.state.surgeUntil = performance.now() + 520;
+        // Chew feedback (spine surge) is cartridge-owned (worm#59).
+        if (activeRig && activeRig.onChew) activeRig.onChew();
       }
 
       // Face animation: blink timer, pupil tracking toward the nearest fruit
@@ -1868,8 +1929,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           const hCell = game.worm[0];
           decorGroup.visible = !hCell || Math.hypot(hCell.x - cx, hCell.y - cz) < 40;
         }
-        const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-        const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
+        const themePal = activeCart.palette;
+        const themeAtm = activeCart.atmosphere;
         let pal = themePal;
         // Mood morph: animate the blend toward the held severity palette (or
         // back to the theme), then repaint the one-shot look targets. The
@@ -1896,7 +1957,6 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // Occupancy for per-block ambient occlusion: occupants darken their own
         // tile plus the four neighbors (Minecraft-style smooth contact shading).
         // Arena-only: the sandbox ground window shades itself at rebuild time.
-        const isCyber = game.env.theme === "CYBER";
         if (!sandOn) {
           occ.fill(0);
           const mark = (x, y, v) => {
@@ -1915,31 +1975,13 @@ import { createWeatherFx } from './rigs/weatherfx.js';
           markAll(game.foods);
           markAll(game.worm);
 
-          // CYBER reactive floor: decay the trail field, deposit under the head,
-          // expand eat/death ripples as square wavefronts.
-          if (isCyber) {
-            const decay = Math.exp(-dt / 0.22);
-            for (let i = 0; i < GROUND_N; i++) trailEnergy[i] = trailEnergy[i] > 0.004 ? trailEnergy[i] * decay : 0;
-            if (game.worm.length) {
-              const h0 = game.worm[0];
-              if (h0.x >= 0 && h0.x < COLS && h0.y >= 0 && h0.y < ROWS) trailEnergy[h0.y * COLS + h0.x] = 1;
-            }
-            for (let r = ripples.length - 1; r >= 0; r--) {
-              const rp = ripples[r];
-              const rad = (ts - rp.t) / 90;
-              if (rad > 5) { ripples.splice(r, 1); continue; }
-              const ring = Math.max(1, Math.floor(rad));
-              for (let dy = -ring; dy <= ring; dy++) {
-                for (let dx = -ring; dx <= ring; dx++) {
-                  if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                  const gx = rp.x + dx, gy = rp.y + dy;
-                  if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
-                  const e = 1 - rad / 5;
-                  if (e > trailEnergy[gy * COLS + gx]) trailEnergy[gy * COLS + gx] = e;
-                }
-              }
-            }
-          }
+          // Reactive floor + ripples ride the cartridge rig (worm#59):
+          // decay the trail field, deposit under the head, expand eat/death
+          // ripples as square wavefronts.
+          if (activeRig && activeRig.updateFloor) activeRig.updateFloor(dt, ts);
+          // Theme per-tile tint hook (worm#59): circuit traces, grates and
+          // the reactive trail ride the cartridge; hoisted for the hot loop.
+          const tintTile = activeRig && activeRig.tintGroundTile ? activeRig.tintGroundTile : null;
 
           for (let y = 0; y < ROWS; y++) {
             for (let x = 0; x < COLS; x++) {
@@ -1948,15 +1990,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
               const o = occ[i];
               if (o === 2) tmpColor.multiplyScalar(0.62);
               else if (o === 1) tmpColor.multiplyScalar(0.85);
-              if (isCyber) {
-                // Circuit traces + grates baked into the tile hash, plus the
-                // worm's fading neon trail (hot near the head, cool as it dies).
-                const hsh = ((x * 73856093) ^ (y * 19349663)) >>> 0;
-                if ((hsh & 15) === 0) tmpColor.lerp(cyberTrace, 0.3);
-                else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
-                const te = trailEnergy[i];
-                if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
-              }
+              if (tintTile) tintTile(i, x, y, tmpColor);
               // Melt the outermost tiles toward the horizon color so the field
               // reads as an island in an open world rather than a boxed board.
               const edge = Math.min(x, COLS - 1 - x, y, ROWS - 1 - y);
@@ -2045,49 +2079,9 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // Phase-through ghosts ride the segments just placed (segPos fresh).
         updatePhaseGhosts(ts);
 
-        // Neural-link spine: pulsing energy strip along the worm's back.
-        if (isCyber && bodyCount > 0) {
-          const surge = ts < cyberRig.state.surgeUntil ? 0.8 : 0;
-          let si = 0;
-          for (let i = 1; i < n && si < BODY_MAX; i++) {
-            const sp = segPos[i];
-            if (!sp) continue;
-            const t = i / Math.max(1, n - 1);
-            const s = 0.84 - 0.3 * t;
-            dummy.position.set(sp.x, s + 0.03, sp.z);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.14, 0.05, s * 0.62);
-            dummy.updateMatrix();
-            cyberRig.spine.setMatrixAt(si, dummy.matrix);
-            if (wormEerie) {
-              // Failing exposed wiring: dead stretches, sickly crimson /
-              // pale-white flicker, rare overbright spark moments — stepped
-              // hashes, never the smooth cyan wave.
-              const hsh = eerieHash((((ts * 0.02 + i * 13) | 0) * 131 + i * 911) | 0);
-              if (hsh < 0.5) tmpColor.setRGB(0.05, 0.07, 0.06);        // dead wire
-              else if (hsh < 0.78) tmpColor.setRGB(0.5, 0.1, 0.12);    // sickly crimson
-              else if (hsh < 0.95) tmpColor.setRGB(0.62, 0.66, 0.55);  // pale sickly white
-              else tmpColor.setRGB(1.5, 1.45, 1.2);                    // spark arc
-            } else {
-              const wave = 0.3 + 0.7 * Math.max(0, Math.sin(ts * 0.006 - i * 0.55)) + surge;
-              tmpColor.setRGB(0.13 * wave, 0.83 * wave, 0.93 * wave);
-            }
-            cyberRig.spine.setColorAt(si, tmpColor);
-            si++;
-          }
-          cyberRig.spine.count = si;
-          cyberRig.spine.instanceMatrix.needsUpdate = true;
-          if (cyberRig.spine.instanceColor) cyberRig.spine.instanceColor.needsUpdate = true;
-          // TURBO: the tail drags pink sparks.
-          if (game.env.speed === "TURBO" && n > 2) {
-            cyberRig.state.sparkTimer -= dt;
-            if (cyberRig.state.sparkTimer <= 0) {
-              cyberRig.state.sparkTimer = 0.07;
-              const tail = game.worm[n - 1];
-              burst(tail.x, tail.y, "#f472b6", 2, 0.6);
-            }
-          } else cyberRig.state.sparkTimer = 0;
-        } else cyberRig.spine.count = 0;
+        // Neural-link spine + TURBO tail sparks ride the cartridge rig
+        // (worm#59); the rig zeroes its own count when bodyCount <= 0.
+        if (activeRig && activeRig.updateSpine) activeRig.updateSpine(dt, ts, bodyCount, n, wormEerie);
 
         // Rocks: deterministic per-cell jitter so pillars never shimmer.
         let rockCount = 0;
@@ -2119,7 +2113,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         // Skin-tied ground light: glow themes (CYBER) pool light around the
         // roaming worm in sandbox; plain-skin themes stay unlit. EERIE dims
         // the far boost (chiaroscuro) but the sandbox pool still applies.
-        headLight.intensity = glowBase.light + far * (wormEerie ? 2.5 : 9) + (game.sandbox ? sandboxSkin(game.env.theme).headLight : 0);
+        headLight.intensity = glowBase.light + far * (wormEerie ? 2.5 : 9) + (game.sandbox ? activeCart.sandboxSkin.headLight : 0);
 
         // Fruit: registry-shaped voxel clusters (bob + spin + halo) rendered
         // through the per-role InstancedMeshes.
@@ -2213,8 +2207,8 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         updatePockets(dt, ts);
         weatherFx.update(dt, ts);
         fireworks.update(dt);
-        cityLife.update(dt, ts);
-        cyberRig.update(dt, ts);
+        // Cartridge rig: ambient actors + worm attachments (worm#59).
+        if (activeRig) activeRig.update(dt, ts);
 
         // Storm lightning: brief global intensity spike on a random timer,
         // synced with a voxel bolt strike (weatherfx.fireBolt) so the
@@ -2298,7 +2292,10 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 
       function dispose() {
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matRain, matBlizzard, matGust, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, glowMat, ...decorMats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        // Cartridge rig owns + disposes its own scene objects + materials
+        // (worm#59); shared weather rigs dispose themselves.
+        if (activeRig) activeRig.dispose();
         hurricane.dispose();
         box.dispose();
         pocketConeGeo.dispose();
@@ -2329,23 +2326,27 @@ import { createWeatherFx } from './rigs/weatherfx.js';
         get rainColorHex() { return matRain.color.getHexString(); },
         get blizzardAlive() { return blizzard.count; },
         get gustAlive() { return gusts.count; },
-        get pocketsAlive() { return pocketGroup.visible ? pocketState.length : 0; },
+        get pocketsAlive() { return pocketGroup.visible ? pocketActive * POCKET_PER : 0; },
         get decorFogOn() { return decorFogOn; },
         get headGlow() { return matHead.emissiveIntensity; },
         get headColorHex() { return matHead.color.getHexString(); },
         get foodGlow() { return matApple.emissiveIntensity; },
         get headLightI() { return headLight.intensity; },
         get dustAlive() { let c = 0; for (const p of dustState) if (p.alive) c++; return c; },
-        get cyberVisible() { return cyberRig.group.visible; },
-        get cyberHeadVisible() { return cyberRig.headRig.visible; },
-        get spineCount() { return cyberRig.spine.count; },
-        get reticleCount() { return cyberRig.reticles.count; },
-        get portalsVisible() { return cyberRig.portalGroup.visible; },
-        get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
+        // Cartridge rig probes (worm#59): the rig handles stay zero-alloc
+        // field reads; null rig = theme without those layers.
+        get cyberVisible() { return !!(activeRig && activeRig.cyber && activeRig.cyber.group.visible); },
+        get cyberHeadVisible() { return !!(activeRig && activeRig.cyber && activeRig.cyber.headRig.visible); },
+        get spineCount() { return activeRig && activeRig.cyber ? activeRig.cyber.spine.count : 0; },
+        get reticleCount() { return activeRig && activeRig.cyber ? activeRig.cyber.reticles.count : 0; },
+        get portalsVisible() { return !!(activeRig && activeRig.cyber && activeRig.cyber.portalGroup.visible); },
+        get trailAlive() { return activeRig && activeRig.countTrail ? activeRig.countTrail() : 0; },
         get fruitCarried() { let c = 0; for (const e of carryState) if (e.on) c++; return c; },
         weatherFxDebug: () => weatherFx.debug(),
         // EERIE broken-city probe: windows dropping/surging + signs dead.
-        cityFxDebug: () => cityLife.debug(),
+        cityFxDebug: () => (activeRig && activeRig.city
+          ? activeRig.city.debug()
+          : { eerie: false, applied: false, windows: 0, dropped: 0, deadSigns: 0, snowCover: 0, snowCaps: 0, gen: -1, distort: false, derelict: false }),
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({
           eerie: wormEerie,
@@ -2409,7 +2410,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
             wallsVisible: walls.visible,
             groundVisible: ground.visible,
             phasing: phaseIdx.length,
-            phaseMode: sandboxSkin(game.env.theme).phase.mode,
+            phaseMode: activeCart.sandboxSkin.phase.mode,
             phaseCells: phaseCells,
             ghostsVisible: phaseGhostCount,
           };
