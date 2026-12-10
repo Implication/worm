@@ -201,8 +201,11 @@ import { createPostFx } from './postfx.js';
       const VENT_LIST_MAX = 512;
       const SAND_STRUCT_MAX = 512;          // generated spec structures per window (worm#83):
                                             // slot=4 caps a 72-cell window at (72/4)^2 = 324
+      const SAND_WINDOW_MAX = 8192;         // lit window instances per window (worm#86): grid-facade
+                                            // towers shed ~2-4k; the cap degrades gracefully (drops extras)
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
       const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      const matWindow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.5, metalness: 0.05 });
       const matCap = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
       const matPlume = new THREE.MeshBasicMaterial({ color: 0x94a3b8, fog: false, transparent: true, opacity: 0.14, depthWrite: false });
@@ -239,14 +242,18 @@ import { createPostFx } from './postfx.js';
       sandStrips.frustumCulled = false;
       sandStrips.visible = false;
       sandStrips.count = 0;
+      const sandWindows = new THREE.InstancedMesh(box, matWindow, SAND_WINDOW_MAX);
+      sandWindows.frustumCulled = false;
+      sandWindows.visible = false;
+      sandWindows.count = 0;
       const sandPlumes = new THREE.InstancedMesh(box, matPlume, PLUME_MAX);
       sandPlumes.frustumCulled = false;
       sandPlumes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       sandPlumes.visible = false;
       sandPlumes.count = 0;
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandPlumes);
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
-      const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color();
+      const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
       const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
       const sandStructBody = new THREE.Color(), sandStructEdge = new THREE.Color();  // structure facade scratch (worm#83)
       let sandStream = null, sandSeed = NaN;
@@ -294,6 +301,7 @@ import { createPostFx } from './postfx.js';
         cutMark.fill(0); prevCutMark.fill(0);
         structCutMark.fill(0); prevStructCutMark.fill(0);
         sandTowers.count = 0; sandTowerCut.count = 0; sandCaps.count = 0; sandStrips.count = 0;
+        sandWindows.count = 0;
         sandPlumes.count = 0;
       }
 
@@ -954,7 +962,7 @@ import { createPostFx } from './postfx.js';
       function writeTowerKits() {
         const skin = sandboxSkin(game.env.theme);
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-        let bi = 0, ci = 0, pi = 0, si = 0;
+        let bi = 0, ci = 0, pi = 0, si = 0, wi = 0;
         for (let t = 0; t < towerCount; t++) {
           const tw = towerSlots[t];
           const shrink = 0.3 + 0.7 * tw.taper;
@@ -1049,7 +1057,7 @@ import { createPostFx } from './postfx.js';
           // on spec structures too so the sandbox city reads neon instead of
           // plain boxes. Deterministic per structure; skipped while phased so
           // the hologram cutaway stays clean.
-          if (skin.glowProps && !s.cut) {
+          if (skin.glowProps && !s.cut && s.facade !== "grid" && s.facade !== "plain") {
             const nB = Math.min(4, 1 + Math.floor(s.height / 3));
             const bandSeed = (s.ax * 131 + s.ay * 17) | 0;
             const bw = Math.max(0.12, s.fw * (0.62 + 0.38 * s.taper)) + 0.06;
@@ -1069,6 +1077,57 @@ import { createPostFx } from './postfx.js';
               si++;
             }
           }
+          // worm#86: lit window grids on "grid"-facade towers — the factor that
+          // makes a box read as an inhabited high-rise at night. Per-tier (the
+          // setback silhouette is respected so windows never float), one
+          // deterministic night-density per building (some dark, some blazing),
+          // theme-skinned glow boxes seated just off each face. Skipped while
+          // phased so the hologram cutaway stays clean.
+          if (skin.glowProps && !s.cut && s.facade === "grid") {
+            const wSeed = (s.ax * 977 + s.ay * 131) | 0;
+            const density = 0.3 + ((hashCell(wSeed, 5, 0x88) >>> 3) % 1000) / 1000 * 0.5;
+            const winCol = [cpal.head, cpal.border, cpal.food][(hashCell(wSeed, 9, 0x89) >>> 5) % 3];
+            let wy = s.gy;
+            for (let k = 0; k < nT; k++) {
+              const h = Math.max(0.18, segH * (0.5 + 0.5 * s.taper));
+              const setback = 1 - k * 0.16;
+              const wk = s.fw * setback * (0.62 + 0.38 * s.taper);
+              const dk = s.fh * setback * (0.62 + 0.38 * s.taper);
+              const rows = Math.max(1, Math.round(h / 0.62));
+              const wh = Math.min(0.3, h / rows * 0.62);
+              for (let f = 0; f < 4; f++) {
+                const faceW = f < 2 ? dk : wk;
+                const cols = Math.max(1, Math.round(faceW / 0.62));
+                const wl = Math.min(0.26, faceW / cols * 0.6);
+                for (let r = 0; r < rows; r++) {
+                  const y = wy + (r + 0.5) * h / rows;
+                  for (let c = 0; c < cols; c++) {
+                    if (wi >= SAND_WINDOW_MAX) break;
+                    const n = hashCell(wSeed, k * 1301 + f * 271 + r * 37 + c * 11, 0x8a);
+                    if (((n >>> 3) % 1000) / 1000 > density) continue;
+                    const t = (c + 0.5) / cols - 0.5;
+                    let px, pz;
+                    if (f === 0) { px = ccx - cx + wk / 2 + 0.05; pz = ccz - cz + dk * t; }
+                    else if (f === 1) { px = ccx - cx - wk / 2 - 0.05; pz = ccz - cz + dk * t; }
+                    else if (f === 2) { px = ccx - cx + wk * t; pz = ccz - cz + dk / 2 + 0.05; }
+                    else { px = ccx - cx + wk * t; pz = ccz - cz - dk / 2 - 0.05; }
+                    dummy.position.set(px, y, pz);
+                    dummy.rotation.set(0, 0, 0);
+                    if (f < 2) dummy.scale.set(0.06, wh, wl);
+                    else dummy.scale.set(wl, wh, 0.06);
+                    dummy.updateMatrix();
+                    sandWindows.setMatrixAt(wi, dummy.matrix);
+                    sandWinC.set(winCol);
+                    sandWinC.multiplyScalar(0.72 + ((n >>> 13) % 100) / 100 * 0.28);
+                    if (s.taper < 1) sandWinC.lerp(matHorizon.color, 1 - s.taper);
+                    sandWindows.setColorAt(wi, sandWinC);
+                    wi++;
+                  }
+                }
+              }
+              wy += h;
+            }
+          }
           if (s.beacon && !s.cut && si < SAND_STRIP_MAX) {
             dummy.position.set(ccx - cx, topY + 0.35, ccz - cz);
             dummy.rotation.set(0, 0, 0);
@@ -1084,6 +1143,7 @@ import { createPostFx } from './postfx.js';
         sandTowerCut.count = ci;
         sandCaps.count = pi;
         sandStrips.count = si;
+        sandWindows.count = wi;
         sandTowers.instanceMatrix.needsUpdate = true;
         if (sandTowers.instanceColor) sandTowers.instanceColor.needsUpdate = true;
         sandTowerCut.instanceMatrix.needsUpdate = true;
@@ -1092,6 +1152,8 @@ import { createPostFx } from './postfx.js';
         if (sandCaps.instanceColor) sandCaps.instanceColor.needsUpdate = true;
         sandStrips.instanceMatrix.needsUpdate = true;
         if (sandStrips.instanceColor) sandStrips.instanceColor.needsUpdate = true;
+        sandWindows.instanceMatrix.needsUpdate = true;
+        if (sandWindows.instanceColor) sandWindows.instanceColor.needsUpdate = true;
       }
 
       function updateTowerCutaway() {
@@ -1196,7 +1258,7 @@ import { createPostFx } from './postfx.js';
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandPlumes.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -3213,6 +3275,7 @@ import { createPostFx } from './postfx.js';
             towersCut: cut,
             vents: ventCount,
             plumes: sandPlumes.count,
+            windows: sandWindows.count,   // lit facade windows (worm#86)
           };
         },
       };
