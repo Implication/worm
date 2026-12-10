@@ -44,6 +44,15 @@ function loadToneScript(urls) {
 // Fallback pitches so even the beep mode keeps a per-theme character.
 const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349, CHRISTMAS: 523, HALLOWEEN: 220, THANKSGIVING: 262, LUNAR: 147, DIWALI: 294, NEWYEAR: 523, VALENTINE: 349, STPATRICK: 196, EASTER: 392, JULY4: 262 };
 
+// Sandbox ambient cues (issue #62): strictly additive one-shots for the
+// streamed world — phase-through shimmer, transit pass-by swell,
+// district-boundary chime. New case branches only: the golden-locked tables
+// (SYNTH_PROFILES / EAT_RECIPE in audio-profiles.js, THEME_REGISTRY[].audio)
+// are never referenced for modification, and test/audio-golden stays green.
+// Per-cue rate limits keep boundary flicker and rapid pass-bys from
+// machine-gunning the one-shots (same pattern as the eat throttle).
+const SANDBOX_CUES = { phase: 450, transit: 1400, district: 1400 };
+
 const sfx = {
   Tone: null,
   master: null,
@@ -52,6 +61,8 @@ const sfx = {
   rigTheme: "",
   _dreamKey: "",      // non-empty while a dream-event rig override is active
   _lastEat: 0,
+  _lastCue: {},                          // per-name throttle stamps (sandbox cues, issue #62)
+  _cues: { phase: 0, transit: 0, district: 0 },   // fired-cue counters (headless probes)
 
   async init() {
     this.Tone = await loadToneScript(AUDIO_CDN_SOURCES);
@@ -135,6 +146,11 @@ const sfx = {
 
   note(base, deg) { return this.Tone.Frequency(base).transpose(deg).toNote(); },
 
+  // Sandbox cue counters (issue #62): headless probes read these to prove
+  // the phase/transit/district triggers fire and throttle (fresh object —
+  // debug-path allocation only, never the render hot path).
+  cueState() { return { phase: this._cues.phase, transit: this._cues.transit, district: this._cues.district }; },
+
   fire(inst, note, dur, when = 0, vel) {
     const t = this.Tone.now() + when;
     if (typeof inst.triggerAttackRelease === "function") {
@@ -153,6 +169,16 @@ const sfx = {
       const now = performance.now();
       if (now - this._lastEat < EAT_RECIPE.throttleMs) return;
       this._lastEat = now;
+    }
+    // Sandbox ambient cues (issue #62): same throttle pattern, per-name.
+    // The counter marks "cue passed the rate limit" — sound production
+    // depends on rig/autoplay state, the trigger logic is what's probed.
+    const cueThrottle = SANDBOX_CUES[name];
+    if (cueThrottle !== undefined) {
+      const now = performance.now();
+      if (now - (this._lastCue[name] || 0) < cueThrottle) return;
+      this._lastCue[name] = now;
+      this._cues[name]++;
     }
     try {
       if (this.ready && this.rig) {
@@ -256,6 +282,27 @@ const sfx = {
         }
         break;
       }
+      case "phase": {
+        // Phase-through shimmer (issue #62): two high, soft sparkles —
+        // shorter and quieter than the weather SNOW shimmer, because this
+        // fires per phasing episode, not per weather change.
+        this.fire(rig.inst, this.note(base, 19), 0.09, 0, 0.3);
+        this.fire(rig.inst, this.note(base, 24), 0.13, 0.06, 0.24);
+        break;
+      }
+      case "transit": {
+        // Transit pass-by swell (issue #62): one low noise wash under the
+        // monorail — the city's only moving traffic, heard as you glide past.
+        rig.noise.triggerAttackRelease(1.2);
+        break;
+      }
+      case "district": {
+        // District-boundary chime (issue #62): two rising sines on the quiet
+        // UI voice — crossing into/out of the origin neon district.
+        this.fire(rig.uiSynth, this.note(base, 12), 0.28, 0, 0.5);
+        this.fire(rig.uiSynth, this.note(base, 19), 0.4, 0.13, 0.42);
+        break;
+      }
       case "reset":
         this.fire(rig.inst, this.note(base, 0), 0.18, 0, 0.6);
         this.fire(rig.inst, this.note(base, 7), 0.3, 0.12, 0.55);
@@ -294,6 +341,17 @@ const sfx = {
         else { playTone(p, 0.1, "sine", 0.05); at(() => playTone(p * 1.25, 0.14, "sine", 0.05), 120); }
         break;
       }
+      case "phase":   // shimmer: two high sparkles (issue #62)
+        playTone(p * 2, 0.08, "sine", 0.035);
+        at(() => playTone(p * 2.52, 0.1, "sine", 0.03), 60);
+        break;
+      case "transit": // swell: one soft low wash (issue #62)
+        playTone(p * 0.75, 0.5, "sine", 0.03);
+        break;
+      case "district": // chime: two rising sines (issue #62)
+        playTone(p * 1.5, 0.22, "sine", 0.04);
+        at(() => playTone(p * 2, 0.3, "sine", 0.035), 120);
+        break;
       case "reset":
         playTone(p * 0.75, 0.08, "sine", 0.04);
         at(() => playTone(p, 0.12, "sine", 0.04), 90);

@@ -14,6 +14,8 @@ interface Window {
   __sandboxToggle?: (on?: boolean) => any;
   __sandboxState?: () => any;
   __stepSandbox?: (n?: number) => any;
+  __sfxCue?: (name: string) => any;
+  __sandboxDebug?: () => any;
   __sandboxDriveThroughSolid?: (maxSteps?: number) => any;
   __stuckState?: () => any;
   __stuckCorpus?: () => string;
