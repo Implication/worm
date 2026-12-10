@@ -81,7 +81,7 @@ export const ARCH_REGISTRY = {
     slot: 4,
     salt: 0x1f2e3d4c,
     landmarkPct: 3,
-    structurePct: 50,
+    structurePct: 65,
     basePct: 2,
     structures: [
       bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 2.6, 5.6, [2, 3], ["strips", "grid"], 5),
