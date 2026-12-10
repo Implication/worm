@@ -443,6 +443,9 @@ import { createPostFx } from './postfx.js';
               const x = ch.cx * CHUNK + lx, y = ch.cy * CHUNK + ly;
               if (x < x0 || x >= x0 + SAND_WIN || y < y0 || y >= y0 + SAND_WIN) continue;
               const i = ly * CHUNK + lx;
+              // Issue #63 groundY hook: blocks, props and chronicle monuments
+              // anchor to the cell's ground height (flat themes: gy = 0).
+              const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
               // ---- World Scribe (worm#66): a chronicle structure owns this
               // cell. Same deterministic footprints the sensors read through
               // cellAt/cellBlocked — the base block/prop is suppressed so
@@ -456,7 +459,7 @@ import { createPostFx } from './postfx.js';
                   // still spark (live current in the debris).
                   if (bi < SAND_BLOCK_MAX) {
                     const rh = 0.45 + oh * 0.8;
-                    dummy.position.set(x - cx, rh / 2 - 0.02, y - cz);
+                    dummy.position.set(x - cx, rh / 2 - 0.02 + gy, y - cz);
                     dummy.rotation.set(ot & 1 ? 0.16 : -0.13, ot * 0.8, ot & 2 ? -0.15 : 0.11);
                     dummy.scale.set(0.8, rh, 0.8);
                     dummy.updateMatrix();
@@ -467,7 +470,7 @@ import { createPostFx } from './postfx.js';
                     bi++;
                   }
                   if (of & 1 && skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, 0.55 + oh * 0.8, y - cz);
+                    dummy.position.set(x - cx, 0.55 + oh * 0.8 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.2, 0.16, 0.2);
                     dummy.updateMatrix();
@@ -480,7 +483,7 @@ import { createPostFx } from './postfx.js';
                   // High-score trail: neon boulevard strip; every few cells a
                   // mature-district pylon upgrades the road.
                   if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, 0.045, y - cz);
+                    dummy.position.set(x - cx, 0.045 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.88, 0.09, 0.88);
                     dummy.updateMatrix();
@@ -489,7 +492,7 @@ import { createPostFx } from './postfx.js';
                     sandGlow.setColorAt(pi, sandGlowC);
                     pi++;
                     if (of & 2 && pi < SAND_GLOW_MAX) {
-                      dummy.position.set(x - cx, 0.75, y - cz);
+                      dummy.position.set(x - cx, 0.75 + gy, y - cz);
                       dummy.rotation.set(0, 0, 0);
                       dummy.scale.set(0.14, 1.5, 0.14);
                       dummy.updateMatrix();
@@ -499,7 +502,7 @@ import { createPostFx } from './postfx.js';
                       pi++;
                     }
                   } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.05, y - cz);
+                    dummy.position.set(x - cx, 0.05 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.88, 0.1, 0.88);
                     dummy.updateMatrix();
@@ -511,7 +514,7 @@ import { createPostFx } from './postfx.js';
                   // Merged PR: tall neon obelisk monument (45° yaw, lit edges).
                   const mh = 2.1 + oh * 1.7;
                   if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, mh / 2 - 0.02, y - cz);
+                    dummy.position.set(x - cx, mh / 2 - 0.02 + gy, y - cz);
                     dummy.rotation.set(0, Math.PI / 4, 0);
                     dummy.scale.set(0.22, mh, 0.22);
                     dummy.updateMatrix();
@@ -520,7 +523,7 @@ import { createPostFx } from './postfx.js';
                     sandGlow.setColorAt(pi, sandGlowC);
                     pi++;
                   } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, mh / 2 - 0.02, y - cz);
+                    dummy.position.set(x - cx, mh / 2 - 0.02 + gy, y - cz);
                     dummy.rotation.set(0, Math.PI / 4, 0);
                     dummy.scale.set(0.24, mh, 0.24);
                     dummy.updateMatrix();
@@ -532,7 +535,7 @@ import { createPostFx } from './postfx.js';
                   // Procedural billboard: post + glowing lore panel (the live
                   // world stats/lore readout — HUD mirrors the same strings).
                   if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.62, y - cz);
+                    dummy.position.set(x - cx, 0.62 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.1, 1.25, 0.1);
                     dummy.updateMatrix();
@@ -542,7 +545,7 @@ import { createPostFx } from './postfx.js';
                   }
                   if (skin.glowProps) {
                     if (pi < SAND_GLOW_MAX) {
-                      dummy.position.set(x - cx, 1.5 + oh * 0.25, y - cz);
+                      dummy.position.set(x - cx, 1.5 + oh * 0.25 + gy, y - cz);
                       dummy.rotation.set(0, ot & 1 ? 0.3 : -0.3, 0);
                       dummy.scale.set(0.85, 0.5, 0.07);
                       dummy.updateMatrix();
@@ -552,7 +555,7 @@ import { createPostFx } from './postfx.js';
                       pi++;
                     }
                   } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 1.5 + oh * 0.25, y - cz);
+                    dummy.position.set(x - cx, 1.5 + oh * 0.25 + gy, y - cz);
                     dummy.rotation.set(0, ot & 1 ? 0.3 : -0.3, 0);
                     dummy.scale.set(0.85, 0.5, 0.07);
                     dummy.updateMatrix();
@@ -563,7 +566,7 @@ import { createPostFx } from './postfx.js';
                 } else if (ov === OV.RECLAIM) {
                   // Stuck-escape: healed ground patch where the wedge broke.
                   if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, 0.03, y - cz);
+                    dummy.position.set(x - cx, 0.03 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.82, 0.06, 0.82);
                     dummy.updateMatrix();
@@ -572,7 +575,7 @@ import { createPostFx } from './postfx.js';
                     sandGlow.setColorAt(pi, sandGlowC);
                     pi++;
                   } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.03, y - cz);
+                    dummy.position.set(x - cx, 0.03 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.82, 0.06, 0.82);
                     dummy.updateMatrix();
@@ -584,7 +587,7 @@ import { createPostFx } from './postfx.js';
                   // LLM surge: pillar of light where the worm stood under load.
                   const bh = 1.1 + oh * 1.5;
                   if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, bh / 2 - 0.02, y - cz);
+                    dummy.position.set(x - cx, bh / 2 - 0.02 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.17, bh, 0.17);
                     dummy.updateMatrix();
@@ -593,7 +596,7 @@ import { createPostFx } from './postfx.js';
                     sandGlow.setColorAt(pi, sandGlowC);
                     pi++;
                   } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, bh / 2 - 0.02, y - cz);
+                    dummy.position.set(x - cx, bh / 2 - 0.02 + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.18, bh, 0.18);
                     dummy.updateMatrix();
@@ -611,9 +614,6 @@ import { createPostFx } from './postfx.js';
               let taper = 1;
               if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
               const shrink = 0.3 + 0.7 * taper;
-              // Issue #63 groundY hook: blocks/props anchor to the cell's
-              // ground height (flat themes: gy = 0, unchanged).
-              const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
               if (ch.solid[i]) {
                 if (districts) {
                   // worm#61: solid cells ARE the district — multi-height
