@@ -11,6 +11,7 @@ import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { SPECIES_BY_ID } from './species.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
+import { initTuner } from './tuner.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 
@@ -627,6 +628,8 @@ window.__voxelDebug = () => ({
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
   weatherFx: voxel3D ? voxel3D.weatherFxDebug() : null,
+  postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
+  tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
   sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
@@ -833,6 +836,8 @@ window.onload = async () => {
     };
   };
   await pickRenderer();
+  // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget.
+  initTuner(() => voxel3D);
   resizeCanvas();
   syncWorldUI();
   resetGame();
