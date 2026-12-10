@@ -42,8 +42,19 @@ const game = {
   rafId: null,
   // LLM drive (set by llm-source.js when the LLM toggle is on): frozen = no
   // inference work in flight, speedMul divides the step interval, chaos =
-  // per-step probability of an erratic 90° turn.
-  llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number } | null} */ (null),
+  // per-step probability of an erratic 90° turn (safety-gated since worm#72:
+  // applied only when its target cell is non-lethal), hunger = per-step
+  // probability of a fruit-seeking bias turn (busy/overload tiers — panic
+  // reads as hunger, never as suicide).
+  llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number, hunger: number } | null} */ (null),
+  // LLM drive telemetry (worm#72), per run: chaosTurns = safety-gated erratic
+  // turns applied; chaosRefused = rolled chaos turns whose target cell was
+  // LETHAL — the gate caught them and never applied them (the #72 probe
+  // counter: chaos turns into lethal cells = 0 by construction); seekTurns =
+  // hunger-biased fruit-seeking turns applied; phases/holds = fix-direction-5
+  // collision degradations (phased through own coil / held a boxed tick —
+  // both are the LLM drive refusing to game-over). Reset by resetGame().
+  llmDriveStats: { chaosTurns: 0, chaosRefused: 0, seekTurns: 0, phases: 0, holds: 0 },
   // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
   // Recreated per run in resetGame(); owns the stuck-episode training corpus.
   stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
@@ -248,6 +259,12 @@ function resetGame() {
   game.score = 0;
   game.gameOver = false;
   game.particles = [];
+  // LLM drive telemetry (worm#72): fresh run, fresh counters.
+  game.llmDriveStats.chaosTurns = 0;
+  game.llmDriveStats.chaosRefused = 0;
+  game.llmDriveStats.seekTurns = 0;
+  game.llmDriveStats.phases = 0;
+  game.llmDriveStats.holds = 0;
   // World Scribe (worm#66): fresh run — the boulevard trail restarts empty and
   // the high-score bar for this run is the best standing at run start.
   game.bestAtRunStart = game.best;
@@ -692,6 +709,34 @@ function killWorm(deathPos) {
   document.getElementById("gameover-overlay").classList.remove("hidden");
 }
 
+// Advance the head onto `cell` with full step semantics (eat/grow/trail) —
+// shared by the normal step and the worm#72 LLM-drive degradation paths so
+// every moved tick behaves identically no matter how the head got there.
+function moveHead(cell) {
+  game.worm.unshift(cell);
+  const fIdx = game.foods.findIndex(f => f.x === cell.x && f.y === cell.y);
+  if (fIdx !== -1) {
+    const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+    spawnBurst(cell.x, cell.y, pal.food);
+    if (rendererMode === "3d" && voxel3D) voxel3D.chew();
+    game.foods.splice(fIdx, 1);
+    if (game.stuck) game.stuck.onFruit(cell);
+    game.score += 10;
+    game.speciesEaten++; // resident-species meal count — #9 A/B telemetry lane
+    if (game.score > game.best) game.best = game.score;
+    document.getElementById("score-val").textContent = String(game.score);
+    document.getElementById("best-val").textContent = String(game.best);
+    sfx.play("eat", { step: Math.floor(game.score / 10) });
+    syncFoodCount();
+  } else {
+    game.worm.pop();
+  }
+  // World Scribe (worm#66): sample the run trail (bounded: stride + cap) for
+  // the high-score boulevard; recordRunEnd bakes it into the event at death.
+  game.trailStep++;
+  appendTrailSample(game.trail, game.worm[0], game.trailStep);
+}
+
 function stepGame() {
   if (game.paused || game.gameOver) return;
   // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
@@ -733,9 +778,55 @@ function stepGame() {
   }
 
   // LLM chaos: heavier inference load → more erratic 90° turns on top of the
-  // pilot's (or manual) direction. Never a reversal, so it can't insta-kill.
+  // pilot's (or manual) direction. SAFETY-GATED (worm#72): the old comment
+  // claimed "never a reversal, so it can't insta-kill" — but a 90° turn into
+  // a wall, rock or body cell IS lethal, and at overload (chaos 0.35) ~1 in
+  // 3 ticks turned at random until the worm random-walked into death. A
+  // chaos turn is now applied only when its target cell is non-lethal
+  // (isLethal is the exact movement predicate): rolled side lethal → try the
+  // other side; both lethal → hold heading. Frantic ≠ suicidal.
   if (game.llmDrive && game.llmDrive.chaos > 0 && Math.random() < game.llmDrive.chaos) {
-    game.dirIdx = (game.dirIdx + (Math.random() < 0.5 ? 1 : 3)) % 4;
+    const head = game.worm[0];
+    const side = Math.random() < 0.5 ? 1 : 3;
+    let d = (game.dirIdx + side) % 4;
+    if (isLethal(nextPos(head, d))) {
+      game.llmDriveStats.chaosRefused += 1;
+      const alt = (game.dirIdx + (side === 1 ? 3 : 1)) % 4;
+      d = isLethal(nextPos(head, alt)) ? game.dirIdx : alt;
+    }
+    if (d !== game.dirIdx) {
+      game.dirIdx = d;
+      game.llmDriveStats.chaosTurns += 1;
+    }
+  }
+
+  // Frantic fruit-seeking (worm#72): busy/overload drive carries a hunger
+  // bias — urgency reads as hunger, not panic ("Panic shouldn't mean the
+  // worm can't get any fruits, it just just be more frantic to grab them").
+  // AI runs only: manual steering stays the player's. With probability
+  // `hunger`, take one 90° step toward the nearest fruit when it is
+  // non-lethal and strictly cuts the Manhattan distance (greedy
+  // target-steering, the PR #71 M2 pattern). Never a reversal, never into
+  // lethal matter.
+  if (game.aiMode && game.llmDrive && game.llmDrive.hunger > 0 &&
+      game.foods.length > 0 && Math.random() < game.llmDrive.hunger) {
+    const head = game.worm[0];
+    const target = nearestFood(head);
+    if (target) {
+      const curDist = Math.abs(target.x - head.x) + Math.abs(target.y - head.y);
+      let best = -1;
+      let bestDist = curDist;
+      for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4]) {
+        const np = nextPos(head, d);
+        if (isLethal(np)) continue;
+        const dist = Math.abs(target.x - np.x) + Math.abs(target.y - np.y);
+        if (dist < bestDist) { bestDist = dist; best = d; }
+      }
+      if (best >= 0) {
+        game.dirIdx = best;
+        game.llmDriveStats.seekTurns += 1;
+      }
+    }
   }
 
   // Sandbox: food left far behind the roaming head is re-homed onto a fresh
@@ -785,31 +876,51 @@ function stepGame() {
   // Sensors (isDanger/computeSensors) read the chronicle-mutated world
   // (worm#66) — the AI sees solids, it just phases through them.
   const next = nextPos(game.worm[0], game.dirIdx);
-  if (isLethal(next)) { killWorm(next); return; }
-
-  game.worm.unshift(next);
-  const fIdx = game.foods.findIndex(f => f.x === next.x && f.y === next.y);
-  if (fIdx !== -1) {
-    const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-    spawnBurst(next.x, next.y, pal.food);
-    if (rendererMode === "3d" && voxel3D) voxel3D.chew();
-    game.foods.splice(fIdx, 1);
-    if (game.stuck) game.stuck.onFruit(next);
-    game.score += 10;
-    game.speciesEaten++; // resident-species meal count — #9 A/B telemetry lane
-    if (game.score > game.best) game.best = game.score;
-    document.getElementById("score-val").textContent = String(game.score);
-    document.getElementById("best-val").textContent = String(game.best);
-    sfx.play("eat", { step: Math.floor(game.score / 10) });
-    syncFoodCount();
+  if (isLethal(next)) {
+    if (!game.llmDrive) { killWorm(next); return; }
+    // ---- worm#72 fix direction 5 (Dusk's option a): under LLM drive the
+    // worm cannot fail — a lethal collision degrades gracefully instead of
+    // a game-over. Measured residual (headless probe): the stateless pilot
+    // cannot out-steer its own growing coil at LLM tick rates — body
+    // self-traps dominate the deaths that survive chaos gating — so the
+    // drive is BOUNDED instead:
+    //  - own body  -> phase through the coil (transient overlap; the tail
+    //    keeps popping — the worm slides across its own tail);
+    //  - rock / SOLID bounds -> slide along: perpendicular first, then
+    //    retreat, when one is free; else hold this tick (no head-on into
+    //    stone, no wall-clip).
+    // Manual play (LLM off) keeps the full death semantics untouched.
+    const head = game.worm[0];
+    const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
+    // Bounds only exist in the arena — the sandbox is an infinite world where
+    // coordinates beyond COLS/ROWS are ordinary cells (holding there froze
+    // the worm against its own coil instead of phasing through it).
+    const outOfBounds = !game.sandbox &&
+      (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
+    if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
+      game.llmDriveStats.phases += 1;
+      moveHead(next);
+    } else {
+      let slid = false;
+      for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
+        const alt = nextPos(head, d);
+        if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
+      }
+      if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
+      else if (onRock && !outOfBounds) {
+        // Fully boxed against stone: the boulder yields — the LLM drive
+        // phases through it rather than freeze (a held tick never pops the
+        // tail, so a hold would seal the coil tighter every tick).
+        game.llmDriveStats.phases += 1;
+        moveHead(next);
+      } else {
+        game.llmDriveStats.holds += 1;
+        return; // boxed against a SOLID wall: hold — never a game-over
+      }
+    }
   } else {
-    game.worm.pop();
+    moveHead(next);
   }
-
-  // World Scribe (worm#66): sample the run trail (bounded: stride + cap) for
-  // the high-score boulevard; recordRunEnd bakes it into the event at death.
-  game.trailStep++;
-  appendTrailSample(game.trail, game.worm[0], game.trailStep);
 
   // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
   // field — their meals are competition and telemetry, not score. onEat
@@ -977,12 +1088,38 @@ function drawGame(ts = 0) {
   }
 }
 
+// ---- LLM speed governor (worm#72) -----------------------------------------
+// The stateless 8-input pilot stays competent only down to a bounded tick
+// rate. The old 28 ms floor let busy (52/2.2≈23.6) AND overload (52/3.2≈16.3)
+// both clamp to ~36 ticks/s at TURBO — faster than the policy could decide
+// under 18–35% chaos jitter ("the speed is to fast for the current algorithm
+// to make decisions"). LLM_MIN_INTERVAL_MS holds the floor where the pilot
+// still steers; LLM_SAFETY_SLOW eases the step when the cell ahead is
+// lethal, so panic near a wall reads as caution, not a head-on. Pure +
+// exported: unit-tested without the rAF loop (test/llm-drive.test.mjs).
+const LLM_MIN_INTERVAL_MS = 40;
+const LLM_SAFETY_SLOW = 1.5;
+/**
+ * @param {number} baseMs cadence for the current speed setting
+ * @param {{ speedMul: number } | null} drive LLM drive (null = off)
+ * @param {boolean} lethalAhead is the cell straight ahead lethal?
+ */
+function llmStepInterval(baseMs, drive, lethalAhead) {
+  if (!drive || !(drive.speedMul > 1)) return baseMs;
+  let interval = Math.max(LLM_MIN_INTERVAL_MS, baseMs / drive.speedMul);
+  if (lethalAhead) interval *= LLM_SAFETY_SLOW;
+  return interval;
+}
+
 let lastFrameTs = 0;
 function gameLoop(ts) {
   let interval = SPEED_MS[game.env.speed] || 95;
-  // LLM mode: inference load drives step rate (more workers = faster worm).
-  if (game.llmDrive && game.llmDrive.speedMul > 1) {
-    interval = Math.max(28, interval / game.llmDrive.speedMul);
+  // LLM mode: inference load drives step rate (more workers = faster worm),
+  // bounded by the worm#72 governor (floor + safety slow near lethal matter).
+  if (game.llmDrive) {
+    const lethalAhead = game.worm.length > 0 &&
+      isLethal(nextPos(game.worm[0], game.dirIdx));
+    interval = llmStepInterval(interval, game.llmDrive, lethalAhead);
   }
   if (ts - game.lastTick >= interval) {
     game.lastTick = ts;
@@ -999,4 +1136,4 @@ function gameLoop(ts) {
 // setSandbox rebuilds both when the player switches worlds or reseeds.
 newWorldSchedule();
 
-export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled };
+export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval };
