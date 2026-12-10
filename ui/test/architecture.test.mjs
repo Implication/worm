@@ -7,7 +7,7 @@ import {
   ARCH_REGISTRY, DEFAULT_SPEC, resolveArchitecture, defaultArchitecture,
   slotPlan, structureAt, propMixKind,
 } from "../src/architecture.js";
-import { CHUNK, SAFE_RADIUS, hashCell, cellAt, cellSolid, cellBlocked, propAt, phasingSegments, createChunkStream } from "../src/sandbox.js";
+import { CHUNK, SAFE_RADIUS, hashCell, cellAt, cellSolid, cellBlocked, propAt, phasingSegments, createChunkStream, archStructureAt, districtOf, DIST } from "../src/sandbox.js";
 
 const CYBER = resolveArchitecture("CYBER", null);
 const ARCADE = resolveArchitecture("ARCADE", null);
@@ -359,4 +359,103 @@ test("registry ships the CYBER proof case + a contrast spec", () => {
   assert.ok(ARCH_REGISTRY.CYBER.landmarks.length >= 1, "CYBER needs a landmark");
   assert.ok(ARCH_REGISTRY.CYBER.landmarks.some(l => l.beacon), "the CYBER landmark carries a beacon");
   assert.ok(ARCH_REGISTRY.ARCADE, "ARCADE contrast spec must exist");
+});
+
+// ---------------------------------------------------------------------------
+// 7. Downtown retention set (worm#83): authored placements port main's
+//    hand-built arena skyline into the streamed world — fixed anchors,
+//    seed-independent, immune to the obstacles dial.
+// ---------------------------------------------------------------------------
+
+test("CYBER ships the downtown retention set (authored, seed-independent)", () => {
+  const placed = structureAt(1337, -13, -19, CYBER);   // main's tallest tower
+  assert.ok(placed, "downtown anchor cell must carry its placement");
+  assert.equal(placed.placed, true);
+  assert.equal(placed.id, "data-spire");
+  assert.equal(placed.height, 12);
+  assert.equal(placed.isLandmark, true);
+  assert.equal(placed.beacon, true);
+  assert.equal(placed.facade, "spire");
+  for (const seed of SEEDS) {
+    const p = structureAt(seed, -13, -19, CYBER);
+    assert.equal(p.key, placed.key, `downtown must be seed-independent (seed ${seed})`);
+    assert.equal(p.height, 12);
+  }
+  const arc = structureAt(1337, -13, -19, ARCADE);
+  assert.ok(!arc || !arc.placed, "ARCADE has no authored downtown");
+  assert.equal(defaultArchitecture().placements.length, 0, "DEFAULT carries no placements");
+  assert.ok(CYBER.placements.length >= 8, "the retention set ports main's skyline");
+});
+
+test("downtown placements are solid, prop-free terrain", () => {
+  for (const p of CYBER.placements) {
+    const st = structureAt(1337, p.ax, p.ay, CYBER);
+    assert.ok(st && st.placed, `placement ${p.bp}@${p.ax},${p.ay} must resolve`);
+    for (let x = st.ax; x < st.ax + st.fw; x++) {
+      for (let y = st.ay; y < st.ay + st.fh; y++) {
+        const c = cellAt(1337, x, y, null, null, CYBER);
+        assert.equal(c.solid, true, `downtown cell ${x},${y} must be solid`);
+        assert.equal(c.struct.key, st.key);
+        assert.equal(c.struct.placed, true);
+        assert.equal(cellSolid(1337, x, y, null, null, CYBER), true);
+        assert.equal(propAt(1337, x, y, null, null, CYBER).kind, 0, `prop on downtown ${x},${y}`);
+      }
+    }
+  }
+});
+
+test("authored downtown is immune to street rejection; procedural structures yield", () => {
+  // The MAZE avenue grid (x or y ≡ 0 mod step) cuts through downtown:
+  // procedural spec structures yield on those cells entirely, the authored
+  // retention set does not — the spawn neighborhood stays stable.
+  let immune = 0, yielded = 0;
+  for (const p of CYBER.placements) {
+    const st = structureAt(1337, p.ax, p.ay, CYBER);
+    for (let x = st.ax; x < st.ax + st.fw; x++) {
+      for (let y = st.ay; y < st.ay + st.fh; y++) {
+        if (districtOf(1337, x, y, "MAZE") === DIST.NONE) continue;
+        immune++;
+        const w = archStructureAt(1337, x, y, "MAZE", CYBER);
+        assert.ok(w && w.placed, `placement cell ${x},${y} must survive the street grid`);
+      }
+    }
+  }
+  assert.ok(immune > 0, "downtown must intersect the MAZE avenue grid somewhere");
+  for (let x = -60; x < 60 && yielded < 3; x++) {
+    for (let y = -60; y < 60; y++) {
+      if (districtOf(1337, x, y, "MAZE") === DIST.NONE) continue;
+      const pure = structureAt(1337, x, y, CYBER);
+      if (!pure || pure.placed) continue;
+      assert.equal(archStructureAt(1337, x, y, "MAZE", CYBER), null, `procedural structure must yield on the street at ${x},${y}`);
+      yielded++;
+      break;
+    }
+  }
+  assert.ok(yielded > 0, "expected procedural structures to intersect the street grid");
+});
+
+test("no placement touches the spawn clearing", () => {
+  for (const p of CYBER.placements) {
+    const st = structureAt(1337, p.ax, p.ay, CYBER);
+    for (let x = st.ax; x < st.ax + st.fw; x++) {
+      for (let y = st.ay; y < st.ay + st.fh; y++) {
+        assert.ok(Math.max(Math.abs(x), Math.abs(y)) > SAFE_RADIUS, `placement cell ${x},${y} inside the clearing`);
+      }
+    }
+  }
+});
+
+test("resolveArchitecture normalizes hostile placements", () => {
+  const a = resolveArchitecture("CYBER", {
+    placements: [
+      { ax: NaN, ay: 0, bp: "tier-tower" },              // non-finite anchor: dropped
+      { ax: 5, ay: 5 },                                   // no blueprint ref: dropped
+      { ax: 6.7, ay: -2.3, bp: "tier-tower", h: -4 },     // floored + clamped
+    ],
+  });
+  assert.equal(a.placements.length, 1);
+  assert.deepEqual(a.placements[0], { ax: 6, ay: -3, bp: "tier-tower", h: 0.5 });
+  // A partial override keeps the theme's downtown (key-level merge).
+  const partial = resolveArchitecture("CYBER", { structurePct: 50 });
+  assert.equal(partial.placements.length, CYBER.placements.length);
 });

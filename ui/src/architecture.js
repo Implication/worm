@@ -91,6 +91,23 @@ export const ARCH_REGISTRY = {
     landmarks: [
       bp("data-spire", [[2, 2]], 6.0, 7.6, [3, 4], ["spire"], 1, true),
     ],
+    // Downtown retention set (worm#83): main's hand-built arena skyline
+    // (decor/cyber.js tower list) ported to authored placements — fixed
+    // anchors, seed-independent, immune to the obstacles dial. Heights >= 7
+    // ride the data-spire blueprint (spire facade + beacon); the rest tier or
+    // slab down. Procedural towers generate around the core.
+    placements: [
+      { ax: -16, ay: -14, bp: "data-spire", h: 9 },
+      { ax: -20, ay: -9, bp: "tier-tower", h: 6 },
+      { ax: -13, ay: -19, bp: "data-spire", h: 12 },   // main's tallest tower
+      { ax: -22, ay: -17, bp: "data-spire", h: 8 },
+      { ax: 15, ay: -16, bp: "data-spire", h: 7 },
+      { ax: -17, ay: 12, bp: "tier-tower", h: 5 },
+      { ax: 16, ay: 12, bp: "slab-tower", h: 4.5 },
+      { ax: -8, ay: -19, bp: "data-spire", h: 7.5 },
+      { ax: 19, ay: -13, bp: "tier-tower", h: 6 },
+      { ax: -21, ay: 4, bp: "tier-tower", h: 5.5 },
+    ],
     props: { salt: 0x5f3a7c11, pct: 12, mix: [[1, 5], [2, 8], [3, 12]], heightScale: 1.1 },
   },
   // ARCADE — the override contrast: few, wide, SHORT chunky megablocks with a
@@ -195,6 +212,12 @@ export function resolveArchitecture(themeId, override) {
   const slot = Math.max(1, Math.floor(merged.slot) || 1);
   const structures = (Array.isArray(merged.structures) ? merged.structures : []).map((b) => normalizeBlueprint(b, slot));
   const landmarks = (Array.isArray(merged.landmarks) ? merged.landmarks : []).map((b) => normalizeBlueprint(b, slot));
+  // Authored downtown retention set (worm#83): fixed anchors referencing a
+  // blueprint by id. Non-finite anchors / missing blueprint refs are dropped;
+  // heights clamp to the blueprint floor. Unknown ids are skipped at lookup.
+  const placements = (Array.isArray(merged.placements) ? merged.placements : [])
+    .filter((p) => p && Number.isFinite(+p.ax) && Number.isFinite(+p.ay) && p.bp != null)
+    .map((p) => ({ ax: Math.floor(+p.ax), ay: Math.floor(+p.ay), bp: String(p.bp), h: Number.isFinite(+p.h) ? Math.max(0.5, +p.h) : null }));
   return {
     id: String(merged.id || base.id || "DEFAULT"),
     slot,
@@ -204,6 +227,7 @@ export function resolveArchitecture(themeId, override) {
     basePct: Math.max(0, Math.min(100, Math.floor(merged.basePct) || 0)),
     structures,
     landmarks,
+    placements,
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
   };
 }
@@ -244,6 +268,21 @@ function weightedPick(list, roll) {
   return list[list.length - 1];
 }
 
+// Rect overlap against the authored downtown retention set (worm#83): a
+// procedural slot whose footprint would touch a placement reads empty, so
+// downtown keeps its fixed core and every cell of every structure still
+// returns exactly one profile (sensors + renderer agree by construction).
+function overlapsPlacement(a, ax, ay, fw, fh) {
+  if (!a.placements || !a.placements.length) return false;
+  for (const p of a.placements) {
+    const bp = a.structures.find((b) => b.id === p.bp) || a.landmarks.find((b) => b.id === p.bp);
+    if (!bp) continue;
+    const fp = bp.footprints[0];
+    if (ax < p.ax + fp[0] && p.ax < ax + fw && ay < p.ay + fp[1] && p.ay < ay + fh) return true;
+  }
+  return false;
+}
+
 /**
  * What does district slot (sx, sy) hold? Returns null for an empty slot, else
  * the structure/landmark profile (pure: same seed+spec ⇒ same plan).
@@ -280,6 +319,9 @@ export function slotPlan(seed, sx, sy, arch) {
   // footprint would touch it is dropped (the slot reads as empty). Sensors
   // and renderer agree by construction; reset never traps the worm.
   if (hitsSafeZone(ax, ay, fw, fh)) return null;
+  // Downtown rule (worm#83): authored placements keep their fixed core — a
+  // slot whose footprint would overlap one reads empty as well.
+  if (overlapsPlacement(a, ax, ay, fw, fh)) return null;
   // Continuous height within the blueprint range.
   const frac = ((hDet >>> 18) & 1023) / 1023;
   const height = blueprint.hMin + frac * (blueprint.hMax - blueprint.hMin);
@@ -304,6 +346,43 @@ export function slotPlan(seed, sx, sy, arch) {
   };
 }
 
+// Authored downtown retention set (worm#83): fixed anchors ported from the
+// arena city's hand-built skyline (decor/cyber.js). Seed-independent and
+// immune to street rejection (sandbox.js archStructureAt) — main's city core
+// survives any obstacles dial. A placement references a blueprint by id:
+// footprint = the blueprint's first option, height = authored (or the bp
+// midpoint), tiers = the bp midpoint. Placement wins over the procedural
+// slot scan, so sensors and renderer read the same profile by construction.
+function placedAt(a, x, y) {
+  if (!a.placements || !a.placements.length) return null;
+  for (const p of a.placements) {
+    const bp = a.structures.find((b) => b.id === p.bp) || a.landmarks.find((b) => b.id === p.bp);
+    if (!bp) continue;                       // unknown blueprint: skip (defensive)
+    const fp = bp.footprints[0];
+    const fw = fp[0], fh = fp[1];
+    if (x < p.ax || x >= p.ax + fw || y < p.ay || y >= p.ay + fh) continue;
+    if (hitsSafeZone(p.ax, p.ay, fw, fh)) continue;   // spawn invariant wins
+    const isLandmark = a.landmarks.some((b) => b.id === p.bp);
+    const tMin = bp.tiers[0], tMax = Math.max(tMin, bp.tiers[1]);
+    return {
+      id: bp.id,
+      category: isLandmark ? 2 : 1,
+      isLandmark,
+      fw, fh,
+      ox: 0, oy: 0,
+      ax: p.ax, ay: p.ay,
+      height: p.h != null ? p.h : (bp.hMin + bp.hMax) / 2,
+      tiers: tMax > tMin ? Math.round((tMin + tMax) / 2) : tMin,
+      facade: bp.facades[0],
+      beacon: bp.beacon,
+      placed: true,
+      // String key: never collides with the numeric procedural slot keys.
+      key: "P" + p.ax + "," + p.ay + "," + bp.id,
+    };
+  }
+  return null;
+}
+
 /**
  * The structure profile covering cell (x, y), or null if the cell is open base
  * terrain. Pure; all cells of one structure return the same profile (same slot
@@ -315,6 +394,10 @@ export function slotPlan(seed, sx, sy, arch) {
  */
 export function structureAt(seed, x, y, arch) {
   const a = arch || defaultArchitecture();
+  // Authored downtown first (worm#83): fixed anchors beat the procedural
+  // slot scan — a slot under downtown reads its placement profile.
+  const placed = placedAt(a, x, y);
+  if (placed) return placed;
   if (!a.structures.length && !a.landmarks.length) return null;
   const S = a.slot;
   const sx = Math.floor(x / S), sy = Math.floor(y / S);
