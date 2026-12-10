@@ -13,7 +13,7 @@
 //     survives across runs and decorates sandbox terrain.
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, SANDBOX_THEMES, WEATHER_REGISTRY } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY } from './data.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
@@ -555,13 +555,10 @@ function morphFruits(df) {
 // Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run:
 // arena and sandbox are different worlds. The event bus stays the
 // integration point — main.js emits on it; this module never imports it.
+// Issue #63: every theme runs the sandbox with its own SANDBOX_SKINS skin —
+// the old CYBER-only gate is gone, so setSandbox never refuses a theme.
 function setSandbox(on, seed) {
   const want = !!on;
-  if (want && !SANDBOX_THEMES.includes(game.env.theme)) {
-    // CYBER-only gate (phase 1): the infinite world breaks other themes'
-    // origin-locked decor/rigs. Refuse to enable; the arena stays untouched.
-    return { on: false, seed: game.seed, changed: false, blocked: true };
-  }
   let seedChanged = false;
   if (seed !== undefined && seed !== null && Number.isFinite(+seed)) {
     const next = (+seed) | 0;

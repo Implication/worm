@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, SANDBOX_THEMES, DREAM_REGISTRY } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -165,12 +165,11 @@ function applyWorld(patch, showFeedback = true) {
     if (hint) patch = { ...patch, weather: hint };
   }
   game.env = { ...game.env, ...patch };
-  // Sandbox is CYBER-only (phase 1 gate): leaving CYBER while sandbox is on
-  // cleanly restores arena mode. Non-CYBER themes never run sandbox paths.
-  if (game.sandbox && prevTheme !== game.env.theme && !SANDBOX_THEMES.includes(game.env.theme)) {
-    setSandbox(false);
-    if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: "off", seed: game.seed, reason: "theme-gate" } });
-  }
+  // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps
+  // the infinite world and simply reskins it. rebuildSandWindow /
+  // applyPhaseSkinIfNeeded pick up the new theme's SANDBOX_SKINS on the next
+  // frame, so no arena restore is needed here anymore (the old CYBER-only
+  // phase-1 gate used to force setSandbox(false) on theme change).
   if (prevObs !== game.env.obstacles) spawnRocks();
   syncFoodCount();
   syncWorldUI();
@@ -394,14 +393,15 @@ document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
 });
 syncChronicleBtn();
 
-// ---- Sandbox mode: infinite chunked world (phase 1: CYBER district skins).
+// ---- Sandbox mode: infinite chunked world (per-theme SANDBOX_SKINS skins).
 // Default OFF — the arena stays the default. The event bus remains the
 // integration point: toggling emits a {source:"sandbox"} event; the world
 // modules (sandbox.js / game.js) never import the bus or cluster logic.
-// Phase-1 gate: the infinite world only ships for CYBER (other themes' decor
-// and rigs are origin-locked and break under a roaming head). The toggle is
-// disabled elsewhere; switching theme away from CYBER auto-restores arena.
-function sandboxAllowed() { return SANDBOX_THEMES.includes(game.env.theme); }
+// Issue #63 unlocked every theme: the infinite world ships for ALL themes
+// with each one's own skin + default biome rules (the old CYBER-only
+// phase-1 gate is gone). The toggle is never disabled.
+// sandboxAllowed() stays as the __sandboxState contract — always true now.
+function sandboxAllowed() { return true; }
 // Phase-through: sandbox movement never blocks on terrain — solid cells are
 // phased (renderer glitch-hologram effect). Probes verify phase state via
 // sandboxDebug().phasing / .phaseCells (renderer-side, pooled).
@@ -411,14 +411,8 @@ function sandboxSeedValue() {
 }
 function syncSandboxBtn() {
   const b = /** @type {HTMLButtonElement} */ (document.getElementById("btn-sandbox"));
-  const rb = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-sandbox-seed"));
-  const hint = document.getElementById("sandbox-theme-hint");
-  const allowed = sandboxAllowed();
-  b.disabled = !allowed;
-  if (rb) rb.disabled = !allowed;
   b.textContent = game.sandbox ? "Sandbox: On" : "Sandbox: Off";
   b.className = game.sandbox ? "w-btn w-btn-primary w-full" : "w-btn w-full";
-  if (hint) hint.textContent = allowed ? "" : "CYBER only — switch theme to CYBER to enable";
 }
 function updateSandboxStats() {
   const el = document.getElementById("sandbox-stats");
@@ -473,11 +467,6 @@ function applySandbox(on, seed) {
   syncSandboxBtn();
   updateSandboxStats();
   sfx.play("ui");
-  if (res.blocked) {
-    // Theme gate refused the switch (non-CYBER theme): arena stays as-is.
-    showToast("Sandbox is CYBER-only — switch the theme to CYBER first");
-    return res;
-  }
   showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
   if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: res.on ? "on" : "off", seed: res.seed } });
   return res;

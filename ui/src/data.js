@@ -158,12 +158,12 @@ const THEME_PALETTES = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k
 const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.atmosphere]));
 // ---------------------------------------------------------------------------
 // Sandbox mode registries.
-//   SANDBOX_THEMES — themes allowed to run the infinite chunked world.
-//     Phase 1 gates this to CYBER only: other themes' decor/rigs are
-//     origin-locked and break under a roaming head.
 //   SANDBOX_SKINS  — the per-theme ground/skin template the renderer reads
 //     instead of hardcoding one theme's styling, so a per-theme sandbox look
-//     is a data change, not a code change:
+//     is a data change, not a code change. Issue #63 unlocked the sandbox for
+//     EVERY theme (the old SANDBOX_THEMES = ["CYBER"] phase-1 gate is gone):
+//     each theme enters the infinite world with its own skin + default biome
+//     rules; skins never change the world, only its look.
 //       checkerDim — darker checker-tile multiplier for the ground grid
 //       traceTile  — occasional glowing "circuit trace" tile color (null: none)
 //       solidDim   — ground shading multiplier under district blocks
@@ -177,14 +177,64 @@ const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map((
 //                    mode "glitch" = CYBER glitch-hologram (additive core +
 //                    wireframe shell + voxel-shard scatter, 60ms digital-
 //                    stutter flicker); mode "fade" = plain translucency.
-//                    color/wire/shard tints, base opacities, flicker rate,
-//                    scale jitter, shard count, body-segment dim while phased
+//                    Issue #63 custom treatments: "dissolve" = MATRIX
+//                    digital-code rain, "ember" = VOLCANO molten-ember rise,
+//                    "rustle" = GARDEN leaf-rustle / grass-part, "wisp" =
+//                    HALLOWEEN spectral wisps, "shatter" = ARCTIC frost-
+//                    shatter burst. color/wire/shard tints, base opacities,
+//                    flicker rate, scale jitter, shard count, body-segment
+//                    dim while phased.
+//       groundY    — OPTIONAL per-cell elevation/strata hook (issue #63 work
+//                    item 3): sandbox.groundYAt(seed, x, y, skin.groundY)
+//                    returns the cell's visual ground height, so a theme can
+//                    build stepped voxel hills, ponds, terraces natively.
+//                    Profile bands: water/terrace = band heights (e.g. -0.15
+//                    shallow water / +0.25 stepped terrace), waterPct/
+//                    terracePct = % of cells per band, base = the remaining
+//                    cells (default 0.0 meadow). The spawn safe zone always
+//                    reads `base` — flat, never a step edge. Themes WITHOUT a
+//                    profile read 0 everywhere: inert for flat themes by
+//                    construction. Presentation-only — sensors/collision keep
+//                    reading cellAt/cellSolid/propAt unchanged. GARDEN's
+//                    Zen-garden profile is a future data change, e.g.:
+//                      groundY: { water: -0.15, base: 0, terrace: 0.25, waterPct: 10, terracePct: 16 }
 //     Themes without an entry fall back to SANDBOX_SKINS.DEFAULT (plain).
 // ---------------------------------------------------------------------------
-const SANDBOX_THEMES = ["CYBER"];
 const SANDBOX_SKINS = {
   CYBER: { checkerDim: 0.78, traceTile: "#155e75", solidDim: 0.62, blockTint: 1.0, glowProps: true, headLight: 3.5,
     phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
+  MATRIX: { checkerDim: 0.74, traceTile: "#14532d", solidDim: 0.58, blockTint: 0.92, glowProps: true, headLight: 2.5,
+    phase: { mode: "dissolve", color: "#4ade80", wire: "#16a34a", shard: "#bef264", coreOpacity: 0.38, wireOpacity: 0.5, flickerHz: 14, jitter: 0.1, shards: 3, bodyDim: 0.6 } },
+  GARDEN: { checkerDim: 0.92, traceTile: null, solidDim: 0.68, blockTint: 0.82, glowProps: false, headLight: 0,
+    phase: { mode: "rustle", color: "#86efac", wire: null, shard: "#4ade80", coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.75 } },
+  VOLCANO: { checkerDim: 0.76, traceTile: "#7c2d12", solidDim: 0.56, blockTint: 0.95, glowProps: true, headLight: 2.0,
+    phase: { mode: "ember", color: "#fb923c", wire: null, shard: "#facc15", coreOpacity: 0.36, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.65 } },
+  ARCTIC: { checkerDim: 0.9, traceTile: null, solidDim: 0.66, blockTint: 0.85, glowProps: false, headLight: 0,
+    phase: { mode: "shatter", color: "#7dd3fc", wire: "#e0f2fe", shard: "#f0f9ff", coreOpacity: 0.3, wireOpacity: 0.45, flickerHz: 10, jitter: 0.12, shards: 3, bodyDim: 0.7 } },
+  DESERT: { checkerDim: 0.9, traceTile: null, solidDim: 0.64, blockTint: 0.88, glowProps: false, headLight: 0,
+    phase: { mode: "fade", color: "#fcd34d", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
+  DUSK: { checkerDim: 0.8, traceTile: "#4c1d95", solidDim: 0.58, blockTint: 0.95, glowProps: true, headLight: 2.8,
+    phase: { mode: "fade", color: "#e879f9", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
+  CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.6, blockTint: 0.9, glowProps: true, headLight: 1.5,
+    phase: { mode: "fade", color: "#f8fafc", wire: null, shard: null, coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },
+  HALLOWEEN: { checkerDim: 0.78, traceTile: "#581c87", solidDim: 0.55, blockTint: 0.92, glowProps: true, headLight: 4.0,
+    phase: { mode: "wisp", color: "#c4b5fd", wire: null, shard: "#e9d5ff", coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 2, bodyDim: 0.7 } },
+  THANKSGIVING: { checkerDim: 0.86, traceTile: null, solidDim: 0.62, blockTint: 0.85, glowProps: false, headLight: 2.2,
+    phase: { mode: "fade", color: "#fbbf24", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
+  LUNAR: { checkerDim: 0.8, traceTile: "#78350f", solidDim: 0.57, blockTint: 0.95, glowProps: true, headLight: 3.0,
+    phase: { mode: "fade", color: "#fcd34d", wire: null, shard: null, coreOpacity: 0.25, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
+  DIWALI: { checkerDim: 0.82, traceTile: "#7c2d12", solidDim: 0.58, blockTint: 0.98, glowProps: true, headLight: 2.5,
+    phase: { mode: "fade", color: "#fbbf24", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
+  NEWYEAR: { checkerDim: 0.84, traceTile: "#312e81", solidDim: 0.6, blockTint: 0.95, glowProps: true, headLight: 1.5,
+    phase: { mode: "fade", color: "#fde68a", wire: null, shard: null, coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
+  VALENTINE: { checkerDim: 0.86, traceTile: null, solidDim: 0.62, blockTint: 0.85, glowProps: false, headLight: 1.8,
+    phase: { mode: "fade", color: "#fda4af", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },
+  STPATRICK: { checkerDim: 0.84, traceTile: null, solidDim: 0.62, blockTint: 0.86, glowProps: false, headLight: 2.0,
+    phase: { mode: "fade", color: "#86efac", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },
+  EASTER: { checkerDim: 0.92, traceTile: null, solidDim: 0.66, blockTint: 0.8, glowProps: false, headLight: 0,
+    phase: { mode: "fade", color: "#f9a8d4", wire: null, shard: null, coreOpacity: 0.2, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.74 } },
+  JULY4: { checkerDim: 0.8, traceTile: "#1e3a8a", solidDim: 0.58, blockTint: 0.95, glowProps: true, headLight: 2.0,
+    phase: { mode: "fade", color: "#f8fafc", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
   DEFAULT: { checkerDim: 0.88, traceTile: null, solidDim: 0.55, blockTint: 0.85, glowProps: false, headLight: 0,
     phase: { mode: "fade", color: "#e2e8f0", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
 };
@@ -444,4 +494,4 @@ const WORLD_CUES = [
   [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
 ];
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_THEMES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS };

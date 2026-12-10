@@ -1,7 +1,7 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
-import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField } from './sandbox.js';
+import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField } from './sandbox.js';
 import { overlayOf, OV } from './chronicle.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
@@ -177,13 +177,15 @@ import { createPostFx } from './postfx.js';
       rocks.count = 0;
       scene.add(rocks);
 
-      // ---- Sandbox: streaming chunked terrain (CYBER district skins) -------
+      // ---- Sandbox: streaming chunked terrain (per-theme SANDBOX_SKINS) ----
       // The arena ground/walls/rocks are a fixed board. The sandbox world is
       // infinite, so a CAMERA-CENTERED window of voxel tiles streams with the
       // view (issue #57): Free Cam panning streams terrain under the camera
       // and the world no longer drifts with the worm. Chunk payloads come
       // from sandbox.js (pure hashes, bounded in/out cache); this block only
-      // instances what the stream holds.
+      // instances what the stream holds. Issue #63: every theme runs this
+      // world with its own skin, and the optional groundY strata hook lifts
+      // tiles/blocks/props to per-cell ground heights (flat themes: 0).
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
       const SAND_TAPER = 7;                 // outer cells whose tiles/blocks dissolve into the horizon (issue #57)
       const SAND_BLOCK_MAX = 1200;
@@ -284,10 +286,13 @@ import { createPostFx } from './postfx.js';
         ensureSandStream();
         const x0 = hx - SAND_HALF, y0 = hy - SAND_HALF;
         // The ground/skin template is per-theme data (SANDBOX_SKINS in
-        // data.js): CYBER's neon-grid treatment today, plain fallback for any
-        // theme enabled later. Skins change looks only — collision comes from
-        // sandbox.js no matter the skin.
+        // data.js): every theme ships its own entry (issue #63), plain
+        // fallback for unknown themes. Skins change looks only — collision
+        // comes from sandbox.js no matter the skin. `strata` is the optional
+        // groundY elevation hook (issue #63 work item 3): per-cell ground
+        // height; themes without a profile read 0 (flat, inert).
         const skin = sandboxSkin(game.env.theme);
+        const strata = skin.groundY || null;
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
@@ -303,7 +308,10 @@ import { createPostFx } from './postfx.js';
             let taper = 1;
             if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
             const shrink = 0.3 + 0.7 * taper;
-            dummy.position.set(x - cx, -0.25 * shrink, y - cz);   // tile top stays at y=0; taper opens gaps, not a cliff
+            // Issue #63 groundY hook: tile top rides the cell's ground height
+            // (gy) instead of a flat y=0; flat themes read 0 everywhere.
+            const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
+            dummy.position.set(x - cx, -0.25 * shrink + gy, y - cz);   // taper opens gaps, not a cliff
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(0.96 * shrink, 0.5 * shrink, 0.96 * shrink);
             dummy.updateMatrix();
@@ -523,12 +531,15 @@ import { createPostFx } from './postfx.js';
               let taper = 1;
               if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
               const shrink = 0.3 + 0.7 * taper;
+              // Issue #63 groundY hook: blocks/props anchor to the cell's
+              // ground height (flat themes: gy = 0, unchanged).
+              const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
               if (ch.solid[i]) {
                 if (bi >= SAND_BLOCK_MAX) continue;
                 const v = ch.variant[i];
                 const h = (0.9 + v * 0.45) * shrink;
                 const w = (0.86 + (v & 1) * 0.06) * shrink;
-                dummy.position.set(x - cx, h / 2 - 0.02, y - cz);   // base anchored
+                dummy.position.set(x - cx, h / 2 - 0.02 + gy, y - cz);   // base anchored to the cell's ground
                 dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
                 dummy.scale.set(w, h, w);
                 dummy.updateMatrix();
@@ -544,7 +555,7 @@ import { createPostFx } from './postfx.js';
                 if (kind === 3) {
                   // Low slab decor (shares the standard-material block mesh).
                   if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.21 * shrink, y - cz);
+                    dummy.position.set(x - cx, 0.21 * shrink + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.7 * shrink, 0.42 * shrink, 0.7 * shrink);
                     dummy.updateMatrix();
@@ -559,7 +570,7 @@ import { createPostFx } from './postfx.js';
                   const isPylon = kind === 1;
                   const ph = (isPylon ? 1.5 + hh * 1.3 : 0.22) * shrink;
                   const pw = (isPylon ? 0.16 : 0.3) * shrink;
-                  dummy.position.set(x - cx, ph / 2 - 0.02, y - cz);
+                  dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
@@ -575,7 +586,7 @@ import { createPostFx } from './postfx.js';
                   const isPylon = kind === 1;
                   const ph = (isPylon ? 1.2 + hh * 1.0 : 0.18) * shrink;
                   const pw = (isPylon ? 0.24 : 0.34) * shrink;
-                  dummy.position.set(x - cx, ph / 2 - 0.02, y - cz);
+                  dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
@@ -718,13 +729,19 @@ import { createPostFx } from './postfx.js';
       // ---- Phase-through effect (sandbox): pooled hologram ghosts ----------
       // Segments standing on phase-zone cells (solid district blocks +
       // cell-occupying props) render a themed phase state instead of the
-      // worm colliding: CYBER = glitch-hologram (additive core + wireframe
-      // shell + voxel-shard scatter with 60ms digital-stutter flicker),
-      // DEFAULT = simple translucency. All treatment comes from
-      // SANDBOX_SKINS[theme].phase (data.js) — future themes are a data
-      // change. Pooled (PHASE_MAX ghosts x PHASE_SHARDS shards), animated
-      // from integer hashes of (time quantum, segment): zero per-frame
-      // allocations. Movement itself never blocks — see game.js stepGame.
+      // worm colliding. All treatment comes from SANDBOX_SKINS[theme].phase
+      // (data.js) — every theme ships one (issue #63): "glitch" = CYBER
+      // glitch-hologram (additive core + wireframe shell + voxel-shard
+      // scatter, 60ms digital-stutter flicker), "fade" = simple
+      // translucency, plus the issue #63 custom treatments "dissolve"
+      // (MATRIX digital-code rain), "ember" (VOLCANO molten-ember rise),
+      // "rustle" (GARDEN leaf-rustle / grass-part), "wisp" (HALLOWEEN
+      // spectral wisps) and "shatter" (ARCTIC frost-shatter burst).
+      // Pooled (PHASE_MAX ghosts x PHASE_SHARDS shards), animated from
+      // integer hashes of (time quantum, segment): zero per-frame
+      // allocations, no Math.random on this path. Ghosts ride the segment's
+      // ground height (issue #63 groundY hook; 0 for flat themes). Movement
+      // itself never blocks — see game.js stepGame.
       const PHASE_MAX = 8, PHASE_SHARDS = 3;
       const phasePool = [];
       const phaseIdx = [];                   // segment indices in phase-zone cells (pooled)
@@ -804,6 +821,7 @@ import { createPostFx } from './postfx.js';
       function updatePhaseGhosts(ts) {
         applyPhaseSkinIfNeeded();
         const ph = phaseCfg;
+        const mode = ph.mode; // glitch | fade | dissolve | ember | rustle | wisp | shatter (issue #63)
         const glitchy = ph.flickerHz > 0;
         // Freeze the 60ms stutter clock while paused/game-over so ghosts hold
         // their last state instead of shimmering on wall-clock time.
@@ -826,20 +844,48 @@ import { createPostFx } from './postfx.js';
           const hit = glitchy && flick > 0.9; // occasional hard glitch
           const jit = glitchy ? (flick - 0.5) * 2 * ph.jitter : 0;
           const base = i === 0 ? 1.02 : 0.9; // head shell rides a touch larger
-          const sc = base * (1 + jit + (hit ? 0.22 : 0));
+          let sc = base * (1 + jit + (hit ? 0.22 : 0));
           const jx = hit ? (((n1 >>> 8) % 7) - 3) * 0.035 : 0;
           const jz = hit ? (((n1 >>> 12) % 7) - 3) * 0.035 : 0;
-          const gy = i === 0 ? 0.475 : 0.42;
+          // Issue #63 per-theme core treatments: every rhythm is a hash of
+          // the same 60ms quantum — no Math.random, no allocation.
+          let coreOpacity = ph.coreOpacity * (glitchy ? 0.55 + 0.45 * flick : 1);
+          let swayX = 0, swayZ = 0, rise = 0;
+          if (mode === "dissolve") {
+            // MATRIX digital-code dissolve: quantized brightness bands sweep
+            // the core like a code-rain scanline.
+            coreOpacity *= 0.35 + 0.65 * (Math.floor(flick * 4) / 3);
+          } else if (mode === "ember") {
+            // VOLCANO molten embers: slow warm pulse + breathing scale.
+            coreOpacity = ph.coreOpacity * (0.72 + 0.28 * flick);
+            sc *= 1 + 0.05 * flick;
+          } else if (mode === "rustle") {
+            // GARDEN leaf-rustle: the core sways on a slow 4-quantum breeze.
+            const ns = hashCell(0x3d9a4c1f, q >> 2, i);
+            swayX = (((ns % 100) / 100) - 0.5) * 0.1;
+            swayZ = ((((ns >>> 7) % 100) / 100) - 0.5) * 0.1;
+          } else if (mode === "wisp") {
+            // HALLOWEEN spectral wisps: the core drifts up and fades out.
+            rise = (q % 10) / 10;
+            coreOpacity = ph.coreOpacity * (1 - rise * 0.55);
+            sc *= 1 - rise * 0.18;
+          }
+          // "shatter" (ARCTIC) rides the glitchy stutter base (flickerHz > 0):
+          // hard crystalline flicker + the radial shard burst below.
+          // Ghost Y rides the segment's ground height (issue #63 hook; sp.y
+          // is 0 for flat themes — identical to the old absolute heights).
+          const ghostY = (i === 0 ? 0.475 : 0.42) + sp.y + rise * 0.3;
           e.core.visible = true;
-          e.core.position.set(sp.x + jx, gy, sp.z + jz);
+          e.core.position.set(sp.x + jx + swayX, ghostY, sp.z + jz + swayZ);
           e.core.scale.set(sc, sc, sc);
-          e.core.material.opacity = ph.coreOpacity * (glitchy ? 0.55 + 0.45 * flick : 1);
+          e.core.material.opacity = coreOpacity;
           e.wire.visible = ph.wireOpacity > 0;
-          e.wire.position.set(sp.x + jx, gy, sp.z + jz);
+          e.wire.position.set(sp.x + jx + swayX, ghostY, sp.z + jz + swayZ);
           e.wire.scale.set(sc * 1.05, sc * 1.05, sc * 1.05);
           e.wire.rotation.y = glitchy ? (q % 6) * 0.09 : 0; // scanline shimmer spin
           e.wire.material.opacity = ph.wireOpacity * (glitchy ? (hit ? 0.3 : 0.6 + 0.4 * flick) : 1);
-          // voxel-shard scatter trailing off the segment
+          // Voxel shards: per-mode motion (issue #63), all at heights relative
+          // to the segment's ground; glitch/fade keep the old scatter orbit.
           for (let s = 0; s < e.shards.length; s++) {
             const m = e.shards[s];
             if (ph.shards > s) {
@@ -847,9 +893,49 @@ import { createPostFx } from './postfx.js';
               const ang = ((n2 % 360) / 360) * Math.PI * 2 + q * 0.13;
               const rad = 0.4 + ((n2 >>> 9) % 100) / 100 * 0.55 + (hit ? 0.35 : 0);
               m.visible = true;
-              m.position.set(sp.x + Math.cos(ang) * rad, 0.3 + ((n2 >>> 17) % 100) / 100 * 0.55, sp.z + Math.sin(ang) * rad);
-              m.scale.setScalar(0.7 + ((n2 >>> 5) % 100) / 90);
-              m.material.opacity = 0.45 + 0.55 * flick;
+              if (mode === "dissolve") {
+                // Digital-code rain: shards fall past the segment in
+                // quantized steps, fading with depth.
+                const depth = (q * 2 + s * 5 + (n2 % 7)) % 12;
+                m.position.set(sp.x + Math.cos(ang) * rad * 0.45, sp.y + 0.9 - depth * 0.085, sp.z + Math.sin(ang) * rad * 0.45);
+                m.scale.setScalar(0.55 + ((n2 >>> 5) % 100) / 130);
+                m.material.opacity = 0.75 * (1 - depth / 16);
+              } else if (mode === "ember") {
+                // Molten embers: buoyant shards rise, widen and cool with height.
+                const climb = (q + s * 4 + (n2 % 5)) % 10;
+                const er = rad * (0.5 + climb * 0.06);
+                m.position.set(sp.x + Math.cos(ang) * er, sp.y + 0.12 + climb * 0.095, sp.z + Math.sin(ang) * er);
+                m.scale.setScalar(0.5 + ((n2 >>> 5) % 100) / 160);
+                m.material.opacity = 0.8 * (1 - climb / 13);
+              } else if (mode === "rustle") {
+                // Leaf-rustle / grass-part: low shards sway on the breeze and
+                // part outward around the segment, like grass bending aside.
+                const part = 0.3 + ((q % 6) / 6) * 0.3 + ((n2 >>> 9) % 100) / 250;
+                const wob = Math.sin(q * 0.35 + s * 2.1) * 0.1;
+                m.position.set(sp.x + Math.cos(ang) * (part + wob), sp.y + 0.1 + ((n2 >>> 17) % 100) / 400, sp.z + Math.sin(ang) * (part + wob));
+                m.scale.setScalar(0.45 + ((n2 >>> 5) % 100) / 150);
+                m.material.opacity = 0.5 + 0.3 * flick;
+              } else if (mode === "wisp") {
+                // Spectral wisps: a couple of pale motes drifting up, wandering.
+                const climb = (q + s * 6 + (n2 % 9)) % 12;
+                const wr = 0.18 + climb * 0.02;
+                const wand = Math.sin(q * 0.21 + s * 1.7) * 0.12;
+                m.position.set(sp.x + Math.cos(ang) * wr + wand, sp.y + 0.25 + climb * 0.075, sp.z + Math.sin(ang) * wr);
+                m.scale.setScalar(0.35 + ((n2 >>> 5) % 100) / 220);
+                m.material.opacity = 0.55 * (1 - climb / 16);
+              } else if (mode === "shatter") {
+                // Frost shatter: crisp shards burst outward in expanding rings.
+                const ring = (q % 5) / 5;
+                const br = 0.3 + ring * 0.8 + ((n2 >>> 9) % 100) / 220;
+                m.position.set(sp.x + Math.cos(ang + ring * 0.5) * br, sp.y + 0.28 + ((n2 >>> 17) % 100) / 260 + ring * 0.12, sp.z + Math.sin(ang + ring * 0.5) * br);
+                m.scale.setScalar(0.5 + ((n2 >>> 5) % 100) / 140);
+                m.material.opacity = flick > 0.5 ? 0.85 : 0.4; // hard crystal flicker
+              } else {
+                // glitch/fade: voxel-shard scatter trailing off the segment.
+                m.position.set(sp.x + Math.cos(ang) * rad, sp.y + 0.3 + ((n2 >>> 17) % 100) / 100 * 0.55, sp.z + Math.sin(ang) * rad);
+                m.scale.setScalar(0.7 + ((n2 >>> 5) % 100) / 90);
+                m.material.opacity = 0.45 + 0.55 * flick;
+              }
             } else m.visible = false;
           }
           phaseGhostCount++;
@@ -2038,23 +2124,31 @@ import { createPostFx } from './postfx.js';
         // Worm: smooth-glide segments (snap on wrap teleport / reset).
         const n = game.worm.length;
         const glide = 1 - Math.exp(-dt * 16);
+        // Issue #63 groundY hook: in sandbox, themes with a strata profile
+        // lift the worm (and the fruit below) to each cell's ground height.
+        // Flat themes read null => every height stays 0 (inert by
+        // construction). segPos[i].y carries the ride height so the phase
+        // ghosts and spine follow for free.
+        const strata = game.sandbox ? (sandboxSkin(game.env.theme).groundY || null) : null;
         let bodyCount = 0;
         refreshPhaseFlags(); // phase-zone membership for this frame (pooled)
         for (let i = 0; i < n; i++) {
           const seg = game.worm[i];
           const tx = seg.x - cx, tz = seg.y - cz;
+          const gy = strata ? groundYAt(game.seed, seg.x, seg.y, strata) : 0;
           let sp = segPos[i];
           if (!sp) {
-            sp = segPos[i] = new THREE.Vector3(tx, 0, tz);
+            sp = segPos[i] = new THREE.Vector3(tx, gy, tz);
           } else if (Math.abs(sp.x - tx) > 2.2 || Math.abs(sp.z - tz) > 2.2) {
-            sp.set(tx, 0, tz);
+            sp.set(tx, gy, tz);
           } else {
             sp.x += (tx - sp.x) * glide;
             sp.z += (tz - sp.z) * glide;
+            sp.y = gy;   // voxel steps read crisp; only x/z glide
           }
 
           if (i === 0) {
-            head.position.set(sp.x, 0.475 + Math.sin(ts * 0.006) * 0.045, sp.z);
+            head.position.set(sp.x, 0.475 + Math.sin(ts * 0.006) * 0.045 + sp.y, sp.z);
             headLight.position.set(head.position.x, head.position.y + 0.7, head.position.z);
             const d = DIRS[game.dirIdx];
             const targetYaw = Math.atan2(d.x, d.y);
@@ -2094,7 +2188,7 @@ import { createPostFx } from './postfx.js';
             const t = i / Math.max(1, n - 1);
             const phased = !!phaseFlag[i];
             const s = (0.84 - 0.3 * t) * (phased ? 0.88 : 1); // phase shrink reads as dissolving
-            dummy.position.set(sp.x, s * 0.5, sp.z);
+            dummy.position.set(sp.x, s * 0.5 + sp.y, sp.z);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(s, s, s);
             dummy.updateMatrix();
@@ -2155,7 +2249,7 @@ import { createPostFx } from './postfx.js';
             if (!sp) continue;
             const t = i / Math.max(1, n - 1);
             const s = 0.84 - 0.3 * t;
-            dummy.position.set(sp.x, s + 0.03, sp.z);
+            dummy.position.set(sp.x, s + 0.03 + sp.y, sp.z);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(0.14, 0.05, s * 0.62);
             dummy.updateMatrix();
@@ -2243,7 +2337,10 @@ import { createPostFx } from './postfx.js';
           const spin = ts * 0.0012 + f.phase;
           const cosS = Math.cos(spin), sinS = Math.sin(spin);
           let fx = f.x - cx, fz = f.y - cz;
-          let fy = Math.sin(ts * 0.004 + f.phase) * 0.05;
+          // Issue #63 groundY hook: fruit rides the cell's ground height in
+          // sandbox; carried (tornado) fruit below goes airborne and
+          // overrides fy, so it never double-counts the ground.
+          let fy = Math.sin(ts * 0.004 + f.phase) * 0.05 + (strata ? groundYAt(game.seed, f.x, f.y, strata) : 0);
           // Tornado interaction: shake near a twister; sandbox twisters close
           // enough catch the fruit and carry it up the funnel to a new spot.
           let carried = null;

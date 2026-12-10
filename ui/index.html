@@ -422,14 +422,13 @@
               <div class="w-sec-inner">
                 <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
                   <button id="btn-sandbox" type="button" class="w-btn w-full">Sandbox: Off</button>
-                  <div id="sandbox-theme-hint" class="text-[11px] font-mono" style="color:#f59e0b;min-height:14px"></div>
                   <div class="flex items-center gap-2">
                     <label class="w-rowlabel" for="sandbox-seed">Seed</label>
                     <input id="sandbox-seed" type="number" value="1337" class="w-inset px-2 py-1 text-xs tx font-mono" style="width:110px" />
                     <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
                   </div>
                   <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
-                  <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in a themed glitch-hologram phase. CYBER-only for now; skins + phase treatment are per-theme data (SANDBOX_SKINS in data.js).</p>
+                  <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in the theme's phase treatment. Every theme runs the sandbox with its own skin + phase effect (SANDBOX_SKINS in data.js); a per-cell groundY elevation hook is wired for themed terrain (stepped hills, ponds).</p>
                 </div>
               </div>
             </div>

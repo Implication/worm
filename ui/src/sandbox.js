@@ -25,9 +25,11 @@
 // renderer alike (chunk caches invalidate on chronicle rev bumps).
 //
 // Skins: terrain reads are theme-agnostic; the renderer paints them with the
-// active theme's SANDBOX_SKINS template (data.js). Nothing here imports DOM,
-// three.js, or the event bus — the bus stays the integration point for
-// cluster logic.
+// active theme's SANDBOX_SKINS template (data.js). The one per-theme terrain
+// read is the OPTIONAL groundY elevation hook (groundYAt below) — flat themes
+// read 0, so it is inert unless a skin ships a strata profile. Nothing here
+// imports DOM, three.js, or the event bus — the bus stays the integration
+// point for cluster logic.
 
 import { hashCell, overlayOf, OV } from './chronicle.js';
 
@@ -64,6 +66,29 @@ export function cellAt(seed, x, y, chron) {
 
 export function cellSolid(seed, x, y, chron) {
   return cellAt(seed, x, y, chron).solid;
+}
+
+// Per-cell elevation hook (issue #63 work item 3). `strata` is the active
+// theme's SANDBOX_SKINS[theme].groundY profile ({water, base, terrace,
+// waterPct, terracePct} — see data.js for the schema). Returns the cell's
+// VISUAL ground height so a theme can build stepped voxel hills, ponds and
+// terraces natively; the renderer rides ground, blocks, props, the worm and
+// fruit on it. Deterministic like the rest of this module (integer hash,
+// same seed => same terrain after any eviction). Themes without a profile
+// read 0 everywhere — inert for flat themes by construction. The spawn safe
+// zone always reads `base` (flat, never a step edge), mirroring cellAt's
+// "a reset never traps" rule. Presentation-only: sensors/collision keep
+// reading cellAt/cellSolid/propAt unchanged.
+export function groundYAt(seed, x, y, strata) {
+  if (!strata) return 0;
+  const base = strata.base ?? 0;
+  if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return base;
+  const waterPct = strata.waterPct ?? 0;
+  const terracePct = strata.terracePct ?? 0;
+  const r = hashCell(seed ^ 0x2b71c5a3, x, y) % 100;
+  if (r < waterPct) return strata.water ?? base;
+  if (r < waterPct + terracePct) return strata.terrace ?? base;
+  return base;
 }
 
 // Decor prop for one open cell. kind: 0 none, 1 neon pylon (glow),
