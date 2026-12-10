@@ -61,6 +61,7 @@ const DEFAULT_SPEC = {
   basePct: 6,              // legacy SOLID_PCT
   structures: [],          // no architecture layer ⇒ structureAt always null
   landmarks: [],
+  cityLife: null,          // opt-in city-life layer (ONLY CYBER ships cyber-tokyo; other themes stay clean)
   props: { salt: 0x5f3a7c11, pct: 10, mix: [[1, 4], [2, 7], [3, 10]], heightScale: 1 },
 };
 
@@ -109,6 +110,19 @@ export const ARCH_REGISTRY = {
       { ax: 19, ay: -13, bp: "tier-tower", h: 6 },
       { ax: -21, ay: 4, bp: "tier-tower", h: 5.5 },
     ],
+    // CYBER-only city-life layer (strictly isolated from every other theme):
+    // Tokyo/Shibuya street life, neon torii gates, purple-vs-yellow neighborhood
+    // window zoning, rooftop & subway pedestrians, monorail trains, cables.
+    cityLife: {
+      style: "cyber-tokyo",
+      torii: true,
+      subways: true,
+      rooftopPeds: true,
+      streetLife: true,
+      trains: true,
+      cables: true,
+      districts: true,
+    },
     props: { salt: 0x5f3a7c11, pct: 12, mix: [[1, 5], [2, 8], [3, 12]], heightScale: 1.1 },
   },
   // ARCADE — the override contrast: few, wide, SHORT chunky megablocks with a
@@ -219,6 +233,18 @@ export function resolveArchitecture(themeId, override) {
   const placements = (Array.isArray(merged.placements) ? merged.placements : [])
     .filter((p) => p && Number.isFinite(+p.ax) && Number.isFinite(+p.ay) && p.bp != null)
     .map((p) => ({ ax: Math.floor(+p.ax), ay: Math.floor(+p.ay), bp: String(p.bp), h: Number.isFinite(+p.h) ? Math.max(0.5, +p.h) : null }));
+  const cityLife = merged.cityLife && typeof merged.cityLife === "object"
+    ? {
+        style: String(merged.cityLife.style || "cyber-tokyo"),
+        torii: !!merged.cityLife.torii,
+        subways: !!merged.cityLife.subways,
+        rooftopPeds: !!merged.cityLife.rooftopPeds,
+        streetLife: !!merged.cityLife.streetLife,
+        trains: !!merged.cityLife.trains,
+        cables: !!merged.cityLife.cables,
+        districts: !!merged.cityLife.districts,
+      }
+    : null;
   return {
     id: String(merged.id || base.id || "DEFAULT"),
     slot,
@@ -229,6 +255,7 @@ export function resolveArchitecture(themeId, override) {
     structures,
     landmarks,
     placements,
+    cityLife,
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
   };
 }
@@ -419,6 +446,23 @@ export function structureAt(seed, x, y, arch) {
 export function propMixKind(roll, mix) {
   for (const [kind, cum] of mix) { if (roll < cum) return kind; }
   return 0;
+}
+
+/**
+ * Deterministic CYBER neighborhood zone for cell (x, y):
+ *   "neon"  — Tokyo Gate / Neon Core (purple/violet/indigo + cyan/pink windows)
+ *   "rough" — Flats / rougher side of town (warm yellow/amber/gold windows)
+ * Mirrors the non-sandbox CYBER layout around spawn (north/core = neon Tokyo
+ * gate, south = rougher yellow-tinted Flats) and tiles deterministically across
+ * 24×24 macro-districts for infinite free-roam.
+ */
+export function cyberNeighborhood(seed, x, y) {
+  if (Math.abs(x) <= 26 && y >= -26 && y <= 28) {
+    return y > 5 ? "rough" : "neon";
+  }
+  const mx = Math.floor(x / 24);
+  const my = Math.floor(y / 24);
+  return (hashCell((seed | 0) ^ 0x51a7b3, mx, my) % 100) < 44 ? "rough" : "neon";
 }
 
 export { DEFAULT_SPEC };
