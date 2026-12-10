@@ -2,11 +2,12 @@
 // Dev-only surface — zero production footprint unless the flag/keypress
 // pulls the CDN module. lil-gui is loaded exactly like three.js (pinned
 // CDN with a jsdelivr→unpkg fallback chain; no npm dependency, no import
-// map). Every slider writes through the renderer's applyTune/getTune
+// map). Visual sliders write through the renderer's applyTune/getTune
 // surface (src/renderer.js), which layers the override on top of the
 // registry/theme baseline — so tuning survives weather/theme/mood changes
 // and "Copy Preset JSON" emits the live values for feeding back into
-// data.js / postfx.js profiles.
+// data.js / postfx.js profiles. The Audio folder is the exception: it drives
+// the sfx per-source volume mixer (passed in as opts.audio) instead.
 import { showToast } from './toast.js';
 
 const GUI_SOURCES = [
@@ -82,6 +83,26 @@ export function initTuner(getVoxel3D, opts) {
     return json;
   }
 
+  // Audio-mix counterpart to copyPreset: emits the live per-source + master
+  // trims so dialed-in numbers can be handed back verbatim. The mixer lives on
+  // sfx (passed in as opts.audio) — deliberately NOT imported here, so this
+  // module stays free of the audio/game import graph for the node tests.
+  function copyAudioMix() {
+    const audio = o.audio;
+    if (!audio || !audio.getSourceVolumes) return "";
+    const json = JSON.stringify(audio.getSourceVolumes(), null, 2);
+    console.log("[worm tuner] audio mix:\n" + json);
+    if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(json).then(
+        () => { if (toast) toast("Audio mix copied + logged"); },
+        () => { if (toast) toast("Audio mix logged to console"); },
+      );
+    } else if (toast) {
+      toast("Audio mix logged to console");
+    }
+    return json;
+  }
+
   async function ensureGui() {
     if (gui) return gui;
     const v = getVoxel3D();
@@ -97,14 +118,15 @@ export function initTuner(getVoxel3D, opts) {
       sunColor: t.sunColor, sunI: t.sunI,
       fillColor: t.fillColor, fillI: t.fillI,
       particleMul: t.particleMul, windSpeed: t.windSpeed, snowCover: t.snowCover,
+      trailGain: t.trailGain, resGain: t.resGain, moodFloor: t.moodFloor, cues: t.cues,
       bloomStrength: t.fx.bloomStrength, bloomThreshold: t.fx.bloomThreshold, bloomRadius: t.fx.bloomRadius,
       brightness: t.fx.brightness, contrast: t.fx.contrast, saturation: t.fx.saturation, tint: t.fx.tint,
       grain: t.fx.grain, scanline: t.fx.scanline, vignette: t.fx.vignette, chromaticAberration: t.fx.chromaticAberration,
     };
     const g = new GUI({ title: "Worm Tuner — Shift+G" });
     g.domElement.style.zIndex = "55";   // above the sticky header, below toasts
-    // Offset from the viewport corner + scroll cap: the six folders can
-    // outgrow a short viewport, and the title bar must stay reachable.
+    // Offset from the viewport corner + scroll cap: the folders can outgrow a
+    // short viewport, and the title bar must stay reachable.
     g.domElement.style.top = "8px";
     g.domElement.style.right = "8px";
     g.domElement.style.maxHeight = "calc(100vh - 16px)";
@@ -146,6 +168,32 @@ export function initTuner(getVoxel3D, opts) {
     fPart.add(s, "particleMul", 0, 3, 0.05).name("particleCount").onChange((x) => v.applyTune({ particleMul: x }));
     fPart.add(s, "windSpeed", 0, 6, 0.1).onChange((x) => v.applyTune({ windSpeed: x }));
     fPart.add(s, "snowCover", 0, 1, 0.01).onChange((x) => v.applyTune({ snowCover: x }));
+
+    // Reactive sandbox floor (issue #62): trail/residue tint strength, mood
+    // wash on the streamed ground, and the ambient-cue master toggle.
+    const fFloor = g.addFolder("Reactive Floor");
+    fFloor.add(s, "trailGain", 0, 1, 0.01).name("trailTint").onChange((x) => v.applyTune({ trailGain: x }));
+    fFloor.add(s, "resGain", 0, 2, 0.05).name("residueTint").onChange((x) => v.applyTune({ resGain: x }));
+    fFloor.add(s, "moodFloor", 0, 1, 0.01).name("moodWash").onChange((x) => v.applyTune({ moodFloor: x }));
+    fFloor.add(s, "cues").name("ambientCues").onChange((x) => v.applyTune({ cues: x }));
+
+    // Audio mixer (accessibility + dev tuning): master + per-source trims.
+    // These write straight to the sfx mixer (opts.audio), NOT the renderer's
+    // applyTune — sound level is independent of the visual tune surface. The
+    // folder is skipped when no mixer was passed in (e.g. bare initTuner).
+    const audio = o.audio;
+    if (audio && audio.getSourceVolumes && audio.setSourceVolume) {
+      const mix = audio.getSourceVolumes();
+      const a = { master: mix.master };
+      const fAudio = g.addFolder("Audio");
+      fAudio.add(a, "master", 0, 1, 0.01).name("master").onChange((x) => audio.setMasterVolume(x));
+      for (const k of ["eat", "death", "theme", "weather", "district", "reset", "ui"]) {
+        if (typeof mix[k] !== "number") continue;
+        a[k] = mix[k];
+        fAudio.add(a, k, 0, 1, 0.01).onChange((x) => audio.setSourceVolume(k, x));
+      }
+      fAudio.add({ copy: copyAudioMix }, "copy").name("Copy Audio Mix JSON");
+    }
 
     g.add({ copy: copyPreset }, "copy").name("Copy Preset JSON");
 

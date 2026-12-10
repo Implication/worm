@@ -245,3 +245,144 @@ export function createChunkStream(seed, radius = 4, chron = null) {
     },
   };
 }
+
+// ---- Reactive floor field (issue #62) ----------------------------------
+// World-coordinate ring buffer for the sandbox's reactive floor: slither
+// trails, eat/death ripples and weather-landing residue all tint the
+// streamed sandGround tiles through it, identically to the arena's
+// trailEnergy/ripple/resKind fields — but indexed by WORLD cell on a
+// 64×64 torus (`((x & 63) << 6) | (y & 63)`) instead of the arena's
+// bounded board, so an infinite world needs no unbounded map. Cells 64
+// apart alias by design (the render window is 72 cells wide; the far
+// taper hides the seam). Everything is preallocated typed arrays plus a
+// fixed ripple pool: deposit/decay/update are allocation-free per frame.
+
+export const TRAIL_MOD = 64;                  // torus side, in cells
+export const TRAIL_N = TRAIL_MOD * TRAIL_MOD; // 4096 slots
+const TRAIL_DECAY_S = 0.22;                   // arena trail decay constant
+const TRAIL_FLOOR = 0.004;                    // arena decay cutoff
+const RIP_MAX = 16;                           // pooled ripple slots (wrap = oldest overwritten)
+const RIP_MS = 90;                            // ms per expanding ring (arena math)
+const RIP_MAXR = 5;                           // rings before a ripple dies (arena math)
+
+// Residue kind ids + decay lifetimes — mirror weatherfx.js's arena decal
+// table (T_WET..T_SCORCH / LIFE) so both floors age residue identically.
+// "ember" is deliberately absent: it is a transient settle glow, not a
+// tile residue (the arena TYPE_BY_NAME excludes it too).
+export const RES_BY_NAME = { wet: 1, snow: 2, lava: 3, ash: 4, petals: 5, scorch: 6 };
+export const RES_LIFE = [0, 34, 52, 44, 40, 36, 58];
+
+/** Torus slot for world cell (x, y). Negative coords wrap via two's-complement &. */
+export function trailIndex(x, y) {
+  return ((x & 63) << 6) | (y & 63);
+}
+
+/**
+ * Create the reactive floor field. Pure data + math (no DOM/three): the
+ * renderer reads energyAt/resKindAt/resAmtAt per tile and paints; the
+ * weather rig deposits residue on particle landings; burst() queues
+ * eat/death ripples.
+ */
+export function createTrailField() {
+  const energy = new Float32Array(TRAIL_N);
+  const resKind = new Uint8Array(TRAIL_N);
+  const resAmt = new Float32Array(TRAIL_N);
+  // Fixed ripple pool — slots are reused round-robin, so even the event
+  // path (eat/death/reactive bursts) allocates nothing.
+  const ripples = Array.from({ length: RIP_MAX }, () => ({ on: false, x: 0, y: 0, t: 0 }));
+  let ripCursor = 0;
+  let scan = false;   // an energy/residue decay scan is owed next update
+
+  function addEnergy(x, y, e) {
+    const i = trailIndex(x, y);
+    if (e > energy[i]) energy[i] = e;
+  }
+
+  return {
+    /** Slither trail under the head: unconditional 1 (arena parity). */
+    deposit(x, y) {
+      energy[trailIndex(x, y)] = 1;
+      scan = true;
+    },
+    /** Eat/death shockwave: expands as a square wavefront (arena math). */
+    ripple(x, y, ts) {
+      const r = ripples[ripCursor];
+      ripCursor = (ripCursor + 1) % RIP_MAX;
+      r.on = true; r.x = x; r.y = y; r.t = ts;
+    },
+    /**
+     * Weather residue deposit — arena accumulation semantics: a new kind
+     * over the old adds 0.34, the same kind adds 0.13, both capped at 1;
+     * the amount carries across kind switches. Unknown names (ember) are
+     * ignored.
+     */
+    depositResidue(x, y, name) {
+      const t = RES_BY_NAME[name] || 0;
+      if (!t) return;
+      const i = trailIndex(x, y);
+      if (resKind[i] !== t) { resKind[i] = t; resAmt[i] = Math.min(1, resAmt[i] + 0.34); }
+      else resAmt[i] = Math.min(1, resAmt[i] + 0.13);
+      scan = true;
+    },
+    energyAt(x, y) { return energy[trailIndex(x, y)]; },
+    resKindAt(x, y) { return resKind[trailIndex(x, y)]; },
+    resAmtAt(x, y) { return resAmt[trailIndex(x, y)]; },
+    /**
+     * Advance ripples, then decay energy + residue. Returns true while
+     * anything is alive — the renderer re-shades only then, plus one
+     * trailing pass that clears the last tint. Idle fields skip the
+     * 4096-cell scan entirely (only the ripple slots are polled).
+     */
+    update(ts, dt) {
+      let active = false;
+      for (let i = 0; i < RIP_MAX; i++) {
+        const r = ripples[i];
+        if (!r.on) continue;
+        active = true;
+        const rad = (ts - r.t) / RIP_MS;
+        if (rad > RIP_MAXR) { r.on = false; continue; }
+        const ring = Math.max(1, Math.floor(rad));
+        const e = 1 - rad / RIP_MAXR;
+        for (let dy = -ring; dy <= ring; dy++) {
+          for (let dx = -ring; dx <= ring; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+            addEnergy(r.x + dx, r.y + dy, e);
+          }
+        }
+      }
+      if (active || scan) {
+        const f = Math.exp(-dt / TRAIL_DECAY_S);
+        let any = active;
+        for (let i = 0; i < TRAIL_N; i++) {
+          const e = energy[i];
+          if (e > 0) {
+            // Arena decay: multiply while above the floor, snap to zero at
+            // or below it. `any` tracks ne > 0 (not > floor) so a cell that
+            // decays just past the floor still gets its final zeroing pass.
+            const ne = e > TRAIL_FLOOR ? e * f : 0;
+            energy[i] = ne;
+            if (ne > 0) any = true;
+          }
+          const k = resKind[i];
+          if (k) {
+            const na = resAmt[i] - dt / RES_LIFE[k];
+            if (na <= 0) { resKind[i] = 0; resAmt[i] = 0; }
+            else { resAmt[i] = na; any = true; }
+          }
+        }
+        scan = any;
+      }
+      return active || scan;
+    },
+    /** Debug snapshot (allocation fine outside the hot path). */
+    stats() {
+      let energyCells = 0, residueCells = 0, on = 0;
+      for (let i = 0; i < TRAIL_N; i++) {
+        if (energy[i] > 0.01) energyCells++;
+        if (resKind[i]) residueCells++;
+      }
+      for (let i = 0; i < RIP_MAX; i++) if (ripples[i].on) on++;
+      return { energyCells, residueCells, ripples: on };
+    },
+  };
+}

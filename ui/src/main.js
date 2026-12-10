@@ -256,6 +256,17 @@ document.getElementById("btn-sound").addEventListener("click", () => {
   if (sfxOn) sfx.play("ui");
 });
 
+// Master volume (accessibility): compact HUD slider. The persisted trim is
+// restored at module boot (sfx.loadMix), so the slider opens at the saved
+// level. Per-source trims live in the ?tune=1 tuner's Audio folder.
+const masterVolEl = /** @type {HTMLInputElement | null} */ (document.getElementById("master-vol"));
+if (masterVolEl) {
+  masterVolEl.value = String(sfx.getMasterVolume());
+  masterVolEl.addEventListener("input", () => {
+    sfx.setMasterVolume(parseFloat(masterVolEl.value));
+  });
+}
+
 // Reactive world: bus-driven scene reactions (CYBER-first), default OFF.
 // Pulse fires demo events so the lane is visible before the cluster source lands.
 const PULSE_CYCLE = ["critical", "warn", "info"];
@@ -768,6 +779,24 @@ window.onload = async () => {
     }
     return window.__sandboxState();
   };
+  // Sandbox ambient-cue probe (issue #62): fire a cue by name and read the
+  // fired-cue counters back — proves the district trigger and its rate limit
+  // headlessly (sound production depends on autoplay state).
+  window.__sfxCue = (name) => { sfx.play(name); return sfx.cueState(); };
+  // Per-source volume mixer probe: read the live trims, or set them (headless
+  // verification of the audio mixer + its localStorage persistence).
+  window.__audioMix = () => sfx.getSourceVolumes();
+  window.__setAudioMix = (m) => {
+    if (!m || typeof m !== "object") return sfx.getSourceVolumes();
+    if (typeof m.master === "number") sfx.setMasterVolume(m.master);
+    for (const k of ["eat", "death", "theme", "weather", "district", "reset", "ui"]) {
+      if (typeof m[k] === "number") sfx.setSourceVolume(k, m[k]);
+    }
+    return sfx.getSourceVolumes();
+  };
+  // Reactive-floor observability (issue #62): renderer-side sandboxDebug() —
+  // trail/ripple/residue stats, cue counters, district-ring state.
+  window.__sandboxDebug = () => (voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null);
   // Directed phase-through proof (review verification): drive the head
   // straight at the nearest solid cell with the pilot off. The worm must GLIDE
   // THROUGH it — head advances past, never stalls — while the renderer's phase
@@ -813,6 +842,10 @@ window.onload = async () => {
       }
       stepGame();
       if (game.gameOver) { gameOver = true; break; }
+      // Render per step (issue #62): keeps the renderer's phase state in sync
+      // so the probe samples real phasing cells every step, and trail deposits
+      // track the driven head exactly like __stepSandbox.
+      if (rendererMode === "3d" && voxel3D) voxel3D.render(performance.now(), 1 / 60);
       const nh = game.worm[0];
       const onTarget = nh.x === target.x && nh.y === target.y;
       if (onTarget) entered = true;
@@ -836,8 +869,9 @@ window.onload = async () => {
     };
   };
   await pickRenderer();
-  // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget.
-  initTuner(() => voxel3D);
+  // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget. The
+  // Audio folder drives the sfx per-source volume mixer (passed as opts.audio).
+  initTuner(() => voxel3D, { audio: sfx });
   resizeCanvas();
   syncWorldUI();
   resetGame();

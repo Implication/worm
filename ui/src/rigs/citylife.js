@@ -842,6 +842,7 @@ export function createCityLife(THREE, ctx) {
   return {
     update: updateCityLife,
     debug,
+    trains: [trainA, trainB],   // monorail cars (issue #62 transit-cue proximity)
     mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, trainBodyMat, trainWinMat,
       trainRoofMat, trainDarkMat, trainHeadMat, carMat, canopyMat, thrusterMat,
       gcarMat, pedMat, pedHeadMat, sparkMat, ...droneMats],
