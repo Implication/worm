@@ -7,7 +7,7 @@ import {
   buildFeedEntries, isGitOpsEvent, feedEpoch, worldDayOf, formatStamp, metaFor,
   FEED_META, FEED_CAP, WORLD_DAY_MS,
 } from "../src/world-feed.js";
-import { GITOPS_CHRONICLE } from "../src/chronicle-gitops.js";
+import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
 
 const TONES = ["accent", "warn", "ok", "gitops", "dim"];
 
@@ -129,8 +129,11 @@ test("committed GitOps seed renders entirely as read-only feed rows", () => {
     assert.ok(e.text && e.text.length > 0, "feed body present");
     assert.ok(e.day >= 1 && e.date.length > 0, "day + stamp present");
   }
-  // The baked seed must contain both kinds (worm#109 scope).
+  // The baked seed must render both kinds when it carries them (a
+  // feature-branch bake may legitimately be commits-only; main is both).
   const kinds = new Set(entries.map((e) => e.kind));
-  assert.ok(kinds.has("MERGED_PR"), "seed has PR history");
-  assert.ok(kinds.has("GITOPS_COMMIT"), "seed has commit history");
+  if (GITOPS_BRANCH === "main") {
+    assert.ok(kinds.has("MERGED_PR"), "seed has PR history");
+    assert.ok(kinds.has("GITOPS_COMMIT"), "seed has commit history");
+  }
 });

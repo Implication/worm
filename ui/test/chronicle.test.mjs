@@ -85,11 +85,16 @@ test("committed GitOps seed is valid read-only HEAD-branch history", () => {
     const r = Math.hypot(e.x, e.y);
     assert.ok(r >= 16 && r <= 64, `anchor outside safe zone: ${e.x},${e.y} r=${r.toFixed(1)}`);
   }
-  assert.ok(prs > 0 && commits > 0, "seed carries both PR and commit history");
+  assert.ok(prs + commits === GITOPS_CHRONICLE.length, "every seed entry is a known kind");
   // Canonical order in the baked file (stable diffs): PRs ascending, then
-  // commits newest-first.
+  // commits newest-first. A feature-branch bake may legitimately carry
+  // commits only (nothing merged into it yet); main must carry both.
   const prNums = GITOPS_CHRONICLE.filter((e) => e.kind === "MERGED_PR").map((e) => e.data.pr);
   assert.deepEqual(prNums, [...prNums].sort((a, b) => a - b));
+  if (GITOPS_BRANCH === "main") {
+    assert.ok(prs > 0, "main bake carries PR history");
+    assert.ok(commits > 0, "main bake carries commit history");
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -548,9 +553,9 @@ test("committed seed merges into a store as gitops layer", () => {
   assert.equal(s.local, 0);
   // Re-appending the same ids (CI re-bake / webhook double-fire) is a no-op.
   assert.equal(chron.append(GITOPS_CHRONICLE[0]), null);
-  // worm#106 / worm#109: the GitOps seed is READ-ONLY — it lays no map geometry.
-  assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0, "no overlay cells from gitops seed");
-  const first = GITOPS_CHRONICLE.find((e) => e.kind === "MERGED_PR") || GITOPS_CHRONICLE[0];
+  // worm#106 / worm#109: the GitOps seed is READ-ONLY — it lays no map geometry anywhere.
+  assert.equal(chron.overlayIndex(SAFE_RADIUS).size, 0, "no overlay cells from gitops seed");
+  const first = GITOPS_CHRONICLE[0]; // any entry (PR or commit) is geometry-free
   assert.equal(overlayOf(chron, first.x, first.y, SAFE_RADIUS), null);
   assert.equal(cellSolid(1337, first.x, first.y, chron), cellAt(1337, first.x, first.y).solid);
 });
