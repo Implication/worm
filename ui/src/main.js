@@ -121,8 +121,9 @@ function initCollapsibles() {
 // <section> + a button with id collapse-sec-<name> and a body with id
 // sec-<name>-body.
 function initDockTabs() {
-  const dock = document.getElementById("bottom-dock");
+  const dock = document.getElementById("side-dock");
   const toggleBtn = document.getElementById("btn-dock-toggle");
+  const closeBtn = document.getElementById("btn-dock-close");
   const tabs = /** @type {HTMLButtonElement[]} */ (Array.from(document.querySelectorAll("[data-dock-tab]")));
   if (!dock || !tabs.length) return;
 
@@ -130,8 +131,8 @@ function initDockTabs() {
     dock.classList.toggle("dock-collapsed", collapsed);
     if (toggleBtn) {
       toggleBtn.setAttribute("aria-expanded", String(!collapsed));
-      toggleBtn.textContent = collapsed ? "▴" : "▾";
-      toggleBtn.title = collapsed ? "Expand bottom dock" : "Collapse bottom dock for maximum view";
+      toggleBtn.textContent = collapsed ? "Menu ◂" : "Menu ▸";
+      toggleBtn.title = collapsed ? "Open side menu" : "Hide side menu for full-screen view";
     }
     try { localStorage.setItem("worm-dock-collapsed", collapsed ? "1" : "0"); } catch (e) {}
     if (!silent) sfx.play("ui");
@@ -174,6 +175,9 @@ function initDockTabs() {
   if (toggleBtn) {
     toggleBtn.addEventListener("click", () => setDockCollapsed(!dock.classList.contains("dock-collapsed")));
   }
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => setDockCollapsed(true));
+  }
 
   // Fallback for browsers without native Popover API
   if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
@@ -194,11 +198,14 @@ function initDockTabs() {
   }
 
   let savedTab = "world";
-  let savedCollapsed = false;
+  // Default collapsed on narrow mobile viewports so the worm fills the screen on first load
+  let savedCollapsed = window.innerWidth < 960;
   try {
     const t = localStorage.getItem("worm-dock-tab");
     if (t && tabs.some((x) => x.dataset.dockTab === t)) savedTab = t;
-    savedCollapsed = localStorage.getItem("worm-dock-collapsed") === "1";
+    const c = localStorage.getItem("worm-dock-collapsed");
+    if (c === "1") savedCollapsed = true;
+    else if (c === "0") savedCollapsed = false;
   } catch (e) {}
   selectTab(savedTab, false, true);
   setDockCollapsed(savedCollapsed, true);

@@ -80,7 +80,7 @@
     .w-inset { background: var(--w-inset); border: 1px solid var(--w-border); border-radius: 10px; transition: background-color 0.5s ease, border-color 0.5s ease; }
     .w-overlay { background: var(--w-overlay); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
     .w-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-accent) 10%, transparent); font-size: 11px; white-space: nowrap; }
-    .w-label { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-dim); font-weight: 600; line-height: 1.1; }
+    .w-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-dim); font-weight: 600; line-height: 1.2; }
     .w-value { font-family: 'Silkscreen', monospace; font-size: clamp(0.85rem, 0.7rem + 0.5vw, 1.1rem); }
     .w-pill { font-family: 'Silkscreen', monospace; font-size: 11px; margin-top: 2px; }
     .w-rowlabel { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--w-dim); width: 64px; flex-shrink: 0; }
@@ -113,7 +113,7 @@
     .w-btn:disabled:active { transform: none; }
 
     .wc-btn {
-      min-block-size: 24px;
+      min-block-size: 25px;
       padding: 2px 8px;
       border-radius: 6px;
       font-size: 11px;
@@ -147,9 +147,17 @@
       70% { opacity: 1; } 71% { opacity: 0.5; } 73% { opacity: 0.9; } 87% { opacity: 0.6; } 100% { opacity: 0.78; }
     }
 
-    /* ---- Full-Viewport Arena Stage (flex-1 dynamically fits remaining height) ---- */
+    /* ---- Full-Viewport Workspace: Live Canvas + Right Side Menu ---- */
+    #workspace {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
     #arena-shell {
       flex: 1 1 auto;
+      min-width: 0;
       min-height: 0;
       position: relative;
       display: flex;
@@ -165,14 +173,8 @@
       background: var(--w-bg);
       transition: background-color 0.5s ease;
     }
-    #voxel-canvas {
-      width: 100%;
-      height: 100%;
-    }
-    #game-canvas {
-      max-width: 100%;
-      max-height: 100%;
-    }
+    #voxel-canvas { width: 100%; height: 100%; }
+    #game-canvas { max-width: 100%; max-height: 100%; }
 
     /* ---- Lightweight Floating Overlays (Brain + Manual D-Pad) ---- */
     .w-min-btn {
@@ -191,11 +193,11 @@
     [data-collapsible] { transition: opacity 0.22s ease, transform 0.22s ease; }
     .w-collapsed { opacity: 0; pointer-events: none; transform: translateY(6px); }
     .w-restore-chip { position: absolute; z-index: 25; cursor: pointer; }
-    .w-restore-chip[data-for="brain"] { bottom: 10px; left: max(10px, env(safe-area-inset-left, 0px)); }
+    .w-restore-chip[data-for="brain"] { bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); }
 
     .hud { position: absolute; z-index: 20; }
-    .hud-bl { bottom: 10px; left: max(10px, env(safe-area-inset-left, 0px)); width: min(300px, calc(100vw - 20px)); }
-    .hud-bc { bottom: 10px; left: 50%; transform: translateX(-50%); }
+    .hud-bl { bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); width: min(300px, calc(100% - 24px)); }
+    .hud-bc { bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); }
 
     /* ---- Quick Settings Native Popover ---- */
     #quick-settings[popover] {
@@ -219,34 +221,50 @@
       [popover]:not(.\:popover-open) { display: none; }
     }
 
-    /* ---- Collapsible Tabbed Bottom Dock ---- */
-    #bottom-dock {
+    /* ---- Proper Right Side Menu (full-height on desktop, slide-over on mobile) ---- */
+    #side-dock {
       flex: 0 0 auto;
-      z-index: 25;
-      background: color-mix(in srgb, var(--w-bg) 90%, transparent);
+      width: clamp(320px, 26vw, 390px);
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: color-mix(in srgb, var(--w-bg) 92%, transparent);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
-      border-top: 1px solid var(--w-border);
-      padding-bottom: env(safe-area-inset-bottom, 0px);
-      padding-left: env(safe-area-inset-left, 0px);
+      border-left: 1px solid var(--w-border);
       padding-right: env(safe-area-inset-right, 0px);
-      container-type: inline-size;
-      container-name: dock;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      z-index: 25;
+      transition: transform 0.22s ease;
     }
-    .dock-bar {
+    #side-dock.dock-collapsed { display: none; }
+    @media (max-width: 959px) {
+      #side-dock {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(360px, 90vw);
+        box-shadow: -16px 0 40px rgba(0, 0, 0, 0.65);
+      }
+    }
+
+    .dock-header {
+      flex: 0 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 0 10px;
-      min-block-size: 38px;
+      padding: 8px 12px;
       border-bottom: 1px solid var(--w-border);
     }
-    #bottom-dock.dock-collapsed .dock-bar { border-bottom-color: transparent; }
     .dock-tablist {
+      flex: 0 0 auto;
       display: flex;
       align-items: stretch;
       gap: 2px;
+      padding: 0 8px;
+      border-bottom: 1px solid var(--w-border);
       overflow-x: auto;
       scrollbar-width: none;
       scroll-snap-type: inline proximity;
@@ -257,9 +275,9 @@
       flex: none;
       scroll-snap-align: start;
       min-block-size: 36px;
-      padding: 6px 12px;
+      padding: 6px 10px;
       font-family: 'Silkscreen', 'JetBrains Mono', monospace;
-      font-size: 11px;
+      font-size: 10.5px;
       color: var(--w-dim);
       background: transparent;
       border: none;
@@ -272,39 +290,26 @@
     .dock-tab[aria-selected="true"]::after {
       content: "";
       position: absolute;
-      inset: auto 6px 0;
+      inset: auto 4px 0;
       border-block-end: 2.5px solid var(--w-accent);
       border-radius: 2px;
     }
     .dock-body {
-      max-height: min(34dvh, 270px);
+      flex: 1 1 auto;
+      min-height: 0;
       overflow-y: auto;
       scrollbar-width: thin;
       scrollbar-color: var(--w-border) transparent;
     }
-    #bottom-dock.dock-collapsed .dock-body { display: none; }
     .dock-panel-inner {
-      padding: 10px 14px 12px;
-      max-width: 1440px;
-      margin: 0 auto;
+      padding: 12px 14px 16px;
     }
-    @container dock (inline-size >= 740px) {
-      .dock-grid-2 { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-      .dock-grid-even { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+    .dock-footer {
+      flex: 0 0 auto;
+      padding: 8px 12px;
+      border-top: 1px solid var(--w-border);
+      background: color-mix(in srgb, var(--w-bg) 96%, transparent);
     }
-    @container dock (inline-size < 740px) {
-      .dock-grid-2, .dock-grid-even { display: flex; flex-direction: column; gap: 10px; }
-    }
-
-    /* Compact horizontal chip row for quick vibes */
-    .vibe-strip {
-      display: flex;
-      gap: 6px;
-      overflow-x: auto;
-      padding-bottom: 2px;
-      scrollbar-width: none;
-    }
-    .vibe-strip::-webkit-scrollbar { display: none; }
 
     /* Timeline scrubber */
     .scrub-track-wrap { position: relative; padding: 4px 0 14px; }
@@ -316,7 +321,7 @@
 <body class="w-body antialiased">
 
   <!-- Toast -->
-  <div id="toast" class="fixed top-14 right-3 z-50 hidden w-panel tx text-xs px-3.5 py-2">
+  <div id="toast" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 hidden w-panel tx text-xs px-3.5 py-2">
     <span id="toast-msg">Updated</span>
   </div>
 
@@ -341,7 +346,7 @@
         </div>
       </div>
 
-      <!-- Primary Transport + Quick Settings Popover Trigger -->
+      <!-- Primary Transport + Settings + Side Menu Toggle -->
       <div class="flex items-center gap-1.5 flex-wrap">
         <button id="btn-mode" type="button" class="w-btn w-btn-primary">Mode: WASI AI Pilot</button>
         <button id="btn-pause" type="button" class="w-btn">Pause</button>
@@ -349,6 +354,7 @@
         <button id="btn-freecam" type="button" class="w-btn" title="Free camera — orbit, pan (right-drag or shift-drag) and wheel-zoom (C)">Free Cam: Off</button>
         <button id="btn-sound" type="button" class="w-btn" title="Toggle synthesized sound">SFX: On</button>
         <button id="btn-settings" type="button" class="w-btn" popovertarget="quick-settings" aria-label="Quick settings" title="Audio, display &amp; Wasm settings">⚙</button>
+        <button id="btn-dock-toggle" type="button" class="w-btn" aria-expanded="true" aria-controls="side-dock" title="Toggle side menu">Menu ▸</button>
       </div>
     </div>
   </header>
@@ -379,88 +385,82 @@
     </div>
   </div>
 
-  <!-- Full-Viewport Live Game Stage (always visible above the bottom dock) -->
-  <main id="arena-shell">
-    <div id="arena-wrap" class="relative overflow-hidden">
-      <canvas id="game-canvas" class="block"></canvas>
-      <canvas id="voxel-canvas" class="block" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
-      <div id="weather-vignette" class="absolute inset-0 pointer-events-none"></div>
-      <!-- Game Over Overlay -->
-      <div id="gameover-overlay" class="hidden absolute inset-0 z-10 w-overlay flex flex-col items-center justify-center gap-3 p-4 text-center">
-        <div class="w-head tx-strong text-xl">Worm Crashed!</div>
-        <div id="gameover-score" class="text-sm tx font-mono">Score: 0</div>
-        <button id="btn-restart-overlay" type="button" class="w-btn w-btn-primary px-4 py-2 text-sm">
-          Respawn Now
-        </button>
-      </div>
-    </div>
-
-    <!-- Compact Floating HUD: Live Neural Pilot Brain (collapsible) -->
-    <div id="hud-brain" class="hud hud-bl w-panel px-3 py-2" data-collapsible="brain" data-collapsible-label="Pilot Brain">
-      <div class="flex items-center justify-between text-[11px] mb-1.5 gap-2">
-        <span class="font-semibold tx">Pilot Brain <code class="text-[10px] tx-accent font-mono">step_worm()</code></span>
-        <span class="flex items-center gap-1.5">
-          <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
-          <button id="collapse-brain" type="button" class="w-min-btn" title="Minimize pilot brain" aria-label="Minimize pilot brain">▾</button>
-        </span>
-      </div>
-      <div class="grid grid-cols-3 gap-2.5 text-[10px]">
-        <div>
-          <div class="flex justify-between tx-dim mb-0.5"><span>Left</span><span id="p-left" class="font-mono">0%</span></div>
-          <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-left" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#e879f9"></div></div>
-        </div>
-        <div>
-          <div class="flex justify-between tx-dim mb-0.5"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
-          <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-straight" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:var(--w-accent)"></div></div>
-        </div>
-        <div>
-          <div class="flex justify-between tx-dim mb-0.5"><span>Right</span><span id="p-right" class="font-mono">0%</span></div>
-          <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-right" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#34d399"></div></div>
+  <!-- Full-Viewport Workspace: Live Canvas (left) + Proper Side Menu (right) -->
+  <div id="workspace">
+    <main id="arena-shell">
+      <div id="arena-wrap" class="relative overflow-hidden">
+        <canvas id="game-canvas" class="block"></canvas>
+        <canvas id="voxel-canvas" class="block" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
+        <div id="weather-vignette" class="absolute inset-0 pointer-events-none"></div>
+        <!-- Game Over Overlay -->
+        <div id="gameover-overlay" class="hidden absolute inset-0 z-10 w-overlay flex flex-col items-center justify-center gap-3 p-4 text-center">
+          <div class="w-head tx-strong text-xl">Worm Crashed!</div>
+          <div id="gameover-score" class="text-sm tx font-mono">Score: 0</div>
+          <button id="btn-restart-overlay" type="button" class="w-btn w-btn-primary px-4 py-2 text-sm">
+            Respawn Now
+          </button>
         </div>
       </div>
-    </div>
 
-    <!-- On-Screen Controls for Manual Mode -->
-    <div id="manual-controls" class="hud hud-bc w-panel p-2 hidden flex items-center justify-center gap-2.5">
-      <span class="text-[11px] tx-dim hidden sm:inline">Arrows / WASD:</span>
-      <div class="flex items-center gap-1.5">
-        <button type="button" data-dir="LEFT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Left">&larr;</button>
-        <button type="button" data-dir="UP" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Up">&uarr;</button>
-        <button type="button" data-dir="DOWN" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Down">&darr;</button>
-        <button type="button" data-dir="RIGHT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Right">&rarr;</button>
+      <!-- Compact Floating HUD: Live Neural Pilot Brain (collapsible) -->
+      <div id="hud-brain" class="hud hud-bl w-panel px-3 py-2" data-collapsible="brain" data-collapsible-label="Pilot Brain">
+        <div class="flex items-center justify-between text-[11px] mb-1.5 gap-2">
+          <span class="font-semibold tx">Pilot Brain <code class="text-[10px] tx-accent font-mono">step_worm()</code></span>
+          <span class="flex items-center gap-1.5">
+            <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
+            <button id="collapse-brain" type="button" class="w-min-btn" title="Minimize pilot brain" aria-label="Minimize pilot brain">▾</button>
+          </span>
+        </div>
+        <div class="grid grid-cols-3 gap-2.5 text-[10px]">
+          <div>
+            <div class="flex justify-between tx-dim mb-0.5"><span>Left</span><span id="p-left" class="font-mono">0%</span></div>
+            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-left" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#e879f9"></div></div>
+          </div>
+          <div>
+            <div class="flex justify-between tx-dim mb-0.5"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
+            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-straight" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:var(--w-accent)"></div></div>
+          </div>
+          <div>
+            <div class="flex justify-between tx-dim mb-0.5"><span>Right</span><span id="p-right" class="font-mono">0%</span></div>
+            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-right" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#34d399"></div></div>
+          </div>
+        </div>
       </div>
-    </div>
-  </main>
 
-  <!-- Collapsible Tabbed Bottom Dock (worm stays visible above while editing) -->
-  <section id="bottom-dock" aria-label="World Editor & Controls">
-    <div class="dock-bar">
+      <!-- On-Screen Controls for Manual Mode -->
+      <div id="manual-controls" class="hud hud-bc w-panel p-2 hidden flex items-center justify-center gap-2.5">
+        <span class="text-[11px] tx-dim hidden sm:inline">Arrows / WASD:</span>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-dir="LEFT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Left">&larr;</button>
+          <button type="button" data-dir="UP" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Up">&uarr;</button>
+          <button type="button" data-dir="DOWN" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Down">&darr;</button>
+          <button type="button" data-dir="RIGHT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Right">&rarr;</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Proper Right Side Menu (docked beside canvas on desktop, slide-over on mobile) -->
+    <aside id="side-dock" aria-label="World Editor & Controls">
+      <div class="dock-header">
+        <div>
+          <h2 class="w-head text-xs tx-strong">World Editor</h2>
+          <p class="text-[10.5px] tx-dim">Live controls &amp; WASI prompt</p>
+        </div>
+        <button id="btn-dock-close" type="button" class="w-min-btn" title="Hide side menu for full-screen view" aria-label="Hide side menu">✕</button>
+      </div>
+
       <div class="dock-tablist" role="tablist" aria-label="Editor panels">
         <button type="button" role="tab" id="tab-world" data-dock-tab="world" aria-selected="true" class="dock-tab">World</button>
         <button type="button" role="tab" id="tab-prompt" data-dock-tab="prompt" aria-selected="false" class="dock-tab">Prompt</button>
         <button type="button" role="tab" id="tab-sandbox" data-dock-tab="sandbox" aria-selected="false" class="dock-tab">Sandbox</button>
-        <button type="button" role="tab" id="tab-life" data-dock-tab="life" aria-selected="false" class="dock-tab">Life &amp; Time</button>
+        <button type="button" role="tab" id="tab-life" data-dock-tab="life" aria-selected="false" class="dock-tab">Life</button>
         <button type="button" role="tab" id="tab-engine" data-dock-tab="engine" aria-selected="false" class="dock-tab">Engine</button>
       </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <!-- Quick status summary visible even when dock is collapsed -->
-        <div id="world-pills" class="hidden lg:flex items-center gap-1.5 text-[10px] font-mono">
-          <span class="w-chip"><span class="tx-dim">SPD</span><span id="pill-speed" class="tx-accent font-semibold">NORMAL</span></span>
-          <span class="w-chip"><span class="tx-dim">THM</span><span id="pill-theme" class="tx-accent2 font-semibold">CYBER</span></span>
-          <span class="w-chip"><span class="tx-dim">WLL</span><span id="pill-walls" class="tx-accent font-semibold">WRAP</span></span>
-          <span class="w-chip"><span class="tx-dim">OBS</span><span id="pill-obstacles" class="tx-accent2 font-semibold">CLEAR</span></span>
-          <span class="w-chip"><span class="tx-dim">WTH</span><span id="pill-weather" class="tx-accent font-semibold">CLEAR</span></span>
-          <span class="w-chip"><span class="tx-dim">FD</span><span id="pill-food" class="tx-accent2 font-semibold">FEAST</span></span>
-        </div>
-        <button id="btn-dock-toggle" type="button" class="w-min-btn" aria-expanded="true" aria-controls="dock-body" title="Collapse bottom dock for maximum view">▾</button>
-      </div>
-    </div>
 
-    <div id="dock-body" class="dock-body">
-      <!-- TAB 1: Direct World Controls -->
-      <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
-        <div class="dock-panel-inner dock-grid-even">
-          <div class="space-y-1.5">
+      <div id="dock-body" class="dock-body">
+        <!-- TAB 1: Direct World Controls -->
+        <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
+          <div class="dock-panel-inner space-y-3">
             <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
               <span class="w-rowlabel">Speed</span>
               <button type="button" class="wc-btn" data-val="SLOW">SLOW</button>
@@ -483,46 +483,40 @@
               <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
               <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
             </div>
-          </div>
-          <div class="space-y-1.5">
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="theme">
-              <span class="w-rowlabel">Theme</span>
-              <!-- theme buttons injected from THEME_REGISTRY -->
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="weather">
-              <span class="w-rowlabel">Weather</span>
-              <!-- weather buttons injected from WEATHER_REGISTRY -->
+            <div class="pt-2 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="theme">
+                <span class="w-rowlabel pt-1">Theme</span>
+                <!-- theme buttons injected from THEME_REGISTRY -->
+              </div>
+              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="weather">
+                <span class="w-rowlabel pt-1">Weather</span>
+                <!-- weather buttons injected from WEATHER_REGISTRY -->
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- TAB 2: Natural-Language Prompt Editor -->
-      <div role="tabpanel" id="panel-prompt" aria-labelledby="tab-prompt" hidden>
-        <div class="dock-panel-inner space-y-2.5">
-          <div class="dock-grid-2">
-            <div class="space-y-2">
-              <div class="flex items-start gap-2">
-                <textarea id="env-editor" rows="2" class="editor-mono flex-1 w-inset px-3 py-2 text-xs sm:text-sm tx-accent resize-none leading-snug" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
-                <div class="flex flex-col gap-1.5 shrink-0">
-                  <button id="btn-apply-env" type="button" class="w-btn w-btn-primary px-3 py-1.5 text-xs">
-                    <span>Apply</span>
-                    <span id="env-run-count" class="text-[10px] font-mono px-1 rounded" style="background:var(--w-inset)">#0</span>
-                  </button>
-                  <label class="inline-flex items-center justify-center gap-1.5 text-[11px] tx cursor-pointer select-none">
-                    <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
-                    <span>Live</span>
-                  </label>
-                </div>
+        <!-- TAB 2: Natural-Language Prompt Editor -->
+        <div role="tabpanel" id="panel-prompt" aria-labelledby="tab-prompt" hidden>
+          <div class="dock-panel-inner space-y-3">
+            <textarea id="env-editor" rows="3" class="editor-mono w-full w-inset px-3 py-2.5 text-xs sm:text-sm tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <button id="btn-apply-env" type="button" class="w-btn w-btn-primary px-3 py-1.5 text-xs">
+                  <span>Apply via WASI</span>
+                  <span id="env-run-count" class="text-[10px] font-mono px-1 rounded" style="background:var(--w-inset)">#0</span>
+                </button>
+                <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
+                  <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
+                  <span>Live</span>
+                </label>
               </div>
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div id="heard-chips" class="flex flex-wrap gap-1 text-[11px] min-h-[18px]"></div>
-                <span id="env-latency" class="text-[11px] font-mono tx-dim">--</span>
-              </div>
+              <span id="env-latency" class="text-[11px] font-mono tx-dim">--</span>
             </div>
-
-            <div class="space-y-2">
-              <div class="vibe-strip">
+            <div id="heard-chips" class="flex flex-wrap gap-1 text-[11px] min-h-[18px]"></div>
+            <div class="pt-2 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Quick Vibes</div>
+              <div class="flex flex-wrap gap-1.5 text-xs">
                 <button type="button" class="vibe-btn w-chip tx-accent" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
                 <button type="button" class="vibe-btn w-chip" style="color:#34d399" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
                 <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
@@ -536,105 +530,127 @@
                 <button type="button" class="vibe-btn w-chip" style="color:#ef4444" data-prompt="fourth of july fireworks with a frenzy of stars">Fireworks</button>
                 <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="diwali festival of lights with floating diyas and calm pace">Diwali</button>
               </div>
-              <details class="text-[11px] tx-dim">
-                <summary class="cursor-pointer select-none tx-accent">Example prompts…</summary>
-                <ul class="mt-1 space-y-0.5 list-disc list-inside">
-                  <li><code class="tx-accent">blazing synthwave city with tons of apples and ghost walls</code></li>
-                  <li><code class="tx-accent">zen pastoral picnic, no rocks, just one apple</code></li>
-                  <li><code class="tx-accent">aurora over the arctic with fireflies and a calm pace</code></li>
-                </ul>
-              </details>
+            </div>
+            <details class="text-[11px] tx-dim">
+              <summary class="cursor-pointer select-none tx-accent">Try saying…</summary>
+              <ul class="mt-1.5 space-y-1 list-disc list-inside">
+                <li><code class="tx-accent">blazing synthwave city with tons of apples and ghost walls</code></li>
+                <li><code class="tx-accent">zen pastoral picnic, no rocks, just one apple</code></li>
+                <li><code class="tx-accent">aurora over the arctic with fireflies and a calm pace</code></li>
+                <li><code class="tx-accent">spooky halloween fog with a pumpkin feast</code></li>
+              </ul>
+            </details>
+          </div>
+        </div>
+
+        <!-- TAB 3: Sandbox World & Chronicle -->
+        <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2.5">
+              <div class="w-label">Infinite Sandbox World</div>
+              <button id="btn-sandbox" type="button" class="w-btn w-btn-primary w-full">Sandbox: Off</button>
+              <div class="flex items-center gap-2">
+                <label class="w-rowlabel" for="sandbox-seed">Seed</label>
+                <input id="sandbox-seed" type="number" value="1337" class="w-inset px-2.5 py-1 text-xs tx font-mono flex-1 min-w-0" />
+                <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
+              </div>
+              <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">World Chronicle</div>
+              <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
+              <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- TAB 3: Sandbox World & Chronicle -->
-      <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden>
-        <div class="dock-panel-inner dock-grid-even">
-          <div class="space-y-2">
-            <div class="flex items-center gap-2 flex-wrap">
-              <button id="btn-sandbox" type="button" class="w-btn w-btn-primary">Sandbox: Off</button>
-              <label class="w-label" for="sandbox-seed">Seed</label>
-              <input id="sandbox-seed" type="number" value="1337" class="w-inset px-2 py-1 text-xs tx font-mono" style="width:96px" />
-              <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
-            </div>
-            <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
-          </div>
-          <div class="space-y-1.5">
-            <div class="w-label">World Chronicle</div>
-            <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
-            <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB 4: Ecosystem, Dreams & Timeline Scrubber -->
-      <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden>
-        <div class="dock-panel-inner dock-grid-even">
-          <div class="space-y-2">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button id="btn-eco" type="button" class="w-btn">Ecosystem: On</button>
-              <button id="btn-species" type="button" class="w-btn disabled:opacity-40" title="Cycle the resident species personality">Species: ▸</button>
-              <button id="btn-dream" type="button" class="w-btn disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
-              <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn NPCs, restart dream timeline, reset meal counters">Reset Eco</button>
-            </div>
-            <div id="species-blurb" class="text-[11px] font-mono tx-accent" style="min-height:14px"></div>
-            <div class="flex items-center gap-3 flex-wrap text-[11px] tx-dim font-mono">
-              <span id="eco-stats">ecosystem: —</span>
-              <span id="dream-status">dreams: —</span>
-            </div>
-          </div>
-
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <span id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</span>
-              <div class="flex items-center gap-1.5">
-                <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
-                <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach camera and hop worlds">Spectate: Off</button>
+        <!-- TAB 4: Ecosystem, Dreams & Timeline Scrubber -->
+        <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2.5">
+              <div class="w-label">Ecosystem &amp; Dreams</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-eco" type="button" class="w-btn">Ecosystem: On</button>
+                <button id="btn-species" type="button" class="w-btn disabled:opacity-40" title="Cycle the resident species personality">Species: ▸</button>
+                <button id="btn-dream" type="button" class="w-btn disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
+                <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn NPCs, restart dream timeline, reset meal counters">Reset Eco</button>
+              </div>
+              <div id="species-blurb" class="text-[11px] font-mono tx-accent" style="min-height:14px"></div>
+              <div class="space-y-0.5 text-[11px] tx-dim font-mono">
+                <div id="eco-stats">ecosystem: —</div>
+                <div id="dream-status">dreams: —</div>
               </div>
             </div>
-            <div class="scrub-track-wrap">
-              <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world to any tick" />
-              <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
+
+            <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Timeline Scrubber</span>
+                <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
+              </div>
+              <div id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</div>
+              <div class="scrub-track-wrap">
+                <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world to any tick" />
+                <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
+              </div>
+              <div class="pt-2 space-y-2" style="border-top:1px solid var(--w-border)">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="w-label">Spectator Worlds</span>
+                  <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach camera and hop worlds">Spectate: Off</button>
+                </div>
+                <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
+              </div>
             </div>
-            <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
           </div>
         </div>
-      </div>
 
-      <!-- TAB 5: Reactive / LLM / WASI Sandbox Inspector -->
-      <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" hidden>
-        <div class="dock-panel-inner dock-grid-even">
-          <div class="space-y-2">
-            <div class="w-label">Cluster &amp; LLM Drive</div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
-              <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
-              <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load">LLM: Off</button>
-              <span id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
+        <!-- TAB 5: Reactive / LLM / WASI Sandbox Inspector -->
+        <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2">
+              <div class="w-label">Cluster &amp; LLM Drive</div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
+                <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
+                <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load">LLM: Off</button>
+              </div>
+              <div id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
                 <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
                 <button type="button" data-engine="vllm" class="w-btn" title="Drive from vLLM (port 8100) only">vLLM</button>
                 <button type="button" data-engine="all" class="w-btn" title="Sum of both local models">All</button>
-              </span>
+              </div>
             </div>
-          </div>
 
-          <div class="space-y-2 text-xs">
-            <div class="flex items-center justify-between gap-2">
-              <span class="w-label">WASI Sandbox Inspector</span>
-              <label class="inline-flex items-center gap-1.5 text-[11px] tx cursor-pointer select-none" title="Turn off to block editor commands with EACCES">
-                <input id="cap-wasi-io" type="checkbox" checked class="w-3.5 h-3.5" />
-                <span class="font-mono">Allow stdin/stdout</span>
+            <div class="pt-3 space-y-2.5 text-xs" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">WASI Sandbox Inspector</div>
+              <label class="flex items-center justify-between p-2 w-inset cursor-pointer" title="Turn off to block editor commands with EACCES">
+                <div>
+                  <div class="font-mono font-semibold text-[11px] tx">Allow stdin / stdout</div>
+                  <div class="text-[10px] tx-dim">Off blocks editor commands with EACCES</div>
+                </div>
+                <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4" />
               </label>
+              <div>
+                <div class="text-[10.5px] tx-dim mb-1">Last WASI <code class="font-mono tx-accent">stdout</code> JSON:</div>
+                <pre id="wasi-stdout" class="w-inset p-2 text-[11px] font-mono whitespace-pre-wrap break-all max-h-36 overflow-y-auto" style="color:#34d399">{}</pre>
+              </div>
+              <div id="wasi-syscalls" class="flex flex-wrap gap-1 font-mono text-[10px]"></div>
             </div>
-            <pre id="wasi-stdout" class="w-inset p-2 text-[11px] font-mono whitespace-pre-wrap break-all max-h-20 overflow-y-auto" style="color:#34d399">{}</pre>
-            <div id="wasi-syscalls" class="flex flex-wrap gap-1 font-mono text-[10px]"></div>
           </div>
         </div>
       </div>
-    </div>
-  </section>
+
+      <!-- Compact Active World State Strip pinned to bottom of side menu -->
+      <div id="world-pills" class="dock-footer grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+        <div class="w-inset px-2 py-1"><div class="w-label">Speed</div><div id="pill-speed" class="tx-accent font-semibold">NORMAL</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Theme</div><div id="pill-theme" class="tx-accent2 font-semibold">CYBER</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Walls</div><div id="pill-walls" class="tx-accent font-semibold">WRAP</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Obstacles</div><div id="pill-obstacles" class="tx-accent2 font-semibold">CLEAR</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Weather</div><div id="pill-weather" class="tx-accent font-semibold">CLEAR</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Food</div><div id="pill-food" class="tx-accent2 font-semibold">FEAST</div></div>
+      </div>
+    </aside>
+  </div>
 
   <script type="module" src="dist/bundle.js"></script>
 </body>
