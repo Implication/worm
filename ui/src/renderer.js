@@ -4043,7 +4043,8 @@ import { createPostFx } from './postfx.js';
           // AURORA dramatic split lighting: sweeping opposing directional washes
           // across every building face (CYBER: bold cyan vs magenta split; other
           // themes: emerald vs violet). Immediately zeroes when leaving AURORA.
-          if (wk.auroraLight) {
+          const aw = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+          if (aw.auroraLight) {
             const at = ts * 0.00055;
             const sway = Math.sin(at) * 0.38;
             const cA = Math.cos(sway), sA = Math.sin(sway);
