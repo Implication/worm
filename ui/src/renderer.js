@@ -14,6 +14,7 @@ import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
+import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
 import { createPostFx } from './postfx.js';
 
@@ -394,6 +395,11 @@ import { createPostFx } from './postfx.js';
       }
       const gardenAnchors = makeGardenAnchors();
       const arenaGardenAnchors = makeGardenAnchors();
+      const volcanoAnchors = makeVolcanoAnchors(), arenaVolcanoAnchors = makeVolcanoAnchors();
+      const volcanoKit = createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: volcanoAnchors });
+      function hasIslandKit() {
+        return game.env.theme === "VOLCANO" && game.arch?.volcano?.style === "archipelago";
+      }
       let sandStream = null, sandSeed = NaN;
       let sandArch = null;               // resolved architecture spec at last stream build (worm#83)
       let sandOX = 1e9, sandOY = 1e9;   // window origin = camera-focus cell at last rebuild
@@ -559,7 +565,8 @@ import { createPostFx } from './postfx.js';
         const strata = skin.groundY || null;
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const obs = game.env.obstacles;
-        const districts = districtActive(obs);   // worm#61: district layer on?
+        const volcanoKitOn = hasIslandKit();
+        const districts = !volcanoKitOn && districtActive(obs);   // worm#61: district layer on?
         const cyberCity = hasCyberCityLife();    // CYBER-only Tokyo city life (zero theme bleed)
         // worm#55: the zen-garden kit mounts ONLY when the resolved
         // architecture carries the garden layer (same isolation contract as
@@ -650,8 +657,13 @@ import { createPostFx } from './postfx.js';
               else if (govCode === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
               else if (govCode === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
             }
-            // worm#55: the pond floor darkens under the water slab.
-            if (band === BAND.WATER) tmpColor.multiplyScalar(0.55);
+            if (volcanoKitOn) {
+              if (band === BAND.WATER) tmpColor.setHex(0x163847);
+              else if (band === BAND.MAGMA) tmpColor.setHex(0x4a1f1a);
+              else if (band === BAND.TERRACE) tmpColor.setHex(0x51414a);
+              else tmpColor.lerp(sandTrace.setHex(0x1b1a20), 0.48);
+              tmpColor.multiplyScalar(0.88 + (hsh & 31) * 0.008);
+            } else if (band === BAND.WATER) tmpColor.multiplyScalar(0.55);
             // Issue #57: dissolve the tinted border into the horizon colour —
             // overlay tints fade out with the terrain, never as a slab edge.
             if (taper < 1) {
@@ -665,7 +677,7 @@ import { createPostFx } from './postfx.js';
             sandBase[gi * 3 + 2] = tmpColor.b;
             // worm#55: koi pond — sunken water slab in the basin + rig
             // anchors (koi homes, rain ripples, taiko-bashi crossings).
-            if (band === BAND.WATER) {
+            if (!volcanoKitOn && band === BAND.WATER) {
               if (wati < SAND_WATER_MAX) {
                 dummy.position.set(x - cx, gy + 0.055, y - cz);
                 dummy.rotation.set(0, 0, 0);
@@ -702,6 +714,8 @@ import { createPostFx } from './postfx.js';
         if (sandWater.instanceColor) sandWater.instanceColor.needsUpdate = true;
         // Publish the new origin BEFORE shading: shadeSandFloor() maps tiles
         // to world cells through sandOX/sandOY for the trail/residue reads.
+        if (volcanoKitOn) volcanoKit.terrain(game.seed, x0, y0, sandBandBuf, sandSolidBuf, sandOvBuf, strata);
+        else volcanoKit.hide();
         sandOX = hx; sandOY = hy;
         shadeSandFloor();
 
@@ -1622,6 +1636,8 @@ import { createPostFx } from './postfx.js';
       }
 
       function writeTowerKits() {
+        const volcanoKitOn = hasIslandKit();
+        if (volcanoKitOn) volcanoKit.buildings(structSlots, structSlotCount, structCutMark, game.seed);
         const skin = sandboxSkin(game.env.theme);
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const wCap = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
@@ -1693,7 +1709,7 @@ import { createPostFx } from './postfx.js';
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
         for (let t = 0; t < structSlotCount; t++) {
           const s = structSlots[t];
-          if (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade)) continue;
+          if (volcanoKitOn || (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade))) continue;
           const isCut = !!structCutMark[t];
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
           const lit = 0.45 + 0.55 * s.taper;
@@ -2830,6 +2846,7 @@ import { createPostFx } from './postfx.js';
       // horizon, weather volume, sky deck, origin-locked district decor) re-
       // home to the camera focus in sandbox and back to the board in arena.
       function applySandboxMode(on) {
+        if (!on) volcanoKit.hide();
         ground.visible = !on;
         walls.visible = !on && game.env.walls === "SOLID";
         decorGroup.visible = !on;
@@ -2883,6 +2900,12 @@ import { createPostFx } from './postfx.js';
       body.frustumCulled = false;
       body.count = 0;
       scene.add(body);
+      const emberSeams = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial({ fog: false }), BODY_MAX * 2);
+      emberSeams.visible = false;
+      emberSeams.count = 0;
+      emberSeams.frustumCulled = false;
+      emberSeams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(emberSeams);
 
       // Ecosystem NPC pool (worm#67): one instanced mesh shared by the whole
       // sandbox population — species color rides instanceColor, so five
@@ -3968,10 +3991,11 @@ import { createPostFx } from './postfx.js';
         decorMats.length = 0;
         decorMatCache.clear();
         decorGroup.clear();
+        arenaVolcanoAnchors.reset();
         arenaGardenAnchors.waters.n = 0; arenaGardenAnchors.bridges.n = 0;
         arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors });
       }
 
       function applyWorldLook() {
@@ -4399,6 +4423,11 @@ import { createPostFx } from './postfx.js';
         // construction). segPos[i].y carries the ride height so the phase
         // ghosts and spine follow for free.
         const strata = game.sandbox ? (sandboxSkin(game.env.theme).groundY || null) : null;
+        const volcanic = game.env.theme === "VOLCANO";
+        if (volcanic) {
+          matSclera.color.setHex(0xfbbf24);
+          matPupil.color.setHex(0x241722);
+        }
         let bodyCount = 0;
         refreshPhaseFlags(); // phase-zone membership for this frame (pooled)
         for (let i = 0; i < n; i++) {
@@ -4479,6 +4508,23 @@ import { createPostFx } from './postfx.js';
               dummy.scale.set(s, s, s);
               dummy.updateMatrix();
               body.setMatrixAt(bodyCount, dummy.matrix);
+              if (volcanic) {
+                // A thin cooling shell split by a dorsal fissure and a molten belt.
+                const prev = segPos[i - 1] || sp;
+                dummy.rotation.y = Math.atan2(prev.x - sp.x, prev.z - sp.z);
+                dummy.scale.set(s * 1.035, 0.075, s * 1.035);
+                dummy.position.y = sp.y + s * 0.22;
+                dummy.updateMatrix();
+                emberSeams.setMatrixAt(bodyCount * 2, dummy.matrix);
+                tmpColor.setHex(0xe86a2c);
+                emberSeams.setColorAt(bodyCount * 2, tmpColor);
+                dummy.scale.set(s * 0.24, 0.038, s * 0.85);
+                dummy.position.y = sp.y + s;
+                dummy.updateMatrix();
+                emberSeams.setMatrixAt(bodyCount * 2 + 1, dummy.matrix);
+                tmpColor.setHex(0xfbbf24).multiplyScalar(0.9 + 0.25 * Math.sin(ts * 0.003 - i));
+                emberSeams.setColorAt(bodyCount * 2 + 1, tmpColor);
+              }
               tmpColor.set(pal.body).multiplyScalar(1 - 0.45 * t);
             }
             // Animatronic pass: bruised tarnish over the glossy palette.
@@ -4493,6 +4539,12 @@ import { createPostFx } from './postfx.js';
             body.setColorAt(bodyCount, tmpColor);
             bodyCount++;
           }
+        }
+        emberSeams.count = volcanic ? bodyCount * 2 : 0;
+        emberSeams.visible = emberSeams.count > 0;
+        if (emberSeams.visible) {
+          emberSeams.instanceMatrix.needsUpdate = true;
+          emberSeams.instanceColor.needsUpdate = true;
         }
         body.count = bodyCount;
         body.instanceMatrix.needsUpdate = true;
@@ -4953,6 +5005,9 @@ import { createPostFx } from './postfx.js';
         postfx.dispose();
         renderer.dispose();
         for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        volcanoKit.dispose();
+        emberSeams.material.dispose();
+        emberSeams.dispose();
         hurricane.dispose();
         box.dispose();
         smoothHeadGeo.dispose();
@@ -5013,6 +5068,7 @@ import { createPostFx } from './postfx.js';
         cityFxDebug: () => cityLife.debug(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
+        volcanoDebug: () => ({ kit: volcanoKit.debug(), seams: emberSeams.count }),
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({
           eerie: wormEerie,

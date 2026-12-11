@@ -1,3 +1,4 @@
+import { isLethal } from "../src/sim.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ARCH_REGISTRY, resolveArchitecture, SAFE_RADIUS } from "../src/architecture.js";
@@ -81,6 +82,7 @@ test("home landmarks survive carving; their full footprints are phaseable outsid
         for (let y = p.ay; y < p.ay + s.fh; y++) {
           assert.ok(Math.max(Math.abs(x), Math.abs(y)) > SAFE_RADIUS);
           assert.equal(cellAt(seed, x, y, null, "MAZE", arch).struct.key, s.key);
+          assert.equal(isLethal({ worm: [{ x: 0, y: 0 }] }, { sandbox: true }, { x, y }), false);
           assert.ok(cellSolid(seed, x, y, null, "CLEAR", arch) && cellBlocked(seed, x, y, null, "MAZE", arch));
         }
     }

@@ -140,7 +140,7 @@ export function createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: a 
           x = gx - cx,
           z = gz - cz;
         const roll = hashCell(seed ^ 0x17cf, gx, gz);
-        if (b === BAND.TERRACE && roll % 4 === 0) a.add("caps", x, strata.terrace, z, 0.91, 1, 0.91);
+        if (b === BAND.TERRACE && roll % 8 === 0) a.add("caps", x, strata.terrace, z, 0.91, 1, 0.91);
         if (b !== BAND.WATER && b !== BAND.MAGMA) continue;
         if (b === BAND.WATER) {
           if (roll % 5 === 0) a.add("waters", x, strata.water, z, 1, 1, 1, "sea");
@@ -200,14 +200,23 @@ export function createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: a 
               }
           }
           a.add("paths", x, 0.4, z, axis === 1 ? 1.4 : 0, 0, axis === 1 ? 0 : 1.4);
-        } else if (b === BAND.WATER && roll % 19 === 0) {
-          const step = roll & 1 ? 1 : SAND_WIN;
+        } else if (b === BAND.WATER && roll % 5 === 0) {
+          // Keep boats spread out. Short runs fit the little inlets between stacks.
           let clear = true;
-          for (let j = -4; j <= 4; j++) {
-            const p = i + j * step;
-            if (bands[p] !== BAND.WATER || solid[p] || overlay[p]) clear = false;
+          for (let j = 0; j < a.lanes.n; j++) {
+            const lane = a.lanes[j];
+            if (Math.abs(x - lane.x) < 9 && Math.abs(z - lane.z) < 9) clear = false;
           }
-          if (clear) a.add("lanes", x, strata.water, z, step === 1 ? 3 : 0, 0, step === 1 ? 0 : 3);
+          if (!clear) continue;
+          const step = roll & 1 ? 1 : SAND_WIN;
+          let reach = 0;
+          for (let j = 1; j <= 5; j++) {
+            const left = i - j * step, right = i + j * step;
+            if (bands[left] !== BAND.WATER || bands[right] !== BAND.WATER ||
+                solid[left] || solid[right] || overlay[left] || overlay[right]) break;
+            reach = j;
+          }
+          if (reach >= 2) a.add("lanes", x, strata.water, z, step === 1 ? reach - 1 : 0, 0, step === 1 ? 0 : reach - 1);
         }
       }
     finish(coast);
@@ -220,7 +229,7 @@ export function createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: a 
       x = s.ax + (w - 1) / 2 - cx,
       z = s.ay + (d - 1) / 2 - cz;
     const y = s.gy,
-      h = s.height * (0.48 + 0.52 * s.taper),
+      h = s.height * (0.71 + 0.29 * s.taper),
       top = y + h;
     const roll = hashCell(seed, s.ax, s.ay),
       f = s.facade;
@@ -235,7 +244,7 @@ export function createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: a 
           pz = z + Math.sin(angle) * d * radius;
         const height = f === "palm-grove" ? 0.19 : h * (j === 6 ? 1 : 0.28 + ((roll >>> (j * 3)) & 7) * 0.083);
         part(columns, px, y + height / 2, pz, w * 0.42, height, d * 0.42, j % 3 ? slate : tuff);
-        if (!cut && f === "basalt-stack") a.add("caps", px, y + height, pz, w * 0.29, 1, d * 0.29);
+        if (!cut && j % 2 === 0 && f === "basalt-stack") a.add("caps", px, y + height, pz, w * 0.29, 1, d * 0.29);
       }
       if (!cut && f === "palm-grove") {
         a.add("palms", x, y + 0.19, z, 1, h, 1);
@@ -345,7 +354,7 @@ export function createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: a 
       for (let j = 0; j < 5; j++) {
         const depthJ = (depth + 0.38) * (1 - 0.19 * j);
         part(masonry, x, eaves + 0.12 * j, center, width + 0.36, 0.14, depthJ, j === 4 ? copper : roof);
-        if (!cut)
+        if (!cut && j % 2 === 0)
           for (let side = -1; side <= 1; side += 2)
             a.add("caps", x, eaves + 0.12 * j + 0.07, center + side * depthJ * 0.44, width + 0.32, 1, (depth + 0.38) * 0.098);
       }
