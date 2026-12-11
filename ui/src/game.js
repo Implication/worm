@@ -18,7 +18,7 @@ import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
-import { runPilotStep } from './pilot.js';
+import { runPilotStep, runClassicPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
@@ -801,7 +801,10 @@ function stepGame() {
       // species-independent). Arena residents are the neutral Forager — its
       // zero warp/bias keeps the default mode byte-identical to the old path.
       const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
-      probs = runPilotStep(warpSensors(sp, sensors)).probs;
+      const warped = warpSensors(sp, sensors);
+      probs = sp.pilotBrain === "autopilot-v2"
+        ? runPilotStep(warped).probs
+        : runClassicPilotStep(warped, game.env.speed === "TURBO").probs;
       action = shapeAction(sp, probs);
     }
     if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
