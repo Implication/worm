@@ -1,13 +1,15 @@
 // Stuck guard (worm#45): anti-wedge detection + escape for AI-driven runs,
 // plus stuck-episode capture for the training corpus.
 //
-// The wedge: the neural pilot is stateless over the 8-sensor contract — it
-// cannot see "I have been circling for 40 ticks". In sandbox mode (PR #43)
-// terrain reads as danger to the sensors while movement phases through it, so
-// the pilot's avoidance reflexes fight the phase-through reality and the worm
-// oscillates/circles: net displacement ≈ 0, fruit never eaten, score stalls —
+// The wedge: the neural pilot is stateless — it cannot see "I have been
+// circling for 40 ticks". Under the v1 sensor contract (sandbox, PR #43)
+// phaseable terrain read as danger while movement phased through it, so the
+// pilot's avoidance reflexes fought the phase-through reality and the worm
+// oscillated/circles: net displacement ≈ 0, fruit never eaten, score stalls —
 // the run only recovers via a manual reset (or, in manual mode, a game-over).
-// LLM chaos turns amplify the oscillation.
+// LLM chaos turns amplify the oscillation. worm#64's v2 sensor split (lethal-
+// only danger + its own phase channel) removes the terrain-friction half of
+// the wedge; the guard remains the safety net for the stateless remainder.
 //
 // This module is the external escape hatch the issue asks for: it tracks the
 // progress signals by name (ticks since last fruit, head displacement over a

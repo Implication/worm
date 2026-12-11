@@ -2,3 +2,5 @@
 /.spin/
 /renderer/target
 /renderer/dist
+__pycache__/
+train/corpus/

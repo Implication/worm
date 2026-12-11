@@ -81,6 +81,14 @@ const game = {
   // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
   // Recreated per run in resetGame(); owns the stuck-episode training corpus.
   stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
+  // Benchmark seam (worm#64): the headless harvest harness swaps in a
+  // full-replacement policy ({ sensors: () => number[], act: (s) => {action,
+  // probs} }) to measure the pre-#64 v1 baseline against the retrained
+  // autopilot on the same seeded worlds. Null in production — the built-in
+  // computeSensors → species warp → runPilotStep → shapeAction path is the
+  // only driver. The override bypasses species warp/action shaping so the
+  // baseline replays the pre-#64/pre-#67 stack verbatim.
+  pilotOverride: /** @type {{ sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null} */ (null),
   // The World Scribe (worm#66): persistent ChronicleEvent log — play history
   // (crash sites, high-score trails, stuck escapes, LLM surges) plus the
   // committed GitOps seed (merged-PR monuments baked at CI build time).
@@ -187,6 +195,8 @@ function isOccupied(x, y) {
 // so phasing sees exactly the structures the renderer draws.
 // Architecture-aware (worm#83): generated spec structures are terrain too —
 // food placement phases exactly what the renderer streams.
+// Sensor contract v2 (worm#64): computeSensors reads this for its phase S/L/R
+// channel; movement phases straight through, so it is never lethal.
 function isPhaseable(pos) {
   return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles, game.arch);
 }
@@ -608,6 +618,9 @@ function setSandbox(on, seed) {
 // call signatures the stuck guard and computeSensors use, building the config
 // (chronicle-aware sensors) from live state on each call.
 function nextPos(head, dIdx) { return sim.nextPos(game, simConfig(), head, dIdx); }
+// v1 sensor semantics (lethal + phaseable) — kept for the harvest harness's
+// legacy benchmark policy replay (train/harvest_corpus.mjs); the live v2 pilot
+// reads isLethal + isPhaseable instead (worm#64).
 function isDanger(pos) { return sim.isDanger(game, simConfig(), pos); }
 function blockedAhead(head, dIdx, steps) { return sim.blockedAhead(game, simConfig(), head, dIdx, steps); }
 function openArea(head, dIdx) { return sim.openArea(game, simConfig(), head, dIdx); }
@@ -618,31 +631,73 @@ function nearestFood(head) { return sim.nearestFood(game, head); }
 function isLethal(pos) { return sim.isLethal(game, simConfig(), pos); }
 function hitsBody(x, y) { return sim.hitsBody(game, x, y); }
 
+// Coil-channel normalization cap (worm#64): sim.js's bounded flood-fill cap
+// (worm#58), aliased at game.js level so computeSensors and the harvest
+// harness share ONE cap — the value lives in exactly one place (sim.js).
+const FLOOD_CAP = sim.FLOOD_CAP;
+
+// ---- Sensor contract v2 (worm#64): 12 dims, clean semantics --------------
+// The v1 8-dim vector conflated phaseable terrain with lethal danger (the
+// pilot feared blocks it could phase through -> avoidance limit cycles) and
+// spent a slot on the near-constant turbo flag. The trained autopilot
+// (train/build_autopilot_brain.py; mirrored bit-identically by
+// src/brains.rs::step behind /api/step and ui/src/pilot.js on the client)
+// consumes:
+//
+//   [0..2]  dangerS/L/R   LETHAL only — isLethal: sandbox self-body, arena
+//                         bounds+rocks+body. The only kill bits.
+//   [3..5]  phaseS/L/R    phaseable terrain (sandbox cellBlocked zone:
+//                         district blocks + pylons/slabs). Move-through —
+//                         its own channel, never in danger. Arena: always 0.
+//   [6..9]  fruit frame   fwd / left / right / behind (nearest fruit
+//                         projected onto the local heading frame, as v1).
+//   [10]    drought       min(1, ticksSinceFruit / fruitTicks) — loop /
+//                         starvation pressure (the stuck guard's clock).
+//   [11]    coil          openArea(head, heading) / FLOOD_CAP — body-coil
+//                         clearance; 1 = wide open, low = coiling/pocket.
+//
+// The resident-species warp (ui/src/species.js, worm#67) reshapes the v2
+// vector for non-neutral species BEFORE the net sees it; the stuck guard and
+// the training corpus record the RAW v2 vector (species-independent).
 function computeSensors() {
   const head = game.worm[0];
   const dS = game.dirIdx;
   const dL = (game.dirIdx + 3) % 4;
   const dR = (game.dirIdx + 1) % 4;
 
-  const dangerS = isDanger(nextPos(head, dS)) ? 1 : 0;
-  const dangerL = isDanger(nextPos(head, dL)) ? 1 : 0;
-  const dangerR = isDanger(nextPos(head, dR)) ? 1 : 0;
+  // Lethal-only danger (v2): phaseable terrain gets its own channel below.
+  const dangerS = isLethal(nextPos(head, dS)) ? 1 : 0;
+  const dangerL = isLethal(nextPos(head, dL)) ? 1 : 0;
+  const dangerR = isLethal(nextPos(head, dR)) ? 1 : 0;
 
-  // Nearest food
+  // Phaseable terrain S/L/R (sandbox only; the arena has no phase terrain).
+  const phaseS = isPhaseable(nextPos(head, dS)) ? 1 : 0;
+  const phaseL = isPhaseable(nextPos(head, dL)) ? 1 : 0;
+  const phaseR = isPhaseable(nextPos(head, dR)) ? 1 : 0;
+
+  // Nearest food projected onto the local heading frame (as v1).
   const target = nearestFood(head) || { x: 10, y: 8 };
   const dx = target.x - head.x;
   const dy = target.y - head.y;
-  // Project onto local heading frame (forward dot, right dot)
   const fwd = dx * DIRS[dS].x + dy * DIRS[dS].y;
   const right = dx * DIRS[dR].x + dy * DIRS[dR].y;
 
+  // Drought pressure: how long since the last fruit, on the guard's clock.
+  const st = game.stuck ? game.stuck.state() : null;
+  const drought = st ? Math.min(1, st.ticksSinceFruit / st.fruitTicks) : 0;
+
+  // Body-coil clearance: open area ahead / FLOOD_CAP (1 = wide open).
+  const coil = openArea(head, dS) / FLOOD_CAP;
+
   return [
     dangerS, dangerL, dangerR,
+    phaseS, phaseL, phaseR,
     fwd > 0 ? 1 : 0,
     right < 0 ? 1 : 0,
     right > 0 ? 1 : 0,
     (fwd < 0 && right === 0) ? 1 : 0,
-    game.env.speed === "TURBO" ? 1.0 : 0.0
+    drought,
+    coil
   ];
 }
 
@@ -725,15 +780,30 @@ function stepGame() {
 
   let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
-    sensors = computeSensors();
-    // Resident species warp (worm#67, bridges #8/#9): the species' sensor
-    // gains reshape what the pilot sees, bounded action shaping picks the
-    // move. The stuck guard still receives the RAW sensors (corpus stays
-    // species-independent). Arena residents are the neutral Forager — its
-    // zero warp/bias keeps the default mode byte-identical to the old path.
-    const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
-    const { probs } = runPilotStep(warpSensors(sp, sensors));
-    const action = shapeAction(sp, probs);
+    /** @type {number[]} */
+    let probs;
+    /** @type {number} */
+    let action;
+    if (game.pilotOverride) {
+      // Benchmark seam (worm#64): full-replacement policy — the harvest
+      // harness's legacy v1 replay or a test double. Bypasses the species
+      // warp + action shaping so the baseline replays the pre-#64 stack
+      // verbatim (game.pilotOverride docs on the game object).
+      sensors = game.pilotOverride.sensors();
+      const out = game.pilotOverride.act(sensors);
+      probs = out.probs;
+      action = out.action;
+    } else {
+      sensors = computeSensors();
+      // Resident species warp (worm#67, bridges #8/#9): the species' sensor
+      // gains reshape what the pilot sees, bounded action shaping picks the
+      // move. The stuck guard still receives the RAW sensors (corpus stays
+      // species-independent). Arena residents are the neutral Forager — its
+      // zero warp/bias keeps the default mode byte-identical to the old path.
+      const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
+      probs = runPilotStep(warpSensors(sp, sensors)).probs;
+      action = shapeAction(sp, probs);
+    }
     if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
     else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
 
@@ -826,17 +896,17 @@ function stepGame() {
   // fruit through the sweep's descriptors — world-owned, no user input.
   const df = dreamFruit();
   if (df && (df.drift || df.glitch)) morphFruits(df);
-  // Stuck guard (worm#45), AI runs only: the pilot is stateless over the
-  // 8-sensor contract and cannot see "I am going in circles" — with sandbox
-  // phase-through terrain its danger-avoidance fights reality and the worm
-  // wedges into oscillation. Detect no-fruit / no-displacement / state-
-  // recurrence wedges here (after the driver and chaos have chosen, before
-  // movement), force an escape heading and hold it until progress resumes.
-  // Since worm#58 the guard also steers: `blocked` reports LETHAL matter
-  // only (phaseable terrain reads open — escapes punch through it), `target`
-  // is the nearest fruit (held escapes re-steer at it every tick) and `area`
-  // is the bounded self-body flood-fill score (coils rank low). Every episode
-  // is captured into the training corpus.
+  // Stuck guard (worm#45), AI runs only: the v2 pilot (worm#64) now sees
+  // drought + coil-clearance channels and can break loops on its own, but
+  // the guard remains the safety net for stateless wedges. Detect no-fruit /
+  // no-displacement / state-recurrence wedges here (after the driver and
+  // chaos have chosen, before movement), force an escape heading and hold it
+  // until progress resumes. Since worm#58 the guard also steers: `blocked`
+  // reports LETHAL matter only (phaseable terrain reads open — escapes punch
+  // through it), `target` is the nearest fruit (held escapes re-steer at it
+  // every tick) and `area` is the bounded self-body flood-fill score (coils
+  // rank low). Every episode is captured into the training corpus — the v2
+  // 12-dim vector computeSensors produces, species-independent (raw).
   if (game.aiMode && game.stuck) {
     const verdict = game.stuck.tick({
       head: game.worm[0],
@@ -854,6 +924,8 @@ function stepGame() {
   // the deterministic sim — no AI re-run, no re-rolled randomness. LLM-drive
   // runs are approximate under replay by nature (the drive is non-deterministic
   // and degrades collisions); the record still feeds the scrubber's chronicle.
+  // Movement itself is owned by sim.stepWorld below (LETHAL-domain collision,
+  // AI auto-respawn) — worm#64's sensors read the same isLethal predicate.
   game.replay.recordTick(game.dirIdx);
 
   if (game.llmDrive) {
@@ -1183,4 +1255,13 @@ function gameLoop(ts) {
 // setSandbox rebuilds both when the player switches worlds or reseeds.
 newWorldSchedule();
 
-export { game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval };
+export {
+  game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
+  refreshArch, forceDream, clearDream, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval,
+  // worm#64: sim primitives + the v2 sensor vector, exported for the
+  // headless harvest/benchmark harness (train/harvest_corpus.mjs) and the
+  // parity tests (ui/test/autopilot.test.mjs). Pure state reads — no side
+  // effects beyond the game object they already close over.
+  computeSensors, isLethal, isDanger, isPhaseable, nextPos, hitsBody, nearestFood, blockedAhead, openArea, FLOOD_CAP,
+  newWorldSchedule,
+};

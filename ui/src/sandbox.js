@@ -5,10 +5,11 @@
 // streaming is a *presentation* concern only: the chunk cache below decodes
 // and caches terrain + district props per CHUNK×CHUNK block around the
 // camera focus (issue #57: the view streams, not the worm) and evicts
-// whatever falls behind, but the sensor path (game.js isDanger /
-// computeSensors) reads the pure cellAt()/cellSolid() directly. That keeps
-// the WASM brain's 8-sensor contract unchanged: sensors always see the same
-// world the renderer will stream in, whether or not a chunk is cached.
+// whatever falls behind, but the sensor path (game.js computeSensors v2 —
+// isLethal/isPhaseable) reads the pure cellAt()/cellSolid()/cellBlocked()
+// directly. That keeps the 12-dim sensor contract (worm#64) unchanged by
+// streaming: sensors always see the same world the renderer will stream in,
+// whether or not a chunk is cached.
 //
 // Determinism: hashCell uses 32-bit integer math only (Math.imul / xor /
 // shifts), which is identical across platforms and JS engines — the same

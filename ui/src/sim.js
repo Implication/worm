@@ -43,7 +43,7 @@ const SANDBOX_RING_MIN = 3;       // food ring inner radius
 const SANDBOX_RING_SPAN = 9;      // food ring radius span
 const MAX_SPOT_TRIES = 200;       // spawn attempts before giving up (matches game.js)
 const SANDBOX_SPOT_TRIES = 60;    // ring-spot attempts per food (matches game.js)
-const FLOOD_CAP = 48;             // worm#58: bounded flood-fill cap for openArea escape scoring
+export const FLOOD_CAP = 48;      // worm#58: bounded flood-fill cap for openArea escape scoring (worm#64: exported so game.js's coil channel + harvest harness share ONE cap)
 
 function isOccupied(state, x, y) {
   return state.worm.some(s => s.x === x && s.y === y)

@@ -347,6 +347,45 @@ fn hits_body(body: &[(i32, i32)], x: i32, y: i32) -> bool {
     body[..n].iter().any(|&(bx, by)| bx == x && by == y)
 }
 
+/// Bounded self-body flood-fill cap — mirrors FLOOD_CAP in ui/src/sim.js
+/// (worm#58), aliased into the v2 sensor contract by worm#64.
+const FLOOD_CAP: usize = 48;
+
+/// Bounded self-body flood-fill (worm#58, sensor split worm#64): how much
+/// NON-LETHAL space is reachable from the cell ahead of `head` in direction
+/// `dir`? Sandbox lethality is the self-body only — terrain phases — so this
+/// mirrors openArea() in ui/src/sim.js (lethal-free BFS, capped) for the v2
+/// coil-clearance channel. A heading that coils into the worm's own body
+/// reaches far less area.
+fn open_area(body: &[(i32, i32)], head: (i32, i32), dir: u8) -> usize {
+    let (dx, dy) = DIRS[dir as usize];
+    let start = (head.0 + dx, head.1 + dy);
+    if hits_body(body, start.0, start.1) {
+        return 0;
+    }
+    let mut seen: std::collections::HashSet<(i32, i32)> =
+        std::collections::HashSet::new();
+    seen.insert(start);
+    let mut queue: std::collections::VecDeque<(i32, i32)> =
+        std::collections::VecDeque::new();
+    queue.push_back(start);
+    let mut reached = 0;
+    while let Some(p) = queue.pop_front() {
+        reached += 1;
+        if reached >= FLOOD_CAP {
+            break;
+        }
+        for &(ddx, ddy) in DIRS.iter() {
+            let np = (p.0 + ddx, p.1 + ddy);
+            if !seen.contains(&np) && !hits_body(body, np.0, np.1) {
+                seen.insert(np);
+                queue.push_back(np);
+            }
+        }
+    }
+    reached
+}
+
 fn blocked_ahead(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)], steps: u64) -> bool {
     let mut p = head;
     for _ in 0..steps {
@@ -620,9 +659,10 @@ impl World {
     }
 
     fn step_worm(&mut self, i: usize) {
-        // 1. The exact 8-sensor contract from computeSensors() in game.js.
+        // 1. The exact v2 12-sensor contract from computeSensors() in game.js
+        //    (worm#64: lethal/phaseable split, fruit frame, drought, coil).
         let sensors = self.compute_sensors(i);
-        // 2. The same autopilot MLP the browser pilot runs (8 → 12 → 3).
+        // 2. The same autopilot MLP the browser pilot runs (12 → 16 → 3).
         let (action, _probs) = brains::step(&sensors);
         // 3. Turn.
         {
@@ -703,15 +743,26 @@ impl World {
         self.tally_district(next, ate);
     }
 
-    /// The exact sensor vector from computeSensors() in ui/src/game.js.
-    /// Sensor 7 is the TURBO flag: headless worlds run the TURBO cadence.
-    fn compute_sensors(&self, i: usize) -> [f32; 8] {
+    /// The v2 12-sensor contract (worm#64) — mirrors computeSensors() in
+    /// ui/src/game.js: lethal danger S/L/R (self-body only in the sandbox —
+    /// terrain phases), phaseable terrain S/L/R, the nearest-food heading
+    /// frame, drought pressure and body-coil clearance. The old v1 vector
+    /// (3× v1 danger + fruit frame + a constant turbo flag) fed an 8-input
+    /// brain that no longer exists: brains::step is 12→16→3 and /api/step
+    /// rejects anything else.
+    fn compute_sensors(&self, i: usize) -> [f32; 12] {
         let w = &self.worms[i];
         let head = w.body[0];
         let d_s = w.dir as usize;
         let d_l = ((w.dir + 3) % 4) as usize;
         let d_r = ((w.dir + 1) % 4) as usize;
-        let danger = |p: (i32, i32)| danger_at(self.seed, &w.body, p.0, p.1);
+        // v2 domain split: sandbox lethality is the self-body ONLY (movement
+        // phases through terrain), so `danger` reads hits_body — never the v1
+        // solid-terrain conflation.
+        let danger = |p: (i32, i32)| hits_body(&w.body, p.0, p.1);
+        // Phaseable matter: solid district blocks + cell-occupying props
+        // (cell_blocked) — the worm moves through them, the sensors report.
+        let phase = |p: (i32, i32)| cell_blocked(self.seed, p.0, p.1);
         let step = |d: usize| (head.0 + DIRS[d].0, head.1 + DIRS[d].1);
         // Nearest food by Manhattan (first minimum wins, like the client's
         // strict `<` scan); the client defaults to (10,8) with no food.
@@ -725,15 +776,25 @@ impl World {
         let dy = target.1 - head.1;
         let fwd = dx * DIRS[d_s].0 + dy * DIRS[d_s].1;
         let right = dx * DIRS[d_r].0 + dy * DIRS[d_r].1;
+        // Drought pressure on the guard's clock (client: stuck.state() with
+        // fruitTicks = GUARD_FRUIT_TICKS = 110 on both sides).
+        let drought =
+            (w.guard.ticks_since_fruit() as f32 / GUARD_FRUIT_TICKS as f32).min(1.0);
+        // Body-coil clearance: bounded self-body flood-fill ahead / cap.
+        let coil = open_area(&w.body, head, w.dir) as f32 / FLOOD_CAP as f32;
         [
             danger(step(d_s)) as u8 as f32,
             danger(step(d_l)) as u8 as f32,
             danger(step(d_r)) as u8 as f32,
+            phase(step(d_s)) as u8 as f32,
+            phase(step(d_l)) as u8 as f32,
+            phase(step(d_r)) as u8 as f32,
             (fwd > 0) as u8 as f32,
             (right < 0) as u8 as f32,
             (right > 0) as u8 as f32,
             ((fwd < 0) && (right == 0)) as u8 as f32,
-            1.0,
+            drought,
+            coil,
         ]
     }
 
