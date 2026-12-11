@@ -544,22 +544,36 @@
           </div>
         </div>
 
-        <!-- TAB 4: Ecosystem, Dreams & Timeline Scrubber -->
+        <!-- TAB 4: Worm Species, Dreams, Ecosystem & Timeline Scrubber -->
         <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden>
           <div class="dock-panel-inner space-y-4">
-            <div class="space-y-2.5">
-              <div class="w-label">Ecosystem &amp; Dreams</div>
-              <div class="grid grid-cols-2 gap-1.5">
-                <button id="btn-eco" type="button" class="w-btn">Ecosystem: On</button>
-                <button id="btn-species" type="button" class="w-btn disabled:opacity-40" title="Cycle the resident species personality">Species: ▸</button>
-                <button id="btn-dream" type="button" class="w-btn disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
-                <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn NPCs, restart dream timeline, reset meal counters">Reset Eco</button>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Worm Species / Brain</span>
+                <button id="btn-species" type="button" class="w-btn" title="Cycle the main worm's species/brain personality">Species: ▸</button>
               </div>
+              <div id="species-picker" class="flex items-center gap-1.5 flex-wrap"></div>
               <div id="species-blurb" class="text-[11px] font-mono tx-accent" style="min-height:14px"></div>
-              <div class="space-y-0.5 text-[11px] tx-dim font-mono">
-                <div id="eco-stats">ecosystem: —</div>
-                <div id="dream-status">dreams: —</div>
+              <div id="species-stats" class="text-[11px] tx-dim font-mono">brain: —</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Dreams</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-dreams-toggle" type="button" class="w-btn" title="Enable or disable automatic and manual dream sweeps">Dreams: On</button>
+                <button id="btn-dreams-reset" type="button" class="w-btn" title="Clear any active dream and restart the dream timeline">Reset Dreams</button>
               </div>
+              <button id="btn-dream" type="button" class="w-btn w-full disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
+              <div id="dream-status" class="text-[11px] tx-dim font-mono">dreams: —</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Sandbox Ecosystem (NPCs)</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-eco" type="button" class="w-btn" title="Toggle sandbox NPC worm population">Ecosystem: On</button>
+                <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn sandbox NPCs and reset meal counters">Reset NPCs</button>
+              </div>
+              <div id="eco-stats" class="text-[11px] tx-dim font-mono">ecosystem: —</div>
             </div>
 
             <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
