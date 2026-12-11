@@ -131,7 +131,8 @@ function resizeCanvas() {
   if (rendererMode === "3d" && voxel3D) { voxel3D.resize(); return; }
   const wrap = document.getElementById("arena-wrap");
   const w = Math.max(280, wrap.clientWidth);
-  cellSize = Math.floor(w / COLS);
+  const h = Math.max(220, wrap.clientHeight || Math.round(w * ROWS / COLS));
+  cellSize = Math.max(8, Math.floor(Math.min(w / COLS, h / ROWS)));
   canvas.width = cellSize * COLS;
   canvas.height = cellSize * ROWS;
   drawGame();
