@@ -403,9 +403,10 @@ export function createCityLife(THREE, ctx) {
     // mesh renders at count 0 when it hits 0, so clearing the weather leaves
     // no trace. Rebuilds mid-snow snap (no pop) via the gen counter.
     let snowGen = -1;
+    let lastCapWeather = "";
     const SNOW_DUST = new THREE.Color("#cdd9e8");
     const SNOW_BLANKET = new THREE.Color("#f4f8fd");
-    function writeSnowCaps() {
+    function writeSnowCaps(w) {
       const mesh = citySnow.mesh;
       if (!mesh) return;
       const cover = citySnow.cover;
@@ -422,24 +423,34 @@ export function createCityLife(THREE, ctx) {
       mesh.instanceMatrix.needsUpdate = true;
       const m = citySnow.mat;
       m.opacity = Math.min(1, cover * 1.25);
-      m.emissiveIntensity = 0.04 + cover * 0.22;
-      m.color.lerpColors(SNOW_DUST, SNOW_BLANKET, cover);
+      if (w && w.capColor) {
+        m.color.set(w.capColor);
+        m.emissive.set(w.capEmissive || w.capColor);
+        m.emissiveIntensity = (w.capEmissiveI || 0.12) * Math.min(1, cover * 1.25);
+      } else {
+        m.color.lerpColors(SNOW_DUST, SNOW_BLANKET, cover);
+        m.emissive.set("#dce9f7");
+        m.emissiveIntensity = 0.04 + cover * 0.22;
+      }
     }
     function updateTownSnow(dt) {
-      const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+      const wid = game.env.weather;
+      const w = WEATHER_REGISTRY[wid] || WEATHER_REGISTRY.CLEAR;
       // Tuner override (worm#60): snowCover slider rides on top of the
       // registry baseline; null = follow the weather entry exactly.
       const target = tune && tune.snowCover != null ? tune.snowCover : (w.snowCover || 0);
+      const weatherChanged = wid !== lastCapWeather;
+      if (weatherChanged) lastCapWeather = wid;
       if (citySnow.gen !== snowGen) {
         snowGen = citySnow.gen;
         citySnow.cover = target;   // rebuild during snow: snap, no pop
-        if (citySnow.mesh) writeSnowCaps();
+        if (citySnow.mesh) writeSnowCaps(w);
       }
       const mesh = citySnow.mesh;
       if (!mesh) return;
-      if (Math.abs(citySnow.cover - target) > 0.002) {
+      if (Math.abs(citySnow.cover - target) > 0.002 || (weatherChanged && target > 0)) {
         citySnow.cover += (target - citySnow.cover) * (1 - Math.exp(-dt * 1.8));
-        writeSnowCaps();
+        writeSnowCaps(w);
       }
       const show = citySnow.cover > 0.02;
       mesh.count = show ? citySnow.caps.length : 0;
@@ -451,6 +462,7 @@ export function createCityLife(THREE, ctx) {
         m.opacity = 0;
         m.emissiveIntensity = 0;
         m.color.set("#e9f1fa");
+        m.emissive.set("#dce9f7");
       }
     }
     function updateEerieCity(dt, ts) {
