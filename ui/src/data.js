@@ -430,6 +430,11 @@ const WEATHER_REGISTRY = {
 const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
 const FOOD_COUNT = { SINGLE: 1, FEAST: 6, FRENZY: 12 };
 const COLS = 22, ROWS = 16;
+// Endless-mode length cap (worm#99): in endless play (any mode) the worm never
+// grows past this many segments — fruit past the cap still scores/bursts/sfx,
+// the tail just pops anyway. LLM drive caps here UNCONDITIONALLY (the
+// overgrowth fix); tunable.
+const ENDLESS_MAX_LENGTH = 40;
 const DIRS = [
   { x: 1, y: 0 },  // 0: RIGHT
   { x: 0, y: 1 },  // 1: DOWN
@@ -494,4 +499,4 @@ const WORLD_CUES = [
   [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
 ];
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS };

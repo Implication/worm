@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -335,6 +335,26 @@ document.getElementById("btn-mode").addEventListener("click", () => {
   btn.className = game.aiMode ? "w-btn w-btn-primary" : "w-btn w-btn-warn";
   document.getElementById("manual-controls").classList.toggle("hidden", game.aiMode);
   if (game.gameOver) resetGame();
+});
+
+// Endless mode (worm#99): deathless play in ALL modes — lethal moves degrade
+// (phase own coil / slide / hold) instead of killing, growth is capped at
+// ENDLESS_MAX_LENGTH, and LLM drive caps unconditionally. Toggling mid-run
+// starts a fresh run: `endless` is part of simConfigKey (worm#68
+// replay-exactness), so stepGame's key guard resets the world on the next tick.
+function syncEndlessBtn() {
+  const b = /** @type {HTMLButtonElement} */ (document.getElementById("btn-endless"));
+  b.textContent = game.endless ? "Endless: On" : "Endless: Off";
+  b.classList.toggle("w-btn-primary", game.endless);
+}
+document.getElementById("btn-endless").addEventListener("click", () => {
+  sfx.play("ui");
+  game.endless = !game.endless;
+  syncEndlessBtn();
+  showToast(game.endless
+    ? "Endless on — deathless play, length capped at " + ENDLESS_MAX_LENGTH
+    : "Endless off — full death semantics restored");
+  if (game.gameOver) resetGame(); // latched game-over can't tick into a fresh run
 });
 
 document.getElementById("btn-pause").addEventListener("click", () => {
@@ -1022,6 +1042,12 @@ window.onload = async () => {
     let patch = /** @type {string|object} */ (archParam);
     if (archParam.startsWith("{")) { try { patch = JSON.parse(archParam); } catch { /* keep the raw string */ } }
     window.__sandboxArch(patch);
+  }
+  // Endless mode (worm#99): ?endless=1 seeds the flag BEFORE the first run —
+  // headless probes and bookmarked links get deathless play from tick 0.
+  if (new URLSearchParams(location.search).get("endless") === "1") {
+    game.endless = true;
+    syncEndlessBtn();
   }
   await pickRenderer();
   // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget. The

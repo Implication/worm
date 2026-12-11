@@ -26,7 +26,7 @@
 // placement deliberately stays on BASE terrain, so a replay reproduces the run
 // faithfully even as the persistent chronicle keeps growing underneath it.
 
-import { COLS, ROWS, DIRS, FOOD_COUNT } from "./data.js";
+import { COLS, ROWS, DIRS, FOOD_COUNT, ENDLESS_MAX_LENGTH } from "./data.js";
 import { cellSolid, cellBlocked } from "./sandbox.js";
 import { createRng } from "./rng.js";
 
@@ -241,7 +241,7 @@ function resetField(state, config) {
 /**
  * Create a fresh world from a config. The rng is seeded from `config.seed`, so
  * the same config always yields the same opening world.
- * @param {{seed:number, sandbox?:boolean, walls?:string, obstacles?:string, food?:string, fruits?:string[], aiMode?:boolean, chron?:any}} config
+ * @param {{seed:number, sandbox?:boolean, walls?:string, obstacles?:string, food?:string, fruits?:string[], aiMode?:boolean, endless?:boolean, chron?:any}} config
  */
 export function createWorld(config) {
   const state = {
@@ -309,6 +309,12 @@ export function stepWorld(state, config, dir) {
     state.foods.splice(fIdx, 1);
     state.score += 10;
     syncFoodCount(state, config);
+    // Length cap (worm#99): endless runs (any mode) hold growth at
+    // ENDLESS_MAX_LENGTH — the fruit still scored above, but the tail pops
+    // anyway (no growth). LLM-mode overgrowth is capped in game.js's moveHead
+    // (the llmDrive path bypasses this function); this gate covers the endless
+    // sim/replay path, so a scrubbed endless run stays capped too.
+    if (config.endless && state.worm.length > ENDLESS_MAX_LENGTH) state.worm.pop();
     return { moved: true, ate: true, atePos: { x: next.x, y: next.y }, died: false, respawned: false };
   }
   state.worm.pop();
