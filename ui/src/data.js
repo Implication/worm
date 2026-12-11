@@ -38,12 +38,18 @@ const THEME_REGISTRY = {
     audio: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
   },
   GARDEN: {
-    palette: { bg: "#f4f7ee", grid: "#e2ebd5", head: "#15803d", body: "#4ade80", food: "#e11d48", rock: "#78716c", border: "#16a34a" },
-    atmosphere: { fog: 0.008, sun: "#fff6dd", sunI: 1.35, amb: "#e9f1de", ambI: 0.85, fill: "#86efac", fillI: 0.25, motes: "pollen" },
-    chrome: { bg: "#f4f7ee", panel: "rgba(255,255,255,0.76)", inset: "rgba(22,101,52,0.07)", border: "rgba(22,101,52,0.18)", text: "#3d5240", dim: "#7d8f7e", strong: "#16281a", accent: "#16a34a", accent2: "#e11d48", onAccent: "#f2fff5", overlay: "rgba(244,247,238,0.78)" },
+    // worm#55 Zen garden identity: muted moss-and-stone base with saturated
+    // accents (Phantom Blade Zero principle) — torii vermillion border, koi
+    // orange food, lantern-amber fill light, sakura chrome accent. Dark rainy
+    // grounds so the accents (and the weather) carry the mood.
+    palette: { bg: "#0d1310", grid: "#1d2b21", head: "#4ade80", body: "#15803d", food: "#fb923c", rock: "#6d7a72", border: "#e34234" },
+    atmosphere: { fog: 0.018, sun: "#d7e5dc", sunI: 0.95, amb: "#16241c", ambI: 0.62, fill: "#f59e0b", fillI: 0.30, motes: "petals" },
+    chrome: { bg: "#0d1310", panel: "rgba(16,26,20,0.74)", inset: "rgba(6,12,8,0.55)", border: "rgba(109,122,114,0.22)", text: "#d9e5dc", dim: "#8aa08e", strong: "#f4faf5", accent: "#e34234", accent2: "#f9a8d4", onAccent: "#fff5f0", overlay: "rgba(9,14,11,0.76)" },
     fruits: ["berry", "apple"],
     audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.4, del: 0.05 }, death: "pluckDown" },
-    weatherHint: "PETALS",
+    // Feel target (Dusk): rainy garden solitude — the garden looks best in the
+    // rain. Sakura petals ride along as the signature particle regardless.
+    weatherHint: "RAIN",
   },
   VOLCANO: {
     palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
@@ -195,9 +201,10 @@ const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map((
 //                    reads `base` — flat, never a step edge. Themes WITHOUT a
 //                    profile read 0 everywhere: inert for flat themes by
 //                    construction. Presentation-only — sensors/collision keep
-//                    reading cellAt/cellSolid/propAt unchanged. GARDEN's
-//                    Zen-garden profile is a future data change, e.g.:
-//                      groundY: { water: -0.15, base: 0, terrace: 0.25, waterPct: 10, terracePct: 16 }
+//                    reading cellAt/cellSolid/propAt unchanged. GARDEN ships
+//                    the Zen-garden profile (worm#55): koi-pond basins + moss
+//                    terraces —
+//                      groundY: { water: -0.16, base: 0, terrace: 0.24, waterPct: 9, terracePct: 14 }
 //     Themes without an entry fall back to SANDBOX_SKINS.DEFAULT (plain).
 // ---------------------------------------------------------------------------
 const SANDBOX_SKINS = {
@@ -206,6 +213,11 @@ const SANDBOX_SKINS = {
   MATRIX: { checkerDim: 0.74, traceTile: "#14532d", solidDim: 0.58, blockTint: 0.92, glowProps: true, headLight: 2.5,
     phase: { mode: "dissolve", color: "#4ade80", wire: "#16a34a", shard: "#bef264", coreOpacity: 0.38, wireOpacity: 0.5, flickerHz: 14, jitter: 0.1, shards: 3, bodyDim: 0.6 } },
   GARDEN: { checkerDim: 0.92, traceTile: null, solidDim: 0.68, blockTint: 0.82, glowProps: false, headLight: 0,
+    // worm#55 Zen-garden strata: WATER = koi-pond basins (dark water slabs +
+    // koi + rain ripples ride them), TERRACE = raised moss beds. The renderer's
+    // garden pass reads these bands (sandbox.js bandAt) for water, bridges,
+    // raked-sand rows and moss tinting.
+    groundY: { water: -0.16, base: 0, terrace: 0.24, waterPct: 9, terracePct: 14 },
     phase: { mode: "rustle", color: "#86efac", wire: null, shard: "#4ade80", coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.75 } },
   VOLCANO: { checkerDim: 0.76, traceTile: "#7c2d12", solidDim: 0.56, blockTint: 0.95, glowProps: true, headLight: 2.0,
     phase: { mode: "ember", color: "#fb923c", wire: null, shard: "#facc15", coreOpacity: 0.36, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.65 } },

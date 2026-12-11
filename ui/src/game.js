@@ -13,8 +13,8 @@
 //     survives across runs and decorates sandbox terrain.
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH } from './data.js';
-import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin } from './data.js';
+import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
@@ -216,6 +216,10 @@ function isPhaseable(pos) {
 // Sandbox food spot: a ring around the head on non-phaseable, unoccupied
 // ground. Math.random draws — the seeded replay path uses sim.syncFoodCount.
 function sandboxFoodSpot(head) {
+  // worm#55: fruit never sinks into a koi pond — water-band cells are
+  // rejected. Strata profiles only exist on themes that ship groundY (GARDEN);
+  // flat themes read null and skip the check entirely.
+  const gStrata = sandboxSkin(game.env.theme).groundY;
   for (let t = 0; t < 60; t++) {
     const ang = Math.random() * Math.PI * 2;
     const r = 3 + Math.random() * 9;
@@ -223,6 +227,7 @@ function sandboxFoodSpot(head) {
     const y = head.y + Math.round(Math.sin(ang) * r);
     if (isPhaseable({ x, y })) continue;
     if (isOccupied(x, y)) continue;
+    if (gStrata && bandAt(game.seed, x, y, gStrata) === BAND.WATER) continue;
     return { x, y };
   }
   return null;

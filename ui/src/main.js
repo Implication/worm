@@ -749,6 +749,7 @@ window.__voxelDebug = () => ({
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
+  garden: voxel3D && voxel3D.gardenDebug ? voxel3D.gardenDebug() : null,
   sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
   sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
