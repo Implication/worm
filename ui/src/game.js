@@ -13,7 +13,7 @@
 //     survives across runs and decorates sandbox terrain.
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH } from './data.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
@@ -54,6 +54,14 @@ const game = {
   // Sandbox mode: infinite chunked world (see sandbox.js). Default OFF —
   // the arena (COLS×ROWS grid + border walls) remains the default mode.
   sandbox: false,
+  // Endless mode (worm#99): a feature flag INDEPENDENT of aiMode/llmDrive —
+  // usable in manual, AI-pilot and LLM-driven play alike. Lethal moves degrade
+  // via the shared helper (phase own coil / slide / hold) instead of killing,
+  // and growth is capped at ENDLESS_MAX_LENGTH (the LLM-mode overgrowth fix
+  // caps there unconditionally, endless flag or not). Exposed as game config
+  // + HUD toggle + ?endless=1. Toggling mid-run starts a fresh run: `endless`
+  // is part of simConfigKey (worm#68 replay-exactness).
+  endless: false,
   seed: 1337,
   // Per-world architecture (worm#83): the resolved spec the chunk generator
   // consumes. Theme default overridable per world (archOverride: a spec id or
@@ -164,6 +172,10 @@ function simConfig() {
     food: game.env.food,
     fruits: (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"],
     aiMode: game.aiMode,
+    // Endless mode (worm#99): the length cap rides the sim config so the
+    // scrubber's replay path (sim.stepWorld via game._runConfig) stays capped
+    // too. SIM-AFFECTING: part of simConfigKey — toggling starts a fresh run.
+    endless: game.endless,
     chron: game.chron,
     // Architecture spec (worm#83): sensors/food reads see the live world
     // content. NOT part of simConfigKey — the sandbox is 100% phase-through
@@ -178,7 +190,7 @@ function simConfig() {
 // spectator world-hop would interrupt the living simulation (worm#68) and wipe
 // the replay log. A change to any key here starts a fresh run in stepGame.
 function simConfigKey(c) {
-  return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode].join("|");
+  return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode, c.endless].join("|");
 }
 
 function isOccupied(x, y) {
@@ -755,6 +767,12 @@ function moveHead(cell) {
     document.getElementById("score-val").textContent = String(game.score);
     document.getElementById("best-val").textContent = String(game.best);
     sfx.play("eat", { step: Math.floor(game.score / 10) });
+    // Length cap (worm#99): at ENDLESS_MAX_LENGTH the fruit still scores/
+    // bursts/sfx (all above), but the tail pops anyway — no growth. Applies
+    // to endless play (any mode) and UNCONDITIONALLY under LLM drive — the
+    // overgrowth fix for undying LLM worms. moveHead only runs on the
+    // degrade path (llmDrive || endless), so the gate is belt-and-braces.
+    if ((game.endless || game.llmDrive) && game.worm.length > ENDLESS_MAX_LENGTH) game.worm.pop();
     syncFoodCount();
   } else {
     game.worm.pop();
@@ -763,6 +781,57 @@ function moveHead(cell) {
   // the high-score boulevard; recordRunEnd bakes it into the event at death.
   game.trailStep++;
   appendTrailSample(game.trail, game.worm[0], game.trailStep);
+}
+
+// ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 --------
+// Shared lethal-collision degradation. Under LLM drive — and under the endless
+// flag in ANY mode (worm#99: manual endless play reuses this helper instead of
+// killWorm) — a lethal collision degrades gracefully instead of a game-over.
+// Measured residual (headless probe): the stateless pilot cannot out-steer its
+// own growing coil at LLM tick rates — body self-traps dominate the deaths
+// that survive chaos gating — so the drive is BOUNDED instead:
+//  - own body  -> phase through the coil (transient overlap; the tail keeps
+//    popping — the worm slides across its own tail);
+//  - rock / SOLID bounds -> slide along: perpendicular first, then retreat,
+//    when one is free; else hold this tick (no head-on into stone, no
+//    wall-clip);
+//  - fully boxed against stone -> the boulder yields (phase): a held tick
+//    never pops the tail, so a hold would seal the coil tighter every tick.
+// Movement/sandbox semantics: terrain is phase-THROUGH — only LETHAL matter
+// (sandbox: self-body; arena: bounds/rocks/body — see isLethal) reaches here.
+// Non-endless manual play keeps the full death semantics via sim.stepWorld.
+// Telemetry (phases/holds) stays LLM-only: endless manual runs never touch
+// llmDriveStats, so the worm#72 counters keep their meaning.
+function degradeLethalStep() {
+  const next = nextPos(game.worm[0], game.dirIdx);
+  if (!isLethal(next)) { moveHead(next); return; }
+  const head = game.worm[0];
+  const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
+  // Bounds only exist in the arena — the sandbox is an infinite world where
+  // coordinates beyond COLS/ROWS are ordinary cells (holding there froze
+  // the worm against its own coil instead of phasing through it).
+  const outOfBounds = !game.sandbox &&
+    (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
+  if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
+    if (game.llmDrive) game.llmDriveStats.phases += 1;
+    moveHead(next);
+  } else {
+    let slid = false;
+    for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
+      const alt = nextPos(head, d);
+      if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
+    }
+    if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
+    else if (onRock && !outOfBounds) {
+      // Fully boxed against stone: the boulder yields — the drive phases
+      // through it rather than freeze.
+      if (game.llmDrive) game.llmDriveStats.phases += 1;
+      moveHead(next);
+    } else {
+      if (game.llmDrive) game.llmDriveStats.holds += 1;
+      return; // boxed against a SOLID wall: hold — never a game-over
+    }
+  }
 }
 function stepGame() {
   if (game.paused || game.gameOver) return;
@@ -883,9 +952,9 @@ function stepGame() {
   // Sandbox: food left far behind the roaming head is re-homed onto a fresh
   // ring spot so there is always something reachable to chase. On the sim
   // path sim.stepWorld re-homes deterministically (seeded); this game.js
-  // re-home serves only the LLM graceful-degradation path, which bypasses
-  // sim.stepWorld entirely.
-  if (game.llmDrive && game.sandbox && game.worm.length) {
+  // re-home serves the graceful-degradation paths (LLM drive / endless,
+  // worm#99), which bypass sim.stepWorld entirely.
+  if ((game.llmDrive || game.endless) && game.sandbox && game.worm.length) {
     const head = game.worm[0];
     for (const f of game.foods) {
       if (Math.abs(f.x - head.x) + Math.abs(f.y - head.y) > 22) {
@@ -931,56 +1000,16 @@ function stepGame() {
   // AI auto-respawn) — worm#64's sensors read the same isLethal predicate.
   game.replay.recordTick(game.dirIdx);
 
-  if (game.llmDrive) {
-    // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85: under LLM
-    // drive the worm cannot fail — a lethal collision degrades gracefully
-    // instead of a game-over. Measured residual (headless probe): the
-    // stateless pilot cannot out-steer its own growing coil at LLM tick rates
-    // — body self-traps dominate the deaths that survive chaos gating — so
-    // the drive is BOUNDED instead:
-    //  - own body  -> phase through the coil (transient overlap; the tail
-    //    keeps popping — the worm slides across its own tail);
-    //  - rock / SOLID bounds -> slide along: perpendicular first, then
-    //    retreat, when one is free; else hold this tick (no head-on into
-    //    stone, no wall-clip).
-    // Movement. Sandbox: terrain is phase-THROUGH — the worm glides straight
-    // over solid cells and the renderer sells it with a themed glitch-hologram
-    // phase effect (SANDBOX_SKINS.phase); only LETHAL matter kills (sandbox:
-    // self-body; arena: bounds/rocks/body — see isLethal), classic-snake style.
-    // Manual play (LLM off) keeps the full death semantics via sim.stepWorld.
-    const next = nextPos(game.worm[0], game.dirIdx);
-    if (isLethal(next)) {
-      const head = game.worm[0];
-      const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
-      // Bounds only exist in the arena — the sandbox is an infinite world where
-      // coordinates beyond COLS/ROWS are ordinary cells (holding there froze
-      // the worm against its own coil instead of phasing through it).
-      const outOfBounds = !game.sandbox &&
-        (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
-      if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
-        game.llmDriveStats.phases += 1;
-        moveHead(next);
-      } else {
-        let slid = false;
-        for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
-          const alt = nextPos(head, d);
-          if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
-        }
-        if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
-        else if (onRock && !outOfBounds) {
-          // Fully boxed against stone: the boulder yields — the LLM drive
-          // phases through it rather than freeze (a held tick never pops the
-          // tail, so a hold would seal the coil tighter every tick).
-          game.llmDriveStats.phases += 1;
-          moveHead(next);
-        } else {
-          game.llmDriveStats.holds += 1;
-          return; // boxed against a SOLID wall: hold — never a game-over
-        }
-      }
-    } else {
-      moveHead(next);
-    }
+  if (game.llmDrive || game.endless) {
+    // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 ----
+    // Under LLM drive — and under the endless flag in ANY mode — the worm
+    // cannot fail: a lethal collision degrades gracefully via the shared
+    // helper (degradeLethalStep above: phase own coil / slide / hold) instead
+    // of a game-over. killWorm is never reached, so endless runs emit no World
+    // Scribe run-end events (acceptable: there are no runs to record).
+    // Manual play (no LLM, no endless) keeps the full death semantics via
+    // sim.stepWorld below, unchanged.
+    degradeLethalStep();
   } else {
     // Capture pre-step stats for the World Scribe run-end emitters:
     // sim.stepWorld resets the field on AI auto-respawn, so record
