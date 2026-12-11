@@ -15,9 +15,9 @@ import {
   cellAt, cellSolid, cellBlocked, propAt, phasingSegments,
   createChunkStream, CHUNK, SAFE_RADIUS, hashCell as sandboxHashCell,
 } from "../src/sandbox.js";
-import { GITOPS_CHRONICLE } from "../src/chronicle-gitops.js";
+import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
 import {
-  hashNum, prAnchor, prToEvent, renderModule,
+  hashNum, prAnchor, prToEvent, commitToEvent, commitAnchor, strHash, resolveBranch, renderModule,
 } from "../scripts/bake-gitops-chronicle.mjs";
 
 // In-memory localStorage shim (feature-detected storage injection — the
@@ -62,22 +62,34 @@ test("makeEvent sanitizes payloads per kind", () => {
   assert.deepEqual(bad.data.trail, [{ x: 2, y: 3 }]); // junk cells dropped
 });
 
-test("committed GitOps seed is valid MERGED_PR history", () => {
+test("committed GitOps seed is valid read-only HEAD-branch history", () => {
   assert.ok(Array.isArray(GITOPS_CHRONICLE) && GITOPS_CHRONICLE.length > 0, "seed baked");
   const ids = new Set();
+  let prs = 0, commits = 0;
   for (const e of GITOPS_CHRONICLE) {
-    assert.equal(e.kind, "MERGED_PR");
-    assert.match(e.id, /^gitops-pr-\d+$/);
     assert.ok(!ids.has(e.id), `unique id ${e.id}`);
     ids.add(e.id);
-    assert.ok(e.data.pr > 0 && e.data.title, "PR metadata present");
-    // Anchors live on the ring 24..63 cells out — never in the spawn zone.
+    if (e.kind === "MERGED_PR") {
+      prs++;
+      assert.match(e.id, /^gitops-pr-\d+$/);
+      assert.ok(e.data.pr > 0 && e.data.title, "PR metadata present");
+    } else if (e.kind === "GITOPS_COMMIT") {
+      commits++;
+      assert.match(e.id, /^gitops-commit-[0-9a-f]{12}$/);
+      assert.ok(e.data.sha && e.data.message !== undefined, "commit metadata present");
+      assert.equal(e.data.branch, GITOPS_BRANCH, "commit carries the scoped branch");
+    } else {
+      assert.fail(`unexpected gitops kind ${e.kind}`);
+    }
+    // Anchors live outside the spawn zone (the feed may still point a camera).
     const r = Math.hypot(e.x, e.y);
     assert.ok(r >= 16 && r <= 64, `anchor outside safe zone: ${e.x},${e.y} r=${r.toFixed(1)}`);
   }
-  // Canonical PR order in the baked file (stable diffs).
-  const nums = GITOPS_CHRONICLE.map((e) => e.data.pr);
-  assert.deepEqual(nums, [...nums].sort((a, b) => a - b));
+  assert.ok(prs > 0 && commits > 0, "seed carries both PR and commit history");
+  // Canonical order in the baked file (stable diffs): PRs ascending, then
+  // commits newest-first.
+  const prNums = GITOPS_CHRONICLE.filter((e) => e.kind === "MERGED_PR").map((e) => e.data.pr);
+  assert.deepEqual(prNums, [...prNums].sort((a, b) => a - b));
 });
 
 // ---------------------------------------------------------------------------
@@ -151,7 +163,7 @@ test("created-disabled chronicle records nothing and reads no overlays", () => {
   });
   assert.equal(chron.append(ev("HIGH_SCORE", 20, 20, { score: 1, trail: [{ x: 20, y: 20 }] })), null);
   assert.equal(chron.stats().local, 0);
-  assert.equal(chron.overlayOf(30, 30), null, "even the GitOps seed is gated while OFF");
+  assert.equal(chron.overlayOf(30, 30), null, "even the seeded ruin is gated while OFF");
   assert.equal(chron.setEnabled(true), true);
   assert.ok(chron.overlayOf(30, 30), "seed boulevard visible after re-enable");
 });
@@ -254,19 +266,21 @@ test("footprints: only HIGH_SCORE stamps terrain — destructive kinds are log+l
     assert.equal(overlayOf(chron, solidCell.x, solidCell.y, SAFE_RADIUS).code, OV.BOULEVARD);
   }
 
-  // The retired kinds leave terrain AND the overlay index untouched: death no
-  // longer dumps voxel piles (CRASH_SITE), PR merges no longer raise
-  // monuments (MERGED_PR), escapes leave no patches (STUCK_ESCAPE), surges
-  // raise no beacons (LLM_SURGE). The events still record for lore/scrubber.
+  // The retired kinds + read-only GitOps kinds leave terrain AND the overlay
+  // index untouched: death no longer dumps voxel piles (CRASH_SITE), PR merges
+  // and branch commits are read-only feed entries (MERGED_PR / GITOPS_COMMIT),
+  // escapes leave no patches (STUCK_ESCAPE), surges raise no beacons
+  // (LLM_SURGE). The events still record for lore/feed/scrubber.
   for (const [kind, x, y, data] of [
     ["CRASH_SITE", openCell.x, openCell.y, { intensity: 1, score: 999, length: 99 }],
     ["MERGED_PR", 35, 12, { pr: 7, title: "t", author: "a", mergedAt: 1, lore: "PR #7 — t (a)" }],
+    ["GITOPS_COMMIT", 36, 12, { sha: "abc123def456", message: "m", author: "a", branch: "main" }],
     ["STUCK_ESCAPE", -30, -30, { ticks: 120, trigger: "displacement", resolution: "escaped" }],
     ["LLM_SURGE", 18, 27, { tier: "overload", workers: 9, severity: "critical", intensity: 1 }],
   ]) {
     const chron = createChronicle({ storage: memStorage() });
     const added = chron.append(ev(kind, x, y, data));
-    assert.ok(added, `${kind} still records (lore/scrubber/HUD keep working)`);
+    assert.ok(added, `${kind} still records (lore/feed/scrubber/HUD keep working)`);
     assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0,
       `${kind} must not stamp any overlay cell`);
     assert.equal(overlayOf(chron, x, y, SAFE_RADIUS), null, `${kind} leaves no overlay`);
@@ -425,7 +439,9 @@ test("crashIntensity scales with score+length and stays bounded", () => {
 });
 
 test("loreFor renders each kind's display string", () => {
-  assert.match(loreFor(ev("MERGED_PR", 30, 30, { pr: 5, title: "feat: x", author: "dusk", mergedAt: 1, lore: "" })), /PR #5 — feat: x/);
+  assert.match(loreFor(ev("MERGED_PR", 10, 10, { pr: 9, title: "feat: x", author: "dev", mergedAt: 1, lore: "" })), /PR #9 — feat: x/);
+  assert.equal(loreFor(ev("MERGED_PR", 10, 10, { pr: 9, title: "feat: x", author: "dev", mergedAt: 1, lore: "custom lore" })), "custom lore");
+  assert.match(loreFor(ev("GITOPS_COMMIT", 10, 10, { sha: "abc123def456789", message: "feat: y", author: "dev", branch: "main" })), /commit abc123d on main — feat: y/);
   assert.match(loreFor(ev("HIGH_SCORE", 10, 10, { score: 70, trail: [{ x: 1, y: 1 }] })), /70 pts/);
   assert.match(loreFor(ev("CRASH_SITE", 10, 10, { intensity: 0.9, score: 100, length: 9 })), /epic crash site/);
   assert.match(loreFor(ev("STUCK_ESCAPE", 10, 10, { ticks: 111, trigger: "fruit", resolution: "escaped" })), /111 ticks/);
@@ -465,15 +481,64 @@ test("prToEvent maps REST payloads to typed chronicle events", () => {
 
 test("renderModule emits a stable, parseable seed module", () => {
   const events = [prToEvent({ number: 2, title: "b", user: { login: "u" }, merged_at: "2026-01-02T00:00:00Z" }),
+                  commitToEvent({ sha: "abcdef123456789", commit: { message: "b\n\nbody", author: { name: "u", date: "2026-01-02T00:00:00Z" } } }, "main"),
                   prToEvent({ number: 1, title: "a", user: { login: "u" }, merged_at: "2026-01-01T00:00:00Z" })];
-  const src = renderModule(events);
+  const src = renderModule(events, "main");
   assert.match(src, /^\/\/ GENERATED/);
+  assert.match(src, /export const GITOPS_BRANCH = "main";/);
   assert.match(src, /export const GITOPS_CHRONICLE = \[/);
-  assert.equal(renderModule(events), src); // same input ⇒ same bytes
+  assert.equal(renderModule(events, "main"), src); // same input ⇒ same bytes
   // Every event round-trips as JSON on its own line.
   const lines = src.split("\n").filter((l) => l.trim().startsWith("{"));
-  assert.equal(lines.length, 2);
-  for (const l of lines) assert.ok(JSON.parse(l.trim().replace(/,$/, "")).kind === "MERGED_PR");
+  assert.equal(lines.length, 3);
+  const kinds = lines.map((l) => JSON.parse(l.trim().replace(/,$/, "")).kind);
+  assert.deepEqual(kinds, ["MERGED_PR", "GITOPS_COMMIT", "MERGED_PR"]);
+});
+
+test("commitToEvent maps REST commits and anchors them deterministically", () => {
+  const e = commitToEvent({
+    sha: "0123456789abcdef0123456789abcdef0123456",
+    commit: {
+      message: "feat(ui): thing\n\nlong body that must not reach the lore",
+      author: { name: "dusk", date: "2026-12-01T00:00:00Z" },
+    },
+  }, "main");
+  assert.equal(e.id, "gitops-commit-0123456789ab");
+  assert.equal(e.kind, "GITOPS_COMMIT");
+  assert.equal(e.data.sha, "0123456789ab"); // 12-char display sha
+  assert.equal(e.data.message, "feat(ui): thing"); // first line only
+  assert.equal(e.data.author, "dusk");
+  assert.equal(e.data.branch, "main");
+  assert.equal(e.t, Date.parse("2026-12-01T00:00:00Z"));
+  assert.deepEqual(commitAnchor("0123456789abcdef0123456789abcdef0123456"), { x: e.x, y: e.y });
+  // Deterministic + outside the spawn zone.
+  const a = commitAnchor(e.data.sha), b = commitAnchor(e.data.sha);
+  assert.deepEqual(a, b);
+  const r = Math.hypot(a.x, a.y);
+  assert.ok(r >= 16 && r <= 64, `commit anchor r=${r.toFixed(1)}`);
+  // Garbage never throws (the bake pre-filters sha-less commits upstream).
+  const junk = commitToEvent({}, "main");
+  assert.equal(junk.kind, "GITOPS_COMMIT");
+  assert.ok(Number.isFinite(junk.t));
+});
+
+test("strHash is stable, bounded, and branch-sensitive", () => {
+  assert.equal(strHash(""), 0x811c9dc5); // FNV-1a offset basis
+  for (const s of ["main", "feat/x", "issue-109", "🌍"]) {
+    const h = strHash(s);
+    assert.ok(Number.isInteger(h) && h >= 0 && h <= 0xffffffff, `bounded hash for ${s}`);
+    assert.equal(h, strHash(s)); // deterministic
+  }
+  assert.notEqual(strHash("main"), strHash("feat/other"));
+});
+
+test("resolveBranch prefers explicit env and falls back to git", () => {
+  assert.equal(resolveBranch({ CHRONICLE_BRANCH: "feat/explicit" }), "feat/explicit");
+  assert.equal(resolveBranch({ GITHUB_HEAD_REF: "pr-head" }), "pr-head");
+  assert.equal(resolveBranch({ GITHUB_REF_NAME: "ref-name" }), "ref-name");
+  // "HEAD" (detached checkout) is not a branch — fall through to git/DEFAULT.
+  const out = resolveBranch({ CHRONICLE_BRANCH: "HEAD" });
+  assert.ok(typeof out === "string" && out.length > 0 && out !== "HEAD", `git fallback: ${out}`);
 });
 
 test("committed seed merges into a store as gitops layer", () => {
@@ -481,13 +546,11 @@ test("committed seed merges into a store as gitops layer", () => {
   const s = chron.stats();
   assert.equal(s.gitops, GITOPS_CHRONICLE.length);
   assert.equal(s.local, 0);
-  // Re-appending the same PR ids (CI re-bake / webhook double-fire) is a no-op.
+  // Re-appending the same ids (CI re-bake / webhook double-fire) is a no-op.
   assert.equal(chron.append(GITOPS_CHRONICLE[0]), null);
-  // worm#106: MERGED_PR monuments no longer stamp terrain — the seed events
-  // stay in the log for lore/scrubber, and the overlay index stays empty
-  // (boulevards are the only stamping kind, and the seed has none).
-  const first = GITOPS_CHRONICLE[0];
+  // worm#106 / worm#109: the GitOps seed is READ-ONLY — it lays no map geometry.
+  assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0, "no overlay cells from gitops seed");
+  const first = GITOPS_CHRONICLE.find((e) => e.kind === "MERGED_PR") || GITOPS_CHRONICLE[0];
   assert.equal(overlayOf(chron, first.x, first.y, SAFE_RADIUS), null);
-  assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0);
-  assert.match(loreFor(first), /PR #/);
+  assert.equal(cellSolid(1337, first.x, first.y, chron), cellAt(1337, first.x, first.y).solid);
 });

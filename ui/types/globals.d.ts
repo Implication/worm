@@ -9,6 +9,7 @@ interface Window {
   __forceBolt?: () => void;
   __hurricaneDebug?: () => any;
   __hurricanePlace?: (i: number, x: number, z: number) => boolean;
+  __worldFeed?: () => any;
   __tunerState?: () => any;
   __tunerToggle?: () => Promise<boolean>;
   __tunerPreset?: () => string;

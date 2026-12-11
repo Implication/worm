@@ -1054,7 +1054,7 @@ import { createPostFx } from './postfx.js';
                 const st = structureAt(game.seed, x, y, game.chron, obs, game.arch, game.ledger);
                 if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                   // post + glowing lore panel (district furniture; the
-                  // chronicle's own billboards keep their overlay footprint)
+                  // chronicle lays no billboards since worm#109)
                   dummy.position.set(x - cx, 0.6 * shrink - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(0.09, 1.2 * shrink, 0.09);
@@ -3584,6 +3584,13 @@ import { createPostFx } from './postfx.js';
       };
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
 
+      // Living World Feed focus (worm#109): clicking a spatial feed entry
+      // briefly owns the camera target — the view pans to the event cell and
+      // decays back to head-follow when the TTL expires or the user grabs
+      // the camera (pointer/wheel input cancels the focus).
+      let feedFocus = null; // { x, z, until } in world cells
+      const focusActive = () => !!(feedFocus && performance.now() < feedFocus.until);
+
       // Pointer state: one pointer orbits (right-button or shift-drag pans),
       // two pointers pinch-zoom. Pan deltas queue up and are applied in the
       // render loop, where the camera basis is known.
@@ -3592,7 +3599,12 @@ import { createPostFx } from './postfx.js';
       let panDX = 0, panDY = 0;
       const panRight = new THREE.Vector3(), panUp = new THREE.Vector3();
       const clampTarget = () => {
-        if (game.sandbox && segPos[0]) {
+        if (focusActive()) {
+          // Feed-focus tether: clamp around the focused cell so a distant
+          // event stays reachable instead of being yanked back to the head.
+          cam.target.x = Math.max(feedFocus.x - 40, Math.min(feedFocus.x + 40, cam.target.x));
+          cam.target.z = Math.max(feedFocus.z - 40, Math.min(feedFocus.z + 40, cam.target.z));
+        } else if (game.sandbox && segPos[0]) {
           // Infinite world: free-pan stays tethered near the roaming head.
           const lx = 40;
           cam.target.x = Math.max(segPos[0].x - lx, Math.min(segPos[0].x + lx, cam.target.x));
@@ -3606,6 +3618,7 @@ import { createPostFx } from './postfx.js';
       };
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       canvas.addEventListener("pointerdown", (e) => {
+        feedFocus = null; // user grabbed the camera — feed focus yields (worm#109)
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         canvas.style.cursor = "grabbing";
         if (pointers.size === 2) {
@@ -3645,9 +3658,11 @@ import { createPostFx } from './postfx.js';
       canvas.addEventListener("pointercancel", endPointer);
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
+        feedFocus = null; // zoom is user input — end any feed focus (worm#109)
         cam.dist = Math.max(9, Math.min(60, cam.dist * Math.exp(e.deltaY * 0.0012)));
       }, { passive: false });
       canvas.addEventListener("dblclick", () => {
+        feedFocus = null;
         cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
       });
 
@@ -4884,7 +4899,22 @@ import { createPostFx } from './postfx.js';
         // target is clamped near the board so edge cells never pan the view
         // into empty space; distance widens on narrow viewports to keep the
         // whole diorama framed. Free-roam detaches the camera from the worm.
-        if (n > 0 && segPos[0] && !cam.free) {
+        // A Living World Feed focus (worm#109) owns the view while active:
+        // the target pans to the clicked event cell instead of the head.
+        if (focusActive()) {
+          const fx = feedFocus.x, fz = feedFocus.z;
+          if (sandOn) {
+            // Infinite world: the focused cell is always reachable.
+            tmpVec.set(fx, 0.4, fz);
+          } else {
+            const clampX = COLS / 2 - 5, clampZ = ROWS / 2 - 3.5;
+            tmpVec.set(
+              Math.max(-clampX, Math.min(clampX, fx)),
+              0.4,
+              Math.max(-clampZ, Math.min(clampZ, fz)));
+          }
+          cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 4.2));
+        } else if (n > 0 && segPos[0] && !cam.free) {
           if (sandOn) {
             // Infinite world: follow the head anywhere — no board clamp.
             tmpVec.set(segPos[0].x, 0.4, segPos[0].z);
@@ -4955,7 +4985,19 @@ import { createPostFx } from './postfx.js';
         get fps() { return fps; },
         get shake() { return cam.shake; },
         get freeCam() { return cam.free; },
-        toggleFreeCam() { cam.free = !cam.free; return cam.free; },
+        toggleFreeCam() { cam.free = !cam.free; feedFocus = null; return cam.free; },
+        // Living World Feed (worm#109): click-to-focus camera jump — pans the
+        // view to a world cell for ~`ms` milliseconds, then head-follow
+        // resumes. User pointer/wheel input cancels the focus early. Returns
+        // false for non-finite coordinates. Grid coords convert via (x - cx, y - cz)
+        // to match segPos[0] and streamed tile world coordinates.
+        focusCell(x, y, ms = 6000) {
+          const fx = +x, fz = +y;
+          if (!Number.isFinite(fx) || !Number.isFinite(fz)) return false;
+          feedFocus = { x: fx - cx, z: fz - cz, until: performance.now() + Math.max(0, Math.floor(+ms) || 0) };
+          return true;
+        },
+        get feedFocusActive() { return focusActive(); },
         get camDist() { return cam.dist; },
         setClouds(on) { skyClouds.setCloudsEnabled(on); return skyClouds.cloudsEnabled; },
         get cloudsOn() { return skyClouds.group.visible || skyClouds.gardenCloudGroup.visible; },

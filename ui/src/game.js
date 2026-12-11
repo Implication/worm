@@ -9,8 +9,10 @@
 //
 // The two logs are deliberately separate:
 //   * game.chron — World Scribe (worm#66): a PERSISTENT, wall-clock-stamped
-//     architectural memory (crash ruins, high-score boulevards, obelisks) that
-//     survives across runs and decorates sandbox terrain.
+//     architectural memory (crash ruins, high-score boulevards, surges) that
+//     survives across runs and decorates sandbox terrain. GitOps history
+//     (worm#109) rides the same log but renders read-only in the Living World
+//     Feed — never map geometry.
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin } from './data.js';
@@ -67,6 +69,10 @@ const game = {
   // is part of simConfigKey (worm#68 replay-exactness).
   endless: false,
   seed: 1337,
+  // Living World Feed camera focus (worm#109), 2D fallback only: { x, y,
+  // until } centers the sandbox viewport on a world cell until the TTL
+  // expires (main.js sets it when a spatial feed entry is clicked).
+  focusView: /** @type {{ x: number, y: number, until: number } | null} */ (null),
   // Per-world architecture (worm#83): the resolved spec the chunk generator
   // consumes. Theme default overridable per world (archOverride: a spec id or
   // partial spec); refreshArch() re-resolves on theme/override change.
@@ -103,7 +109,8 @@ const game = {
   pilotOverride: /** @type {{ sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null} */ (null),
   // The World Scribe (worm#66): persistent ChronicleEvent log — play history
   // (crash sites, high-score trails, stuck escapes, LLM surges) plus the
-  // committed GitOps seed (merged-PR monuments baked at CI build time).
+  // committed GitOps seed (HEAD-branch PR + commit feed entries baked at CI
+  // build time; worm#109 renders them read-only, never as map geometry).
   // Terrain reads (sandbox.js) layer its deterministic overlays on the world.
   chron: createChronicle({ seedEvents: GITOPS_CHRONICLE }),
   // World Mutation Ledger (worm#106): slot-based world mutations replacing the
@@ -169,7 +176,7 @@ function resizeCanvas() {
 // points the orchestration (and main.js) still call by their historical names.
 //
 // `chron` rides along so SIM SENSORS are chronicle-aware (the AI sees World
-// Scribe ruins/obelisks as solid, worm#66). Food placement deliberately stays
+// Scribe ruins as solid, worm#66). Food placement deliberately stays
 // on BASE terrain inside sim.js, which is what makes a replay reproduce Tick N
 // exactly even as the persistent chronicle keeps growing underneath the run.
 function simConfig() {
@@ -310,7 +317,7 @@ function syncFoodCount() {
 // ---- The World Scribe (worm#66): milestone emitters -----------------------
 // Every milestone appends a typed ChronicleEvent; sandbox.js terrain reads
 // layer the events' deterministic overlays on the world (crash ruins solid,
-// boulevards open, obelisks monument). Emitters run inside the game loop and
+// boulevards open). Emitters run inside the game loop and
 // must never throw — makeEvent/append return null on anything invalid.
 
 // STUCK_ESCAPE: fired by the stuck guard when an episode closes (after the
@@ -801,7 +808,13 @@ function computeSensors() {
 
 // Sandbox 2D fallback viewport: head-centered window over the infinite grid.
 // Arena mode returns (0,0) so every draw keeps absolute coordinates.
+// Living World Feed (worm#109): a clicked spatial event briefly owns the
+// viewport — game.focusView centers the sandbox window on the event cell
+// until its TTL expires, then head-follow resumes.
 function viewOffset() {
+  if (game.sandbox && game.focusView && performance.now() < game.focusView.until) {
+    return { vx: game.focusView.x - Math.floor(COLS / 2), vy: game.focusView.y - Math.floor(ROWS / 2) };
+  }
   if (!game.sandbox || !game.worm.length) return { vx: 0, vy: 0 };
   return { vx: game.worm[0].x - Math.floor(COLS / 2), vy: game.worm[0].y - Math.floor(ROWS / 2) };
 }

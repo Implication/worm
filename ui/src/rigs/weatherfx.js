@@ -603,8 +603,9 @@ export function createWeatherFx(THREE, ctx) {
 
   // Sandbox terrain surface at cell (gx, gz): solid block top or the streamed
   // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02)
-  // and the World Scribe structures (worm#66): obelisks/ruins report their
-  // own heights so weather lands on the surface actually drawn.
+  // and the World Scribe structures (worm#66): ruins report their own heights
+  // so weather lands on the surface actually drawn. (worm#109: GitOps
+  // obelisks are gone — read-only feed entries own no surface.)
   // District-aware (worm#61): with an Obstacles preset the solid cells are
   // multi-height towers — weather lands on the tower roof actually drawn.
   // Architecture-aware (worm#83): an active spec owns the skyline — structure
@@ -612,14 +613,12 @@ export function createWeatherFx(THREE, ctx) {
   // are small filler blocks (the district-tower read only applies to spec-less
   // district worlds).
   function sandboxSurface(gx, gz) {
-    const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles, game.arch);
+    const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles, game.arch, game.ledger);
     if (!c.solid) return 0;
-    // Per-world architecture (worm#83): structure cells surface at the tower
-    // top — embers/flashes ride the generated skyline, not the base block.
+    // Per-world architecture (worm#83) + World Mutation Ledger (worm#106):
+    // structure cells surface at the tower top — embers/flashes ride the
+    // generated skyline, not the base block.
     if (c.struct) return c.struct.height;
-    const ov = game.chron ? overlayOf(game.chron, gx, gz, SAFE_RADIUS) : null;
-    if (ov && ov.code === OV.OBELISK) return 2.1 + ov.h * 1.7 - 0.02;
-    if (ov && ov.code === OV.RUIN) return 0.45 + ov.h * 0.8 - 0.02;
     if (districtActive(game.env.obstacles) && !hasArchitecture(game.arch)) return towerAt(game.seed, gx, gz).h - 0.02;
     return 0.88 + c.variant * 0.45;
   }
