@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>WASI Worm Lab — Live Micro-AI Game & Environment Editor</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Silkscreen:wght@400;700&display=swap');
-    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
     code, pre, textarea.editor-mono, .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    :where(a, code) { overflow-wrap: anywhere; }
+    h1, h2, h3 { text-wrap: balance; }
     .bar-smooth { transition: width 120ms linear; }
     @keyframes popGlow {
       0% { transform: scale(1.03); }
@@ -19,8 +21,8 @@
     /* ---- Theme chrome: applyChrome() rewrites these per THEME_REGISTRY entry ---- */
     :root {
       --w-bg: #090d1a;
-      --w-panel: rgba(13, 20, 40, 0.72);
-      --w-inset: rgba(4, 8, 18, 0.55);
+      --w-panel: rgba(13, 20, 40, 0.78);
+      --w-inset: rgba(4, 8, 18, 0.58);
       --w-border: rgba(148, 163, 184, 0.18);
       --w-text: #dbe4f5;
       --w-dim: #8296b8;
@@ -29,8 +31,22 @@
       --w-accent-2: #ec4899;
       --w-on-accent: #06121f;
       --w-overlay: rgba(4, 8, 18, 0.74);
+      --target-size: 28px;
     }
-    .w-body { background: var(--w-bg); color: var(--w-text); transition: background-color 0.5s ease, color 0.5s ease; }
+    @media (pointer: coarse) {
+      :root { --target-size: 38px; }
+    }
+
+    html, body { height: 100%; margin: 0; }
+    .w-body {
+      background: var(--w-bg);
+      color: var(--w-text);
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: background-color 0.5s ease, color 0.5s ease;
+    }
     .tx { color: var(--w-text); }
     .tx-dim { color: var(--w-dim); }
     .tx-strong { color: var(--w-strong); }
@@ -38,18 +54,54 @@
     .tx-accent2 { color: var(--w-accent-2); }
     .w-head { font-family: 'Silkscreen', 'JetBrains Mono', monospace; letter-spacing: 0.02em; }
 
-    .w-header { background: color-mix(in srgb, var(--w-bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--w-border); transition: background-color 0.5s ease; }
+    /* ---- Compact Single-Row Top Bar ---- */
+    .w-header {
+      flex: 0 0 auto;
+      background: color-mix(in srgb, var(--w-bg) 88%, transparent);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--w-border);
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+      padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+      transition: background-color 0.5s ease;
+    }
     .w-logo { background: linear-gradient(135deg, var(--w-accent), var(--w-accent-2)); color: var(--w-on-accent); }
-    .w-panel { background: var(--w-panel); border: 1px solid var(--w-border); border-radius: 16px; color: var(--w-text); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 34px -14px rgba(0, 0, 0, 0.5); transition: background-color 0.5s ease, border-color 0.5s ease; }
+    .w-panel {
+      background: var(--w-panel);
+      border: 1px solid var(--w-border);
+      border-radius: 14px;
+      color: var(--w-text);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 10px 34px -14px rgba(0, 0, 0, 0.55);
+      transition: background-color 0.5s ease, border-color 0.5s ease;
+    }
     .w-inset { background: var(--w-inset); border: 1px solid var(--w-border); border-radius: 10px; transition: background-color 0.5s ease, border-color 0.5s ease; }
     .w-overlay { background: var(--w-overlay); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
-    .w-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-accent) 10%, transparent); font-size: 11px; }
-    .w-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-dim); font-weight: 600; }
-    .w-value { font-family: 'Silkscreen', monospace; font-size: 18px; }
-    .w-pill { font-family: 'Silkscreen', monospace; font-size: 12px; margin-top: 3px; }
+    .w-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-accent) 10%, transparent); font-size: 11px; white-space: nowrap; }
+    .w-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-dim); font-weight: 600; line-height: 1.2; }
+    .w-value { font-family: 'Silkscreen', monospace; font-size: clamp(0.85rem, 0.7rem + 0.5vw, 1.1rem); }
+    .w-pill { font-family: 'Silkscreen', monospace; font-size: 11px; margin-top: 2px; }
     .w-rowlabel { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--w-dim); width: 64px; flex-shrink: 0; }
 
-    .w-btn { padding: 6px 12px; border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-text) 9%, transparent); color: var(--w-text); cursor: pointer; transition: background-color 0.15s ease, transform 0.1s ease; }
+    .w-btn {
+      min-block-size: var(--target-size);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid var(--w-border);
+      background: color-mix(in srgb, var(--w-text) 9%, transparent);
+      color: var(--w-text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
     .w-btn:hover { background: color-mix(in srgb, var(--w-text) 16%, transparent); }
     .w-btn:active { transform: scale(0.97); }
     .w-btn-primary { background: var(--w-accent); border-color: var(--w-accent); color: var(--w-on-accent); }
@@ -60,19 +112,27 @@
     .w-btn:disabled:hover { background: color-mix(in srgb, var(--w-text) 9%, transparent); }
     .w-btn:disabled:active { transform: none; }
 
-    .wc-btn { padding: 2px 8px; border-radius: 6px; font-size: 11px; font-family: 'JetBrains Mono', monospace; border: 1px solid var(--w-border); color: var(--w-dim); background: transparent; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+    .wc-btn {
+      min-block-size: 25px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-family: 'JetBrains Mono', monospace;
+      border: 1px solid var(--w-border);
+      color: var(--w-dim);
+      background: transparent;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
     .wc-btn:hover { background: color-mix(in srgb, var(--w-text) 10%, transparent); color: var(--w-text); }
     .wc-btn.wc-on { background: var(--w-accent); color: var(--w-on-accent); border-color: var(--w-accent); font-weight: 700; }
 
     #env-editor:focus { outline: none; border-color: var(--w-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--w-accent) 35%, transparent); }
     ::placeholder { color: var(--w-dim); opacity: 0.65; }
     input[type="checkbox"] { accent-color: var(--w-accent); }
-    .w-vol-slider { width: 72px; height: 4px; accent-color: var(--w-accent); cursor: pointer; }
+    .w-vol-slider { width: 96px; height: 4px; accent-color: var(--w-accent); cursor: pointer; }
 
     #weather-vignette { background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.9) 100%); opacity: 0; transition: opacity 0.8s ease; z-index: 5; }
-
-    /* EERIE dread overlay: heavier claustrophobic vignette + faint CRT
-       scanlines, irregular steps() brownout flicker (broken power grid). */
     #weather-vignette.dread::after {
       content: ""; position: absolute; inset: 0;
       background:
@@ -87,115 +147,252 @@
       70% { opacity: 1; } 71% { opacity: 0.5; } 73% { opacity: 0.9; } 87% { opacity: 0.6; } 100% { opacity: 0.78; }
     }
 
-    /* ---- Collapsible HUD panels (generic: data-collapsible + w-min-btn) ---- */
-    .w-min-btn { padding: 2px 9px; border-radius: 8px; font-size: 11px; line-height: 1.4; border: 1px solid var(--w-border); background: color-mix(in srgb, var(--w-text) 8%, transparent); color: var(--w-dim); cursor: pointer; }
-    .w-min-btn:hover { color: var(--w-text); background: color-mix(in srgb, var(--w-text) 16%, transparent); }
-    [data-collapsible] { transition: opacity 0.28s ease, transform 0.28s ease; }
-    .w-collapsed { opacity: 0; pointer-events: none; transform: translateY(-8px); }
-    #hud-brain.w-collapsed { transform: translateY(8px); }
-    .w-restore-chip { position: absolute; z-index: 25; cursor: pointer; }
-    .w-restore-chip[data-for="top"] { top: 14px; left: 14px; }
-    .w-restore-chip[data-for="brain"] { bottom: 14px; left: 14px; }
-    .w-restore-chip[data-for="side"] { top: 14px; right: 14px; }
-    @media (max-width: 1023px) { .w-collapsed { display: none; } }
-
-    /* ---- Side-panel sections: same w-min-btn toggle, but the header stays
-       put and only the body shrinks (grid-rows 1fr -> 0fr). clip-margin keeps
-       focus rings on inner controls from being clipped. ---- */
-    .w-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-    .w-sec-body { display: grid; grid-template-rows: 1fr; margin-top: 0.75rem; transition: grid-template-rows 0.28s ease, opacity 0.28s ease, margin-top 0.28s ease; }
-    .w-sec-body > .w-sec-inner { min-height: 0; overflow: hidden; overflow: clip; overflow-clip-margin: 4px; }
-    .w-sec-collapsed > .w-sec-body { grid-template-rows: 0fr; opacity: 0; margin-top: 0; pointer-events: none; }
-
-    /* ---- Open arena: full-bleed borderless world; HUD panels float over it ---- */
-    .arena-h { height: 62vh; min-height: 400px; background: var(--w-bg); transition: background-color 0.5s ease; }
-    @media (min-width: 1024px) { .arena-h { height: 80vh; min-height: 540px; } }
-    .hud { position: relative; z-index: 20; margin-bottom: 10px; }
-    @media (min-width: 1024px) {
-      .hud { position: absolute; margin-bottom: 0; }
-      .hud-tl { top: 14px; left: 14px; max-width: min(620px, calc(100% - 440px)); }
-      .hud-bl { bottom: 14px; left: 14px; width: 340px; }
-      .hud-bc { bottom: 14px; left: 50%; transform: translateX(-50%); }
-      #side-panel { position: absolute; top: 14px; right: 14px; width: 390px; max-height: calc(100% - 28px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--w-border) transparent; }
+    /* ---- Full-Viewport Workspace: Live Canvas + Right Side Menu ---- */
+    #workspace {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
     }
-    @media (max-width: 1023px) { #side-panel { margin-top: 12px; } }
-    /* Timeline scrubber + spectator (worm#68) */
-    .scrub-track-wrap { position: relative; padding: 4px 0 16px; }
+    #arena-shell {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    #arena-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--w-bg);
+      transition: background-color 0.5s ease;
+    }
+    #voxel-canvas { width: 100%; height: 100%; }
+    #game-canvas { max-width: 100%; max-height: 100%; }
+
+    /* ---- Lightweight Floating Overlays (Brain + Manual D-Pad) ---- */
+    .w-min-btn {
+      min-block-size: 24px;
+      min-inline-size: 24px;
+      padding: 2px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      line-height: 1.2;
+      border: 1px solid var(--w-border);
+      background: color-mix(in srgb, var(--w-text) 8%, transparent);
+      color: var(--w-dim);
+      cursor: pointer;
+    }
+    .w-min-btn:hover { color: var(--w-text); background: color-mix(in srgb, var(--w-text) 16%, transparent); }
+    [data-collapsible] { transition: opacity 0.22s ease, transform 0.22s ease; }
+    .w-collapsed { opacity: 0; pointer-events: none; transform: translateY(6px); }
+    .w-restore-chip { position: absolute; z-index: 25; cursor: pointer; }
+    .w-restore-chip[data-for="brain"] { bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); }
+
+    .hud { position: absolute; z-index: 20; }
+    .hud-bl { bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); width: min(300px, calc(100% - 24px)); }
+    .hud-bc { bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); }
+
+    /* ---- Quick Settings Native Popover ---- */
+    #quick-settings[popover] {
+      inset: auto;
+      position: fixed;
+      top: calc(48px + env(safe-area-inset-top, 0px));
+      right: max(10px, env(safe-area-inset-right, 0px));
+      width: min(300px, calc(100vw - 20px));
+      margin: 0;
+      padding: 14px;
+      color: var(--w-text);
+      background: color-mix(in srgb, var(--w-bg) 94%, #000);
+      border: 1px solid var(--w-border);
+      border-radius: 14px;
+      box-shadow: 0 18px 48px -12px rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    #quick-settings[popover]:is(:popover-open, .\:popover-open) { display: block; }
+    @supports not selector(:popover-open) {
+      [popover]:not(.\:popover-open) { display: none; }
+    }
+
+    /* ---- Proper Right Side Menu (full-height on desktop, slide-over on mobile) ---- */
+    #side-dock {
+      flex: 0 0 auto;
+      width: clamp(320px, 26vw, 390px);
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: color-mix(in srgb, var(--w-bg) 92%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-left: 1px solid var(--w-border);
+      padding-right: env(safe-area-inset-right, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      z-index: 25;
+      transition: transform 0.22s ease;
+    }
+    #side-dock.dock-collapsed { display: none; }
+    @media (max-width: 959px) {
+      #side-dock {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(360px, 90vw);
+        box-shadow: -16px 0 40px rgba(0, 0, 0, 0.65);
+      }
+    }
+
+    .dock-header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--w-border);
+    }
+    .dock-tablist {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: stretch;
+      gap: 2px;
+      padding: 0 8px;
+      border-bottom: 1px solid var(--w-border);
+      overflow-x: auto;
+      scrollbar-width: none;
+      scroll-snap-type: inline proximity;
+    }
+    .dock-tablist::-webkit-scrollbar { display: none; }
+    .dock-tab {
+      position: relative;
+      flex: none;
+      scroll-snap-align: start;
+      min-block-size: 36px;
+      padding: 6px 10px;
+      font-family: 'Silkscreen', 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      color: var(--w-dim);
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.15s ease;
+    }
+    .dock-tab:hover { color: var(--w-text); }
+    .dock-tab[aria-selected="true"] { color: var(--w-accent); }
+    .dock-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 4px 0;
+      border-block-end: 2.5px solid var(--w-accent);
+      border-radius: 2px;
+    }
+    .dock-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--w-border) transparent;
+    }
+    .dock-panel-inner {
+      padding: 12px 14px 16px;
+    }
+    .dock-footer {
+      flex: 0 0 auto;
+      padding: 8px 12px;
+      border-top: 1px solid var(--w-border);
+      background: color-mix(in srgb, var(--w-bg) 96%, transparent);
+    }
+
+    /* Timeline scrubber */
+    .scrub-track-wrap { position: relative; padding: 4px 0 14px; }
     .scrub-slider { width: 100%; margin: 0; cursor: pointer; accent-color: var(--w-accent); }
-    .scrub-markers { position: absolute; left: 2px; right: 2px; bottom: 4px; height: 9px; pointer-events: none; }
+    .scrub-markers { position: absolute; left: 2px; right: 2px; bottom: 2px; height: 9px; pointer-events: none; }
     .scrub-marker { position: absolute; top: 0; width: 3px; height: 9px; border-radius: 1.5px; transform: translateX(-50%); }
   </style>
 </head>
-<body class="w-body min-h-screen antialiased">
+<body class="w-body antialiased">
 
   <!-- Toast -->
-  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden w-panel tx text-xs sm:text-sm px-4 py-2.5">
+  <div id="toast" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 hidden w-panel tx text-xs px-3.5 py-2">
     <span id="toast-msg">Updated</span>
   </div>
 
-  <!-- Compact Header -->
-  <header class="w-header sticky top-0 z-30">
-    <div class="mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-8 h-8 rounded-lg w-logo w-head flex items-center justify-center font-bold text-sm">W</div>
-        <div>
-          <h1 class="w-head text-sm sm:text-base tx-strong">WASI Worm Lab</h1>
-          <p class="text-[11px] tx-dim">Dual Micro-AI in 11.9 KB WebAssembly: Neural Pilot + Live World Editor</p>
+  <!-- Compact Single-Row Top Bar -->
+  <header class="w-header z-30">
+    <div class="w-full py-1.5 flex items-center justify-between gap-2 flex-wrap">
+      <!-- Brand + Score -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg w-logo w-head flex items-center justify-center font-bold text-xs shrink-0">W</div>
+        <h1 class="w-head text-xs sm:text-sm tx-strong hidden sm:block">WASI Worm Lab</h1>
+        <div class="h-5 w-px hidden sm:block" style="background:var(--w-border)"></div>
+        <div class="flex items-center gap-3">
+          <div class="flex items-baseline gap-1.5">
+            <span class="w-label">Score</span>
+            <span id="score-val" class="w-value tx-accent">0</span>
+          </div>
+          <div class="flex items-baseline gap-1.5">
+            <span class="w-label">Best</span>
+            <span id="best-val" class="w-value tx-accent2">0</span>
+          </div>
+          <span id="renderer-badge" class="w-chip tx-dim pointer-events-none select-none hidden md:inline-flex">&hellip;</span>
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
-        <span id="engine-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Native Wasm VM</span>
-        </span>
-        <button id="btn-download" type="button" class="w-btn">
-          Download .wasm
-        </button>
+      <!-- Primary Transport + Settings + Side Menu Toggle -->
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <button id="btn-mode" type="button" class="w-btn w-btn-primary">Mode: WASI AI Pilot</button>
+        <button id="btn-pause" type="button" class="w-btn">Pause</button>
+        <button id="btn-reset" type="button" class="w-btn">Reset</button>
+        <button id="btn-freecam" type="button" class="w-btn" title="Free camera — orbit, pan (right-drag or shift-drag) and wheel-zoom (C)">Free Cam: Off</button>
+        <button id="btn-sound" type="button" class="w-btn" title="Toggle synthesized sound">SFX: On</button>
+        <button id="btn-settings" type="button" class="w-btn" popovertarget="quick-settings" aria-label="Quick settings" title="Audio, display &amp; Wasm settings">⚙</button>
+        <button id="btn-dock-toggle" type="button" class="w-btn" aria-expanded="true" aria-controls="side-dock" title="Toggle side menu">Menu ▸</button>
       </div>
     </div>
   </header>
 
-  <main class="w-full px-3 sm:px-5 lg:px-6 py-4">
-    <div id="arena-shell" class="relative">
-
-      <!-- Floating HUD: score + transport controls -->
-      <div id="hud-top" class="hud hud-tl w-panel px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2" data-collapsible="top" data-collapsible-label="Score &amp; Controls">
-        <div class="flex items-center gap-4">
-          <div>
-            <div class="w-label">Score</div>
-            <div id="score-val" class="w-value tx-accent leading-tight">0</div>
-          </div>
-          <div class="h-7 w-px" style="background:var(--w-border)"></div>
-          <div>
-            <div class="w-label">Best</div>
-            <div id="best-val" class="w-value tx-accent2 leading-tight">0</div>
-          </div>
-          <div id="renderer-badge" class="w-chip tx-dim pointer-events-none select-none">&hellip;</div>
-        </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button id="btn-mode" type="button" class="w-btn w-btn-primary">Mode: WASI AI Pilot</button>
-          <button id="btn-pause" type="button" class="w-btn">Pause</button>
-          <button id="btn-reset" type="button" class="w-btn">Reset</button>
-          <button id="btn-sound" type="button" class="w-btn" title="Toggle synthesized sound">SFX: On</button>
-          <label class="inline-flex items-center gap-1.5 text-[11px] tx-dim select-none px-1" title="Master volume">
-            <span class="w-head">VOL</span>
-            <input id="master-vol" type="range" min="0" max="1" step="0.01" value="1" class="w-vol-slider" aria-label="Master volume" />
-          </label>
-          <button id="btn-freecam" type="button" class="w-btn" title="Free camera — orbit, pan (right-drag or shift-drag) and wheel-zoom while the worm keeps playing (C)">Free Cam: Off</button>
-          <button id="btn-clouds" type="button" class="w-btn" title="Toggle the cloud bank — CYBER theme only">Clouds: On</button>
-          <button id="btn-chronicle" type="button" class="w-btn" title="Toggle the World Scribe — play + GitOps history as persistent architecture">Chronicle: On</button>
-          <button id="btn-chronicle-reset" type="button" class="w-btn" title="Clear accumulated play history (crash ruins, boulevards, beacons, escapes). Merged-PR monuments stay — they refresh at deploy.">Reset Chronicle</button>
-          <button id="collapse-top" type="button" class="w-min-btn" title="Minimize HUD">▾</button>
-        </div>
+  <!-- Secondary Options Popover (keeps the top bar clean) -->
+  <div id="quick-settings" popover="auto" aria-label="Quick settings">
+    <div class="space-y-3 text-xs">
+      <div class="flex items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--w-border)">
+        <span class="w-head text-xs tx-strong">Quick Settings</span>
+        <span id="engine-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Native Wasm VM</span>
+        </span>
       </div>
+      <label class="flex items-center justify-between gap-2 select-none">
+        <span class="w-label">Master Volume</span>
+        <input id="master-vol" type="range" min="0" max="1" step="0.01" value="1" class="w-vol-slider" aria-label="Master volume" />
+      </label>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button id="btn-clouds" type="button" class="w-btn" title="Toggle the cloud bank — CYBER theme only">Clouds: On</button>
+        <button id="btn-chronicle" type="button" class="w-btn" title="Toggle the World Scribe — play + GitOps history as persistent architecture">Chronicle: On</button>
+        <button id="btn-chronicle-reset" type="button" class="w-btn col-span-2" title="Clear accumulated play history (merged-PR monuments stay)">Reset Chronicle</button>
+      </div>
+      <div class="pt-2 flex items-center justify-between gap-2" style="border-top:1px solid var(--w-border)">
+        <span class="text-[11px] tx-dim font-mono">11,942 B .wasm</span>
+        <button id="btn-download" type="button" class="w-btn">Download .wasm</button>
+      </div>
+    </div>
+  </div>
 
-      <!-- Open voxel arena: full-bleed, borderless; fog hides the world edge -->
-      <div id="arena-wrap" class="arena-h relative w-full overflow-hidden">
-        <canvas id="game-canvas" class="block w-full"></canvas>
-        <canvas id="voxel-canvas" class="block w-full" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
+  <!-- Full-Viewport Workspace: Live Canvas (left) + Proper Side Menu (right) -->
+  <div id="workspace">
+    <main id="arena-shell">
+      <div id="arena-wrap" class="relative overflow-hidden">
+        <canvas id="game-canvas" class="block"></canvas>
+        <canvas id="voxel-canvas" class="block" style="display:none; touch-action: pan-y; cursor: grab;"></canvas>
         <div id="weather-vignette" class="absolute inset-0 pointer-events-none"></div>
-        <!-- Subtle Game Over Overlay -->
+        <!-- Game Over Overlay -->
         <div id="gameover-overlay" class="hidden absolute inset-0 z-10 w-overlay flex flex-col items-center justify-center gap-3 p-4 text-center">
           <div class="w-head tx-strong text-xl">Worm Crashed!</div>
           <div id="gameover-score" class="text-sm tx font-mono">Score: 0</div>
@@ -205,335 +402,255 @@
         </div>
       </div>
 
-      <!-- Floating HUD: live neural pilot brain -->
-      <div id="hud-brain" class="hud hud-bl w-panel px-4 py-3" data-collapsible="brain" data-collapsible-label="Pilot Brain">
-        <div class="flex items-center justify-between text-xs mb-2 gap-2">
-          <span class="font-semibold tx">Live Wasm Pilot Brain <code class="text-[11px] tx-accent font-mono ml-1">step_worm()</code></span>
+      <!-- Compact Floating HUD: Live Neural Pilot Brain (collapsible) -->
+      <div id="hud-brain" class="hud hud-bl w-panel px-3 py-2" data-collapsible="brain" data-collapsible-label="Pilot Brain">
+        <div class="flex items-center justify-between text-[11px] mb-1.5 gap-2">
+          <span class="font-semibold tx">Pilot Brain <code class="text-[10px] tx-accent font-mono">step_worm()</code></span>
           <span class="flex items-center gap-1.5">
             <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
-            <button id="collapse-brain" type="button" class="w-min-btn" title="Minimize pilot brain">▾</button>
+            <button id="collapse-brain" type="button" class="w-min-btn" title="Minimize pilot brain" aria-label="Minimize pilot brain">▾</button>
           </span>
         </div>
-        <div class="grid grid-cols-3 gap-3 text-[11px]">
+        <div class="grid grid-cols-3 gap-2.5 text-[10px]">
           <div>
-            <div class="flex justify-between tx-dim mb-1"><span>Turn Left</span><span id="p-left" class="font-mono">0%</span></div>
+            <div class="flex justify-between tx-dim mb-0.5"><span>Left</span><span id="p-left" class="font-mono">0%</span></div>
             <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-left" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#e879f9"></div></div>
           </div>
           <div>
-            <div class="flex justify-between tx-dim mb-1"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
+            <div class="flex justify-between tx-dim mb-0.5"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
             <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-straight" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:var(--w-accent)"></div></div>
           </div>
           <div>
-            <div class="flex justify-between tx-dim mb-1"><span>Turn Right</span><span id="p-right" class="font-mono">0%</span></div>
+            <div class="flex justify-between tx-dim mb-0.5"><span>Right</span><span id="p-right" class="font-mono">0%</span></div>
             <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-right" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#34d399"></div></div>
           </div>
         </div>
       </div>
 
       <!-- On-Screen Controls for Manual Mode -->
-      <div id="manual-controls" class="hud hud-bc w-panel p-3 hidden flex items-center justify-center gap-3">
-        <span class="text-xs tx-dim">Use Arrow Keys / WASD or tap:</span>
+      <div id="manual-controls" class="hud hud-bc w-panel p-2 hidden flex items-center justify-center gap-2.5">
+        <span class="text-[11px] tx-dim hidden sm:inline">Arrows / WASD:</span>
         <div class="flex items-center gap-1.5">
-          <button type="button" data-dir="LEFT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&larr;</button>
-          <button type="button" data-dir="UP" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&uarr;</button>
-          <button type="button" data-dir="DOWN" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&darr;</button>
-          <button type="button" data-dir="RIGHT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm">&rarr;</button>
+          <button type="button" data-dir="LEFT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Left">&larr;</button>
+          <button type="button" data-dir="UP" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Up">&uarr;</button>
+          <button type="button" data-dir="DOWN" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Down">&darr;</button>
+          <button type="button" data-dir="RIGHT" class="dpad-btn w-btn w-10 h-9 font-bold text-sm" aria-label="Turn Right">&rarr;</button>
         </div>
       </div>
+    </main>
 
-      <!-- Floating world editor panel -->
-      <aside id="side-panel" data-collapsible="side" data-collapsible-label="World Editor">
-        <div class="w-panel p-4 sm:p-5 space-y-4">
-          <div class="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 class="w-head text-sm tx-strong">Live World Editor</h2>
-              <p class="text-xs tx-dim">Type naturally — the WASI model reshapes the arena live.</p>
+    <!-- Proper Right Side Menu (docked beside canvas on desktop, slide-over on mobile) -->
+    <aside id="side-dock" aria-label="World Editor & Controls">
+      <div class="dock-header">
+        <div>
+          <h2 class="w-head text-xs tx-strong">World Editor</h2>
+          <p class="text-[10.5px] tx-dim">Live controls &amp; WASI prompt</p>
+        </div>
+        <button id="btn-dock-close" type="button" class="w-min-btn" title="Hide side menu for full-screen view" aria-label="Hide side menu">✕</button>
+      </div>
+
+      <div class="dock-tablist" role="tablist" aria-label="Editor panels">
+        <button type="button" role="tab" id="tab-world" data-dock-tab="world" aria-selected="true" class="dock-tab">World</button>
+        <button type="button" role="tab" id="tab-prompt" data-dock-tab="prompt" aria-selected="false" class="dock-tab">Prompt</button>
+        <button type="button" role="tab" id="tab-sandbox" data-dock-tab="sandbox" aria-selected="false" class="dock-tab">Sandbox</button>
+        <button type="button" role="tab" id="tab-life" data-dock-tab="life" aria-selected="false" class="dock-tab">Life</button>
+        <button type="button" role="tab" id="tab-engine" data-dock-tab="engine" aria-selected="false" class="dock-tab">Engine</button>
+      </div>
+
+      <div id="dock-body" class="dock-body">
+        <!-- TAB 1: Direct World Controls -->
+        <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
+          <div class="dock-panel-inner space-y-3">
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
+              <span class="w-rowlabel">Speed</span>
+              <button type="button" class="wc-btn" data-val="SLOW">SLOW</button>
+              <button type="button" class="wc-btn" data-val="NORMAL">NORMAL</button>
+              <button type="button" class="wc-btn" data-val="TURBO">TURBO</button>
             </div>
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
-              <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
-              <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load (halogen + vLLM) — frozen when idle, faster + more chaotic with more workers">LLM: Off</button>
-              <span id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
+              <span class="w-rowlabel">Walls</span>
+              <button type="button" class="wc-btn" data-val="SOLID">SOLID</button>
+              <button type="button" class="wc-btn" data-val="WRAP">WRAP</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
+              <span class="w-rowlabel">Obstacles</span>
+              <button type="button" class="wc-btn" data-val="CLEAR">CLEAR</button>
+              <button type="button" class="wc-btn" data-val="MAZE">MAZE</button>
+            </div>
+            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
+              <span class="w-rowlabel">Food</span>
+              <button type="button" class="wc-btn" data-val="SINGLE">SINGLE</button>
+              <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
+              <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
+            </div>
+            <div class="pt-2 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="theme">
+                <span class="w-rowlabel pt-1">Theme</span>
+                <!-- theme buttons injected from THEME_REGISTRY -->
+              </div>
+              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="weather">
+                <span class="w-rowlabel pt-1">Weather</span>
+                <!-- weather buttons injected from WEATHER_REGISTRY -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Natural-Language Prompt Editor -->
+        <div role="tabpanel" id="panel-prompt" aria-labelledby="tab-prompt" hidden>
+          <div class="dock-panel-inner space-y-3">
+            <textarea id="env-editor" rows="3" class="editor-mono w-full w-inset px-3 py-2.5 text-xs sm:text-sm tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <button id="btn-apply-env" type="button" class="w-btn w-btn-primary px-3 py-1.5 text-xs">
+                  <span>Apply via WASI</span>
+                  <span id="env-run-count" class="text-[10px] font-mono px-1 rounded" style="background:var(--w-inset)">#0</span>
+                </button>
+                <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
+                  <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
+                  <span>Live</span>
+                </label>
+              </div>
+              <span id="env-latency" class="text-[11px] font-mono tx-dim">--</span>
+            </div>
+            <div id="heard-chips" class="flex flex-wrap gap-1 text-[11px] min-h-[18px]"></div>
+            <div class="pt-2 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Quick Vibes</div>
+              <div class="flex flex-wrap gap-1.5 text-xs">
+                <button type="button" class="vibe-btn w-chip tx-accent" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#34d399" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#4ade80" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#38bdf8" data-prompt="arctic frozen tundra with snow drifts and a lone frost berry">Arctic Drift</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#e879f9" data-prompt="dusk sunset twilight with golden stars and a bountiful feast">Dusk Synth</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#22c55e" data-prompt="christmas snowstorm with wrapped gifts and a bountiful feast">Christmas Eve</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="spooky halloween night with eerie fog and a pumpkin feast">Spooky Season</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#f472b6" data-prompt="valentine hearts drift with a gentle music box pace">Sweetheart</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#fcd34d" data-prompt="lunar new year lantern glow with a bountiful banquet">Lunar Lanterns</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#ef4444" data-prompt="fourth of july fireworks with a frenzy of stars">Fireworks</button>
+                <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="diwali festival of lights with floating diyas and calm pace">Diwali</button>
+              </div>
+            </div>
+            <details class="text-[11px] tx-dim">
+              <summary class="cursor-pointer select-none tx-accent">Try saying…</summary>
+              <ul class="mt-1.5 space-y-1 list-disc list-inside">
+                <li><code class="tx-accent">blazing synthwave city with tons of apples and ghost walls</code></li>
+                <li><code class="tx-accent">zen pastoral picnic, no rocks, just one apple</code></li>
+                <li><code class="tx-accent">aurora over the arctic with fireflies and a calm pace</code></li>
+                <li><code class="tx-accent">spooky halloween fog with a pumpkin feast</code></li>
+              </ul>
+            </details>
+          </div>
+        </div>
+
+        <!-- TAB 3: Sandbox World & Chronicle -->
+        <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2.5">
+              <div class="w-label">Infinite Sandbox World</div>
+              <button id="btn-sandbox" type="button" class="w-btn w-btn-primary w-full">Sandbox: Off</button>
+              <div class="flex items-center gap-2">
+                <label class="w-rowlabel" for="sandbox-seed">Seed</label>
+                <input id="sandbox-seed" type="number" value="1337" class="w-inset px-2.5 py-1 text-xs tx font-mono flex-1 min-w-0" />
+                <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
+              </div>
+              <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">World Chronicle</div>
+              <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
+              <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: Ecosystem, Dreams & Timeline Scrubber -->
+        <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2.5">
+              <div class="w-label">Ecosystem &amp; Dreams</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-eco" type="button" class="w-btn">Ecosystem: On</button>
+                <button id="btn-species" type="button" class="w-btn disabled:opacity-40" title="Cycle the resident species personality">Species: ▸</button>
+                <button id="btn-dream" type="button" class="w-btn disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
+                <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn NPCs, restart dream timeline, reset meal counters">Reset Eco</button>
+              </div>
+              <div id="species-blurb" class="text-[11px] font-mono tx-accent" style="min-height:14px"></div>
+              <div class="space-y-0.5 text-[11px] tx-dim font-mono">
+                <div id="eco-stats">ecosystem: —</div>
+                <div id="dream-status">dreams: —</div>
+              </div>
+            </div>
+
+            <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Timeline Scrubber</span>
+                <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
+              </div>
+              <div id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</div>
+              <div class="scrub-track-wrap">
+                <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world to any tick" />
+                <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
+              </div>
+              <div class="pt-2 space-y-2" style="border-top:1px solid var(--w-border)">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="w-label">Spectator Worlds</span>
+                  <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach camera and hop worlds">Spectate: Off</button>
+                </div>
+                <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: Reactive / LLM / WASI Sandbox Inspector -->
+        <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2">
+              <div class="w-label">Cluster &amp; LLM Drive</div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
+                <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
+                <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load">LLM: Off</button>
+              </div>
+              <div id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
                 <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
                 <button type="button" data-engine="vllm" class="w-btn" title="Drive from vLLM (port 8100) only">vLLM</button>
                 <button type="button" data-engine="all" class="w-btn" title="Sum of both local models">All</button>
-              </span>
-              <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
-                <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
-                <span>Live</span>
-              </label>
-              <button id="collapse-side" type="button" class="w-min-btn" title="Minimize world editor">▾</button>
+              </div>
             </div>
-          </div>
 
-          <section data-collapsible-section="prompt" data-collapsible-section-label="Prompt">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">Prompt</h3>
-              <button id="collapse-sec-prompt" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-prompt-body" title="Collapse Prompt">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-prompt-body">
-              <div class="w-sec-inner space-y-4">
-                <textarea id="env-editor" rows="4" class="editor-mono w-full w-inset px-3.5 py-3 text-sm tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
-                <div class="flex flex-wrap gap-1.5 text-xs">
-                  <button type="button" class="vibe-btn w-chip tx-accent" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#34d399" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#4ade80" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#38bdf8" data-prompt="arctic frozen tundra with snow drifts and a lone frost berry">Arctic Drift</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#e879f9" data-prompt="dusk sunset twilight with golden stars and a bountiful feast">Dusk Synth</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#22c55e" data-prompt="christmas snowstorm with wrapped gifts and a bountiful feast">Christmas Eve</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="spooky halloween night with eerie fog and a pumpkin feast">Spooky Season</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#f472b6" data-prompt="valentine hearts drift with a gentle music box pace">Sweetheart Stroll</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#fcd34d" data-prompt="lunar new year lantern glow with a bountiful banquet">Lunar Lanterns</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#ef4444" data-prompt="fourth of july fireworks with a frenzy of stars">Fireworks Night</button>
-                  <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="diwali festival of lights with floating diyas and calm pace">Festival of Lights</button>
-                </div>
-                <p class="text-[11px] tx-dim leading-relaxed">Type anything in plain words — synonyms, negations
-                  ("no obstacles", "no rain"), intensity ("blazing") and moods ("zen picnic") all resolve to world cues; the neural
-                  pilot adds vibes on top. Matched cues show up as chips below.</p>
-              </div>
-            </div>
-          </section>
-
-          <section data-collapsible-section="heard" data-collapsible-section-label="Heard &amp; Apply">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">Heard &amp; Apply</h3>
-              <button id="collapse-sec-heard" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-heard-body" title="Collapse Heard &amp; Apply">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-heard-body">
-              <div class="w-sec-inner space-y-4">
-                <div id="heard-chips" class="flex flex-wrap gap-1.5 text-[11px] min-h-[18px]"></div>
-                <details class="mt-2 text-[11px] tx-dim">
-                  <summary class="cursor-pointer select-none tx-accent">Try saying…</summary>
-                  <ul class="mt-1.5 space-y-1 list-disc list-inside">
-                    <li><code class="tx-accent">blazing synthwave city with tons of apples and ghost walls</code></li>
-                    <li><code class="tx-accent">zen pastoral picnic, no rocks, just one apple</code></li>
-                    <li><code class="tx-accent">hacker terminal code rain, solid walls, dodge the hazards</code></li>
-                    <li><code class="tx-accent">volcano inferno with a bountiful banquet</code></li>
-                    <li><code class="tx-accent">arctic blizzard with golden stars and wrap walls</code></li>
-                    <li><code class="tx-accent">calm medium pace, open field, plenty of apples</code></li>
-                    <li><code class="tx-accent">spooky halloween fog with a pumpkin feast</code></li>
-                    <li><code class="tx-accent">aurora over the arctic with fireflies and a calm pace</code></li>
-                    <li><code class="tx-accent">lunar new year lantern glow, bountiful banquet</code></li>
-                  </ul>
-                </details>
-                <div class="flex items-center justify-between gap-3">
-                  <button id="btn-apply-env" type="button" class="w-btn w-btn-primary inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm">
-                    <span>Apply via WASI</span>
-                    <span id="env-run-count" class="text-[11px] font-mono px-1.5 py-0.5 rounded" style="background:var(--w-inset)">#0</span>
-                  </button>
-                  <span id="env-latency" class="text-xs font-mono tx-dim">--</span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section data-collapsible-section="state" data-collapsible-section-label="World State">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">World State</h3>
-              <button id="collapse-sec-state" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-state-body" title="Collapse World State">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-state-body">
-              <div class="w-sec-inner">
-                <!-- Active World State Pills -->
-                <div id="world-pills" class="pt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs" style="border-top:1px solid var(--w-border)">
-                  <div class="w-inset p-2">
-                    <div class="w-label">Speed</div>
-                    <div id="pill-speed" class="w-pill tx-accent">NORMAL</div>
-                  </div>
-                  <div class="w-inset p-2">
-                    <div class="w-label">Theme</div>
-                    <div id="pill-theme" class="w-pill tx-accent2">CYBER</div>
-                  </div>
-                  <div class="w-inset p-2">
-                    <div class="w-label">Walls</div>
-                    <div id="pill-walls" class="w-pill tx-accent">WRAP</div>
-                  </div>
-                  <div class="w-inset p-2">
-                    <div class="w-label">Obstacles</div>
-                    <div id="pill-obstacles" class="w-pill tx-accent2">CLEAR</div>
-                  </div>
-                  <div class="w-inset p-2">
-                    <div class="w-label">Weather</div>
-                    <div id="pill-weather" class="w-pill tx-accent">CLEAR</div>
-                  </div>
-                  <div class="w-inset p-2">
-                    <div class="w-label">Food Mode</div>
-                    <div id="pill-food" class="w-pill tx-accent2">FEAST</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section data-collapsible-section="controls" data-collapsible-section-label="World Controls">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">World Controls</h3>
-              <span class="flex items-center gap-2">
-                <span class="text-[10px] tx-dim">click to set — no typing needed</span>
-                <button id="collapse-sec-controls" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-controls-body" title="Collapse World Controls">▾</button>
-              </span>
-            </div>
-            <div class="w-sec-body" id="sec-controls-body">
-              <div class="w-sec-inner">
-                <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-                  <!-- Direct World Controls -->
-                  <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
-                    <span class="w-rowlabel">Speed</span>
-                    <button type="button" class="wc-btn" data-val="SLOW">SLOW</button>
-                    <button type="button" class="wc-btn" data-val="NORMAL">NORMAL</button>
-                    <button type="button" class="wc-btn" data-val="TURBO">TURBO</button>
-                  </div>
-                  <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="theme">
-                    <span class="w-rowlabel">Theme</span>
-                    <!-- theme buttons injected from THEME_REGISTRY -->
-                  </div>
-                  <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
-                    <span class="w-rowlabel">Walls</span>
-                    <button type="button" class="wc-btn" data-val="SOLID">SOLID</button>
-                    <button type="button" class="wc-btn" data-val="WRAP">WRAP</button>
-                  </div>
-                  <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
-                    <span class="w-rowlabel">Obstacles</span>
-                    <button type="button" class="wc-btn" data-val="CLEAR">CLEAR</button>
-                    <button type="button" class="wc-btn" data-val="MAZE">MAZE</button>
-                  </div>
-                  <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
-                    <span class="w-rowlabel">Food</span>
-                    <button type="button" class="wc-btn" data-val="SINGLE">SINGLE</button>
-                    <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
-                    <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
-                  </div>
-                  <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="weather">
-                    <span class="w-rowlabel">Weather</span>
-                    <!-- weather buttons injected from WEATHER_REGISTRY -->
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section data-collapsible-section="sandbox" data-collapsible-section-label="Sandbox World">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">Sandbox World</h3>
-              <button id="collapse-sec-sandbox" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-sandbox-body" title="Collapse Sandbox World">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-sandbox-body">
-              <div class="w-sec-inner">
-                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
-                  <button id="btn-sandbox" type="button" class="w-btn w-full">Sandbox: Off</button>
-                  <div class="flex items-center gap-2">
-                    <label class="w-rowlabel" for="sandbox-seed">Seed</label>
-                    <input id="sandbox-seed" type="number" value="1337" class="w-inset px-2 py-1 text-xs tx font-mono" style="width:110px" />
-                    <button id="btn-sandbox-seed" type="button" class="w-btn" title="Rebuild the world from this seed">Rebuild</button>
-                  </div>
-                  <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
-                  <p class="text-[11px] tx-dim leading-relaxed">Infinite chunked world — no border walls, deterministic terrain from the seed. District blocks and props are phase-zone matter: the worm glides through them wrapped in the theme's phase treatment. Every theme runs the sandbox with its own skin + phase effect (SANDBOX_SKINS in data.js); a per-cell groundY elevation hook is wired for themed terrain (stepped hills, ponds).</p>
-                </div>
-              </div>
-            </div>
-          </section>
-          <section data-collapsible-section="ecosystem" data-collapsible-section-label="Ecosystem & Dreams">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">Ecosystem &amp; Dreams</h3>
-              <button id="collapse-sec-ecosystem" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-ecosystem-body" title="Collapse Ecosystem &amp; Dreams">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-ecosystem-body">
-              <div class="w-sec-inner">
-                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
-                  <button id="btn-eco" type="button" class="w-btn w-full">Ecosystem: On</button>
-                  <button id="btn-species" type="button" class="w-btn w-full disabled:opacity-40" title="Cycle the resident species personality">Species: ▸</button>
-                  <div id="species-blurb" class="text-[11px] font-mono" style="min-height:14px"></div>
-                  <div class="flex items-center gap-2">
-                    <button id="btn-dream" type="button" class="w-btn flex-1 disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
-                    <button id="btn-eco-reset" type="button" class="w-btn flex-1" title="Respawn NPCs, restart the dream timeline, reset meal counters">Reset Eco</button>
-                  </div>
-                  <div id="eco-stats" class="text-[11px] tx-dim font-mono">ecosystem: —</div>
-                  <div id="dream-status" class="text-[11px] tx-dim font-mono">dreams: —</div>
-                  <p class="text-[11px] tx-dim leading-relaxed">Five species warp the pilot's senses and turns — Forager, Cautious, Greedy Sprinter, Scavenger, Apex Glitch-Eater. Sandbox worlds also host one NPC per species and a seeded dream timeline that sweeps weather, palette and the fruit field. Off returns to the vanilla world; your species pick persists across refreshes.</p>
-                </div>
-              </div>
-            </div>
-          </section>
-          <section data-collapsible-section="chronicle" data-collapsible-section-label="World Chronicle">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">World Chronicle</h3>
-              <button id="collapse-sec-chronicle" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-chronicle-body" title="Collapse World Chronicle">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-chronicle-body">
-              <div class="w-sec-inner">
-                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
-                  <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
-                  <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
-                  <p class="text-[11px] tx-dim leading-relaxed">The World Scribe: play + GitOps history become persistent architecture. Crash sites leave sparking ruins, new high scores inscribe neon boulevards, merged PRs raise obelisk monuments with lore billboards, stuck escapes heal reclaim patches, and LLM surges light beacon pillars. Same seed + same chronicle ⇒ same world — deterministic overlays layer on terrain (chronicle.js), persisted locally; the merged-PR seed is baked at CI build time.</p>
-                </div>
-              </div>
-            </div>
-          </section>
-          <section data-collapsible-section="timeline" data-collapsible-section-label="Timeline Scrubber">
-            <div class="w-sec-head">
-              <h3 class="w-head text-xs tx-strong">Timeline Scrubber</h3>
-              <button id="collapse-sec-timeline" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-timeline-body" title="Collapse Timeline Scrubber">▾</button>
-            </div>
-            <div class="w-sec-body" id="sec-timeline-body">
-              <div class="w-sec-inner">
-                <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
-                  <div class="flex items-center justify-between gap-2">
-                    <span id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</span>
-                    <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
-                  </div>
-                  <div class="scrub-track-wrap">
-                    <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world to any tick" />
-                    <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
-                  </div>
-                  <p class="text-[11px] tx-dim leading-relaxed">Rewind this world to any tick. Every Tick N reproduces exactly from the seed + recorded headings — drag to review; the living sim freezes and is restored when you press Live.</p>
-                  <div class="pt-2.5" style="border-top:1px solid var(--w-border)">
-                    <div class="flex items-center justify-between gap-2 mb-1.5">
-                      <span class="text-[11px] font-mono tx-dim">Spectator worlds</span>
-                      <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach the camera and hop worlds">Spectate: Off</button>
-                    </div>
-                    <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
-                    <p class="text-[11px] tx-dim leading-relaxed mt-1.5">Hop between evolving worlds in Free Cam. The living simulation keeps running while you switch — a hop only swaps the world's presentation.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <!-- Collapsible WASI Sandbox Inspector (Clean & Out of the Way) -->
-        <section class="w-panel p-4 text-xs mt-3" data-collapsible-section="wasi" data-collapsible-section-label="WASI Sandbox">
-          <div class="w-sec-head">
-            <span class="font-semibold tx">Peek Under the Hood (WASI Sandbox)</span>
-            <span class="flex items-center gap-2">
-              <span class="font-mono text-[11px] tx-dim">11,942 B .wasm</span>
-              <button id="collapse-sec-wasi" type="button" class="w-min-btn" aria-expanded="true" aria-controls="sec-wasi-body" title="Collapse WASI Sandbox">▾</button>
-            </span>
-          </div>
-          <div class="w-sec-body" id="sec-wasi-body">
-            <div class="w-sec-inner">
-              <div class="pt-3 space-y-3" style="border-top:1px solid var(--w-border)">
-                <label class="flex items-center justify-between p-2.5 w-inset cursor-pointer">
-                  <div>
-                    <div class="font-mono font-semibold tx">Allow WASI stdin / stdout</div>
-                    <div class="text-[11px] tx-dim">Turn off to block editor commands with EACCES</div>
-                  </div>
-                  <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4" />
-                </label>
-
+            <div class="pt-3 space-y-2.5 text-xs" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">WASI Sandbox Inspector</div>
+              <label class="flex items-center justify-between p-2 w-inset cursor-pointer" title="Turn off to block editor commands with EACCES">
                 <div>
-                  <div class="text-[11px] tx-dim mb-1">Last WASI <code class="font-mono tx-accent">stdout</code> JSON:</div>
-                  <pre id="wasi-stdout" class="w-inset p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all" style="color:#34d399">{}</pre>
+                  <div class="font-mono font-semibold text-[11px] tx">Allow stdin / stdout</div>
+                  <div class="text-[10px] tx-dim">Off blocks editor commands with EACCES</div>
                 </div>
-
-                <div id="wasi-syscalls" class="flex flex-wrap gap-1.5 font-mono text-[11px]"></div>
+                <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4" />
+              </label>
+              <div>
+                <div class="text-[10.5px] tx-dim mb-1">Last WASI <code class="font-mono tx-accent">stdout</code> JSON:</div>
+                <pre id="wasi-stdout" class="w-inset p-2 text-[11px] font-mono whitespace-pre-wrap break-all max-h-36 overflow-y-auto" style="color:#34d399">{}</pre>
               </div>
+              <div id="wasi-syscalls" class="flex flex-wrap gap-1 font-mono text-[10px]"></div>
             </div>
           </div>
-        </section>
-      </aside>
-    </div>
-  </main>
+        </div>
+      </div>
+
+      <!-- Compact Active World State Strip pinned to bottom of side menu -->
+      <div id="world-pills" class="dock-footer grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+        <div class="w-inset px-2 py-1"><div class="w-label">Speed</div><div id="pill-speed" class="tx-accent font-semibold">NORMAL</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Theme</div><div id="pill-theme" class="tx-accent2 font-semibold">CYBER</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Walls</div><div id="pill-walls" class="tx-accent font-semibold">WRAP</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Obstacles</div><div id="pill-obstacles" class="tx-accent2 font-semibold">CLEAR</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Weather</div><div id="pill-weather" class="tx-accent font-semibold">CLEAR</div></div>
+        <div class="w-inset px-2 py-1"><div class="w-label">Food</div><div id="pill-food" class="tx-accent2 font-semibold">FEAST</div></div>
+      </div>
+    </aside>
+  </div>
 
   <script type="module" src="dist/bundle.js"></script>
 </body>

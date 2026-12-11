@@ -120,6 +120,97 @@ function initCollapsibles() {
 // header row stays and only the body shrinks. Opt in with the attribute on a
 // <section> + a button with id collapse-sec-<name> and a body with id
 // sec-<name>-body.
+function initDockTabs() {
+  const dock = document.getElementById("side-dock");
+  const toggleBtn = document.getElementById("btn-dock-toggle");
+  const closeBtn = document.getElementById("btn-dock-close");
+  const tabs = /** @type {HTMLButtonElement[]} */ (Array.from(document.querySelectorAll("[data-dock-tab]")));
+  if (!dock || !tabs.length) return;
+
+  const setDockCollapsed = (collapsed, silent = false) => {
+    dock.classList.toggle("dock-collapsed", collapsed);
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+      toggleBtn.textContent = collapsed ? "Menu ◂" : "Menu ▸";
+      toggleBtn.title = collapsed ? "Open side menu" : "Hide side menu for full-screen view";
+    }
+    try { localStorage.setItem("worm-dock-collapsed", collapsed ? "1" : "0"); } catch (e) {}
+    if (!silent) sfx.play("ui");
+    requestAnimationFrame(() => resizeCanvas());
+  };
+
+  const selectTab = (tabId, focusTab = false, silent = false) => {
+    for (const tab of tabs) {
+      const on = tab.dataset.dockTab === tabId;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      const panel = document.getElementById("panel-" + tab.dataset.dockTab);
+      if (panel) panel.hidden = !on;
+      if (on) {
+        tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (focusTab) tab.focus();
+      }
+    }
+    try { localStorage.setItem("worm-dock-tab", tabId); } catch (e) {}
+    if (dock.classList.contains("dock-collapsed")) setDockCollapsed(false, true);
+    if (!silent) sfx.play("ui");
+  };
+
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    tab.addEventListener("click", () => selectTab(tab.dataset.dockTab, false));
+    tab.addEventListener("keydown", (e) => {
+      let next = -1;
+      if (e.key === "ArrowRight") next = (i + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = tabs.length - 1;
+      if (next >= 0) {
+        e.preventDefault();
+        selectTab(tabs[next].dataset.dockTab, true);
+      }
+    });
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => setDockCollapsed(!dock.classList.contains("dock-collapsed")));
+  }
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => setDockCollapsed(true));
+  }
+
+  // Fallback for browsers without native Popover API
+  if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
+    const btnSettings = document.getElementById("btn-settings");
+    const pop = document.getElementById("quick-settings");
+    if (btnSettings && pop) {
+      btnSettings.addEventListener("click", (e) => {
+        e.stopPropagation();
+        pop.classList.toggle(":popover-open");
+      });
+      document.addEventListener("click", (e) => {
+        if (!pop.contains(/** @type {Node} */ (e.target))) pop.classList.remove(":popover-open");
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") pop.classList.remove(":popover-open");
+      });
+    }
+  }
+
+  let savedTab = "world";
+  // Default collapsed on narrow mobile viewports so the worm fills the screen on first load
+  let savedCollapsed = window.innerWidth < 960;
+  try {
+    const t = localStorage.getItem("worm-dock-tab");
+    if (t && tabs.some((x) => x.dataset.dockTab === t)) savedTab = t;
+    const c = localStorage.getItem("worm-dock-collapsed");
+    if (c === "1") savedCollapsed = true;
+    else if (c === "0") savedCollapsed = false;
+  } catch (e) {}
+  selectTab(savedTab, false, true);
+  setDockCollapsed(savedCollapsed, true);
+}
+
 function initSectionCollapsibles() {
   document.querySelectorAll("[data-collapsible-section]").forEach((/** @type {HTMLElement} */ el) => {
     const key = "sec-" + el.dataset.collapsibleSection;
@@ -766,6 +857,11 @@ window.onload = async () => {
   buildWorldControls();
   initCollapsibles();
   initSectionCollapsibles();
+  initDockTabs();
+  const arenaWrap = document.getElementById("arena-wrap");
+  if (arenaWrap && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => resizeCanvas()).observe(arenaWrap);
+  }
   sfx.init();
   initReactive();
   // Debug/test hooks for the LLM drive lane.
