@@ -272,10 +272,11 @@
     .dock-tablist::-webkit-scrollbar { display: none; }
     .dock-tab {
       position: relative;
-      flex: none;
+      flex: 1 1 0;
+      text-align: center;
       scroll-snap-align: start;
       min-block-size: 36px;
-      padding: 6px 10px;
+      padding: 6px 8px;
       font-family: 'Silkscreen', 'JetBrains Mono', monospace;
       font-size: 10.5px;
       color: var(--w-dim);
@@ -349,7 +350,6 @@
       <!-- Primary Transport + Settings + Side Menu Toggle -->
       <div class="flex items-center gap-1.5 flex-wrap">
         <button id="btn-mode" type="button" class="w-btn w-btn-primary">Mode: WASI AI Pilot</button>
-        <button id="btn-endless" type="button" class="w-btn" title="Endless mode (worm#99) — deathless play in ALL modes: lethal moves degrade (phase/slide/hold) instead of killing; growth capped at 40 segments. Works with AI pilot, LLM drive and manual play.">Endless: Off</button>
         <button id="btn-pause" type="button" class="w-btn">Pause</button>
         <button id="btn-reset" type="button" class="w-btn">Reset</button>
         <button id="btn-freecam" type="button" class="w-btn" title="Free camera — orbit, pan (right-drag or shift-drag) and wheel-zoom (C)">Free Cam: Off</button>
@@ -360,11 +360,11 @@
     </div>
   </header>
 
-  <!-- Secondary Options Popover (keeps the top bar clean) -->
+  <!-- Display, Audio & Export Popover (keeps the top bar clean) -->
   <div id="quick-settings" popover="auto" aria-label="Quick settings">
     <div class="space-y-3 text-xs">
       <div class="flex items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--w-border)">
-        <span class="w-head text-xs tx-strong">Quick Settings</span>
+        <span class="w-head text-xs tx-strong">Display &amp; Audio</span>
         <span id="engine-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
           <span>Native Wasm VM</span>
@@ -377,8 +377,6 @@
       <div class="grid grid-cols-2 gap-1.5">
         <button id="btn-clouds" type="button" class="w-btn" title="Toggle sky clouds">Clouds: On</button>
         <button id="btn-cutaway" type="button" class="w-btn" title="Toggle see-through building occlusion in Sandbox (defaults Off in GARDEN, On in CYBER)">See-Through: On</button>
-        <button id="btn-chronicle" type="button" class="w-btn" title="Toggle the World Scribe — play + GitOps history as persistent architecture">Chronicle: On</button>
-        <button id="btn-chronicle-reset" type="button" class="w-btn" title="Clear accumulated play history (merged-PR monuments stay)">Reset Chronicle</button>
       </div>
       <div class="pt-2 flex items-center justify-between gap-2" style="border-top:1px solid var(--w-border)">
         <span class="text-[11px] tx-dim font-mono">11,942 B .wasm</span>
@@ -420,113 +418,25 @@
     <aside id="side-dock" aria-label="World Editor & Controls">
       <div class="dock-header">
         <div>
-          <h2 class="w-head text-xs tx-strong">World Editor</h2>
-          <p class="text-[10.5px] tx-dim">Live controls &amp; WASI prompt</p>
+          <h2 class="w-head text-xs tx-strong">Controls</h2>
+          <p class="text-[10.5px] tx-dim">World, worm brains &amp; living sim</p>
         </div>
         <button id="btn-dock-close" type="button" class="w-min-btn" title="Hide side menu for full-screen view" aria-label="Hide side menu">✕</button>
       </div>
 
       <div class="dock-tablist" role="tablist" aria-label="Editor panels">
         <button type="button" role="tab" id="tab-world" data-dock-tab="world" aria-selected="true" class="dock-tab">World</button>
-        <button type="button" role="tab" id="tab-prompt" data-dock-tab="prompt" aria-selected="false" class="dock-tab">Prompt</button>
-        <button type="button" role="tab" id="tab-sandbox" data-dock-tab="sandbox" aria-selected="false" class="dock-tab">Sandbox</button>
-        <button type="button" role="tab" id="tab-life" data-dock-tab="life" aria-selected="false" class="dock-tab">Life</button>
-        <button type="button" role="tab" id="tab-engine" data-dock-tab="engine" aria-selected="false" class="dock-tab">Engine</button>
+        <button type="button" role="tab" id="tab-worm" data-dock-tab="worm" aria-selected="false" class="dock-tab">Worm</button>
+        <button type="button" role="tab" id="tab-living" data-dock-tab="living" aria-selected="false" class="dock-tab">Living</button>
+        <button type="button" role="tab" id="tab-lab" data-dock-tab="lab" aria-selected="false" class="dock-tab">Lab</button>
       </div>
 
       <div id="dock-body" class="dock-body">
-        <!-- TAB 1: Direct World Controls -->
+        <!-- TAB 1: World (Mode, Themes, Weather, Rules & Natural-Language Prompt) -->
         <div role="tabpanel" id="panel-world" aria-labelledby="tab-world">
-          <div class="dock-panel-inner space-y-3">
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
-              <span class="w-rowlabel">Speed</span>
-              <button type="button" class="wc-btn" data-val="SLOW">SLOW</button>
-              <button type="button" class="wc-btn" data-val="NORMAL">NORMAL</button>
-              <button type="button" class="wc-btn" data-val="TURBO">TURBO</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
-              <span class="w-rowlabel">Walls</span>
-              <button type="button" class="wc-btn" data-val="SOLID">SOLID</button>
-              <button type="button" class="wc-btn" data-val="WRAP">WRAP</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
-              <span class="w-rowlabel">Obstacles</span>
-              <button type="button" class="wc-btn" data-val="CLEAR">CLEAR</button>
-              <button type="button" class="wc-btn" data-val="MAZE">MAZE</button>
-            </div>
-            <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
-              <span class="w-rowlabel">Food</span>
-              <button type="button" class="wc-btn" data-val="SINGLE">SINGLE</button>
-              <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
-              <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
-            </div>
-            <div class="pt-3" style="border-top:1px solid var(--w-border)">
-              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="theme">
-                <span class="w-rowlabel pt-1">Themes</span>
-                <!-- theme buttons injected from THEME_REGISTRY -->
-              </div>
-            </div>
-            <div class="pt-3" style="border-top:1px solid var(--w-border)">
-              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="weather">
-                <span class="w-rowlabel pt-1">Weather</span>
-                <!-- weather buttons injected from WEATHER_REGISTRY -->
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- TAB 2: Natural-Language Prompt Editor -->
-        <div role="tabpanel" id="panel-prompt" aria-labelledby="tab-prompt" hidden>
-          <div class="dock-panel-inner space-y-3">
-            <textarea id="env-editor" rows="3" class="editor-mono w-full w-inset px-3 py-2.5 text-xs sm:text-sm tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <button id="btn-apply-env" type="button" class="w-btn w-btn-primary px-3 py-1.5 text-xs">
-                  <span>Apply via WASI</span>
-                  <span id="env-run-count" class="text-[10px] font-mono px-1 rounded" style="background:var(--w-inset)">#0</span>
-                </button>
-                <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
-                  <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
-                  <span>Live</span>
-                </label>
-              </div>
-              <span id="env-latency" class="text-[11px] font-mono tx-dim">--</span>
-            </div>
-            <div id="heard-chips" class="flex flex-wrap gap-1 text-[11px] min-h-[18px]"></div>
-            <div class="pt-2 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">Quick Vibes</div>
-              <div class="flex flex-wrap gap-1.5 text-xs">
-                <button type="button" class="vibe-btn w-chip tx-accent" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#34d399" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#4ade80" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#38bdf8" data-prompt="arctic frozen tundra with snow drifts and a lone frost berry">Arctic Drift</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#e879f9" data-prompt="dusk sunset twilight with golden stars and a bountiful feast">Dusk Synth</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#22c55e" data-prompt="christmas snowstorm with wrapped gifts and a bountiful feast">Christmas Eve</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="spooky halloween night with eerie fog and a pumpkin feast">Spooky Season</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#f472b6" data-prompt="valentine hearts drift with a gentle music box pace">Sweetheart</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#fcd34d" data-prompt="lunar new year lantern glow with a bountiful banquet">Lunar Lanterns</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#ef4444" data-prompt="fourth of july fireworks with a frenzy of stars">Fireworks</button>
-                <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="diwali festival of lights with floating diyas and calm pace">Diwali</button>
-              </div>
-            </div>
-            <details class="text-[11px] tx-dim">
-              <summary class="cursor-pointer select-none tx-accent">Try saying…</summary>
-              <ul class="mt-1.5 space-y-1 list-disc list-inside">
-                <li><code class="tx-accent">blazing synthwave city with tons of apples and ghost walls</code></li>
-                <li><code class="tx-accent">zen pastoral picnic, no rocks, just one apple</code></li>
-                <li><code class="tx-accent">aurora over the arctic with fireflies and a calm pace</code></li>
-                <li><code class="tx-accent">spooky halloween fog with a pumpkin feast</code></li>
-              </ul>
-            </details>
-          </div>
-        </div>
-
-        <!-- TAB 3: Sandbox World & Chronicle -->
-        <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden>
-          <div class="dock-panel-inner space-y-4">
-            <div class="space-y-2.5">
-              <div class="w-label">Infinite Sandbox World</div>
+          <div class="dock-panel-inner space-y-3.5">
+            <div class="space-y-2">
+              <div class="w-label">World Mode</div>
               <button id="btn-sandbox" type="button" class="w-btn w-btn-primary w-full">Sandbox: Off</button>
               <div class="flex items-center gap-2">
                 <label class="w-rowlabel" for="sandbox-seed">Seed</label>
@@ -536,16 +446,88 @@
               <div id="sandbox-stats" class="text-[11px] tx-dim font-mono">arena mode</div>
             </div>
 
-            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">World Chronicle</div>
-              <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
-              <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
+            <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="theme">
+                <span class="w-rowlabel pt-1">Themes</span>
+                <!-- theme buttons injected from THEME_REGISTRY -->
+              </div>
             </div>
+
+            <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="weather">
+                <span class="w-rowlabel pt-1">Weather</span>
+                <!-- weather buttons injected from WEATHER_REGISTRY -->
+              </div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Rules</div>
+              <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="speed">
+                <span class="w-rowlabel">Speed</span>
+                <button type="button" class="wc-btn" data-val="SLOW">SLOW</button>
+                <button type="button" class="wc-btn" data-val="NORMAL">NORMAL</button>
+                <button type="button" class="wc-btn" data-val="TURBO">TURBO</button>
+              </div>
+              <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="walls">
+                <span class="w-rowlabel">Walls</span>
+                <button type="button" class="wc-btn" data-val="SOLID">SOLID</button>
+                <button type="button" class="wc-btn" data-val="WRAP">WRAP</button>
+              </div>
+              <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
+                <span class="w-rowlabel">Obstacles</span>
+                <button type="button" class="wc-btn" data-val="CLEAR">CLEAR</button>
+                <button type="button" class="wc-btn" data-val="MAZE">MAZE</button>
+              </div>
+              <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
+                <span class="w-rowlabel">Food</span>
+                <button type="button" class="wc-btn" data-val="SINGLE">SINGLE</button>
+                <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
+                <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
+              </div>
+            </div>
+
+            <details class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
+              <summary class="w-label cursor-pointer select-none tx-accent">Prompt &amp; Quick Vibes ▸</summary>
+              <div class="pt-2 space-y-2.5">
+                <textarea id="env-editor" rows="3" class="editor-mono w-full w-inset px-3 py-2 text-xs tx-accent resize-none leading-relaxed" placeholder="e.g. cyberpunk neon turbo with a feast of apples and wrap walls"></textarea>
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <button id="btn-apply-env" type="button" class="w-btn w-btn-primary px-3 py-1.5 text-xs">
+                      <span>Apply via WASI</span>
+                      <span id="env-run-count" class="text-[10px] font-mono px-1 rounded" style="background:var(--w-inset)">#0</span>
+                    </button>
+                    <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
+                      <input id="auto-apply" type="checkbox" checked class="w-3.5 h-3.5 rounded" />
+                      <span>Live</span>
+                    </label>
+                  </div>
+                  <span id="env-latency" class="text-[11px] font-mono tx-dim">--</span>
+                </div>
+                <div id="heard-chips" class="flex flex-wrap gap-1 text-[11px] min-h-[18px]"></div>
+                <div class="space-y-1.5">
+                  <div class="w-label">Quick Vibes</div>
+                  <div class="flex flex-wrap gap-1.5 text-xs">
+                    <button type="button" class="vibe-btn w-chip tx-accent" data-prompt="cyberpunk neon turbo with a feast of apples and wrap walls">Cyber Turbo</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#34d399" data-prompt="slow peaceful garden with rock obstacles and single apple">Zen Garden</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="volcano lava maze with solid walls and turbo speed">Volcano Maze</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#4ade80" data-prompt="matrix hacker terminal with food frenzy and portal wrap edges">Matrix Frenzy</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#38bdf8" data-prompt="arctic frozen tundra with snow drifts and a lone frost berry">Arctic Drift</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#e879f9" data-prompt="dusk sunset twilight with golden stars and a bountiful feast">Dusk Synth</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#22c55e" data-prompt="christmas snowstorm with wrapped gifts and a bountiful feast">Christmas Eve</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="spooky halloween night with eerie fog and a pumpkin feast">Spooky Season</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#f472b6" data-prompt="valentine hearts drift with a gentle music box pace">Sweetheart</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#fcd34d" data-prompt="lunar new year lantern glow with a bountiful banquet">Lunar Lanterns</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#ef4444" data-prompt="fourth of july fireworks with a frenzy of stars">Fireworks</button>
+                    <button type="button" class="vibe-btn w-chip" style="color:#fb923c" data-prompt="diwali festival of lights with floating diyas and calm pace">Diwali</button>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
-        <!-- TAB 4: Worm Species, Dreams, Ecosystem & Timeline Scrubber -->
-        <div role="tabpanel" id="panel-life" aria-labelledby="tab-life" hidden>
+        <!-- TAB 2: Worm (Species/Brain, Live Pilot Readout, Endless & LLM Drive) -->
+        <div role="tabpanel" id="panel-worm" aria-labelledby="tab-worm" hidden>
           <div class="dock-panel-inner space-y-4">
             <div class="space-y-2">
               <div class="flex items-center justify-between gap-2">
@@ -557,50 +539,7 @@
               <div id="species-stats" class="text-[11px] tx-dim font-mono">brain: —</div>
             </div>
 
-            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">Dreams</div>
-              <div class="grid grid-cols-2 gap-1.5">
-                <button id="btn-dreams-toggle" type="button" class="w-btn" title="Enable or disable automatic and manual dream sweeps">Dreams: On</button>
-                <button id="btn-dreams-reset" type="button" class="w-btn" title="Clear any active dream and restart the dream timeline">Reset Dreams</button>
-              </div>
-              <button id="btn-dream" type="button" class="w-btn w-full disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
-              <div id="dream-status" class="text-[11px] tx-dim font-mono">dreams: —</div>
-            </div>
-
-            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">Sandbox Ecosystem (NPCs)</div>
-              <div class="grid grid-cols-2 gap-1.5">
-                <button id="btn-eco" type="button" class="w-btn" title="Toggle sandbox NPC worm population">Ecosystem: On</button>
-                <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn sandbox NPCs and reset meal counters">Reset NPCs</button>
-              </div>
-              <div id="eco-stats" class="text-[11px] tx-dim font-mono">ecosystem: —</div>
-            </div>
-
-            <div class="pt-3 space-y-2.5" style="border-top:1px solid var(--w-border)">
-              <div class="flex items-center justify-between gap-2">
-                <span class="w-label">Timeline Scrubber</span>
-                <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
-              </div>
-              <div id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</div>
-              <div class="scrub-track-wrap">
-                <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world to any tick" />
-                <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
-              </div>
-              <div class="pt-2 space-y-2" style="border-top:1px solid var(--w-border)">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="w-label">Spectator Worlds</span>
-                  <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach camera and hop worlds">Spectate: Off</button>
-                </div>
-                <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- TAB 5: Reactive / LLM / Pilot Brain / WASI Sandbox Inspector -->
-        <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" hidden>
-          <div class="dock-panel-inner space-y-4">
-            <!-- Live Neural Pilot Brain (moved out of canvas corner so nothing is blocked) -->
+            <!-- Live Neural Pilot Brain right beneath species so changes are immediately visible -->
             <div id="hud-brain" class="w-inset p-2.5 space-y-2">
               <div class="flex items-center justify-between text-[11px] gap-2">
                 <span class="font-semibold tx">Live Pilot Brain <code class="text-[10px] tx-accent font-mono">step_worm()</code></span>
@@ -623,16 +562,86 @@
             </div>
 
             <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">Cluster &amp; LLM Drive</div>
+              <div class="w-label">Survival Mode</div>
+              <button id="btn-endless" type="button" class="w-btn w-full" title="Endless mode (worm#99) — deathless play in ALL modes: lethal moves degrade (phase/slide/hold) instead of killing; growth capped at 40 segments.">Endless: Off</button>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">LLM Inference Drive</div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load">LLM: Off</button>
+                <div id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
+                  <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
+                  <button type="button" data-engine="vllm" class="w-btn" title="Drive from vLLM (port 8100) only">vLLM</button>
+                  <button type="button" data-engine="all" class="w-btn" title="Sum of both local models">All</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Living World (Dreams, Sandbox NPCs, World History & Timeline) -->
+        <div role="tabpanel" id="panel-living" aria-labelledby="tab-living" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2">
+              <div class="w-label">Dreams</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-dreams-toggle" type="button" class="w-btn" title="Enable or disable automatic and manual dream sweeps">Dreams: On</button>
+                <button id="btn-dreams-reset" type="button" class="w-btn" title="Clear any active dream and restart the dream timeline">Reset Dreams</button>
+              </div>
+              <button id="btn-dream" type="button" class="w-btn w-full disabled:opacity-40" title="Force the next dream sweep — or clear an active one early">Dream: Force</button>
+              <div id="dream-status" class="text-[11px] tx-dim font-mono">dreams: —</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Sandbox Ecosystem (NPCs)</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-eco" type="button" class="w-btn" title="Toggle sandbox NPC worm population">Ecosystem: On</button>
+                <button id="btn-eco-reset" type="button" class="w-btn" title="Respawn sandbox NPCs and reset meal counters">Reset NPCs</button>
+              </div>
+              <div id="eco-stats" class="text-[11px] tx-dim font-mono">ecosystem: —</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">World History</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-chronicle" type="button" class="w-btn" title="Toggle world history / chronicle tracking">Chronicle: On</button>
+                <button id="btn-chronicle-reset" type="button" class="w-btn" title="Clear accumulated play history">Reset History</button>
+              </div>
+              <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
+              <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Timeline Scrubber</span>
+                <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
+              </div>
+              <div id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</div>
+              <div class="scrub-track-wrap">
+                <input id="scrub-slider" type="range" min="0" max="0" value="0" step="1" class="scrub-slider" aria-label="Timeline scrubber — rewind the world to any tick" />
+                <div id="scrub-markers" class="scrub-markers" aria-hidden="true"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: Lab (Spectator, Cluster Reactive & WASI Inspector) -->
+        <div role="tabpanel" id="panel-lab" aria-labelledby="tab-lab" hidden>
+          <div class="dock-panel-inner space-y-4">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Spectator Worlds</span>
+                <button id="btn-spectator" type="button" class="w-btn" title="Spectator free-roam — detach camera and hop worlds">Spectate: Off</button>
+              </div>
+              <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="w-label">Cluster Reactive</div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
                 <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
-                <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load">LLM: Off</button>
-              </div>
-              <div id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
-                <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
-                <button type="button" data-engine="vllm" class="w-btn" title="Drive from vLLM (port 8100) only">vLLM</button>
-                <button type="button" data-engine="all" class="w-btn" title="Sum of both local models">All</button>
               </div>
             </div>
 
@@ -655,14 +664,10 @@
         </div>
       </div>
 
-      <!-- Compact Active World State Strip pinned to bottom of side menu -->
-      <div id="world-pills" class="dock-footer grid grid-cols-3 gap-1.5 text-[10px] font-mono">
-        <div class="w-inset px-2 py-1"><div class="w-label">Speed</div><div id="pill-speed" class="tx-accent font-semibold">NORMAL</div></div>
-        <div class="w-inset px-2 py-1"><div class="w-label">Theme</div><div id="pill-theme" class="tx-accent2 font-semibold">CYBER</div></div>
-        <div class="w-inset px-2 py-1"><div class="w-label">Walls</div><div id="pill-walls" class="tx-accent font-semibold">WRAP</div></div>
-        <div class="w-inset px-2 py-1"><div class="w-label">Obstacles</div><div id="pill-obstacles" class="tx-accent2 font-semibold">CLEAR</div></div>
-        <div class="w-inset px-2 py-1"><div class="w-label">Weather</div><div id="pill-weather" class="tx-accent font-semibold">CLEAR</div></div>
-        <div class="w-inset px-2 py-1"><div class="w-label">Food</div><div id="pill-food" class="tx-accent2 font-semibold">FEAST</div></div>
+      <!-- Compact 1-Line Active World Summary Strip -->
+      <div id="world-pills" class="dock-footer flex items-center justify-between gap-1 text-[10px] font-mono tx-dim flex-wrap">
+        <span><span id="pill-theme" class="tx-accent2 font-semibold">CYBER</span> · <span id="pill-weather" class="tx-accent font-semibold">CLEAR</span> · <span id="pill-speed" class="tx font-semibold">NORMAL</span></span>
+        <span><span id="pill-walls">WRAP</span> · <span id="pill-obstacles">CLEAR</span> · <span id="pill-food">FEAST</span></span>
       </div>
     </aside>
   </div>
