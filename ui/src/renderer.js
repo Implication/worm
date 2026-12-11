@@ -2795,7 +2795,7 @@ import { createPostFx } from './postfx.js';
         blizzard: { rough: 0.50, metal: 0.08, horizon: 0.82, hMetal: 0.04, decor: 0.70, emissive: "#e6f0fa", eIntensity: 0.22, fill: "#eef6ff", fillI: 0.62 },
         ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
         petals: { rough: 0.60, metal: 0.06, horizon: 0.72, hMetal: 0.04, decor: 0.64, emissive: "#f472b6", eIntensity: 0.14, fill: "#f9a8d4", fillI: 0.42 },
-        aurora: { rough: 0.34, metal: 0.32, horizon: 0.44, hMetal: 0.24, decor: 0.34, emissive: "#164e63", eIntensity: 0.20, fill: "#22d3ee", fillI: 0.45 },
+        aurora: { rough: 0.46, metal: 0.20, horizon: 0.58, hMetal: 0.14, decor: 0.46, emissive: "#0e3b52", eIntensity: 0.10, fill: "#22d3ee", fillI: 0.28 },
         fireflies: { rough: 0.48, metal: 0.18, horizon: 0.62, hMetal: 0.10, decor: 0.52, emissive: "#164e63", eIntensity: 0.14, fill: "#fde047", fillI: 0.32 },
         ember:  { rough: 0.44, metal: 0.22, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#9a3412", eIntensity: 0.24, fill: "#fb923c", fillI: 0.48 },
         meteor: { rough: 0.40, metal: 0.26, horizon: 0.48, hMetal: 0.18, decor: 0.42, emissive: "#991b1b", eIntensity: 0.26, fill: "#ff5a1f", fillI: 0.55 },
@@ -4092,12 +4092,12 @@ import { createPostFx } from './postfx.js';
           const fx = game.sandbox ? cam.target.x : 0;
           const fz = game.sandbox ? cam.target.z : 0;
           if (aw.auroraLight) {
-            // Bold breathing split: whole scene (fog, clearColor, ambient,
-            // ground/building emissive, opposing directional lights) breathes
-            // smoothly Cyan <-> Magenta (or Emerald <-> Violet outside CYBER).
+            // Refined cyan <-> magenta breathing matching CYBER's palette
+            // (emerald <-> violet in non-CYBER themes): tasteful split lighting
+            // and gentle whole-scene breath without washing out the city.
             const isCyber = game.env.theme === "CYBER";
-            const breath = 0.5 + 0.5 * Math.sin(tSec * 0.65);
-            const sway = Math.sin(tSec * 0.42) * 0.42;
+            const breath = 0.5 + 0.5 * Math.sin(tSec * 0.55);
+            const sway = Math.sin(tSec * 0.32) * 0.34;
             const cA = Math.cos(sway), sA = Math.sin(sway);
             auroraL.position.set(fx + (-22 * cA - -12 * sA), 14, fz + (-22 * sA + -12 * cA));
             auroraL.target.position.set(fx, 0, fz);
@@ -4105,16 +4105,15 @@ import { createPostFx } from './postfx.js';
             auroraR.target.position.set(fx, 0, fz);
             if (isCyber) {
               auroraL.color.set(0x22d3ee);
-              auroraR.color.set(0xff2a9d);
-              dynColA.set(0x072b42); dynColB.set(0x560e42);
+              auroraR.color.set(0xec4899);
+              dynColA.set(0x091628); dynColB.set(0x1b0d26);
             } else {
               auroraL.color.set(0x10b981);
               auroraR.color.set(0xa855f7);
-              dynColA.set(0x062920); dynColB.set(0x2f104a);
+              dynColA.set(0x081a18); dynColB.set(0x180e28);
             }
-            auroraL.intensity = 1.75 + 1.65 * breath;
-            auroraR.intensity = 1.85 + 1.85 * (1 - breath);
-            // Breathe scene atmosphere + fog so zoomed-in play feels alive
+            auroraL.intensity = 0.85 + 0.75 * breath;
+            auroraR.intensity = 0.85 + 0.75 * (1 - breath);
             if (!tune.fogColor) {
               dynColMix.copy(dynColA).lerp(dynColB, breath);
               clearColor.copy(dynColMix);
@@ -4122,23 +4121,22 @@ import { createPostFx } from './postfx.js';
               renderer.setClearColor(clearColor, 1);
             }
             if (!tune.ambColor) {
-              dynColA.set(isCyber ? 0x38bdf8 : 0x34d399);
-              dynColB.set(isCyber ? 0xff4db8 : 0xc084fc);
+              dynColA.set(isCyber ? 0x67e8f9 : 0x34d399);
+              dynColB.set(isCyber ? 0xf472b6 : 0xc084fc);
               ambient.color.copy(dynColA).lerp(dynColB, breath);
             }
-            // Bold breathing emissive across streets & buildings (both Arena & Sandbox)
-            dynColA.set(isCyber ? 0x0891b2 : 0x047857);
-            dynColB.set(isCyber ? 0xd91c7a : 0x7e22ce);
+            dynColA.set(isCyber ? 0x0e4d64 : 0x065f46);
+            dynColB.set(isCyber ? 0x631742 : 0x581c87);
             dynColMix.copy(dynColA).lerp(dynColB, breath);
-            const eBreath = 0.22 + 0.20 * (0.5 + 0.5 * Math.sin(tSec * 1.3));
+            const eBreath = 0.06 + 0.07 * (0.5 + 0.5 * Math.sin(tSec * 1.1));
             matGround.emissive.copy(dynColMix);
             matGround.emissiveIntensity = eBreath;
             matHorizon.emissive.copy(dynColMix);
-            matHorizon.emissiveIntensity = eBreath * 0.72;
+            matHorizon.emissiveIntensity = eBreath * 0.6;
             matSand.emissive.copy(dynColMix);
-            matSand.emissiveIntensity = eBreath * 1.05;
+            matSand.emissiveIntensity = eBreath * 0.75;
             wetFill.color.copy(isCyber ? dynColA.set(0x22d3ee) : dynColA.set(0x10b981))
-              .lerp(isCyber ? dynColB.set(0xff2a9d) : dynColB.set(0xa855f7), 1 - breath);
+              .lerp(isCyber ? dynColB.set(0xec4899) : dynColB.set(0xa855f7), 1 - breath);
           } else if (aw.fireflyGlow) {
             // Moody twilight firefly lighting: CYBER uses cyan/magenta primary
             // wash with subtle golden highlight so it harmonizes with the city;

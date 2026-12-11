@@ -328,6 +328,7 @@ export function createWeatherFx(THREE, ctx) {
   const METEOR_POS = { x: -48, y: 19.5, z: -62 };
   const METEOR_R = 15.5;
   let meteorAnchored = false, meteorAnchorX = 0, meteorAnchorZ = 0, meteorSandboxSnap = false;
+  let auroraAnchored = false, auroraAnchorX = 0, auroraAnchorZ = 0, auroraSandboxSnap = false;
   const ORBIT_DEB_N = 20;
   const odAng = new Float32Array(ORBIT_DEB_N), odRad = new Float32Array(ORBIT_DEB_N),
         odY = new Float32Array(ORBIT_DEB_N), odW = new Float32Array(ORBIT_DEB_N),
@@ -369,9 +370,8 @@ export function createWeatherFx(THREE, ctx) {
   const CYBER_FIREFLY_PAL = [0x22d3ee, 0xec4899, 0x67e8f9, 0xf472b6, 0x22d3ee, 0xec4899, 0xfde047, 0xfacc15];
   const BASALT_PAL = [0x3d353c, 0x4b4046, 0x2f282f, 0x54444a];
   const AURORA_RIBBONS = [
-    { radius: 34, yBase: 1.6, hBase: 5.5, hAmp: 5.5, cols: 34, arc: 1.9, gain: 0.72 },
-    { radius: 78, yBase: 11.5, hBase: 10.0, hAmp: 12.0, cols: 38, arc: 2.3, gain: 0.58 },
-    { radius: 94, yBase: 16.5, hBase: 12.0, hAmp: 13.0, cols: 38, arc: 2.4, gain: 0.50 },
+    { radius: 78, yBase: 14.0, hBase: 10.5, hAmp: 12.0, cols: 40, arc: 2.3, gain: 0.54 },
+    { radius: 94, yBase: 18.5, hBase: 12.5, hAmp: 13.0, cols: 40, arc: 2.4, gain: 0.46 },
   ];
 
   // Layer A precipitation field (typed arrays; seeded once, recycled in place).
@@ -1051,37 +1051,43 @@ export function createWeatherFx(THREE, ctx) {
       meteorAnchored = false;
       meteorSandboxSnap = !!game.sandbox;
     }
+    if (wid !== "AURORA" || auroraSandboxSnap !== !!game.sandbox) {
+      auroraAnchored = false;
+      auroraSandboxSnap = !!game.sandbox;
+    }
 
     if (wid === "AURORA") {
-      // Sky-anchored aurora backdrop (never sliding with the worm: fixed at
-      // world origin in Arena, sky-dome around cam.target in Sandbox with pure
-      // sky-angle waves). Two tiers: a mid-horizon luminous shimmer-veil that
-      // glows behind the northern skyline even at default isometric camera,
-      // plus high sky curtains when orbiting/tilting.
-      const skyX = game.sandbox ? rcx : 0;
-      const skyZ = game.sandbox ? rcz : 0;
-      const sceneBreath = 0.5 + 0.5 * Math.sin(t * 0.65);
-      // Northwest sky center (-0.616, -0.788) = angle ~ -0.66 rad from -Z
+      // Distant sky-anchored aurora curtains (100% independent of the worm:
+      // fixed at world origin in Arena, anchored once on entering AURORA in
+      // Sandbox, high behind the horizon with zero foreground streaks/lines).
+      if (!auroraAnchored) {
+        auroraAnchorX = game.sandbox ? rcx : 0;
+        auroraAnchorZ = game.sandbox ? rcz : 0;
+        auroraAnchored = true;
+      }
+      const skyX = auroraAnchorX;
+      const skyZ = auroraAnchorZ;
+      const sceneBreath = 0.5 + 0.5 * Math.sin(t * 0.55);
       const nwCenter = -0.66;
       for (let r = 0; r < AURORA_RIBBONS.length; r++) {
         const rb = AURORA_RIBBONS[r];
         for (let c = 0; c < rb.cols && si < SPEC_MAX - 2; c++) {
           const u = c / (rb.cols - 1);
           const ang = nwCenter + (u - 0.5) * rb.arc;
-          const wave = Math.sin(ang * 5.0 + t * (0.38 + r * 0.08) + r * 2.1) * (r === 0 ? 1.8 : 4.0)
-                     + Math.cos(ang * 9.5 - t * 0.52 + r) * (r === 0 ? 0.7 : 1.5);
+          const wave = Math.sin(ang * 5.0 + t * (0.34 + r * 0.08) + r * 2.1) * 4.0
+                     + Math.cos(ang * 9.5 - t * 0.48 + r) * 1.5;
           const rr = rb.radius + wave;
           const wx = skyX + Math.sin(ang) * rr;
           const wz = skyZ - Math.cos(ang) * rr;
-          const breath = 0.5 + 0.5 * Math.sin(ang * 6.0 - t * 0.85 + r * 1.7);
+          const breath = 0.5 + 0.5 * Math.sin(ang * 6.0 - t * 0.75 + r * 1.7);
           const colH = rb.hBase + breath * rb.hAmp;
           const edgeFade = Math.sin(u * Math.PI);
-          const bright = (0.30 + 0.55 * breath) * edgeFade * rb.gain;
+          const bright = (0.28 + 0.50 * breath) * edgeFade * rb.gain;
           if (bright < 0.04) continue;
           if (isCyber) {
             SPEC_COL_A.set(0x22d3ee);
             SPEC_COL_B.set(0xec4899);
-            const split = 0.5 + 0.5 * Math.sin(ang * 2.1 + t * 0.45 + r * 1.3);
+            const split = 0.5 + 0.5 * Math.sin(ang * 2.1 + t * 0.4 + r * 1.3);
             tmpColor.copy(SPEC_COL_A).lerp(SPEC_COL_B, split * 0.6 + sceneBreath * 0.4);
           } else {
             SPEC_COL_A.set(0x10b981);
@@ -1095,71 +1101,19 @@ export function createWeatherFx(THREE, ctx) {
           const segW = (rb.arc * rb.radius / rb.cols) * 1.15;
           dummy.position.set(wx, rb.yBase + colH * 0.5, wz);
           dummy.rotation.set(0, -ang, 0);
-          dummy.scale.set(segW, colH, r === 0 ? 0.35 : 0.55);
+          dummy.scale.set(segW, colH, 0.55);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.copy(tmpColor).multiplyScalar(bright * 0.46);
+          SPEC_COL_C.copy(tmpColor).multiplyScalar(bright * 0.42);
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
 
-          // Glowing lower ionization rim
+          // Soft glowing lower ionization rim
           dummy.position.set(wx, rb.yBase + 0.55, wz);
-          dummy.scale.set(segW * 1.05, r === 0 ? 0.85 : 1.2, 0.55);
+          dummy.scale.set(segW * 1.05, 1.15, 0.55);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.copy(tmpColor).lerp(cWhite, 0.25).multiplyScalar(bright * 0.88);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
-        }
-      }
-      // CYBER subtle sci-fi tells: world-space ionized ground shimmers +
-      // faint perimeter atmospheric sky-projector haze shafts.
-      if (isCyber) {
-        // 12 faint distant perimeter sky-projector beams rising toward the clouds
-        for (let b = 0; b < 12 && si < SPEC_MAX; b++) {
-          const ba = (b / 12) * Math.PI * 2 + 0.25;
-          const br = 26 + (b % 3) * 3.5;
-          const bx = skyX + Math.cos(ba) * br;
-          const bz = skyZ + Math.sin(ba) * br;
-          const bp = 0.5 + 0.5 * Math.sin(t * 0.75 + b * 1.3);
-          dummy.position.set(bx, 7.0, bz);
-          dummy.rotation.set(0, ba, 0);
-          dummy.scale.set(0.28, 14.0, 0.28);
-          dummy.updateMatrix();
-          specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_A.set(0x22d3ee); SPEC_COL_B.set(0xec4899);
-          SPEC_COL_C.copy(SPEC_COL_A).lerp(SPEC_COL_B, (b & 1) ? 1 - sceneBreath : sceneBreath).multiplyScalar(0.14 + 0.16 * bp);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
-        }
-        // World-space ionized pavement motes & pulse pads (100% worm-independent)
-        const ionN = 112;
-        const loX = rcx - halfX, loZ = rcz - halfZ;
-        const spanX = halfX * 2, spanZ = halfZ * 2;
-        for (let i = 0; i < ionN && si < SPEC_MAX; i++) {
-          const ph = ffPh[i];
-          const cyc = (t * (0.28 + (i % 5) * 0.05) + ph) % 1;
-          const env = Math.sin(cyc * Math.PI);
-          if (env < 0.05) continue;
-          const ix = loX + (((ffX[i] - loX) % spanX) + spanX) % spanX;
-          const iz = loZ + (((ffZ[i] - loZ) % spanZ) + spanZ) % spanZ;
-          const iy = 0.08 + cyc * 1.35;
-          const isPad = (i % 4 === 0);
-          dummy.position.set(ix, iy, iz);
-          dummy.rotation.set(0, isPad ? Math.PI / 4 : 0, 0);
-          if (isPad) {
-            const ps = 0.28 + cyc * 0.52;
-            dummy.scale.set(ps, 0.025, ps);
-          } else {
-            const ms = 0.065 * (0.5 + 0.65 * env);
-            dummy.scale.set(ms, ms * 2.5, ms);
-          }
-          dummy.updateMatrix();
-          specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_A.set(0x22d3ee); SPEC_COL_B.set(0xec4899);
-          const sideMix = 0.5 + 0.5 * Math.sin(ix * 0.08 + t * 0.45);
-          SPEC_COL_C.copy(SPEC_COL_A).lerp(SPEC_COL_B, sideMix * 0.6 + sceneBreath * 0.4)
-            .multiplyScalar(env * (isPad ? 0.44 : 0.82));
+          SPEC_COL_C.copy(tmpColor).lerp(cWhite, 0.22).multiplyScalar(bright * 0.78);
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
         }

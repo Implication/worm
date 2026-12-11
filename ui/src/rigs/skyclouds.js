@@ -323,27 +323,27 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     // bodies, underglows, crowns, and streaks in sync with the whole scene.
     const tSec = ts * 0.001;
     if (dynCloudMode === 1) {
-      // AURORA: bold cyan <-> magenta breathing across cloud decks & ring
-      const breath = 0.5 + 0.5 * Math.sin(tSec * 0.65);
-      _cBodyA.set("#0e415c");
-      _cBodyB.set("#6b1654");
+      // AURORA: refined cyan <-> magenta breathing matching CYBER's palette
+      const breath = 0.5 + 0.5 * Math.sin(tSec * 0.55);
+      _cBodyA.set("#0e2438");
+      _cBodyB.set("#281030");
       _cA.set("#22d3ee");
-      _cB.set("#ff2a9d");
+      _cB.set("#ec4899");
       for (let di = 0; di < DECKS.length; di++) {
-        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.12);
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.1);
       }
       for (let i = 0; i < clouds.length; i++) {
-        const split = 0.5 + 0.5 * Math.sin(clouds[i].a * 2.0 + tSec * 0.55);
+        const split = 0.5 + 0.5 * Math.sin(clouds[i].a * 2.0 + tSec * 0.45);
         _cMix.copy(_cA).lerp(_cB, split);
         glowMesh.setColorAt(i, _cMix);
         crownMesh.setColorAt(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.56 + 0.26 * breath;
-      crownMat.opacity = 0.74 + 0.20 * breath;
+      glowMat.opacity = 0.36 + 0.16 * breath;
+      crownMat.opacity = 0.56 + 0.14 * breath;
       streakMat.color.copy(_cA).lerp(_cB, 1 - breath);
-      streakMat.opacity = 0.34 + 0.16 * breath;
+      streakMat.opacity = 0.24 + 0.10 * breath;
     } else if (dynCloudMode === 2) {
       // PETALS: soft sakura-pink clouds pulsing gently with wind gusts
       const gust = 0.5 + 0.5 * Math.sin(tSec * 0.9);
