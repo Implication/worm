@@ -328,6 +328,7 @@ export function build(ctx) {
     }
 
     // Notched multi-voxel lily pads + multi-petal voxel lotus blossoms
+    /** @type {[number, number, number, boolean][]} */
     const pads = [
       [-4.2, -1.2, 0.76, true], [-3.3, -0.5, 0.56, false], [-2.4, 1.5, 0.72, false],
       [-0.6, -1.4, 0.68, true], [0.2, -0.9, 0.52, false], [1.3, 1.4, 0.82, true],
@@ -485,6 +486,7 @@ export function build(ctx) {
     db(x + 0.08, G + 0.26, z - 0.06, s * 0.68, 0.18, s * 0.60, MOSS_L);
     db(x - 0.14, G + 0.42, z + 0.10, 0.26, 0.18, 0.26, FERN);
   }
+  /** @type {[number, number, string][]} */
   const shrubs = [
     [-13.0, -10.6, PINK], [12.4, -9.4, PINK_L], [-6.2, 15.0, "#f8fafc"],
     [11.8, 13.8, PINK], [-13.4, 3.4, MAPLE_L], [14.2, -4.4, PINK_L],
