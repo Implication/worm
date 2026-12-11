@@ -72,17 +72,86 @@ const sfx = {
   Tone: null,
   master: null,
   ready: false,
-  rig: null,          // { cfg, bus, inst, uiSynth, noise, nodes[] }
+  rig: null,          // { cfg, bus, inst, uiSynth, noise, ambNoise?, ambFilter?, ambGain?, nodes[] }
   rigTheme: "",
   _dreamKey: "",      // non-empty while a dream-event rig override is active
   _lastEat: 0,
   _lastCue: {},                          // per-name throttle stamps (sandbox cues, issue #62)
   _cues: { district: 0 },                         // fired-cue counters (headless probes)
   _src: "",                                       // sound name being played (fire() reads it)
+  _unlockBound: false,
   masterVol: 1,
   sourceVol: { eat: 1, death: 1, theme: 1, weather: 1, district: 1, reset: 1, ui: 1 },
 
+  // Attempt to unlock both WebAudio fallback and Tone.js contexts. Safe to call
+  // repeatedly; once Tone's context is running, capture-phase gesture listeners
+  // detach automatically.
+  unlock() {
+    try {
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    } catch (e) {}
+    const T = this.Tone;
+    if (!T) return;
+    try {
+      const ctx = T.context;
+      if (ctx && ctx.state === "running") {
+        this._unbindUnlock();
+        this.syncAmbient();
+        return;
+      }
+      const p = T.start();
+      if (ctx && ctx.rawContext && typeof ctx.rawContext.resume === "function") {
+        ctx.rawContext.resume().catch(() => {});
+      }
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          if (T.context && T.context.state === "running") {
+            this._unbindUnlock();
+            this.syncAmbient();
+          }
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  },
+
+  _bindUnlock() {
+    if (this._unlockBound || typeof document === "undefined") return;
+    this._unlockBound = true;
+    this._onGesture = () => { this.unlock(); };
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "keydown", "click"]) {
+      document.addEventListener(ev, this._onGesture, { capture: true, passive: true });
+    }
+  },
+
+  _unbindUnlock() {
+    if (!this._unlockBound || typeof document === "undefined") return;
+    this._unlockBound = false;
+    for (const ev of ["pointerdown", "mousedown", "touchstart", "keydown", "click"]) {
+      document.removeEventListener(ev, this._onGesture, { capture: true });
+    }
+  },
+
+  // Gentle lofi rain/breeze bed for GARDEN — warm low-pass pink noise that
+  // breathes with the active weather and respects sfxEnabled + masterVol.
+  syncAmbient() {
+    const rig = this.rig;
+    if (!rig || !rig.ambGain || !this.Tone) return;
+    const running = this.Tone.context && this.Tone.context.state === "running";
+    const active = sfxEnabled && running && !this._dreamKey && this.rigTheme === "GARDEN" && this.masterVol > 0;
+    const w = game.env.weather;
+    const wet = w === "RAIN" || w === "STORM" || w === "WETFOG";
+    const targetGain = active ? (wet ? 0.048 : 0.018) * this.masterVol : 0;
+    const targetFreq = w === "STORM" ? 820 : wet ? 620 : 420;
+    try {
+      const now = this.Tone.now();
+      rig.ambGain.gain.rampTo(targetGain, 0.35, now);
+      if (rig.ambFilter) rig.ambFilter.frequency.rampTo(targetFreq, 0.4, now);
+      if (active && rig.ambNoise && rig.ambNoise.state !== "started") rig.ambNoise.start();
+    } catch (e) {}
+  },
+
   async init() {
+    this._bindUnlock();
     this.Tone = await loadToneScript(AUDIO_CDN_SOURCES);
     if (!this.Tone) return;   // fallback mode: playTone beeps
     const T = this.Tone;
@@ -94,11 +163,11 @@ const sfx = {
       master.connect(comp);
       comp.toDestination();
       this.master = master;
-      const resume = () => { T.start(); };
-      document.addEventListener("pointerdown", resume, { once: true });
-      document.addEventListener("keydown", resume, { once: true });
       this.ready = true;
       this.setTheme(game.env.theme);
+      // Immediately attempt unlock so sound works right away when autoplay is
+      // permitted or when the user already interacted while Tone.js loaded.
+      this.unlock();
     } catch (e) { this.ready = false; }
   },
 
@@ -148,8 +217,21 @@ const sfx = {
       uiSynth.connect(this.master);
       const noise = new T.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.03, decay: 0.5, sustain: 0.05, release: 0.3 }, volume: -26 });
       noise.connect(bus);
-      this.rig = { cfg, bus, inst, uiSynth, noise, nodes: [bus, rev, del, inst, uiSynth, noise] };
+      const nodes = [bus, rev, del, inst, uiSynth, noise];
+      let ambNoise = null, ambFilter = null, ambGain = null;
+      if (key === "GARDEN") {
+        // Soft lofi rain/wind bed (pink noise -> warm low-pass -> gentle gain)
+        ambNoise = new T.Noise("pink");
+        ambFilter = new T.Filter({ type: "lowpass", frequency: 620, rolloff: -12 });
+        ambGain = new T.Gain(0);
+        ambNoise.connect(ambFilter);
+        ambFilter.connect(ambGain);
+        ambGain.connect(this.master);
+        nodes.push(ambNoise, ambFilter, ambGain);
+      }
+      this.rig = { cfg, bus, inst, uiSynth, noise, ambNoise, ambFilter, ambGain, nodes };
       this.rigTheme = key;
+      this.syncAmbient();
     } catch (e) { this.rig = null; this.rigTheme = ""; }
   },
 
@@ -204,6 +286,7 @@ const sfx = {
   setMasterVolume(v) {
     this.masterVol = clampVol(v);
     this.saveMix();
+    this.syncAmbient();
   },
   getMasterVolume() { return this.masterVol; },
   getSourceVolumes() {
@@ -250,8 +333,20 @@ const sfx = {
     if (this.gainFor(name) <= 0) return;
     try {
       if (this.ready && this.rig) {
-        if (this.Tone.context.state === "suspended") this.Tone.start();
-        this.playRig(name, opts);
+        if (this.Tone.context.state === "suspended") {
+          const playAfter = () => {
+            if (!sfxEnabled || !this.rig) return;
+            this._src = name;
+            try { this.playRig(name, opts); } catch (e) {}
+            this.syncAmbient();
+          };
+          const p = this.Tone.start();
+          if (p && typeof p.then === "function") p.then(playAfter).catch(() => {});
+          else playAfter();
+        } else {
+          this.playRig(name, opts);
+          if (name === "weather" || name === "theme") this.syncAmbient();
+        }
       } else {
         this.playFallback(name, opts);
       }
@@ -421,7 +516,16 @@ const sfx = {
 sfx.loadMix();
 
 
+// Bind gesture unlock early at module boot so even clicks/keys fired while
+// Tone.js is still downloading from CDN unlock audio immediately.
+sfx._bindUnlock();
+
 // Cross-module toggle (imported bindings are read-only, so flipping lives here).
-function toggleSfx() { sfxEnabled = !sfxEnabled; return sfxEnabled; }
+function toggleSfx() {
+  sfxEnabled = !sfxEnabled;
+  if (sfxEnabled) sfx.unlock();
+  sfx.syncAmbient();
+  return sfxEnabled;
+}
 
 export { sfx, toggleSfx };

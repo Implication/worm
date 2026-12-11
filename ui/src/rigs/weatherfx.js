@@ -7,7 +7,7 @@
 // ("wet"|"snow"|"lava"|"ash"|"petals"|"scorch"|"ember"), splash (boolean),
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
-import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY } from "../data.js";
+import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY, effectiveWeather } from "../data.js";
 import { cellAt, SAND_HALF, SAFE_RADIUS, districtActive, towerAt } from "../sandbox.js";
 import { hasArchitecture } from "../architecture.js";
 import { overlayOf, OV } from "../chronicle.js";
@@ -1496,7 +1496,7 @@ export function createWeatherFx(THREE, ctx) {
     // Weather/tuner config diff: re-derive pool counts, styles and sheet
     // activity only when the weather entry, sandbox flag or tuner particle
     // multiplier changes — never per frame.
-    const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+    const w = effectiveWeather(game.env.theme, game.env.weather);
     const mul = tune && tune.particleMul != null ? tune.particleMul : 1;
     if (w !== curW || game.sandbox !== cfgSandbox || mul !== cfgMul || game.env.theme !== cfgTheme) {
       curW = w; cfgSandbox = game.sandbox; cfgMul = mul; cfgTheme = game.env.theme;

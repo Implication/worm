@@ -10,7 +10,7 @@ import { SYNTH_PROFILES, EAT_RECIPE } from "../src/audio-profiles.js";
 const THEME_AUDIO_GOLDEN = {
   CYBER: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.16, del: 0.1 }, death: "sub" },
   MATRIX: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
-  GARDEN: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.4, del: 0.05 }, death: "pluckDown" },
+  GARDEN: { synth: "lofiKoto", scale: [0, 2, 5, 7, 9], base: "D4", fx: { rev: 0.52, del: 0.18 }, death: "pluckDown" },
   VOLCANO: { synth: "membrane", scale: [0, 3, 5, 7, 10], base: "C2", fx: { rev: 0.2, del: 0.1 }, death: "rumble" },
   ARCTIC: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
   DESERT: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.35, del: 0.2 }, death: "warmDown" },
@@ -32,6 +32,7 @@ const SYNTH_GOLDEN = {
   eerie: { class: "FMSynth", params: { harmonicity: 0.5, modulationIndex: 2, envelope: { attack: 0.06, decay: 0.5, sustain: 0.25, release: 0.9 }, volume: -18 } },
   gong: { class: "FMSynth", params: { harmonicity: 2.7, modulationIndex: 16, envelope: { attack: 0.004, decay: 1.1, sustain: 0, release: 1.2 }, volume: -15 } },
   square: { class: "Synth", params: { oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 } },
+  lofiKoto: { class: "FMSynth", params: { harmonicity: 2.0, modulationIndex: 1.6, oscillator: { type: "sine" }, modulation: { type: "triangle" }, envelope: { attack: 0.012, decay: 0.42, sustain: 0.06, release: 0.85 }, modulationEnvelope: { attack: 0.008, decay: 0.18, sustain: 0, release: 0.25 }, volume: -13 } },
   pluck: { class: "PluckSynth", params: { attackNoise: 0.2, dampening: 2000, release: 1.2, volume: -11 } },
   membrane: { class: "MembraneSynth", params: { pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.002, decay: 0.34, sustain: 0.01, release: 0.35 }, volume: -10 } },
   bell: { class: "FMSynth", params: { harmonicity: 3, modulationIndex: 8, envelope: { attack: 0.004, decay: 0.5, sustain: 0, release: 0.6 }, volume: -16 } },

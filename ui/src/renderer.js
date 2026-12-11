@@ -1,6 +1,6 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin, effectiveWeather, wormStyleOf } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
 import { overlayOf, OV } from './chronicle.js';
@@ -332,13 +332,15 @@ import { createPostFx } from './postfx.js';
       // taiko bridges) drawn from the spec structure slots. The animated
       // layer (koi, ripples, bamboo sway, flames, snow caps, petals,
       // fireflies) lives in rigs/garden.js — these pools are rebuild-static.
-      const SAND_WATER_MAX = 1024;
-      const SAND_GARDEN_MAX = 1536;
+      const SAND_WATER_MAX = 1536;
+      const SAND_GARDEN_MAX = 8192;
+      const SAND_GARDEN_GLOW_MAX = 1024;
       const matWater = new THREE.MeshStandardMaterial({
         color: "#16324a", roughness: 0.18, metalness: 0.35,
         emissive: "#0a1e30", emissiveIntensity: 0.22,
       });
-      const matGarden = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
+      const matGarden = new THREE.MeshStandardMaterial({ roughness: 0.80, metalness: 0.04 });
+      const matGardenGlow = new THREE.MeshBasicMaterial({ fog: true, toneMapped: false });
       const sandWater = new THREE.InstancedMesh(box, matWater, SAND_WATER_MAX);
       sandWater.frustumCulled = false;
       sandWater.visible = false;
@@ -349,18 +351,24 @@ import { createPostFx } from './postfx.js';
       sandGarden.frustumCulled = false;
       sandGarden.visible = false;
       sandGarden.count = 0;
+      const sandGardenGlow = new THREE.InstancedMesh(box, matGardenGlow, SAND_GARDEN_GLOW_MAX);
+      sandGardenGlow.frustumCulled = false;
+      sandGardenGlow.visible = false;
+      sandGardenGlow.count = 0;
       // Garden facade vocabulary owned by writeGardenKit (the generic
       // tower-tier writer must not stack these as buildings). "pagoda"
       // stays on the tier kit — it IS a tiered tower, reskinned there.
-      const GARDEN_KIT_FACADES = new Set(["torii", "lantern", "bamboo", "maple", "sakura", "bonsai"]);
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden);
+      const GARDEN_KIT_FACADES = new Set(["torii", "lantern", "bamboo", "maple", "sakura", "bonsai", "teahouse", "wall"]);
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
       const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color(), sandTrainC = new THREE.Color(), sandTrafficC = new THREE.Color();
       const sandRoad = new THREE.Color(), sandPlazaC = new THREE.Color(), sandCapC = new THREE.Color();
       const sandStructBody = new THREE.Color(), sandStructEdge = new THREE.Color();  // structure facade scratch (worm#83)
       const sandWaterC = new THREE.Color(), sandGardenC = new THREE.Color();   // garden pool scratch (worm#55)
-      const sandMossC = new THREE.Color("#3d6444");                            // moss terrace tint (worm#55)
+      const sandMossC = new THREE.Color("#44704a");                            // moss terrace tint (worm#55)
+      const sandRakedC = new THREE.Color("#c5bca8");                           // karesansui raked gravel (worm#55)
+      const sandRakedGrooveC = new THREE.Color("#a89f8b");                     // karesansui rake groove (worm#55)
       const sandBandBuf = new Uint8Array(SAND_N);   // per-cell strata band (BAND.*), rebuild-local
       // worm#55: garden anchor state — collected per rebuild, read per frame
       // by rigs/garden.js (koi homes, lantern flames, sway groves, snow caps,
@@ -373,15 +381,19 @@ import { createPostFx } from './postfx.js';
           Array.from({ length: n }, () => ({ x: 0, z: 0, gy: 0, ...(extra || {}) })),
           { n: 0 });
       }
-      const gardenAnchors = {
-        waters: gardenSlots(512),                                              // pond cells (koi + ripples)
-        bridges: gardenSlots(64, { axis: 0, taper: 1 }),                               // taiko-bashi crossings
-        lanterns: gardenSlots(128, { fx: 0, fy: 0, fz: 0, capY: 0, phase: 0 }), // ishidoro stone lanterns
-        torii: gardenSlots(128, { axis: 0, span: 1, beamY: 0, phase: 0 }),     // vermillion gates
-        bamboos: gardenSlots(128, { h: 1, stalks: 2, phase: 0, ox: [0, 0, 0, 0], oz: [0, 0, 0, 0] }),
-        trees: gardenSlots(256, { h: 1, kind: 0 }),                            // maple / sakura / bonsai
-        pagodas: gardenSlots(16, { fw: 1, fh: 1, h: 1, taper: 1 }),            // five-tier landmarks (snow caps)
-      };
+      function makeGardenAnchors() {
+        return {
+          waters: gardenSlots(512),                                              // pond cells (koi + ripples)
+          bridges: gardenSlots(64, { axis: 0, taper: 1 }),                       // taiko-bashi crossings
+          lanterns: gardenSlots(128, { fx: 0, fy: 0, fz: 0, capY: 0, phase: 0 }), // ishidoro stone lanterns
+          torii: gardenSlots(128, { axis: 0, span: 1, beamY: 0, phase: 0 }),     // vermillion gates
+          bamboos: gardenSlots(128, { h: 1, stalks: 2, phase: 0, ox: [0, 0, 0, 0], oz: [0, 0, 0, 0] }),
+          trees: gardenSlots(256, { h: 1, kind: 0 }),                            // maple / sakura / bonsai
+          pagodas: gardenSlots(16, { fw: 1, fh: 1, h: 1, taper: 1 }),            // five-tier landmarks (snow caps)
+        };
+      }
+      const gardenAnchors = makeGardenAnchors();
+      const arenaGardenAnchors = makeGardenAnchors();
       let sandStream = null, sandSeed = NaN;
       let sandArch = null;               // resolved architecture spec at last stream build (worm#83)
       let sandOX = 1e9, sandOY = 1e9;   // window origin = camera-focus cell at last rebuild
@@ -1027,25 +1039,36 @@ import { createPostFx } from './postfx.js';
                     if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                     sandGlow.setColorAt(pi, sandGlowC);
                     pi++;
-                  } else if (kind === 2 && bi < SAND_BLOCK_MAX) {
+                  } else if (kind === 2 && bi < SAND_BLOCK_MAX - 1) {
+                    // Voxel stepping stone (saiseki) + occasional fern sprig
                     const ox = (((ghs >>> 5) % 100) / 100 - 0.5) * 0.26;
                     const oz = (((ghs >>> 13) % 100) / 100 - 0.5) * 0.26;
                     dummy.position.set(x - cx + ox, 0.045 + gy, y - cz + oz);
-                    dummy.rotation.set(0, (((ghs >>> 4) % 7) - 3) * 0.07, 0);
-                    dummy.scale.set(0.46 * shrink, 0.09, 0.4 * shrink);
+                    dummy.rotation.set(0, (((ghs >>> 4) % 7) - 3) * 0.08, 0);
+                    dummy.scale.set(0.50 * shrink, 0.09, 0.44 * shrink);
                     dummy.updateMatrix();
                     sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    tmpColor.set(cpal.rock).multiplyScalar(0.72 + (ghs & 15) / 70);
+                    tmpColor.set(cpal.rock).multiplyScalar(0.78 + (ghs & 15) / 64);
                     if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                     sandBlocks.setColorAt(bi, tmpColor);
                     bi++;
-                  } else if (kind === 3 && bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.12 + gy, y - cz);
+                  } else if (kind === 3 && bi < SAND_BLOCK_MAX - 2) {
+                    // Detailed layered voxel moss mound + fern / flower bush
+                    dummy.position.set(x - cx, 0.11 + gy, y - cz);
                     dummy.rotation.set(0, ((ghs >>> 6) % 5) * 0.22, 0);
-                    dummy.scale.set(0.6 * shrink, 0.24, 0.54 * shrink);
+                    dummy.scale.set(0.68 * shrink, 0.22, 0.62 * shrink);
                     dummy.updateMatrix();
                     sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    tmpColor.copy(sandMossC).multiplyScalar(0.7 + (ghs & 31) / 80);
+                    tmpColor.copy(sandMossC).multiplyScalar(0.75 + (ghs & 31) / 80);
+                    if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                    sandBlocks.setColorAt(bi, tmpColor);
+                    bi++;
+                    // Stepped foliage crown or blooming azalea tuft on top
+                    dummy.position.set(x - cx + 0.06, 0.28 + gy, y - cz - 0.04);
+                    dummy.scale.set(0.40 * shrink, 0.20, 0.36 * shrink);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    tmpColor.set((ghs & 3) === 0 ? "#f9a8d4" : (ghs & 1) ? "#4d8a55" : "#3a6e43");
                     if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                     sandBlocks.setColorAt(bi, tmpColor);
                     bi++;
@@ -1459,7 +1482,7 @@ import { createPostFx } from './postfx.js';
         computeTowerCutMarks();
         computeStructCutMarks();
         writeTowerKits();
-        writeGardenKit();   // worm#55: static zen-garden kit (same rebuild cadence)
+        writeGardenKit();   // worm#55: dense high-detail voxel zen-garden kit
         prevCutMark.set(cutMark);
         prevStructCutMark.set(structCutMark);
       }
@@ -2032,11 +2055,13 @@ import { createPostFx } from './postfx.js';
       function writeGardenKit() {
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
-        if (!gardenKitOn) { sandGarden.count = 0; return; }
+        if (!gardenKitOn) {
+          sandGarden.count = 0;
+          sandGardenGlow.count = 0;
+          return;
+        }
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
-        let gi = 0;
-        // put() — one kit box into the garden pool, taper-dissolved into the
-        // horizon exactly like the terrain tiles it stands on.
+        let gi = 0, ggli = 0;
         const put = (px, py, pz, sx, sy, sz, col, yaw, taper) => {
           if (gi >= SAND_GARDEN_MAX) return;
           dummy.position.set(px, py, pz);
@@ -2049,13 +2074,24 @@ import { createPostFx } from './postfx.js';
           sandGarden.setColorAt(gi, sandGardenC);
           gi++;
         };
+        const putGlow = (px, py, pz, sx, sy, sz, col, taper) => {
+          if (ggli >= SAND_GARDEN_GLOW_MAX) return;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          sandGardenGlow.setMatrixAt(ggli, dummy.matrix);
+          sandGardenC.set(col).multiplyScalar(0.5 + 0.5 * taper);
+          if (taper < 1) sandGardenC.lerp(matHorizon.color, 1 - taper);
+          sandGardenGlow.setColorAt(ggli, sandGardenC);
+          ggli++;
+        };
         for (let t = 0; t < structSlotCount; t++) {
           const s = structSlots[t];
           const ccx = s.ax + (s.fw - 1) / 2 - cx, ccz = s.ay + (s.fh - 1) / 2 - cz;
           const tp = s.taper;
           const hs = hashCell(game.seed ^ 0x71a3c9, s.ax, s.ay);
           if (s.facade === "pagoda") {
-            // Snow-cap anchor for the rig (tier formula mirrors writeTowerKits).
             if (gardenAnchors.pagodas.n < gardenAnchors.pagodas.length) {
               const a = gardenAnchors.pagodas[gardenAnchors.pagodas.n++];
               a.x = ccx; a.z = ccz; a.gy = s.gy; a.fw = s.fw; a.fh = s.fh;
@@ -2063,27 +2099,87 @@ import { createPostFx } from './postfx.js';
             }
             continue;
           }
+          if (s.facade === "teahouse") {
+            // Detailed traditional Japanese house / teahouse (minka/chashitsu):
+            // ishigaki stone base, cedar engawa veranda, glowing shoji screens,
+            // timber mullions, hanging lantern, and 4-step kawara tiled roof.
+            const W = s.fw * 0.94, D = s.fh * 0.94, H = s.height;
+            const wallH = H * 0.56;
+            put(ccx, s.gy + 0.12, ccz, W + 0.30, 0.24, D + 0.30, "#58625c", 0, tp);
+            put(ccx, s.gy + 0.28, ccz, W + 0.46, 0.09, D + 0.46, "#8b5e3c", 0, tp);
+            put(ccx, s.gy + 0.32 + wallH / 2, ccz, W * 0.84, wallH, D * 0.84, "#dcd3be", 0, tp);
+            putGlow(ccx, s.gy + 0.32 + wallH * 0.52, ccz, W * 0.87, wallH * 0.62, D * 0.56, "#ffd58a", tp);
+            putGlow(ccx, s.gy + 0.32 + wallH * 0.52, ccz, W * 0.56, wallH * 0.62, D * 0.87, "#ffd58a", tp);
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.43, s.gy + 0.32 + wallH / 2, ccz + sz * D * 0.43, 0.12, wallH, 0.12, "#3d2b1f", 0, tp);
+              }
+            }
+            // Hanging porch chochin lantern
+            putGlow(ccx, s.gy + 0.32 + wallH - 0.18, ccz + D * 0.54, 0.15, 0.22, 0.15, "#ff9d3c", tp);
+            const rBase = s.gy + 0.32 + wallH;
+            put(ccx, rBase + 0.10, ccz, W + 0.80, 0.16, D + 0.80, "#242a32", 0, tp);
+            put(ccx, rBase + 0.28, ccz, W + 0.36, 0.20, D + 0.36, "#2c333d", 0, tp);
+            put(ccx, rBase + 0.48, ccz, W * 0.82, 0.20, D * 0.82, "#242a32", 0, tp);
+            put(ccx, rBase + 0.68, ccz, W * 0.48, 0.18, D * 0.48, "#343c47", 0, tp);
+            const alongX = W >= D;
+            put(ccx, rBase + 0.82, ccz, alongX ? W * 0.86 : 0.18, 0.12, alongX ? 0.18 : D * 0.86, "#181d24", 0, tp);
+            continue;
+          }
+          if (s.facade === "wall") {
+            const axis = s.fw >= s.fh ? 0 : 1;
+            const span = axis === 0 ? s.fw : s.fh;
+            const H = s.height;
+            put(ccx, s.gy + 0.14, ccz, axis === 0 ? span * 0.98 : 0.36, 0.28, axis === 0 ? 0.36 : span * 0.98, "#58625c", 0, tp);
+            if (span >= 3 && (hs & 1)) {
+              // Detailed kabukimon garden gate with timber posts & tiled gate roof
+              const off = span * 0.34;
+              for (const sgn of [-1, 1]) {
+                put(ccx + (axis === 0 ? sgn * off : 0), s.gy + 0.28 + H * 0.40,
+                  ccz + (axis === 1 ? sgn * off : 0),
+                  axis === 0 ? span * 0.28 : 0.24, H * 0.80, axis === 0 ? 0.24 : span * 0.28, "#d8cfba", 0, tp);
+                put(ccx + (axis === 0 ? sgn * 0.44 : 0), s.gy + H * 0.64,
+                  ccz + (axis === 1 ? sgn * 0.44 : 0), 0.18, H * 1.28, 0.18, "#4a3222", 0, tp);
+              }
+              put(ccx, s.gy + H * 1.18, ccz, axis === 0 ? 1.45 : 0.42, 0.14, axis === 0 ? 0.42 : 1.45, "#5c3d28", 0, tp);
+              put(ccx, s.gy + H * 1.32, ccz, axis === 0 ? 1.75 : 0.64, 0.16, axis === 0 ? 0.64 : 1.75, "#232930", 0, tp);
+            } else {
+              put(ccx, s.gy + 0.28 + H * 0.38, ccz,
+                axis === 0 ? span * 0.96 : 0.24, H * 0.76, axis === 0 ? 0.24 : span * 0.96, "#d8cfba", 0, tp);
+              put(ccx, s.gy + 0.28 + H * 0.80, ccz,
+                axis === 0 ? span * 1.06 : 0.44, 0.16, axis === 0 ? 0.44 : span * 1.06, "#242a32", 0, tp);
+            }
+            continue;
+          }
           if (s.facade === "torii") {
             const H = s.height;
-            const axis = s.fw >= s.fh ? 0 : 1;        // beam spans the long axis
+            const axis = s.fw >= s.fh ? 0 : 1;
             const span = axis === 0 ? s.fw : s.fh;
-            const off = span / 2 - 0.08;               // post inset
-            const verm = cpal.border;                  // vermillion
+            const off = span / 2 - 0.1;
+            const verm = cpal.border;
             for (const sgn of [-1, 1]) {
-              put(ccx + (axis === 0 ? sgn * off : 0), s.gy + H / 2,
-                ccz + (axis === 1 ? sgn * off : 0), 0.15, H, 0.15, verm, 0, tp);
+              const px = ccx + (axis === 0 ? sgn * off : 0);
+              const pz = ccz + (axis === 1 ? sgn * off : 0);
+              put(px, s.gy + 0.13, pz, 0.30, 0.26, 0.30, "#4c5650", 0, tp);
+              put(px, s.gy + H / 2 + 0.06, pz, 0.18, H - 0.12, 0.18, verm, 0, tp);
             }
-            put(ccx, s.gy + H * 0.66, ccz,             // nuki tie beam
-              axis === 0 ? span + 0.12 : 0.12, 0.09, axis === 0 ? 0.12 : span + 0.12, verm, 0, tp);
-            put(ccx, s.gy + H - 0.02, ccz,             // shimaki
-              axis === 0 ? span + 0.22 : 0.18, 0.08, axis === 0 ? 0.18 : span + 0.22, "#b23528", 0, tp);
-            put(ccx, s.gy + H + 0.07, ccz,             // kasagi cap (blackened)
-              axis === 0 ? span + 0.4 : 0.24, 0.12, axis === 0 ? 0.24 : span + 0.4, "#2a2118", 0, tp);
-            put(ccx, s.gy + H * 0.82, ccz, 0.07, H * 0.28, 0.07, verm, 0, tp);   // gakuzuka strut
+            put(ccx, s.gy + H * 0.68, ccz,
+              axis === 0 ? span + 0.26 : 0.14, 0.10, axis === 0 ? 0.14 : span + 0.26, verm, 0, tp);
+            put(ccx, s.gy + H - 0.02, ccz,
+              axis === 0 ? span + 0.34 : 0.20, 0.09, axis === 0 ? 0.20 : span + 0.34, "#b83226", 0, tp);
+            put(ccx, s.gy + H + 0.08, ccz,
+              axis === 0 ? span + 0.52 : 0.28, 0.12, axis === 0 ? 0.28 : span + 0.52, "#22272f", 0, tp);
+            for (const sgn of [-1, 1]) {
+              put(ccx + (axis === 0 ? sgn * (span * 0.5 + 0.26) : 0), s.gy + H + 0.15,
+                ccz + (axis === 1 ? sgn * (span * 0.5 + 0.26) : 0),
+                0.18, 0.09, 0.28, "#22272f", 0, tp);
+            }
+            put(ccx, s.gy + H * 0.83, ccz,
+              axis === 0 ? 0.20 : 0.14, H * 0.26, axis === 0 ? 0.14 : 0.20, "#2a241d", 0, tp);
             if (gardenAnchors.torii.n < gardenAnchors.torii.length) {
               const a = gardenAnchors.torii[gardenAnchors.torii.n++];
               a.x = ccx; a.z = ccz; a.gy = s.gy; a.axis = axis; a.span = span;
-              a.beamY = s.gy + H + 0.13;
+              a.beamY = s.gy + H + 0.14;
               a.phase = ((hs >>> 8) % 1000) / 1000;
             }
             continue;
@@ -2091,91 +2187,164 @@ import { createPostFx } from './postfx.js';
           if (s.facade === "lantern") {
             const H = s.height;
             const stone = cpal.rock;
-            const postH = Math.max(0.2, H * 0.38);
-            const platY = s.gy + 0.12 + postH;
-            put(ccx, s.gy + 0.06, ccz, 0.5, 0.12, 0.5, stone, 0, tp);                    // base
-            put(ccx, s.gy + 0.12 + postH / 2, ccz, 0.13, postH, 0.13, stone, 0, tp);     // shaft
-            put(ccx, platY + 0.035, ccz, 0.42, 0.07, 0.42, stone, 0, tp);                 // middle platform
-            const fireY = platY + 0.07 + H * 0.1;
-            put(ccx, fireY, ccz, 0.26, H * 0.2, 0.26, stone, 0, tp);                      // fire chamber
-            const kasaY = platY + 0.07 + H * 0.2 + 0.045;
-            put(ccx, kasaY, ccz, 0.46, 0.09, 0.46, "#5d6a63", 0, tp);                     // kasa cap
-            put(ccx, kasaY + 0.1, ccz, 0.09, 0.11, 0.09, "#8a948e", 0, tp);               // hoju jewel
+            const postH = Math.max(0.22, H * 0.38);
+            const platY = s.gy + 0.14 + postH;
+            put(ccx, s.gy + 0.07, ccz, 0.56, 0.14, 0.56, "#5c6860", 0, tp);
+            put(ccx, s.gy + 0.14 + postH / 2, ccz, 0.18, postH, 0.18, stone, 0, tp);
+            put(ccx, platY + 0.04, ccz, 0.48, 0.08, 0.48, "#66736b", 0, tp);
+            const fireY = platY + 0.08 + H * 0.11;
+            for (const sx of [-0.12, 0.12]) {
+              for (const sz of [-0.12, 0.12]) {
+                put(ccx + sx, fireY, ccz + sz, 0.055, H * 0.22, 0.055, "#5c6860", 0, tp);
+              }
+            }
+            const kasaY = platY + 0.08 + H * 0.22 + 0.05;
+            put(ccx, kasaY, ccz, 0.58, 0.10, 0.58, "#4f5c54", 0, tp);
+            put(ccx, kasaY + 0.08, ccz, 0.36, 0.07, 0.36, "#5d6a63", 0, tp);
+            put(ccx, kasaY + 0.15, ccz, 0.12, 0.12, 0.12, "#9aa69e", 0, tp);
             if (gardenAnchors.lanterns.n < gardenAnchors.lanterns.length) {
               const a = gardenAnchors.lanterns[gardenAnchors.lanterns.n++];
               a.x = ccx; a.z = ccz; a.gy = s.gy;
               a.fx = ccx; a.fy = fireY; a.fz = ccz;
-              a.capY = kasaY + 0.045;
+              a.capY = kasaY + 0.09;
               a.phase = ((hs >>> 8) % 1000) / 1000;
             }
             continue;
           }
           if (s.facade === "bamboo") {
-            // Grove anchor only — rigs/garden.js draws the swaying stalks.
             if (gardenAnchors.bamboos.n < gardenAnchors.bamboos.length) {
               const a = gardenAnchors.bamboos[gardenAnchors.bamboos.n++];
               a.x = ccx; a.z = ccz; a.gy = s.gy; a.h = s.height;
-              a.stalks = 2 + (hs & 1);
+              a.stalks = 3 + (hs & 1);
               a.phase = ((hs >>> 8) % 1000) / 1000 * 6.283;
               for (let k = 0; k < a.stalks && k < 4; k++) {
-                a.ox[k] = (((hs >>> (k * 5 + 2)) % 100) / 100 - 0.5) * s.fw * 0.6;
-                a.oz[k] = (((hs >>> (k * 5 + 9)) % 100) / 100 - 0.5) * s.fh * 0.6;
+                a.ox[k] = (((hs >>> (k * 5 + 2)) % 100) / 100 - 0.5) * s.fw * 0.65;
+                a.oz[k] = (((hs >>> (k * 5 + 9)) % 100) / 100 - 0.5) * s.fh * 0.65;
               }
             }
             continue;
           }
-          // Trees: maple / sakura / bonsai — trunk + deterministic canopy clumps.
+          // High-detail Minecraft/voxel trees: gnarled roots, multi-segment
+          // trunks + limbs, dense stepped foliage tiers, hanging blossoms &
+          // fallen leaf specks (zero smooth spheres!).
           const kind = s.facade === "maple" ? 0 : s.facade === "sakura" ? 1 : 2;
           const H = s.height;
           if (kind === 2) {
-            // Bonsai: stone pot + clipped canopy.
-            put(ccx, s.gy + 0.08, ccz, 0.34, 0.16, 0.34, "#37342e", 0, tp);
-            put(ccx, s.gy + 0.28, ccz, 0.09, 0.24, 0.09, "#6b4a2f", 0, tp);
-            put(ccx, s.gy + 0.46, ccz, 0.36, 0.24, 0.32, "#3f7a4a", 0, tp);
-            put(ccx + 0.1, s.gy + 0.56, ccz - 0.06, 0.18, 0.14, 0.16, "#4d8f58", 0, tp);
+            // Detailed layered voxel niwaki pine / sculpted garden bonsai
+            put(ccx, s.gy + 0.10, ccz, 0.48, 0.20, 0.48, "#454c46", 0, tp);         // mossy plinth
+            put(ccx, s.gy + 0.22, ccz, 0.38, 0.08, 0.38, "#3a6642", 0, tp);         // moss cap
+            put(ccx - 0.04, s.gy + 0.38, ccz, 0.14, 0.32, 0.14, "#543723", 0, tp);  // lower trunk
+            put(ccx + 0.06, s.gy + 0.58, ccz + 0.04, 0.11, 0.24, 0.11, "#5c3d28", 0, tp); // crooked limb
+            // 4 stepped voxel pine needle pads
+            put(ccx - 0.22, s.gy + 0.56, ccz + 0.12, 0.46, 0.16, 0.42, "#2a5c37", 0, tp);
+            put(ccx + 0.20, s.gy + 0.68, ccz - 0.10, 0.50, 0.18, 0.44, "#347042", 0, tp);
+            put(ccx, s.gy + 0.84, ccz, 0.58, 0.20, 0.52, "#3f824e", 0, tp);
+            put(ccx + 0.06, s.gy + 0.98, ccz - 0.04, 0.34, 0.14, 0.32, "#52995f", 0, tp);
           } else {
-            const tilt = (((hs >>> 3) % 100) / 100 - 0.5) * 0.12;
-            put(ccx, s.gy + H * 0.26, ccz, 0.15, H * 0.52, 0.15, "#6b4a2f", tilt, tp);
-            const cols = kind === 1 ? ["#f9a8d4", "#f472b6", "#fbcfe8"]
-              : ["#dc2626", "#b91c1c", "#ea580c"];
-            const clumps = 3 + (hs & 1);
-            for (let k = 0; k < clumps; k++) {
-              const ox = (((hs >>> (k * 5 + 1)) % 100) / 100 - 0.5) * (s.fw * 0.7 + 0.3);
-              const oz = (((hs >>> (k * 5 + 7)) % 100) / 100 - 0.5) * (s.fh * 0.7 + 0.3);
-              const oy = H * (0.58 + k * 0.12);
-              const sz = (0.5 + ((hs >>> (k * 3 + 2)) % 40) / 100) * (s.fw > 1 ? 1.15 : 1);
-              put(ccx + ox, s.gy + oy, ccz + oz, sz, sz * 0.72, sz, cols[k % cols.length], 0, tp);
+            // Flared voxel roots + crooked 2-segment trunk + diverging branches
+            put(ccx, s.gy + 0.10, ccz, 0.44, 0.20, 0.44, "#422b1c", 0, tp);
+            put(ccx + 0.16, s.gy + 0.07, ccz - 0.12, 0.24, 0.14, 0.22, "#4a3222", 0, tp);
+            put(ccx, s.gy + H * 0.22, ccz, 0.24, H * 0.40, 0.24, "#543723", 0, tp);
+            const lean = ((hs & 1) ? 1 : -1) * 0.10;
+            put(ccx + lean, s.gy + H * 0.46, ccz - lean * 0.5, 0.18, H * 0.28, 0.18, "#5c3d28", 0, tp);
+            // Visible diverging upper limbs
+            put(ccx + 0.30, s.gy + H * 0.54, ccz + 0.18, 0.38, 0.10, 0.10, "#543723", 0.4, tp);
+            put(ccx - 0.28, s.gy + H * 0.56, ccz - 0.20, 0.36, 0.10, 0.10, "#543723", -0.5, tp);
+
+            const cols = kind === 1
+              ? ["#f9a8d4", "#fbcfe8", "#f48fb1", "#fce7f3", "#ec7cb3"]
+              : ["#c92a22", "#d93829", "#e86a2c", "#a81f18", "#f59e0b"];
+            const bw = s.fw > 1 ? 1.55 : 1.15;
+            // Core stepped voxel canopy (3 dense tiers)
+            put(ccx, s.gy + H * 0.64, ccz, bw, 0.34, bw, cols[0], 0, tp);
+            put(ccx + lean * 0.5, s.gy + H * 0.82, ccz, bw * 0.82, 0.32, bw * 0.82, cols[1], 0, tp);
+            put(ccx, s.gy + H * 0.98, ccz, bw * 0.52, 0.24, bw * 0.52, cols[3], 0, tp);
+            // 6 sculpted overhanging sub-clusters + hanging blossom/leaf tendrils
+            for (let k = 0; k < 6; k++) {
+              const ang = k * 1.047 + (hs & 7) * 0.4;
+              const rad = 0.46 + (s.fw > 1 ? 0.26 : 0.14);
+              const ox = Math.cos(ang) * rad;
+              const oz = Math.sin(ang) * rad;
+              const oy = H * (0.58 + (k % 3) * 0.12);
+              const sz = 0.44 + ((hs >>> (k * 3 + 2)) % 28) / 100;
+              put(ccx + ox, s.gy + oy, ccz + oz, sz, sz * 0.62, sz, cols[k % cols.length], 0, tp);
+              if (k % 2 === 0) {
+                // Hanging voxel blossom/leaf tendril
+                put(ccx + ox * 1.15, s.gy + oy - 0.26, ccz + oz * 1.15, 0.18, 0.26, 0.18, cols[(k + 2) % cols.length], 0, tp);
+              }
             }
+            // Fallen blossom / maple leaf specks on ground around base
+            put(ccx + 0.42, s.gy + 0.03, ccz + 0.34, 0.16, 0.03, 0.14, cols[1], 0, tp);
+            put(ccx - 0.38, s.gy + 0.03, ccz - 0.28, 0.14, 0.03, 0.16, cols[0], 0, tp);
           }
           if (gardenAnchors.trees.n < gardenAnchors.trees.length) {
             const a = gardenAnchors.trees[gardenAnchors.trees.n++];
             a.x = ccx; a.z = ccz; a.gy = s.gy; a.h = H; a.kind = kind;
           }
         }
-        // Taiko-bashi: arched wooden crossings over pond cells (collected in
-        // the ground pass). The worm passes under the deck at water depth —
-        // presentation only, no collision change.
+        // Detailed voxel pond flora: notched lily pads, multi-voxel lotus
+        // blossoms, reed clusters with cattails, and mossy voxel river rocks.
+        for (let w = 0; w < gardenAnchors.waters.n; w++) {
+          const a = gardenAnchors.waters[w];
+          const wh = hashCell(game.seed ^ 0x61c88647, Math.round(a.x + cx), Math.round(a.z + cz));
+          const r = wh % 100;
+          if (r < 40) {
+            const lx = a.x + (((wh >>> 8) % 100) / 100 - 0.5) * 0.45;
+            const lz = a.z + (((wh >>> 16) % 100) / 100 - 0.5) * 0.45;
+            const lsz = 0.34 + ((wh >>> 4) % 4) * 0.07;
+            const pCol = (wh & 1) ? "#367343" : "#448a52";
+            // Notched multi-voxel lily pad
+            put(lx, a.gy + 0.13, lz, lsz, 0.035, lsz * 0.85, pCol, 0, 1);
+            put(lx + lsz * 0.14, a.gy + 0.13, lz - lsz * 0.14, lsz * 0.72, 0.035, lsz * 0.72, "#2f663b", 0, 1);
+            if (r < 14) {
+              // Multi-voxel lotus blossom (outer petals + bright golden center)
+              const lCol = (wh & 2) ? "#fbcfe8" : "#f9a8d4";
+              put(lx, a.gy + 0.18, lz, 0.22, 0.08, 0.12, lCol, 0, 1);
+              put(lx, a.gy + 0.18, lz, 0.12, 0.08, 0.22, lCol, 0, 1);
+              put(lx, a.gy + 0.23, lz, 0.09, 0.08, 0.09, "#fde68a", 0, 1);
+            }
+          } else if (r < 54) {
+            // Voxel water reeds + brown cattail tips
+            for (let k = 0; k < 3; k++) {
+              const rx = a.x + (k - 1) * 0.18;
+              const rz = a.z + (k === 1 ? 0.16 : -0.14);
+              const rh = 0.45 + ((wh >>> (k * 4 + 3)) % 5) * 0.10;
+              put(rx, a.gy + 0.12 + rh * 0.5, rz, 0.055, rh, 0.055, "#4d7c4f", 0, 1);
+              if (k === 1) put(rx, a.gy + 0.12 + rh - 0.06, rz, 0.09, 0.16, 0.09, "#6b4423", 0, 1);
+            }
+          } else if (r < 64) {
+            // Stepped mossy voxel river boulder
+            put(a.x, a.gy + 0.14, a.z, 0.44, 0.22, 0.38, "#637068", 0, 1);
+            put(a.x + 0.04, a.gy + 0.27, a.z - 0.03, 0.28, 0.09, 0.24, "#3e6e46", 0, 1);
+          }
+        }
+        // Taiko-bashi: arched wooden crossings over pond cells.
         for (let b = 0; b < gardenAnchors.bridges.n; b++) {
           const a = gardenAnchors.bridges[b];
           const ax = a.axis === 0;
-          const wood = "#8a5a33", rail = cpal.border, tp = a.taper;
-          put(a.x, a.gy + 0.3, a.z, ax ? 0.55 : 0.74, 0.1, ax ? 0.74 : 0.55, wood, 0, tp);
+          const wood = "#8f5d38", rail = cpal.border, gold = "#eab308", tp = a.taper;
+          put(a.x, a.gy + 0.32, a.z, ax ? 0.56 : 0.78, 0.11, ax ? 0.78 : 0.56, wood, 0, tp);
           for (const sgn of [-1, 1]) {
-            put(a.x + (ax ? sgn * 0.44 : 0), a.gy + 0.17, a.z + (ax ? 0 : sgn * 0.44),
-              ax ? 0.42 : 0.74, 0.1, ax ? 0.74 : 0.42, wood, 0, tp);
+            put(a.x + (ax ? sgn * 0.44 : 0), a.gy + 0.18, a.z + (ax ? 0 : sgn * 0.44),
+              ax ? 0.44 : 0.78, 0.11, ax ? 0.78 : 0.44, "#7a4e2e", 0, tp);
           }
           for (const sgn of [-1, 1]) {
-            put(a.x + (ax ? 0 : sgn * 0.33), a.gy + 0.47, a.z + (ax ? sgn * 0.33 : 0),
-              ax ? 1.15 : 0.07, 0.07, ax ? 0.07 : 1.15, rail, 0, tp);
+            put(a.x + (ax ? 0 : sgn * 0.35), a.gy + 0.50, a.z + (ax ? sgn * 0.35 : 0),
+              ax ? 1.18 : 0.08, 0.08, ax ? 0.08 : 1.18, rail, 0, tp);
             for (const sgn2 of [-1, 1]) {
-              put(a.x + (ax ? sgn2 * 0.5 : sgn * 0.33), a.gy + 0.36,
-                a.z + (ax ? sgn * 0.33 : sgn2 * 0.5), 0.06, 0.2, 0.06, "#6d4526", 0, tp);
+              const px = a.x + (ax ? sgn2 * 0.52 : sgn * 0.35);
+              const pz = a.z + (ax ? sgn * 0.35 : sgn2 * 0.52);
+              put(px, a.gy + 0.37, pz, 0.08, 0.24, 0.08, rail, 0, tp);
+              put(px, a.gy + 0.56, pz, 0.10, 0.09, 0.10, gold, 0, tp);
             }
           }
         }
         sandGarden.count = gi;
         sandGarden.instanceMatrix.needsUpdate = true;
         if (sandGarden.instanceColor) sandGarden.instanceColor.needsUpdate = true;
+        sandGardenGlow.count = ggli;
+        sandGardenGlow.instanceMatrix.needsUpdate = true;
+        if (sandGardenGlow.instanceColor) sandGardenGlow.instanceColor.needsUpdate = true;
       }
 
       function updateTowerCutaway() {
@@ -2592,8 +2761,21 @@ import { createPostFx } from './postfx.js';
             }
             if (garden) {
               const band = sandBandBuf[gi];
-              if (band === BAND.TERRACE) tmpColor.lerp(sandMossC, 0.42);
-              else if (band === BAND.BASE && (y & 1) === 0) tmpColor.multiplyScalar(0.93);
+              if (band === BAND.TERRACE) {
+                // Lush stepped moss hill with subtle Minecraft-style tile variation
+                const mv = ((hashCell(game.seed ^ 0x41b2c3, x, y) & 7) - 3) * 0.025;
+                tmpColor.lerp(sandMossC, 0.62).multiplyScalar(1 + mv);
+              } else if (band === BAND.BASE) {
+                // Contiguous karesansui raked-sand courtyards in deterministic
+                // pockets, alternating with mossy garden meadow.
+                const px = Math.floor(x / 8), py = Math.floor(y / 8);
+                const isSandCourt = (hashCell(game.seed ^ 0x51a7e9, px, py) % 100) < 34;
+                if (isSandCourt) {
+                  tmpColor.lerp((y & 1) === 0 ? sandRakedC : sandRakedGrooveC, 0.78);
+                } else if ((y & 1) === 0) {
+                  tmpColor.multiplyScalar(0.95);
+                }
+              }
             }
             const rk = sandTrail.resKindAt(x, y);
             if (rk) tmpColor.lerp(resTints[rk], sandTrail.resAmtAt(x, y) * resTintGain[rk] * tune.resGain);
@@ -2638,7 +2820,7 @@ import { createPostFx } from './postfx.js';
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = sandWater.visible = sandGarden.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = sandWater.visible = sandGarden.visible = sandGardenGlow.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -2673,7 +2855,12 @@ import { createPostFx } from './postfx.js';
 
       // Worm: instanced body segments + separate head mesh (eyes are children,
       // so the head yaws as one piece). BODY_MAX covers any reachable score.
+      // Themes can opt into `wormStyle: "smooth"` (GARDEN) for sculpted rounded
+      // geometry while CYBER and legacy themes keep the iconic voxel-block worm.
       const BODY_MAX = 512;
+      const smoothHeadGeo = new THREE.SphereGeometry(0.52, 24, 18);
+      const smoothBodyGeo = new THREE.SphereGeometry(0.50, 18, 14);
+      const smoothCrestGeo = new THREE.SphereGeometry(0.18, 14, 10);
       const body = new THREE.InstancedMesh(box, matBody, BODY_MAX);
       body.castShadow = true;
       body.receiveShadow = true;
@@ -2814,9 +3001,13 @@ import { createPostFx } from './postfx.js';
         if (!game.paused && !game.gameOver) phaseClockTs = ts;
         const q0 = Math.floor(phaseClockTs / 60);
         phaseGhostCount = 0;
+        // Only CYBER ("glitch") and MATRIX ("dissolve") render digital voxel
+        // hologram boxes/shards on phased segments. Other themes (GARDEN, etc.)
+        // glide cleanly without jarring boxy voxel glitches on the worm.
+        const showVoxelPhase = mode === "glitch" || mode === "dissolve";
         for (let g = 0; g < PHASE_MAX; g++) {
           const e = phasePool[g];
-          const i = game.sandbox && g < phaseIdx.length ? phaseIdx[g] : -1;
+          const i = game.sandbox && showVoxelPhase && g < phaseIdx.length ? phaseIdx[g] : -1;
           const sp = i >= 0 ? segPos[i] : null;
           if (i < 0 || !sp) {
             e.core.visible = false; e.wire.visible = false;
@@ -2988,6 +3179,15 @@ import { createPostFx } from './postfx.js';
       pumpkinStem.position.set(0, 0.52, 0);
       pumpkinStem.visible = false;
       head.add(pumpkinStem);
+      // Koi-spirit crown crest: rides the smooth rounded head (wormStyle === "smooth").
+      const matKoiCrest = new THREE.MeshStandardMaterial({ color: "#e85d4a", roughness: 0.30, metalness: 0.05 });
+      const koiCrest = new THREE.Mesh(smoothCrestGeo, matKoiCrest);
+      koiCrest.scale.set(1.15, 0.34, 1.38);
+      koiCrest.position.set(0, 0.45, 0.06);
+      koiCrest.visible = false;
+      head.add(koiCrest);
+      const KOI_MARK_C = new THREE.Color("#e85d4a");
+      const KOI_CREAM_C = new THREE.Color("#f6eee0");
       const roleMeshes = {};
       for (const [role, mat] of Object.entries({ food: matApple, lite: matAppleLite, stem: matAppleStem, leaf: matLeaf, gold: matGold, chrome: matChrome })) {
         let maxParts = 1;
@@ -3181,8 +3381,10 @@ import { createPostFx } from './postfx.js';
         blizzard: { rough: 0.50, metal: 0.08, horizon: 0.82, hMetal: 0.04, decor: 0.70, emissive: "#e6f0fa", eIntensity: 0.22, fill: "#eef6ff", fillI: 0.62 },
         ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
         petals: { rough: 0.60, metal: 0.06, horizon: 0.72, hMetal: 0.04, decor: 0.64, emissive: "#f472b6", eIntensity: 0.14, fill: "#f9a8d4", fillI: 0.42 },
+        gardenPetals: { rough: 0.72, metal: 0.04, horizon: 0.82, hMetal: 0.02, decor: 0.72, fill: "#f9a8d4", fillI: 0.28 },
         aurora: { rough: 0.46, metal: 0.20, horizon: 0.58, hMetal: 0.14, decor: 0.46, emissive: "#0e3b52", eIntensity: 0.10, fill: "#22d3ee", fillI: 0.28 },
         fireflies: { rough: 0.48, metal: 0.18, horizon: 0.62, hMetal: 0.10, decor: 0.52, emissive: "#164e63", eIntensity: 0.14, fill: "#fde047", fillI: 0.32 },
+        gardenFireflies: { rough: 0.56, metal: 0.12, horizon: 0.72, hMetal: 0.06, decor: 0.62, emissive: "#1b2e1e", eIntensity: 0.06, fill: "#fbbf24", fillI: 0.38 },
         ember:  { rough: 0.44, metal: 0.22, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#9a3412", eIntensity: 0.24, fill: "#fb923c", fillI: 0.48 },
         meteor: { rough: 0.44, metal: 0.24, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#164e63", eIntensity: 0.14, fill: "#22d3ee", fillI: 0.36 },
       };
@@ -3190,7 +3392,7 @@ import { createPostFx } from './postfx.js';
       const dynColA = new THREE.Color(), dynColB = new THREE.Color(), dynColMix = new THREE.Color();
 
       function applyWeatherLook() {
-        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        const w = effectiveWeather(game.env.theme, game.env.weather);
         appliedWeather = game.env.weather;
         // Precipitation pools are configured by the weatherfx rig on its own
         // weather/tuner diff (worm#60) — no renderer-side rain state.
@@ -3310,7 +3512,8 @@ import { createPostFx } from './postfx.js';
       // through fog as pickup beacons when the scene is dim.
       function updateCreatureGlow() {
         const pal = livePal;
-        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        const w = effectiveWeather(game.env.theme, game.env.weather);
+        const smoothWorm = wormStyleOf(game.env.theme) === "smooth";
         creatureGlow = !!(curAtm && curAtm.glow) || !!w.dim || !!w.dark;
         // Any residue weather or heavy fog gets the fruit-only readability
         // treatment; creatureGlow (eerie/dark) already covers its own case.
@@ -3325,10 +3528,10 @@ import { createPostFx } from './postfx.js';
         matSclera.color.set(wormEerie ? "#070907" : "#f8fafc");
         matPupil.color.set(wormEerie ? "#dce8c8" : "#0f172a");
         matMouth.color.set(wormEerie ? "#040504" : "#0f172a");
-        matBody.roughness = wormEerie ? 0.88 : 0.5;
-        matBody.metalness = wormEerie ? 0.3 : 0.08;
-        matHead.roughness = wormEerie ? 0.9 : 0.35;
-        matHead.metalness = wormEerie ? 0.28 : 0.1;
+        matBody.roughness = wormEerie ? 0.88 : (smoothWorm ? 0.30 : 0.5);
+        matBody.metalness = wormEerie ? 0.3 : (smoothWorm ? 0.06 : 0.08);
+        matHead.roughness = wormEerie ? 0.9 : (smoothWorm ? 0.24 : 0.35);
+        matHead.metalness = wormEerie ? 0.28 : (smoothWorm ? 0.06 : 0.1);
         matHead.color.set(pal.head);
         if (wormEerie) matHead.color.lerp(EERIE_HEAD_MUD, 0.78);
         matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
@@ -3539,7 +3742,7 @@ import { createPostFx } from './postfx.js';
         return t;
       }
       function applySceneColors(pal, atm) {
-        const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        const w = effectiveWeather(game.env.theme, game.env.weather);
         const kb = w.colorBlend || 0;
         clearColor.set(pal.bg);
         scene.fog.color.set(pal.bg);
@@ -3726,7 +3929,7 @@ import { createPostFx } from './postfx.js';
       // lantern flames, snow caps, sakura petals, fireflies + pond glow.
       // Gated on theme + arch layer like cityLife (zero bleed); focus follows
       // cam.target (issue #57). Reads the per-rebuild garden anchor state.
-      const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, matWater });
+      const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
       // mood color grading + horror FX hooks, built on three core classes only
       // (no addons — three is CDN-loaded, no import map). Falls back to a
@@ -3749,7 +3952,10 @@ import { createPostFx } from './postfx.js';
         decorMats.length = 0;
         decorMatCache.clear();
         decorGroup.clear();
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor });
+        arenaGardenAnchors.waters.n = 0; arenaGardenAnchors.bridges.n = 0;
+        arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
+        arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors });
       }
 
       function applyWorldLook() {
@@ -3771,9 +3977,18 @@ import { createPostFx } from './postfx.js';
         matHorizon.color.set(pal.grid).multiplyScalar(0.5);
         matWall.color.set(pal.border);
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
+        const smoothWorm = wormStyleOf(game.env.theme) === "smooth";
+        head.geometry = smoothWorm ? smoothHeadGeo : box;
+        body.geometry = smoothWorm ? smoothBodyGeo : box;
         matHead.color.set(pumpkin ? "#f97316" : pal.head);
-        head.scale.set(pumpkin ? 1.05 : 0.95, pumpkin ? 0.88 : 0.95, pumpkin ? 1.05 : 0.95);
+        head.scale.set(
+          pumpkin ? 1.05 : (smoothWorm ? 0.98 : 0.95),
+          pumpkin ? 0.88 : (smoothWorm ? 0.86 : 0.95),
+          pumpkin ? 1.05 : (smoothWorm ? 1.14 : 0.95)
+        );
+        face.position.set(0, smoothWorm ? 0.08 : 0.1, smoothWorm ? 0.47 : 0.46);
         pumpkinStem.visible = pumpkin;
+        koiCrest.visible = smoothWorm && !pumpkin;
         matSclera.color.set(pumpkin ? "#fde047" : "#f8fafc");
         matPupil.color.set(pumpkin ? "#431407" : "#0f172a");
         matMouth.color.set(pumpkin ? "#fde047" : "#0f172a");
@@ -4225,16 +4440,40 @@ import { createPostFx } from './postfx.js';
           } else if (bodyCount < BODY_MAX) {
             const t = i / Math.max(1, n - 1);
             const phased = !!phaseFlag[i];
-            const s = (0.84 - 0.3 * t) * (phased ? 0.88 : 1); // phase shrink reads as dissolving
-            dummy.position.set(sp.x, s * 0.5 + sp.y, sp.z);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(s, s, s);
-            dummy.updateMatrix();
-            body.setMatrixAt(bodyCount, dummy.matrix);
-            tmpColor.set(pal.body).multiplyScalar(1 - 0.45 * t);
+            const smoothWorm = wormStyleOf(game.env.theme) === "smooth";
+            if (smoothWorm) {
+              const s = (0.90 - 0.42 * t) * (phased ? 0.88 : 1);
+              const prev = segPos[i - 1] || sp;
+              const segYaw = Math.atan2(prev.x - sp.x, prev.z - sp.z);
+              const bob = Math.sin(ts * 0.0045 - i * 0.65) * 0.025;
+              dummy.position.set(sp.x, s * 0.44 + sp.y + bob, sp.z);
+              dummy.rotation.set(0, segYaw, 0);
+              dummy.scale.set(s * 0.94, s * 0.84, s * 1.18);
+              dummy.updateMatrix();
+              body.setMatrixAt(bodyCount, dummy.matrix);
+              // Porcelain-cream neck blending smoothly into celadon-jade body
+              // with subtle kohaku coral koi dorsal accents.
+              tmpColor.set(pal.body).multiplyScalar(1 - 0.28 * t);
+              if (i <= 2) tmpColor.lerp(KOI_CREAM_C, i === 1 ? 0.42 : 0.18);
+              else if (i % 4 === 2) tmpColor.lerp(KOI_MARK_C, 0.34);
+            } else {
+              const s = (0.84 - 0.3 * t) * (phased ? 0.88 : 1); // phase shrink reads as dissolving
+              dummy.position.set(sp.x, s * 0.5 + sp.y, sp.z);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(s, s, s);
+              dummy.updateMatrix();
+              body.setMatrixAt(bodyCount, dummy.matrix);
+              tmpColor.set(pal.body).multiplyScalar(1 - 0.45 * t);
+            }
             // Animatronic pass: bruised tarnish over the glossy palette.
             if (wormEerie) tmpColor.lerp(EERIE_BODY_MUD, 0.82);
-            if (phased) tmpColor.lerp(phaseTintC, 0.55).multiplyScalar(phaseCfg.bodyDim);
+            if (phased) {
+              if (game.env.theme === "CYBER" || game.env.theme === "MATRIX") {
+                tmpColor.lerp(phaseTintC, 0.55).multiplyScalar(phaseCfg.bodyDim);
+              } else {
+                tmpColor.multiplyScalar(0.88);
+              }
+            }
             body.setColorAt(bodyCount, tmpColor);
             bodyCount++;
           }
@@ -4496,7 +4735,7 @@ import { createPostFx } from './postfx.js';
           // fast exponential decay — a short strobe pulse, never rhythmic.
           // Dynamic whole-city atmospheric lighting for AURORA, FIREFLIES,
           // EMBERFALL, and METEORS. Zeroes & springs back cleanly on weather exit.
-          const aw = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+          const aw = effectiveWeather(game.env.theme, game.env.weather);
           const tSec = ts * 0.001;
           const fx = game.sandbox ? cam.target.x : 0;
           const fz = game.sandbox ? cam.target.z : 0;
@@ -4697,9 +4936,12 @@ import { createPostFx } from './postfx.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         hurricane.dispose();
         box.dispose();
+        smoothHeadGeo.dispose();
+        smoothBodyGeo.dispose();
+        smoothCrestGeo.dispose();
         pocketConeGeo.dispose();
         scleraGeo.dispose();
         pupilGeo.dispose();

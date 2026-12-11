@@ -12,13 +12,16 @@ import {
   SAFE_RADIUS, hashCell, cellAt, cellSolid, propAt,
   BAND, bandAt, groundYAt, bridgeAt,
 } from "../src/sandbox.js";
-import { THEME_REGISTRY, SANDBOX_SKINS, WEATHER_REGISTRY, sandboxSkin } from "../src/data.js";
+import {
+  THEME_REGISTRY, SANDBOX_SKINS, WEATHER_REGISTRY, sandboxSkin,
+  isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf,
+} from "../src/data.js";
 
 const GARDEN = resolveArchitecture("GARDEN", null);
 const SEEDS = [1337, 42, -42, 11, 7, 99999, 20261211];
 // The renderer's garden-kit facade vocabulary (renderer.js GARDEN_KIT facades
 // + the pagoda tier kit). The spec must never emit a facade outside it.
-const GARDEN_FACADES = new Set(["torii", "lantern", "bamboo", "maple", "sakura", "bonsai", "pagoda"]);
+const GARDEN_FACADES = new Set(["torii", "lantern", "bamboo", "maple", "sakura", "bonsai", "teahouse", "wall", "pagoda"]);
 
 // ---------------------------------------------------------------------------
 // 1. Spec shape — the garden kit is data, resolved like any other theme.
@@ -26,8 +29,8 @@ const GARDEN_FACADES = new Set(["torii", "lantern", "bamboo", "maple", "sakura",
 
 test("GARDEN spec resolves with the zen-garden kit", () => {
   assert.equal(GARDEN.id, "GARDEN");
-  assert.equal(GARDEN.slot, 6);
-  assert.ok(GARDEN.structures.length >= 5, "planting/precinct kit present");
+  assert.equal(GARDEN.slot, 4);
+  assert.ok(GARDEN.structures.length >= 7, "planting/precinct/teahouse/wall kit present");
   assert.equal(GARDEN.landmarks.length, 1);
   const pagoda = GARDEN.landmarks[0];
   assert.equal(pagoda.id, "pagoda");
@@ -60,11 +63,11 @@ test("garden layer is opt-in and theme-isolated (zero bleed, mirrors cityLife)",
   assert.deepEqual(overridden.garden, { style: "zen" });
 });
 
-test("GARDEN densities keep the garden open: sparse structures, low filler", () => {
-  assert.ok(GARDEN.structurePct > 0 && GARDEN.structurePct <= 40, "structures sparse");
+test("GARDEN densities keep the garden lush yet navigable", () => {
+  assert.ok(GARDEN.structurePct >= 60 && GARDEN.structurePct <= 80, "structures dense and lush");
   assert.ok(GARDEN.landmarkPct >= 1 && GARDEN.landmarkPct <= 5, "landmarks rare");
   assert.ok(GARDEN.basePct <= 4, "base filler stays low so ground dominates");
-  assert.ok(GARDEN.props.pct > 0, "ground vocabulary (stones/moss/lanterns) present");
+  assert.ok(GARDEN.props.pct >= 25, "ground vocabulary (stones/moss/lanterns) dense");
 });
 
 // ---------------------------------------------------------------------------
@@ -234,9 +237,9 @@ test("bridgeAt: sparse, water-only, deterministic", () => {
 test("propMixKind honors the garden mix (stepping stones / moss mounds / lantern posts)", () => {
   const mix = GARDEN.props.mix;
   assert.equal(propMixKind(0, mix), 2);   // first band: saiseki stepping stones
-  assert.equal(propMixKind(8, mix), 3);   // moss mounds
-  assert.equal(propMixKind(12, mix), 1);  // lantern posts
-  assert.equal(propMixKind(30, mix), 0);  // past the mix: bare ground
+  assert.equal(propMixKind(15, mix), 3);  // moss mounds
+  assert.equal(propMixKind(26, mix), 1);  // lantern posts
+  assert.equal(propMixKind(40, mix), 0);  // past the mix: bare ground
 });
 
 test("GARDEN props only emit kinds the mix defines", () => {
@@ -256,12 +259,51 @@ test("GARDEN props only emit kinds the mix defines", () => {
 // 5. Theme identity + weather contract — the re-skin rides existing mechanics.
 // ---------------------------------------------------------------------------
 
-test("GARDEN theme identity: rainy-garden feel target, sakura signature", () => {
+test("GARDEN theme identity: rainy-garden feel target, sakura signature, smooth worm, lofi koto", () => {
   const g = THEME_REGISTRY.GARDEN;
   assert.equal(g.weatherHint, "RAIN", "rainy garden solitude is the default mood");
   assert.equal(g.atmosphere.motes, "petals", "sakura drift is the signature particle");
   assert.ok(g.palette.border, "torii vermillion border present");
-  assert.ok(g.audio.synth === "pluck", "koto-pluck audio kept");
+  assert.equal(g.audio.synth, "lofiKoto", "lofi koto audio profile active");
+  assert.equal(wormStyleOf("GARDEN"), "smooth", "GARDEN uses the smooth rounded worm");
+  assert.equal(wormStyleOf("CYBER"), "blocky", "CYBER keeps the classic blocky worm");
+});
+
+test("weather feature flags gate cyber/apocalyptic weathers out of GARDEN while keeping CYBER unrestricted", () => {
+  for (const w of ["RAIN", "PETALS", "CLEAR", "FOG", "WETFOG", "STORM", "SNOW", "SNOWSTORM", "FIREFLIES"]) {
+    assert.equal(isWeatherSupported("GARDEN", w), true, `${w} enabled in GARDEN`);
+    assert.equal(resolveThemeWeather("GARDEN", w), w);
+  }
+  for (const w of ["EERIE", "METEORS", "AURORA", "EMBERFALL", "LAVARAIN", "ASHFALL", "HURRICANE"]) {
+    assert.equal(isWeatherSupported("GARDEN", w), false, `${w} gated off in GARDEN`);
+    assert.equal(resolveThemeWeather("GARDEN", w), "RAIN", `${w} falls back to GARDEN primary weather`);
+    assert.equal(isWeatherSupported("CYBER", w), true, `CYBER keeps ${w} intact`);
+  }
+  // Theme-scoped weather overrides eliminate CYBER cyan/magenta bleed in GARDEN
+  const gf = effectiveWeather("GARDEN", "FIREFLIES");
+  const cf = effectiveWeather("CYBER", "FIREFLIES");
+  assert.equal(gf.rainColor, "#fde68a", "GARDEN fireflies are warm lantern gold");
+  assert.equal(cf.rainColor, "#22d3ee", "CYBER fireflies keep cyan");
+});
+
+test("koi ponds are spatially contiguous clusters (not white-noise speckles)", () => {
+  let waterCells = 0, withWaterNeighbor = 0;
+  for (let x = -40; x <= 40; x++) {
+    for (let y = -40; y <= 40; y++) {
+      if (bandAt(1337, x, y, STRATA) !== BAND.WATER) continue;
+      waterCells++;
+      if (
+        bandAt(1337, x + 1, y, STRATA) === BAND.WATER ||
+        bandAt(1337, x - 1, y, STRATA) === BAND.WATER ||
+        bandAt(1337, x, y + 1, STRATA) === BAND.WATER ||
+        bandAt(1337, x, y - 1, STRATA) === BAND.WATER
+      ) {
+        withWaterNeighbor++;
+      }
+    }
+  }
+  assert.ok(waterCells > 100, "ponds present");
+  assert.ok(withWaterNeighbor / waterCells > 0.85, `ponds form contiguous bodies (${withWaterNeighbor}/${waterCells})`);
 });
 
 test("every weather profile the garden re-skin reads still exists", () => {

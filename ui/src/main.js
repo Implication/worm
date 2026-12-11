@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -57,10 +57,19 @@ function syncWorldUI() {
   document.getElementById("pill-weather").textContent = game.env.weather;
   applyChrome(game.env.theme);
   sfx.setTheme(game.env.theme);
+  sfx.syncAmbient();
   document.querySelectorAll(".wc-row").forEach((/** @type {HTMLElement} */ row) => {
     const attr = row.dataset.attr;
     row.querySelectorAll(".wc-btn").forEach((/** @type {HTMLElement} */ b) => {
       b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
+      if (attr === "weather") {
+        const supported = isWeatherSupported(game.env.theme, b.dataset.val);
+        /** @type {HTMLButtonElement} */ (b).disabled = !supported;
+        b.classList.toggle("wc-disabled", !supported);
+        b.style.opacity = supported ? "" : "0.32";
+        b.style.cursor = supported ? "" : "not-allowed";
+        b.title = supported ? "" : `${b.dataset.val} is not enabled for ${game.env.theme}`;
+      }
     });
   });
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
@@ -248,12 +257,26 @@ let weatherTouched = false;
 function applyWorld(patch, showFeedback = true) {
   const prevObs = game.env.obstacles;
   const prevTheme = game.env.theme, prevWeather = game.env.weather;
-  if (patch.weather) weatherTouched = true;
-  // Themes may carry their own weather (e.g. ARCTIC -> SNOW) unless the
-  // user has explicitly picked one.
-  if (patch.theme && !patch.weather && !weatherTouched) {
-    const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
-    if (hint) patch = { ...patch, weather: hint };
+  const nextTheme = patch.theme || game.env.theme;
+  if (patch.weather) {
+    if (!isWeatherSupported(nextTheme, patch.weather)) {
+      const resolved = resolveThemeWeather(nextTheme, patch.weather);
+      if (showFeedback) showToast(`${patch.weather} is disabled for ${nextTheme} — using ${resolved}`);
+      patch = { ...patch, weather: resolved };
+    } else {
+      weatherTouched = true;
+    }
+  }
+  // Themes may carry their own primary weather (e.g. GARDEN -> RAIN, ARCTIC -> SNOW)
+  // unless the user explicitly picked a weather supported by that theme.
+  if (patch.theme && !patch.weather) {
+    const curSupported = isWeatherSupported(patch.theme, game.env.weather);
+    if (!curSupported) {
+      patch = { ...patch, weather: resolveThemeWeather(patch.theme, game.env.weather) };
+    } else if (!weatherTouched) {
+      const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
+      if (hint) patch = { ...patch, weather: hint };
+    }
   }
   game.env = { ...game.env, ...patch };
   // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps

@@ -175,26 +175,28 @@ export const ARCH_REGISTRY = {
   // generic tiered towers (only the pagoda rides the tiered kit, reskinned).
   GARDEN: {
     id: "GARDEN",
-    slot: 6,
+    slot: 4,
     salt: 0x2f6b4f13,
-    landmarkPct: 2,
-    structurePct: 34,
+    landmarkPct: 3,
+    structurePct: 72,
     basePct: 2,
     structures: [
-      bp("torii", [[2, 1], [1, 2]], 1.9, 2.5, [1, 1], ["torii"], 4),
-      bp("ishidoro", [[1, 1]], 1.0, 1.4, [1, 1], ["lantern"], 5),
-      bp("bamboo", [[1, 1], [2, 1]], 2.4, 3.8, [1, 2], ["bamboo"], 4),
-      bp("kaede", [[2, 2], [1, 1]], 1.5, 2.3, [1, 1], ["maple"], 3),
-      bp("sakura", [[2, 2], [2, 1]], 1.6, 2.6, [1, 1], ["sakura"], 3),
-      bp("bonsai", [[1, 1]], 0.6, 0.9, [1, 1], ["bonsai"], 2),
+      bp("teahouse", [[3, 2], [2, 3], [2, 2]], 1.9, 2.5, [1, 1], ["teahouse"], 3),
+      bp("wall", [[3, 1], [1, 3], [2, 1], [1, 2]], 1.2, 1.5, [1, 1], ["wall"], 3),
+      bp("torii", [[2, 1], [1, 2]], 2.1, 2.8, [1, 1], ["torii"], 4),
+      bp("ishidoro", [[1, 1]], 1.0, 1.5, [1, 1], ["lantern"], 5),
+      bp("bamboo", [[1, 1], [2, 1], [1, 2]], 2.8, 4.4, [1, 2], ["bamboo"], 5),
+      bp("kaede", [[2, 2], [1, 1]], 1.8, 2.6, [1, 1], ["maple"], 6),
+      bp("sakura", [[2, 2], [2, 1]], 1.9, 2.9, [1, 1], ["sakura"], 7),
+      bp("bonsai", [[1, 1]], 1.0, 1.5, [1, 1], ["bonsai"], 5),
     ],
     landmarks: [
-      bp("pagoda", [[3, 3], [2, 2]], 6.0, 9.0, [5, 5], ["pagoda"], 1, true),
+      bp("pagoda", [[3, 3], [2, 2]], 6.2, 9.2, [5, 5], ["pagoda"], 1, true),
     ],
-    props: { salt: 0x3f7a2c19, pct: 13, mix: [[2, 6], [3, 10], [1, 13]], heightScale: 0.85 },
+    props: { salt: 0x3f7a2c19, pct: 32, mix: [[2, 12], [3, 24], [1, 32]], heightScale: 0.95 },
     // GARDEN-only living-garden layer (strictly isolated from every other
     // theme, mirrors cityLife): the renderer's garden pass + rigs/garden.js
-    // read this to mount the voxel kit, koi, petals, fireflies and ripples.
+    // read this to mount the dense voxel kit, koi, flora, wildlife, people & ripples.
     garden: { style: "zen" },
   },
   DEFAULT: DEFAULT_SPEC,

@@ -22,61 +22,87 @@
 // Focus follows cam.target exactly like the weather rig (issue #57), so the
 // garden lives wherever the camera looks in the streamed world.
 
-import { WEATHER_REGISTRY } from "../data.js";
+import { effectiveWeather } from "../data.js";
 
 export function createGardenRig(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cam, tune, anchors } = ctx;
+  const { box, dummy, scene, game, tmpColor, cam, tune, anchors, arenaAnchors } = ctx;
+
+  // --- geometries: crisp voxel world kit + circular water ripples ----------
+  const rippleGeo = new THREE.RingGeometry(0.42, 0.50, 20);
+  rippleGeo.rotateX(-Math.PI / 2);
 
   // --- pools ---------------------------------------------------------------
-  const matKoi = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
-  const matRipple = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+  const matKoi = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.06 });
+  const matRipple = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
   const matBamboo = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.02 });
   const matFlame = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
-  const matCap = new THREE.MeshStandardMaterial({ color: "#f4f8fb", roughness: 0.9 });
-  const matPetal = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0 });
+  const matCap = new THREE.MeshStandardMaterial({ color: "#f4f8fb", roughness: 0.88 });
+  const matPetal = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0 });
   const matFly = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
+  const matLife = new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.06 });
 
-  const KOI_MAX = 24;          // 2 instances each: body + tail
-  const RIPPLE_MAX = 20;
-  const BAMBOO_MAX = 320;
+  const KOI_MAX = 28;          // 2 instances each: body + tail
+  const RIPPLE_MAX = 24;
+  const BAMBOO_MAX = 360;
   const FLAME_MAX = 128;
   const CAP_MAX = 512;
-  const PETAL_MAX = 140;
-  const FLY_MAX = 36;
+  const PETAL_MAX = 160;
+  const FLY_MAX = 40;
+  const FROG_MAX = 10;         // 2 parts each: body + eye crest
+  const DRAGONFLY_MAX = 10;    // 3 parts each: body + 2 wings
+  const BIRD_MAX = 8;          // 3 parts each: body + 2 wings
+  const VISITOR_MAX = 8;       // 5 parts each: kimono, obi, head, hair, rain wagasa parasol
+  const LIFE_MAX = FROG_MAX * 2 + DRAGONFLY_MAX * 3 + BIRD_MAX * 3 + VISITOR_MAX * 5;
 
   const koi = new THREE.InstancedMesh(box, matKoi, KOI_MAX * 2);
-  const ripples = new THREE.InstancedMesh(box, matRipple, RIPPLE_MAX);
+  const ripples = new THREE.InstancedMesh(rippleGeo, matRipple, RIPPLE_MAX);
   const bamboo = new THREE.InstancedMesh(box, matBamboo, BAMBOO_MAX);
   const flames = new THREE.InstancedMesh(box, matFlame, FLAME_MAX);
   const caps = new THREE.InstancedMesh(box, matCap, CAP_MAX);
   const petals = new THREE.InstancedMesh(box, matPetal, PETAL_MAX);
   const flies = new THREE.InstancedMesh(box, matFly, FLY_MAX);
-  for (const m of [koi, ripples, bamboo, flames, caps, petals, flies]) {
+  const wildlife = new THREE.InstancedMesh(box, matLife, LIFE_MAX);
+  for (const m of [koi, ripples, bamboo, flames, caps, petals, flies, wildlife]) {
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.frustumCulled = false;
     m.count = 0;
     scene.add(m);
   }
 
-  const KOI_COL = ["#fb923c", "#f8fafc", "#fb923c", "#fda4af"];
+  const KOI_COL = ["#f97316", "#f8fafc", "#ef4444", "#fbbf24", "#fb923c"];
   const PETAL_COL = ["#f9a8d4", "#fbcfe8", "#fda4af"];
+  const KIMONO_COL = ["#2b4560", "#7c2d3e", "#355c4c", "#4c3b66", "#8c5230", "#2f5259"];
+  const OBI_COL = ["#e8b85a", "#f9a8d4", "#d94336", "#f8fafc", "#fbbf24", "#e2e8f0"];
+  const PARASOL_COL = ["#d94336", "#f6efe4", "#3b6e5c", "#f48fb1"];
+  // Arena estate strolling routes (visitors walk in through the 4 gates and
+  // along the estate veranda, torii, sand garden, and koi pond promenade).
+  const ARENA_PATHS = [
+    [20.2, 0.0, 12.6, 0.0],     // entering East security gate & Torii
+    [13.0, 1.0, 10.2, 9.6],     // strolling east path toward koi pond
+    [-20.4, 0.0, -12.6, 0.0],   // entering West security gate
+    [-9.6, 17.6, -9.6, 11.4],   // entering South security gate into sand garden
+    [-6.0, -9.2, 4.8, -9.2],    // strolling along north estate veranda
+    [14.0, -17.4, 13.4, -10.8], // entering North-East security gate by bamboo
+  ];
 
   // --- eased state ---------------------------------------------------------
   let snowCover = 0;           // 0..1 buildup, eases toward weather target
   let tSec = 0;                // rig-local clock (seconds)
-  const stats = { on: false, koi: 0, ripples: 0, bamboo: 0, flames: 0, caps: 0, petals: 0, flies: 0, cover: 0, trees: 0, lanterns: 0 };
+  const stats = { on: false, koi: 0, ripples: 0, bamboo: 0, flames: 0, caps: 0, petals: 0, flies: 0, frogs: 0, birds: 0, people: 0, wildlife: 0, cover: 0, trees: 0, lanterns: 0 };
 
   function hideAll() {
-    koi.count = ripples.count = bamboo.count = flames.count = caps.count = petals.count = flies.count = 0;
-    stats.on = false; stats.koi = stats.ripples = stats.bamboo = stats.flames = stats.caps = stats.petals = stats.flies = 0;
+    koi.count = ripples.count = bamboo.count = flames.count = caps.count = petals.count = flies.count = wildlife.count = 0;
+    stats.on = false; stats.koi = stats.ripples = stats.bamboo = stats.flames = stats.caps = stats.petals = stats.flies = stats.frogs = stats.birds = stats.people = stats.wildlife = 0;
   }
 
   function update(dt, ts) {
     tSec += dt;
-    const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
-    const on = game.sandbox && game.env.theme === "GARDEN" &&
-      game.arch && game.arch.garden && game.arch.garden.style === "zen";
-    if (!on || !anchors || !anchors.waters || anchors.waters.n === 0) {
+    const w = effectiveWeather(game.env.theme, game.env.weather);
+    const sandboxOn = game.sandbox && game.env.theme === "GARDEN" &&
+      !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
+    const arenaOn = !game.sandbox && game.env.theme === "GARDEN" && !!arenaAnchors;
+    const active = sandboxOn ? anchors : arenaOn ? arenaAnchors : null;
+    if (!active) {
       hideAll();
       // Snow eases out even while hidden so re-entry never pops.
       snowCover += (0 - snowCover) * Math.min(1, dt * 0.6);
@@ -84,7 +110,9 @@ export function createGardenRig(THREE, ctx) {
     }
     stats.on = true;
 
-    const fx = cam.target.x, fz = cam.target.z;
+    // Worm-independent focus: camera target in sandbox, board center in arena.
+    const fx = game.sandbox ? cam.target.x : 0;
+    const fz = game.sandbox ? cam.target.z : 0;
     const weather = game.env.weather;
     const wet = w.residue === "wet";
     const night = weather === "CLEAR" || weather === "FIREFLIES";
@@ -101,40 +129,43 @@ export function createGardenRig(THREE, ctx) {
     // the culling radius hide. Clear nights brighten the scales (the pond is
     // the garden's ambient light show).
     let ki = 0;
-    const wN = anchors.waters.n;
+    const wN = active.waters.n;
     const koiGlow = night ? 1.45 : wet ? 1.1 : 1;
-    for (let i = 0; i < KOI_MAX; i++) {
-      const a = anchors.waters[(i * 7 + 3) % wN];
-      const dx = a.x - fx, dz = a.z - fz;
-      if (dx * dx + dz * dz > 900) continue;               // 30-cell cull
-      const ph = i * 2.399963;                              // golden-angle spread
-      const sp = 0.24 + (i % 5) * 0.045 + (storm ? 0.2 : 0);
-      const rx = 0.9 + (i % 3) * 0.55, rz = 0.7 + ((i + 1) % 3) * 0.5;
-      const px = a.x + Math.cos(tSec * sp + ph) * rx;
-      const pz = a.z + Math.sin(tSec * sp * 1.31 + ph) * rz;
-      const heading = Math.atan2(-Math.sin(tSec * sp + ph) * rx * sp,
-        Math.cos(tSec * sp * 1.31 + ph) * rz * sp * 1.31);
-      const y = a.gy + 0.055;
-      // body — yaw faces the swim direction (velocity = d/dt of the ellipse)
-      dummy.position.set(px, y, pz);
-      dummy.rotation.set(0, Math.atan2(-Math.sin(tSec * sp + ph) * rx * sp,
-        Math.cos(tSec * sp * 1.31 + ph) * rz * sp * 1.31), 0);
-      dummy.scale.set(0.16, 0.07, 0.34);
-      dummy.updateMatrix();
-      koi.setMatrixAt(ki * 2, dummy.matrix);
-      tmpColor.set(KOI_COL[i % KOI_COL.length]).multiplyScalar(koiGlow);
-      koi.setColorAt(ki * 2, tmpColor);
-      // tail (small trailing fin behind the body, wags with the swim)
-      dummy.position.set(
-        px - Math.sin(heading) * 0.19 + Math.sin(tSec * 6 + ph) * 0.035,
-        y, pz - Math.cos(heading) * 0.19);
-      dummy.rotation.set(0, heading + Math.sin(tSec * 6 + ph) * 0.5, 0);
-      dummy.scale.set(0.07, 0.05, 0.12);
-      dummy.updateMatrix();
-      koi.setMatrixAt(ki * 2 + 1, dummy.matrix);
-      tmpColor.set(i % 3 === 0 ? "#f8fafc" : KOI_COL[i % KOI_COL.length]).multiplyScalar(koiGlow);
-      koi.setColorAt(ki * 2 + 1, tmpColor);
-      ki++;
+    if (wN > 0) {
+      const koiWant = Math.min(KOI_MAX, game.sandbox ? KOI_MAX : Math.max(6, wN));
+      for (let i = 0; i < koiWant; i++) {
+        const a = active.waters[(i * 7 + 3) % wN];
+        const dx = a.x - fx, dz = a.z - fz;
+        if (dx * dx + dz * dz > 900) continue;               // 30-cell cull
+        const ph = i * 2.399963;                              // golden-angle spread
+        const sp = 0.24 + (i % 5) * 0.045 + (storm ? 0.2 : 0);
+        const rx = (game.sandbox ? 0.9 : 0.65) + (i % 3) * (game.sandbox ? 0.55 : 0.28);
+        const rz = (game.sandbox ? 0.7 : 0.45) + ((i + 1) % 3) * (game.sandbox ? 0.5 : 0.22);
+        const px = a.x + Math.cos(tSec * sp + ph) * rx;
+        const pz = a.z + Math.sin(tSec * sp * 1.31 + ph) * rz;
+        const heading = Math.atan2(-Math.sin(tSec * sp + ph) * rx * sp,
+          Math.cos(tSec * sp * 1.31 + ph) * rz * sp * 1.31);
+        const y = a.gy + 0.055;
+        // body — yaw faces the swim direction (velocity = d/dt of the ellipse)
+        dummy.position.set(px, y, pz);
+        dummy.rotation.set(0, heading, 0);
+        dummy.scale.set(0.16, 0.07, 0.34);
+        dummy.updateMatrix();
+        koi.setMatrixAt(ki * 2, dummy.matrix);
+        tmpColor.set(KOI_COL[i % KOI_COL.length]).multiplyScalar(koiGlow);
+        koi.setColorAt(ki * 2, tmpColor);
+        // tail (small trailing fin behind the body, wags with the swim)
+        dummy.position.set(
+          px - Math.sin(heading) * 0.19 + Math.sin(tSec * 6 + ph) * 0.035,
+          y, pz - Math.cos(heading) * 0.19);
+        dummy.rotation.set(0, heading + Math.sin(tSec * 6 + ph) * 0.5, 0);
+        dummy.scale.set(0.07, 0.05, 0.12);
+        dummy.updateMatrix();
+        koi.setMatrixAt(ki * 2 + 1, dummy.matrix);
+        tmpColor.set(i % 3 === 0 ? "#f8fafc" : KOI_COL[i % KOI_COL.length]).multiplyScalar(koiGlow);
+        koi.setColorAt(ki * 2 + 1, tmpColor);
+        ki++;
+      }
     }
     koi.count = ki * 2;
     if (koi.instanceColor) koi.instanceColor.needsUpdate = true;
@@ -146,23 +177,23 @@ export function createGardenRig(THREE, ctx) {
     // the clock. Rain rate scales the active count; storms speed everything
     // up (chop) and widen the rings.
     let ri = 0;
-    if (w.rain > 0) {
+    if (w.rain > 0 && wN > 0) {
       const want = Math.min(RIPPLE_MAX, Math.round(w.rain * (storm ? 20 : 13)));
       const speed = storm ? 1.9 : 1.0;
       const maxR = storm ? 1.15 : 0.85;
       for (let k = 0; k < want; k++) {
-        const a = anchors.waters[(k * 13 + 5) % wN];
+        const a = active.waters[(k * 13 + 5) % wN];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 784) continue;             // 28-cell cull
         const life = (tSec * speed * 0.85 + k * 0.618) % 1;
-        const r = 0.12 + life * maxR;
-        dummy.position.set(a.x, a.gy + 0.125, a.z);
+        const r = 0.18 + life * maxR * 1.15;
+        dummy.position.set(a.x, a.gy + 0.13, a.z);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(r, 0.012, r);
+        dummy.scale.set(r, 1, r);
         dummy.updateMatrix();
         ripples.setMatrixAt(ri, dummy.matrix);
-        // Fade: bright ring at birth, dissolving into the water color.
-        tmpColor.set("#9fc9e8").lerp(WATER_COL, life * 0.9);
+        // Fade: bright circular ring at birth, dissolving into the pond water.
+        tmpColor.set("#b4daf2").lerp(WATER_COL, life * 0.92);
         ripples.setColorAt(ri, tmpColor);
         ri++;
       }
@@ -176,8 +207,8 @@ export function createGardenRig(THREE, ctx) {
     // Groves bend with wind; storm gusts add a faster secondary oscillation.
     let bi = 0;
     const windAmp = 0.014 + windy * 0.022;
-    for (let n = 0; n < anchors.bamboos.n && bi < BAMBOO_MAX; n++) {
-      const a = anchors.bamboos[n];
+    for (let n = 0; n < active.bamboos.n && bi < BAMBOO_MAX; n++) {
+      const a = active.bamboos[n];
       const dx = a.x - fx, dz = a.z - fz;
       if (dx * dx + dz * dz > 1024) continue;              // 32-cell cull
       const stalks = a.stalks;
@@ -192,7 +223,7 @@ export function createGardenRig(THREE, ctx) {
         dummy.scale.set(0.085, h, 0.085);
         dummy.updateMatrix();
         bamboo.setMatrixAt(bi, dummy.matrix);
-        tmpColor.set(BAMBOO_COL[(s + a.phase) % BAMBOO_COL.length]);
+        tmpColor.set(BAMBOO_COL[(s + (a.phase | 0)) % BAMBOO_COL.length]);
         if (snowCover > 0.05) tmpColor.lerp(SNOW_COL, snowCover * 0.25);
         bamboo.setColorAt(bi, tmpColor);
         bi++;
@@ -208,8 +239,8 @@ export function createGardenRig(THREE, ctx) {
     // exact flame position). Breathing baseline; wet weather burns hotter and
     // brighter; storms flicker with dropouts; clear nights glow warm and calm.
     let fi = 0;
-    for (let n = 0; n < anchors.lanterns.n && fi < FLAME_MAX; n++) {
-      const a = anchors.lanterns[n];
+    for (let n = 0; n < active.lanterns.n && fi < FLAME_MAX; n++) {
+      const a = active.lanterns[n];
       const dx = a.x - fx, dz = a.z - fz;
       if (dx * dx + dz * dz > 1156) continue;              // 34-cell cull
       let col = "#ffb454", inten = 1;
@@ -243,8 +274,8 @@ export function createGardenRig(THREE, ctx) {
     let ci = 0;
     if (snowCover > 0.02) {
       const cv = Math.min(1, snowCover);
-      for (let n = 0; n < anchors.lanterns.n && ci < CAP_MAX; n++) {
-        const a = anchors.lanterns[n];
+      for (let n = 0; n < active.lanterns.n && ci < CAP_MAX; n++) {
+        const a = active.lanterns[n];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 1156) continue;
         dummy.position.set(a.x, a.capY + 0.045, a.z);
@@ -253,8 +284,8 @@ export function createGardenRig(THREE, ctx) {
         dummy.updateMatrix();
         caps.setMatrixAt(ci++, dummy.matrix);
       }
-      for (let n = 0; n < anchors.torii.n && ci < CAP_MAX; n++) {
-        const a = anchors.torii[n];
+      for (let n = 0; n < active.torii.n && ci < CAP_MAX; n++) {
+        const a = active.torii[n];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 1156) continue;
         dummy.position.set(a.x, a.beamY + 0.05, a.z);
@@ -263,8 +294,8 @@ export function createGardenRig(THREE, ctx) {
         dummy.updateMatrix();
         caps.setMatrixAt(ci++, dummy.matrix);
       }
-      for (let n = 0; n < anchors.bridges.n && ci < CAP_MAX; n++) {
-        const a = anchors.bridges[n];
+      for (let n = 0; n < active.bridges.n && ci < CAP_MAX; n++) {
+        const a = active.bridges[n];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 784) continue;
         for (let r = 0; r < 2 && ci < CAP_MAX; r++) {
@@ -280,8 +311,8 @@ export function createGardenRig(THREE, ctx) {
       // Pagoda eave snow — five tiers per landmark. The tier formula mirrors
       // writeTowerKits (segH * (0.5 + 0.5*taper), setback 1 - k*0.16, eave
       // overhang 1.32) so the caps land exactly on the drawn eaves.
-      for (let n = 0; n < anchors.pagodas.n && ci < CAP_MAX; n++) {
-        const a = anchors.pagodas[n];
+      for (let n = 0; n < active.pagodas.n && ci < CAP_MAX; n++) {
+        const a = active.pagodas[n];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 1600) continue;            // 40-cell cull (landmark)
         const segH = a.h / 5;
@@ -342,11 +373,11 @@ export function createGardenRig(THREE, ctx) {
     // cull radius still gets fireflies from its lanterns (allocation-free).
     const flyOn = night || weather === "FIREFLIES";
     let li = 0;
-    stats.trees = anchors.trees.n;
-    stats.lanterns = anchors.lanterns.n;
+    stats.trees = active.trees.n;
+    stats.lanterns = active.lanterns.n;
     if (flyOn) {
       for (let pass = 0; pass < 2 && li === 0; pass++) {
-        const hosts = pass === 0 ? anchors.trees : anchors.lanterns;
+        const hosts = pass === 0 ? active.trees : active.lanterns;
         for (let i = 0; i < FLY_MAX && li < FLY_MAX && hosts.n > 0; i++) {
           const a = hosts[i % hosts.n];
           const dx = a.x - fx, dz = a.z - fz;
@@ -375,6 +406,201 @@ export function createGardenRig(THREE, ctx) {
     flies.instanceMatrix.needsUpdate = true;
     stats.flies = li;
 
+    // --- independent garden life: hopping frogs, dragonflies, soaring birds,
+    // and strolling kimono visitors (100% worm-independent, Arena + Sandbox).
+    let wi = 0, frogCount = 0, birdCount = 0, peopleCount = 0;
+    const calmWeather = !storm && weather !== "SNOW" && weather !== "SNOWSTORM";
+    const needParasol = wet || weather === "SNOW" || weather === "SNOWSTORM";
+
+    // 1. Hopping garden frogs around koi ponds & lily pads
+    if (wN > 0 && weather !== "SNOW" && weather !== "SNOWSTORM") {
+      const fWant = Math.min(FROG_MAX, Math.max(5, Math.floor(wN * 0.6)));
+      for (let i = 0; i < fWant && wi + 2 <= LIFE_MAX; i++) {
+        const a = active.waters[(i * 3 + 2) % wN];
+        const dx = a.x - fx, dz = a.z - fz;
+        if (dx * dx + dz * dz > 784) continue;
+        const ph = i * 1.93;
+        const cycle = (tSec * 0.48 + ph) % 3.2; // 2.4s sit, 0.8s parabolic hop
+        const hopIdx = Math.floor((tSec * 0.48 + ph) / 3.2);
+        const hopU = cycle > 2.4 ? (cycle - 2.4) / 0.8 : 0;
+        const a0 = ((hopIdx * 137 + i * 31) % 360) * 0.01745;
+        const a1 = (((hopIdx + 1) * 137 + i * 31) % 360) * 0.01745;
+        const r0 = 0.35 + (i % 3) * 0.25;
+        const x0 = a.x + Math.cos(a0) * r0, z0 = a.z + Math.sin(a0) * r0;
+        const x1 = a.x + Math.cos(a1) * r0, z1 = a.z + Math.sin(a1) * r0;
+        const px = x0 + (x1 - x0) * hopU;
+        const pz = z0 + (z1 - z0) * hopU;
+        const hopY = hopU > 0 ? 4 * hopU * (1 - hopU) * 0.46 : 0;
+        const yaw = Math.atan2(x1 - x0, z1 - z0);
+        // Plump voxel frog body
+        dummy.position.set(px, a.gy + 0.16 + hopY, pz);
+        dummy.rotation.set(hopU > 0 ? -0.25 : 0, yaw, 0);
+        dummy.scale.set(0.18, 0.12, 0.22);
+        dummy.updateMatrix();
+        wildlife.setMatrixAt(wi, dummy.matrix);
+        tmpColor.set(i % 2 === 0 ? "#4ade80" : "#22c55e");
+        wildlife.setColorAt(wi++, tmpColor);
+        // Tiny golden-green frog eye ridge
+        dummy.position.set(px + Math.sin(yaw) * 0.06, a.gy + 0.23 + hopY, pz + Math.cos(yaw) * 0.06);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(0.14, 0.06, 0.08);
+        dummy.updateMatrix();
+        wildlife.setMatrixAt(wi, dummy.matrix);
+        tmpColor.set("#bbf7d0");
+        wildlife.setColorAt(wi++, tmpColor);
+        frogCount++;
+      }
+    }
+
+    // 2. Darting dragonflies over ponds & lotus pads
+    if (calmWeather && wN > 0) {
+      const dfWant = Math.min(DRAGONFLY_MAX, Math.max(5, wN));
+      for (let i = 0; i < dfWant && wi + 3 <= LIFE_MAX; i++) {
+        const a = active.waters[(i * 5 + 1) % wN];
+        const dx = a.x - fx, dz = a.z - fz;
+        if (dx * dx + dz * dz > 784) continue;
+        const ph = i * 2.13;
+        const segT = tSec * (0.75 + (i % 3) * 0.18) + ph;
+        const px = a.x + Math.cos(segT * 0.65) * 1.15;
+        const pz = a.z + Math.sin(segT * 0.92 + ph) * 0.95;
+        const py = a.gy + 0.58 + Math.sin(tSec * 2.6 + ph) * 0.16;
+        const yaw = Math.atan2(-Math.sin(segT * 0.65) * 0.65, Math.cos(segT * 0.92 + ph) * 0.92);
+        const flap = Math.sin(tSec * 28 + ph) * 0.42;
+        dummy.position.set(px, py, pz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(0.05, 0.05, 0.30);
+        dummy.updateMatrix();
+        wildlife.setMatrixAt(wi, dummy.matrix);
+        tmpColor.set(i % 2 === 0 ? "#34d399" : "#38bdf8");
+        wildlife.setColorAt(wi++, tmpColor);
+        for (const side of [-1, 1]) {
+          dummy.position.set(px + Math.cos(yaw) * side * 0.11, py + 0.03, pz - Math.sin(yaw) * side * 0.11);
+          dummy.rotation.set(0, yaw, side * (0.25 + flap));
+          dummy.scale.set(0.24, 0.016, 0.07);
+          dummy.updateMatrix();
+          wildlife.setMatrixAt(wi, dummy.matrix);
+          tmpColor.set("#e2f5f0");
+          wildlife.setColorAt(wi++, tmpColor);
+        }
+      }
+    }
+
+    // 3. Soaring voxel garden birds (cranes / swallows) circling overhead
+    if (!storm) {
+      for (let i = 0; i < BIRD_MAX && wi + 3 <= LIFE_MAX; i++) {
+        const ph = i * 1.618;
+        const sp = 0.24 + (i % 4) * 0.05;
+        const rx = 10.5 + (i % 3) * 4.5;
+        const rz = 8.5 + ((i + 1) % 3) * 4.0;
+        const ang = tSec * sp + ph;
+        const px = fx + Math.cos(ang) * rx;
+        const pz = fz + Math.sin(ang * 1.25 + ph) * rz;
+        const py = 5.6 + (i % 4) * 1.15 + Math.sin(tSec * 0.9 + ph) * 0.55;
+        const yaw = Math.atan2(-Math.sin(ang) * rx * sp, Math.cos(ang * 1.25 + ph) * rz * sp * 1.25);
+        const flap = Math.sin(tSec * (5.5 + (i % 3)) + ph * 4) * 0.55;
+        const isCrane = i % 3 === 0;
+        const bodyCol = isCrane ? "#f8fafc" : "#3b4754";
+        const wingCol = isCrane ? "#e2e8f0" : "#526273";
+        dummy.position.set(px, py, pz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(isCrane ? 0.14 : 0.10, isCrane ? 0.12 : 0.09, isCrane ? 0.44 : 0.28);
+        dummy.updateMatrix();
+        wildlife.setMatrixAt(wi, dummy.matrix);
+        tmpColor.set(bodyCol);
+        wildlife.setColorAt(wi++, tmpColor);
+        for (const side of [-1, 1]) {
+          const wLen = isCrane ? 0.42 : 0.26;
+          dummy.position.set(px + Math.cos(yaw) * side * (wLen * 0.52), py + 0.02 + Math.sin(flap) * 0.08, pz - Math.sin(yaw) * side * (wLen * 0.52));
+          dummy.rotation.set(0, yaw, side * flap);
+          dummy.scale.set(wLen, 0.03, isCrane ? 0.16 : 0.11);
+          dummy.updateMatrix();
+          wildlife.setMatrixAt(wi, dummy.matrix);
+          tmpColor.set(wingCol);
+          wildlife.setColorAt(wi++, tmpColor);
+        }
+        birdCount++;
+      }
+    }
+
+    // 4. Strolling estate visitors in traditional kimono / yukata (with rain wagasa)
+    const vCount = game.sandbox
+      ? Math.min(VISITOR_MAX, active.lanterns.n > 0 ? Math.min(6, active.lanterns.n) : 0)
+      : ARENA_PATHS.length;
+    for (let i = 0; i < vCount && wi + 5 <= LIFE_MAX; i++) {
+      let px, pz, py, yaw;
+      if (!game.sandbox) {
+        const [x0, z0, x1, z1] = ARENA_PATHS[i];
+        const ph = i * 1.37;
+        const cyc = (tSec * 0.11 + ph) % 2;
+        const u = cyc <= 1 ? cyc : 2 - cyc;
+        const dir = cyc <= 1 ? 1 : -1;
+        px = x0 + (x1 - x0) * u;
+        pz = z0 + (z1 - z0) * u;
+        py = -0.5;
+        yaw = Math.atan2((x1 - x0) * dir, (z1 - z0) * dir);
+      } else {
+        const a = active.lanterns[(i * 3) % active.lanterns.n];
+        const dx = a.x - fx, dz = a.z - fz;
+        if (dx * dx + dz * dz > 900) continue;
+        const ph = i * 2.1;
+        const ang = tSec * 0.34 + ph;
+        const rad = 1.6 + (i % 3) * 0.7;
+        px = a.x + Math.cos(ang) * rad;
+        pz = a.z + Math.sin(ang) * rad;
+        py = a.gy;
+        yaw = Math.atan2(-Math.sin(ang), Math.cos(ang));
+      }
+      const stepBob = Math.abs(Math.sin(tSec * 5.2 + i * 2.3)) * 0.045;
+      // Kimono robe body
+      dummy.position.set(px, py + 0.34 + stepBob, pz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(0.28, 0.64, 0.24);
+      dummy.updateMatrix();
+      wildlife.setMatrixAt(wi, dummy.matrix);
+      tmpColor.set(KIMONO_COL[i % KIMONO_COL.length]);
+      wildlife.setColorAt(wi++, tmpColor);
+      // Obi waist sash
+      dummy.position.set(px, py + 0.36 + stepBob, pz);
+      dummy.scale.set(0.30, 0.12, 0.26);
+      dummy.updateMatrix();
+      wildlife.setMatrixAt(wi, dummy.matrix);
+      tmpColor.set(OBI_COL[i % OBI_COL.length]);
+      wildlife.setColorAt(wi++, tmpColor);
+      // Head
+      dummy.position.set(px, py + 0.78 + stepBob, pz);
+      dummy.scale.set(0.22, 0.22, 0.22);
+      dummy.updateMatrix();
+      wildlife.setMatrixAt(wi, dummy.matrix);
+      tmpColor.set("#f3d2b3");
+      wildlife.setColorAt(wi++, tmpColor);
+      // Dark hair cap / bun
+      dummy.position.set(px, py + 0.90 + stepBob, pz);
+      dummy.scale.set(0.24, 0.10, 0.24);
+      dummy.updateMatrix();
+      wildlife.setMatrixAt(wi, dummy.matrix);
+      tmpColor.set("#1f1b18");
+      wildlife.setColorAt(wi++, tmpColor);
+      // Traditional wagasa paper parasol in rain/snow
+      if (needParasol) {
+        dummy.position.set(px + 0.06, py + 1.10 + stepBob, pz);
+        dummy.rotation.set(0.12, yaw, 0.10);
+        dummy.scale.set(0.68, 0.08, 0.68);
+        dummy.updateMatrix();
+        wildlife.setMatrixAt(wi, dummy.matrix);
+        tmpColor.set(PARASOL_COL[i % PARASOL_COL.length]);
+        wildlife.setColorAt(wi++, tmpColor);
+      }
+      peopleCount++;
+    }
+
+    wildlife.count = wi;
+    if (wildlife.instanceColor) wildlife.instanceColor.needsUpdate = true;
+    wildlife.instanceMatrix.needsUpdate = true;
+    stats.frogs = frogCount;
+    stats.birds = birdCount;
+    stats.people = peopleCount;
+    stats.wildlife = wi;
+
     // --- pond as ambient light ---------------------------------------------------
     // The koi pond is the garden's light show after dark: emissive water lifts
     // on clear/firefly nights, mirrors the sky when wet, keeps a faint glow
@@ -397,7 +623,7 @@ export function createGardenRig(THREE, ctx) {
   return {
     update,
     debug: () => ({ ...stats }),
-    mats: [matKoi, matRipple, matBamboo, matFlame, matCap, matPetal, matFly],
-    meshes: { koi, ripples, bamboo, flames, caps, petals, flies },
+    mats: [matKoi, matRipple, matBamboo, matFlame, matCap, matPetal, matFly, matLife],
+    meshes: { koi, ripples, bamboo, flames, caps, petals, flies, wildlife },
   };
 }

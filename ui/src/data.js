@@ -38,18 +38,35 @@ const THEME_REGISTRY = {
     audio: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
   },
   GARDEN: {
-    // worm#55 Zen garden identity: muted moss-and-stone base with saturated
-    // accents (Phantom Blade Zero principle) — torii vermillion border, koi
-    // orange food, lantern-amber fill light, sakura chrome accent. Dark rainy
-    // grounds so the accents (and the weather) carry the mood.
-    palette: { bg: "#0d1310", grid: "#1d2b21", head: "#4ade80", body: "#15803d", food: "#fb923c", rock: "#6d7a72", border: "#e34234" },
-    atmosphere: { fog: 0.018, sun: "#d7e5dc", sunI: 0.95, amb: "#16241c", ambI: 0.62, fill: "#f59e0b", fillI: 0.30, motes: "petals" },
-    chrome: { bg: "#0d1310", panel: "rgba(16,26,20,0.74)", inset: "rgba(6,12,8,0.55)", border: "rgba(109,122,114,0.22)", text: "#d9e5dc", dim: "#8aa08e", strong: "#f4faf5", accent: "#e34234", accent2: "#f9a8d4", onAccent: "#fff5f0", overlay: "rgba(9,14,11,0.76)" },
+    // worm#55 Zen garden identity: Minecraft/voxel-native Kyoto garden with
+    // legible misty daylight, moss-and-stone base, vermillion torii, sakura
+    // blush, warm stone-lantern amber, and a smooth rounded koi-spirit worm.
+    wormStyle: "smooth",
+    palette: { bg: "#16221e", grid: "#364f3b", head: "#f6eee0", body: "#56a082", food: "#f97316", rock: "#7a867e", border: "#d94336" },
+    atmosphere: { fog: 0.015, sun: "#eef5ea", sunI: 1.24, amb: "#31463b", ambI: 0.80, fill: "#f5b041", fillI: 0.34, motes: "petals" },
+    chrome: { bg: "#121c18", panel: "rgba(20,33,26,0.78)", inset: "rgba(9,16,12,0.55)", border: "rgba(138,160,142,0.24)", text: "#dde9df", dim: "#8ea693", strong: "#f6fbf7", accent: "#d94336", accent2: "#f9a8d4", onAccent: "#fff7f2", overlay: "rgba(11,18,14,0.78)" },
     fruits: ["berry", "apple"],
-    audio: { synth: "pluck", scale: [0, 2, 4, 7, 9], base: "C4", fx: { rev: 0.4, del: 0.05 }, death: "pluckDown" },
-    // Feel target (Dusk): rainy garden solitude — the garden looks best in the
-    // rain. Sakura petals ride along as the signature particle regardless.
+    audio: { synth: "lofiKoto", scale: [0, 2, 5, 7, 9], base: "D4", fx: { rev: 0.52, del: 0.18 }, death: "pluckDown" },
+    // Feel target: rainy garden solitude — the garden looks best in the rain,
+    // with drifting sakura petals riding along.
     weatherHint: "RAIN",
+    // Feature-flagged weather roster: gates off cyber/apocalyptic weathers
+    // (EERIE, METEORS, AURORA, EMBERFALL, LAVARAIN, ASHFALL, HURRICANE) that
+    // bleed cyberpunk cyan/magenta or don't belong in a contemplative garden.
+    weatherSupport: ["RAIN", "PETALS", "CLEAR", "FOG", "WETFOG", "STORM", "SNOW", "SNOWSTORM", "FIREFLIES"],
+    // Theme-scoped weather lighting/fog overrides so shared weathers keep
+    // authentic Japanese-garden color harmony instead of CYBER neon tints.
+    weatherOverrides: {
+      RAIN:      { fogColor: "#14201c", colorBlend: 0.35, lightTint: "#c8dcd4", lightBlend: 0.25, fillTint: "#f5a623", fillBlend: 0.35, sheenKey: "wet" },
+      STORM:     { fogColor: "#0e1718", colorBlend: 0.55, lightTint: "#9fb5c2", lightBlend: 0.45, fillTint: "#f59e0b", fillBlend: 0.30, lightMul: 0.72, sheenKey: "wet" },
+      FOG:       { fogColor: "#1e2c26", colorBlend: 0.65, lightTint: "#cbd9d0", lightBlend: 0.40, fillTint: "#f5b041", fillBlend: 0.25, lightMul: 0.68, decorFog: true },
+      WETFOG:    { fogColor: "#1a2824", colorBlend: 0.58, lightTint: "#bfd2cb", lightBlend: 0.38, fillTint: "#f5b041", fillBlend: 0.30, lightMul: 0.74, decorFog: true },
+      SNOW:      { fogColor: "#1a2530", colorBlend: 0.48, lightTint: "#e8f2fc", lightBlend: 0.52, fillTint: "#f5b041", fillBlend: 0.22, lightMul: 1.15 },
+      SNOWSTORM: { fogColor: "#1d2936", colorBlend: 0.62, lightTint: "#eef6ff", lightBlend: 0.68, fillTint: "#dbeafe", fillBlend: 0.45, lightMul: 1.12 },
+      PETALS:    { fogColor: "#241d22", colorBlend: 0.24, lightTint: "#fff0f4", lightBlend: 0.32, fillTint: "#f9a8d4", fillBlend: 0.35, lightMul: 1.08, capColor: "#fbcfe8", capEmissive: "#f9a8d4", capEmissiveI: 0.14, sheenKey: "gardenPetals" },
+      FIREFLIES: { fogColor: "#0f1a16", colorBlend: 0.55, lightTint: "#8fb89e", lightBlend: 0.32, fillTint: "#fbbf24", fillBlend: 0.58, lightMul: 0.62, rainColor: "#fde68a", sheenKey: "gardenFireflies" },
+      CLEAR:     { fogColor: "#1b2922", colorBlend: 0.18, lightTint: "#fff2d6", lightBlend: 0.22, fillTint: "#f5b041", fillBlend: 0.35, lightMul: 1.08 },
+    },
   },
   VOLCANO: {
     palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
@@ -212,13 +229,11 @@ const SANDBOX_SKINS = {
     phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
   MATRIX: { checkerDim: 0.74, traceTile: "#14532d", solidDim: 0.58, blockTint: 0.92, glowProps: true, headLight: 2.5,
     phase: { mode: "dissolve", color: "#4ade80", wire: "#16a34a", shard: "#bef264", coreOpacity: 0.38, wireOpacity: 0.5, flickerHz: 14, jitter: 0.1, shards: 3, bodyDim: 0.6 } },
-  GARDEN: { checkerDim: 0.92, traceTile: null, solidDim: 0.68, blockTint: 0.82, glowProps: false, headLight: 0,
-    // worm#55 Zen-garden strata: WATER = koi-pond basins (dark water slabs +
-    // koi + rain ripples ride them), TERRACE = raised moss beds. The renderer's
-    // garden pass reads these bands (sandbox.js bandAt) for water, bridges,
-    // raked-sand rows and moss tinting.
-    groundY: { water: -0.16, base: 0, terrace: 0.24, waterPct: 9, terracePct: 14 },
-    phase: { mode: "rustle", color: "#86efac", wire: null, shard: "#4ade80", coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.75 } },
+  GARDEN: { checkerDim: 0.94, traceTile: null, solidDim: 0.76, blockTint: 0.90, glowProps: false, headLight: 0,
+    // worm#55 Zen-garden strata: WATER = contiguous koi-pond basins (dark water
+    // slabs + koi + rain ripples ride them), TERRACE = raised moss hills.
+    groundY: { water: -0.18, base: 0, terrace: 0.28, waterPct: 16, terracePct: 20 },
+    phase: { mode: "rustle", color: "#a7f3d0", wire: null, shard: "#6ee7b7", coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.78 } },
   VOLCANO: { checkerDim: 0.76, traceTile: "#7c2d12", solidDim: 0.56, blockTint: 0.95, glowProps: true, headLight: 2.0,
     phase: { mode: "ember", color: "#fb923c", wire: null, shard: "#facc15", coreOpacity: 0.36, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.65 } },
   ARCTIC: { checkerDim: 0.9, traceTile: null, solidDim: 0.66, blockTint: 0.85, glowProps: false, headLight: 0,
@@ -523,4 +538,37 @@ const WORLD_CUES = [
   [/rain|drizzle|shower|sprinkle|precip|wet season/i, "weather", "RAIN"],
 ];
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS };
+// Theme weather feature flags & resolution helpers.
+// Themes without `weatherSupport` accept every weather (CYBER and legacy
+// themes stay untouched). Themes with `weatherSupport` gate unsupported
+// weathers cleanly and can ship per-weather lighting/fog overrides.
+function isWeatherSupported(themeId, weatherId) {
+  const t = THEME_REGISTRY[themeId];
+  if (!t || !Array.isArray(t.weatherSupport)) return true;
+  return t.weatherSupport.includes(weatherId);
+}
+function resolveThemeWeather(themeId, weatherId) {
+  if (isWeatherSupported(themeId, weatherId)) return weatherId;
+  const t = THEME_REGISTRY[themeId];
+  if (t && t.weatherHint && isWeatherSupported(themeId, t.weatherHint)) return t.weatherHint;
+  if (t && Array.isArray(t.weatherSupport) && t.weatherSupport.length) return t.weatherSupport[0];
+  return "CLEAR";
+}
+const _effectiveWeatherCache = new Map();
+function effectiveWeather(themeId, weatherId) {
+  const resolved = resolveThemeWeather(themeId, weatherId);
+  const key = themeId + "|" + resolved;
+  const hit = _effectiveWeatherCache.get(key);
+  if (hit) return hit;
+  const base = WEATHER_REGISTRY[resolved] || WEATHER_REGISTRY.CLEAR;
+  const ov = THEME_REGISTRY[themeId] && THEME_REGISTRY[themeId].weatherOverrides && THEME_REGISTRY[themeId].weatherOverrides[resolved];
+  const merged = ov ? { ...base, ...ov } : base;
+  _effectiveWeatherCache.set(key, merged);
+  return merged;
+}
+function wormStyleOf(themeId) {
+  const t = THEME_REGISTRY[themeId];
+  return (t && t.wormStyle) || "blocky";
+}
+
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf };
