@@ -325,10 +325,10 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     if (dynCloudMode === 1) {
       // AURORA: bold cyan <-> magenta breathing across cloud decks & ring
       const breath = 0.5 + 0.5 * Math.sin(tSec * 0.65);
-      _cBodyA.set("#0e3a52");
-      _cBodyB.set("#44123c");
+      _cBodyA.set("#0e415c");
+      _cBodyB.set("#6b1654");
       _cA.set("#22d3ee");
-      _cB.set("#ec4899");
+      _cB.set("#ff2a9d");
       for (let di = 0; di < DECKS.length; di++) {
         bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.12);
       }

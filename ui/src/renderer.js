@@ -4105,15 +4105,15 @@ import { createPostFx } from './postfx.js';
             auroraR.target.position.set(fx, 0, fz);
             if (isCyber) {
               auroraL.color.set(0x22d3ee);
-              auroraR.color.set(0xec4899);
-              dynColA.set(0x07263b); dynColB.set(0x320a2c);
+              auroraR.color.set(0xff2a9d);
+              dynColA.set(0x072b42); dynColB.set(0x560e42);
             } else {
               auroraL.color.set(0x10b981);
               auroraR.color.set(0xa855f7);
-              dynColA.set(0x062920); dynColB.set(0x240d38);
+              dynColA.set(0x062920); dynColB.set(0x2f104a);
             }
-            auroraL.intensity = 1.65 + 1.55 * breath;
-            auroraR.intensity = 1.65 + 1.55 * (1 - breath);
+            auroraL.intensity = 1.75 + 1.65 * breath;
+            auroraR.intensity = 1.85 + 1.85 * (1 - breath);
             // Breathe scene atmosphere + fog so zoomed-in play feels alive
             if (!tune.fogColor) {
               dynColMix.copy(dynColA).lerp(dynColB, breath);
@@ -4123,22 +4123,22 @@ import { createPostFx } from './postfx.js';
             }
             if (!tune.ambColor) {
               dynColA.set(isCyber ? 0x38bdf8 : 0x34d399);
-              dynColB.set(isCyber ? 0xf472b6 : 0xc084fc);
+              dynColB.set(isCyber ? 0xff4db8 : 0xc084fc);
               ambient.color.copy(dynColA).lerp(dynColB, breath);
             }
-            // Subtle breathing emissive across streets & buildings
-            dynColA.set(isCyber ? 0x0e7490 : 0x047857);
-            dynColB.set(isCyber ? 0x9d174d : 0x6b21a8);
+            // Bold breathing emissive across streets & buildings (both Arena & Sandbox)
+            dynColA.set(isCyber ? 0x0891b2 : 0x047857);
+            dynColB.set(isCyber ? 0xd91c7a : 0x7e22ce);
             dynColMix.copy(dynColA).lerp(dynColB, breath);
-            const eBreath = 0.16 + 0.16 * (0.5 + 0.5 * Math.sin(tSec * 1.3));
+            const eBreath = 0.22 + 0.20 * (0.5 + 0.5 * Math.sin(tSec * 1.3));
             matGround.emissive.copy(dynColMix);
             matGround.emissiveIntensity = eBreath;
             matHorizon.emissive.copy(dynColMix);
-            matHorizon.emissiveIntensity = eBreath * 0.65;
+            matHorizon.emissiveIntensity = eBreath * 0.72;
             matSand.emissive.copy(dynColMix);
-            matSand.emissiveIntensity = eBreath * 0.85;
+            matSand.emissiveIntensity = eBreath * 1.05;
             wetFill.color.copy(isCyber ? dynColA.set(0x22d3ee) : dynColA.set(0x10b981))
-              .lerp(isCyber ? dynColB.set(0xec4899) : dynColB.set(0xa855f7), 1 - breath);
+              .lerp(isCyber ? dynColB.set(0xff2a9d) : dynColB.set(0xa855f7), 1 - breath);
           } else if (aw.fireflyGlow) {
             // Moody twilight bathed in warm pulsing golden firefly glow
             const pulseL = 0.5 + 0.5 * Math.sin(tSec * 1.15);
@@ -4149,11 +4149,11 @@ import { createPostFx } from './postfx.js';
             auroraR.target.position.set(fx, 0, fz);
             auroraL.color.set(0xfde047);
             auroraR.color.set(0xf59e0b);
-            auroraL.intensity = 1.05 + 0.55 * pulseL;
-            auroraR.intensity = 0.85 + 0.45 * pulseR;
-            const ePulse = 0.12 + 0.08 * pulseL;
+            auroraL.intensity = 1.25 + 0.65 * pulseL;
+            auroraR.intensity = 1.00 + 0.55 * pulseR;
+            const ePulse = 0.18 + 0.11 * pulseL;
             matGround.emissiveIntensity = ePulse;
-            matSand.emissiveIntensity = ePulse * 0.8;
+            matSand.emissiveIntensity = ePulse * 0.9;
           } else if (aw.emberFurnace) {
             // Smoldering volcanic furnace flicker across opposing building faces
             const flick = 0.5 + 0.5 * Math.sin(tSec * 5.8) * Math.cos(tSec * 2.9);
@@ -4164,11 +4164,11 @@ import { createPostFx } from './postfx.js';
             auroraR.target.position.set(fx, 0, fz);
             auroraL.color.set(0xff6a2a);
             auroraR.color.set(0xef4444);
-            auroraL.intensity = 1.55 + 0.75 * flick;
-            auroraR.intensity = 1.15 + 0.55 * flick2;
-            const eFlick = 0.20 + 0.13 * flick;
+            auroraL.intensity = 1.85 + 0.85 * flick;
+            auroraR.intensity = 1.35 + 0.65 * flick2;
+            const eFlick = 0.26 + 0.14 * flick;
             matGround.emissiveIntensity = eFlick;
-            matSand.emissiveIntensity = eFlick * 0.85;
+            matSand.emissiveIntensity = eFlick * 0.92;
           } else if (aw.meteorLoom) {
             // Majora's Mask looming molten sky-light: shines from the northwest
             // burning rock and intensifies as it slowly approaches the city.
