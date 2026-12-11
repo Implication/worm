@@ -291,6 +291,10 @@ export function resolveSlotState(seed, arch, sx, sy, entries) {
     }
   }
 
+  if (structure) {
+    structure = { ...structure, damaged };
+  }
+
   return { structure, coat, damaged, constructed };
 }
 
@@ -325,14 +329,13 @@ export function nearestStructureSlot(seed, arch, x, y, radius, entries) {
   const sy0 = Math.floor((y - r) / S), sy1 = Math.floor((y + r) / S);
   for (let sy = sy0; sy <= sy1; sy++) {
     for (let sx = sx0; sx <= sx1; sx++) {
-      const plan = slotPlan(seed, sx, sy, a);
+      // When entries are provided, resolve the slot through the ledger fold so
+      // both CONSTRUCT-ed buildings in originally empty slots are found and
+      // COLLAPSE-d slots are skipped.
+      const plan = entries
+        ? resolveSlotState(seed, a, sx, sy, entries).structure
+        : slotPlan(seed, sx, sy, a);
       if (!plan) continue;
-      if (entries) {
-        // Live-structure check: the slot must still resolve to a structure
-        // after the fold (a COLLAPSED slot is not a valid damage target).
-        const st = resolveSlotState(seed, a, sx, sy, entries);
-        if (!st.structure) continue;
-      }
       // Chebyshev distance from (x, y) to the structure's footprint rect.
       const dx = Math.max(plan.ax - x, x - (plan.ax + plan.fw - 1), 0);
       const dy = Math.max(plan.ay - y, y - (plan.ay + plan.fh - 1), 0);
@@ -398,7 +401,7 @@ export function createWorldLedger(opts = {}) {
     const key = sx + "," + sy;
     let st = cache.slots.get(key);
     if (!st) {
-      st = resolveSlotState(s, a, sx, sy, entries);
+      st = resolveSlotState(s, a, sx, sy, bySlot.get(key) || []);
       cache.slots.set(key, st);
     }
     return st;
@@ -447,6 +450,11 @@ export function createWorldLedger(opts = {}) {
         if (!m) continue;
         m.seq = seq++;
         entries.push(m);
+      }
+      if (entries.length > cap) {
+        entries.splice(0, entries.length - cap);
+      }
+      for (const m of entries) {
         const key = m.sx + "," + m.sy;
         if (!bySlot.has(key)) bySlot.set(key, []);
         bySlot.get(key).push(m);

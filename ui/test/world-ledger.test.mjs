@@ -501,3 +501,41 @@ test("acceptance: CRASH_SITE records lore but never stamps terrain (worm#106)", 
   assert.equal(cellSolid(SEED, -28, 20, chron), cellSolid(SEED, -28, 20),
     "merged-PR anchor no longer raises a monument");
 });
+
+test("structureAt propagates damaged flag for renderer dimming and beacon drop", () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const { sx, sy } = findEmptySlot(CYBER);
+  ledger.append(makeMutation("CONSTRUCT", sx, sy, { bp: "tier-tower" }));
+  const p = ledger.slotState(SEED, CYBER, sx, sy).structure;
+  assert.equal(ledger.structureAt(SEED, CYBER, p.ax, p.ay)?.damaged, false);
+
+  ledger.append(makeMutation("DAMAGE", sx, sy, { amount: 1 }));
+  assert.equal(ledger.structureAt(SEED, CYBER, p.ax, p.ay)?.damaged, true);
+
+  ledger.append(makeMutation("REPAIR", sx, sy, {}));
+  assert.equal(ledger.structureAt(SEED, CYBER, p.ax, p.ay)?.damaged, false);
+});
+
+test("nearestStructureSlot finds CONSTRUCT-ed buildings in originally empty slots", () => {
+  const { sx, sy } = findEmptySlot(CYBER);
+  const entries = [makeMutation("CONSTRUCT", sx, sy, { bp: "tier-tower" })];
+  const constructed = resolveSlotState(SEED, CYBER, sx, sy, entries).structure;
+  assert.ok(constructed, "empty slot resolved to a constructed building");
+
+  const hit = nearestStructureSlot(SEED, CYBER, constructed.ax, constructed.ay, 0, entries);
+  assert.ok(hit, "nearestStructureSlot must find ledger-constructed buildings");
+  assert.equal(hit.sx, sx);
+  assert.equal(hit.sy, sy);
+  assert.equal(hit.dist, 0);
+});
+
+test("restore enforces ledger capacity when stored log exceeds cap", () => {
+  const storage = memStorage();
+  const big = createWorldLedger({ storage, capacity: 10 });
+  for (let i = 0; i < 8; i++) {
+    big.append(makeMutation("COAT", i + 2, 2, { surface: "snow", depth: 0.5 }));
+  }
+  const small = createWorldLedger({ storage, capacity: 3 });
+  assert.equal(small.list().length, 3, "restore trims persisted entries to capacity");
+  assert.equal(small.list()[0].sx, 7, "keeps newest entries on restore trim");
+});

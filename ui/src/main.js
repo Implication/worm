@@ -551,8 +551,11 @@ document.getElementById("btn-chronicle").addEventListener("click", () => {
 document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
   sfx.play("ui");
   const n = game.chron.clear();
+  const m = game.ledger ? game.ledger.clear() : 0;
   updateChroniclePanel();
-  showToast(n ? `Chronicle reset — ${n} play event${n === 1 ? "" : "s"} cleared (PR monuments kept)` : "Chronicle already clear — PR monuments kept");
+  showToast((n || m)
+    ? `History reset — ${n} chronicle event${n === 1 ? "" : "s"} & ${m} world mutation${m === 1 ? "" : "s"} cleared`
+    : "History already clear");
 });
 syncChronicleBtn();
 
@@ -912,7 +915,7 @@ window.__chronicleAdd = (kind, x, y, data) => {
   return stored ? { appended: true, id: stored.id, seq: stored.seq } : { appended: false, reason: "duplicate id" };
 };
 window.__chronicleWorld = (x, y) => ({
-  base: cellAt(game.seed, x, y, null, game.env.obstacles, game.arch, game.ledger),
+  base: cellAt(game.seed, x, y, null, game.env.obstacles, game.arch),
   mutated: cellAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch, game.ledger),
   overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
   ledger: game.ledger.slotState(game.seed, game.arch, Math.floor(x / game.arch.slot), Math.floor(y / game.arch.slot)),

@@ -1224,13 +1224,19 @@ function drawGame(ts = 0) {
     // reclaim patches) are retired; only the boulevard remains.
     for (const ev of game.chron.events()) {
       if (ev.kind !== "HIGH_SCORE" || !ev.data.trail || ev.data.trail.length < 2) continue;
+      ctx.save();
       ctx.strokeStyle = "#ffd166";
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ev.data.trail.forEach((p, i) => i === 0 ? ctx.moveTo(p.x + 0.5, p.y + 0.5) : ctx.lineTo(p.x + 0.5, p.y + 0.5));
+      ev.data.trail.forEach((p, i) => {
+        const px = (p.x - vx + 0.5) * cellSize;
+        const py = (p.y - vy + 0.5) * cellSize;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.restore();
     }
   }
 
