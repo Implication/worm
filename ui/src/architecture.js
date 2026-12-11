@@ -199,6 +199,30 @@ export const ARCH_REGISTRY = {
     // read this to mount the dense voxel kit, koi, flora, wildlife, people & ripples.
     garden: { style: "zen" },
   },
+  VOLCANO: {
+    id: "VOLCANO", slot: 5, salt: 0x54ff1037, landmarkPct: 4, structurePct: 76, basePct: 0,
+    volcano: { style: "archipelago" },
+    structures: [
+      bp("basalt-stack", [[2,2],[1,2],[1,1]], 0.7, 2.2, [2,4], ["basalt-stack"], 7),
+      bp("fumarole", [[1,1],[2,2]], 0.5, 1.1, [1,2], ["fumarole"], 4),
+      bp("stilt-hut", [[2,2],[3,2]], 2, 2.8, [1,1], ["stilt-hut"], 5),
+      bp("onsen-hut", [[3,3]], 2.2, 2.9, [1,1], ["onsen-hut"], 3),
+      bp("lookout", [[2,2]], 3.4, 4.6, [2,3], ["lookout"], 2),
+      bp("lava-arch", [[4,1],[1,3]], 2.6, 3.8, [1,1], ["lava-arch"], 3),
+      bp("palm-grove", [[2,2],[1,2]], 1.6, 3, [1,1], ["palm-grove"], 6),
+      bp("torch-post", [[1,1]], 1, 1.5, [1,1], ["torch-post"], 3),
+    ],
+    landmarks: [
+      bp("caldera-cone", [[5,5],[4,4]], 3.8, 6.2, [6,8], ["caldera-cone"], 3),
+      bp("lighthouse", [[2,2]], 5.2, 7.2, [3,4], ["lighthouse"], 2, true),
+    ],
+    placements: [
+      { ax: -6, ay: -12, bp: "caldera-cone", h: 6.6 },
+      { ax: 7, ay: -6, bp: "lookout" }, { ax: -9, ay: 2, bp: "lava-arch" },
+      { ax: 4, ay: 5, bp: "onsen-hut" }, { ax: -13, ay: -6, bp: "lighthouse" },
+    ],
+    props: { salt: 0x24107abe, pct: 0, mix: [[2,0]], heightScale: 1 },
+  },
   DEFAULT: DEFAULT_SPEC,
 };
 
@@ -246,7 +270,8 @@ function normalizeProps(p, fallback) {
 export function resolveArchitecture(themeId, override) {
   let base = ARCH_REGISTRY[themeId] || ARCH_REGISTRY.DEFAULT;
   // An override that is a known spec id swaps the whole base spec.
-  if (typeof override === "string" && ARCH_REGISTRY[override]) base = ARCH_REGISTRY[override];
+  if (typeof override === "string" && ARCH_REGISTRY[override] &&
+      (override !== "VOLCANO" || themeId === "VOLCANO")) base = ARCH_REGISTRY[override];
   // Merge: a partial object override deep-merges over the base (props too).
   const merged = { ...base };
   if (override && typeof override === "object") {
@@ -298,6 +323,8 @@ export function resolveArchitecture(themeId, override) {
     placements,
     cityLife,
     garden,
+    ...(themeId === "VOLCANO" && merged.volcano?.style === "archipelago"
+      ? { volcano: { style: "archipelago" } } : {}),
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
   };
 }

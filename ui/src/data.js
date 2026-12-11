@@ -70,12 +70,24 @@ const THEME_REGISTRY = {
     },
   },
   VOLCANO: {
-    palette: { bg: "#140906", grid: "#2a120c", head: "#fb923c", body: "#dc2626", food: "#facc15", rock: "#57534e", border: "#f97316" },
-    atmosphere: { fog: 0.018, sun: "#fb923c", sunI: 1.05, amb: "#39100a", ambI: 0.60, fill: "#dc2626", fillI: 0.30, motes: "embers" },
-    chrome: { bg: "#140906", panel: "rgba(42,16,9,0.72)", inset: "rgba(12,4,2,0.55)", border: "rgba(251,146,60,0.16)", text: "#f3ddd2", dim: "#bd8a72", strong: "#fff7ed", accent: "#fb923c", accent2: "#facc15", onAccent: "#1c0a02", overlay: "rgba(12,4,2,0.74)" },
-    fruits: ["star", "cherry"],
-    audio: { synth: "membrane", scale: [0, 3, 5, 7, 10], base: "C2", fx: { rev: 0.2, del: 0.1 }, death: "rumble" },
+    buildingCutaway: true,
+    palette: { bg: "#191a2a", grid: "#35303a", head: "#e69960", body: "#514554", food: "#fde68a", rock: "#74534b", border: "#dd784b" },
+    atmosphere: { fog: 0.015, sun: "#ffdfc4", sunI: 1.32, amb: "#586b83", ambI: 0.96, fill: "#f69b61", fillI: 0.56, motes: "embers" },
+    chrome: { bg: "#141218", panel: "rgba(34,31,38,0.86)", inset: "rgba(12,15,23,0.65)", border: "rgba(245,173,112,0.3)", text: "#f2e7db", dim: "#c4b4af", strong: "#fff6e2", accent: "#fbbf59", accent2: "#f28d72", onAccent: "#211923", overlay: "rgba(20,18,24,0.8)" },
+    fruits: ["amberFig", "sunstone"],
+    audio: { synth: "tideDrum", scale: [0, 3, 5, 7, 10], base: "A2", fx: { rev: 0.32, del: 0.08 }, death: "pluckDown" },
     weatherHint: "EMBERFALL",
+    weatherSupport: ["CLEAR", "EMBERFALL", "ASHFALL", "LAVARAIN", "FOG", "RAIN", "STORM", "EERIE"],
+    weatherOverrides: {
+      CLEAR: { wind: 0.38, fogColor: "#302539", colorBlend: 0.22 },
+      EMBERFALL: { fogColor: "#442936", colorBlend: 0.52, fillTint: "#fbbf59", lightTint: "#f8cfaa", rainColor: "#fbbf59", lightMul: 1.04, wind: 1.5 },
+      ASHFALL: { fogColor: "#514859", colorBlend: 0.65, rainColor: "#b9b2c8", wind: 0.85, decorFog: true },
+      LAVARAIN: { fogColor: "#542a2c", colorBlend: 0.6, rainColor: "#f5a34e", fillTint: "#f59e0b", fillBlend: 0.75, wind: 1.2 },
+      FOG: { fogColor: "#495254", colorBlend: 0.68, lightTint: "#ede5be", lightBlend: 0.38, decorFog: true },
+      RAIN: { fogColor: "#173043", colorBlend: 0.5, wind: 1.2, sheenKey: "wet" },
+      STORM: { fogColor: "#22233d", colorBlend: 0.62, wind: 3.6, sheenKey: "wet", lightMul: 0.8 },
+      EERIE: { brokenCity: false, fogColor: "#263234", fogMul: 2.25, fillTint: "#f6a969", lightTint: "#aaccca", lightMul: 0.62, vignette: 0.37 },
+    },
   },
   ARCTIC: {
     palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
@@ -235,7 +247,8 @@ const SANDBOX_SKINS = {
     // slabs + koi + rain ripples ride them), TERRACE = raised moss hills.
     groundY: { water: -0.18, base: 0, terrace: 0.28, waterPct: 16, terracePct: 20 },
     phase: { mode: "rustle", color: "#a7f3d0", wire: null, shard: "#6ee7b7", coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.78 } },
-  VOLCANO: { checkerDim: 0.76, traceTile: "#7c2d12", solidDim: 0.56, blockTint: 0.95, glowProps: true, headLight: 2.0,
+  VOLCANO: { checkerDim: 0.85, traceTile: "#5a3b30", solidDim: 0.76, blockTint: 0.95, glowProps: false, headLight: 2.0,
+    groundY: { style: "archipelago", water: -0.23, magma: -0.1, base: 0, terrace: 0.32, waterPct: 39, terracePct: 38 },
     phase: { mode: "ember", color: "#fb923c", wire: null, shard: "#facc15", coreOpacity: 0.36, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.65 } },
   ARCTIC: { checkerDim: 0.9, traceTile: null, solidDim: 0.66, blockTint: 0.85, glowProps: false, headLight: 0,
     phase: { mode: "shatter", color: "#7dd3fc", wire: "#e0f2fe", shard: "#f0f9ff", coreOpacity: 0.3, wireOpacity: 0.45, flickerHz: 10, jitter: 0.12, shards: 3, bodyDim: 0.7 } },
@@ -363,6 +376,8 @@ const DREAM_REGISTRY = {
 const DREAM_MOODS = Object.fromEntries(Object.entries(DREAM_REGISTRY).map(([k, v]) => [k, v.mood]));
 // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
 const FRUIT_SHAPES = {
+  amberFig: [[0.5,0.35,0.5,0,0.29,0,"food"], [0.38,0.16,0.38,0,0.52,0,"gold"], [0.19,0.13,0.19,0,0.65,0,"lite"], [0.21,0.06,0.14,0.11,0.73,0,"leaf"]],
+  sunstone: [[0.32,0.58,0.32,0,0.36,0,"food"], [0.18,0.14,0.18,0,0.72,0,"lite"], [0.18,0.34,0.18,-0.23,0.24,0.09,"gold"], [0.16,0.24,0.16,0.2,0.19,-0.12,"gold"]],
   apple:  [[0.52, 0.48, 0.52, 0, 0.30, 0, "food"], [0.30, 0.22, 0.30, 0.06, 0.58, 0.02, "lite"], [0.08, 0.18, 0.08, -0.02, 0.70, 0, "stem"], [0.18, 0.06, 0.12, 0.14, 0.68, 0, "leaf"]],
   cherry: [[0.30, 0.30, 0.30, -0.16, 0.24, 0.06, "food"], [0.28, 0.28, 0.28, 0.16, 0.26, -0.06, "lite"], [0.05, 0.26, 0.05, -0.10, 0.50, 0.02, "stem"], [0.05, 0.26, 0.05, 0.12, 0.52, -0.02, "stem"]],
   star:   [[0.26, 0.26, 0.26, 0, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, -0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0, 0.34, 0.21, "gold"], [0.15, 0.15, 0.15, 0, 0.34, -0.21, "gold"]],
