@@ -45,11 +45,11 @@ const STALE_PULL_MS = 45000;   // re-baseline breather before the next sweep
  * @property {number} seed
  * @property {number} minGapMs
  * @property {number} firstDelayMs
- * @property {(nowMs: number) => { fired: object|null, resolved: object|null, active: object|null, nextInMs: number, count: number }} tick
- * @property {(nowMs: number, id?: string) => { ok: boolean, reason?: string, fired?: object }} force
+ * @property {(nowMs: number) => { fired: Record<string, any>|null, resolved: Record<string, any>|null, active: Record<string, any>|null, nextInMs: number, count: number }} tick
+ * @property {(nowMs: number, id?: string) => { ok: boolean, reason?: string, fired?: Record<string, any> }} force
  * @property {(nowMs: number) => boolean} resolve
  * @property {(score: number, nowMs: number) => boolean} notifyScore
- * @property {(nowMs: number) => object} state
+ * @property {(nowMs: number) => Record<string, any>} state
  */
 
 /**
@@ -65,7 +65,7 @@ function createDreamScheduler(opts = {}) {
   const minGap = opts.minGapMs != null ? opts.minGapMs : 150000 + rng() * 150000;
   const ids = Object.keys(DREAM_REGISTRY);
 
-  /** @type {{ def: object, startsAt: number, endsAt: number } | null} */
+  /** @type {{ def: Record<string, any>, startsAt: number, endsAt: number } | null} */
   let active = null;
   let nextAt = firstDelay;      // absolute scheduler-time of the next sweep
   let lastEndedAt = -1;
