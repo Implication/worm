@@ -29,7 +29,8 @@ const CYBER_THEMES = ["CYBER", "MATRIX"];
 // whether voxel lightning strikes. Anything with flash:true gets bolts.
 const DRAMA = {
   STORM: 1.0, HURRICANE: 1.4, SNOWSTORM: 0.55, LAVARAIN: 0.7,
-  ASHFALL: 0.45, METEORS: 0.5, EMBERFALL: 0.3, RAIN: 0.25,
+  ASHFALL: 0.45, METEORS: 0.65, EMBERFALL: 0.45, PETALS: 0.35,
+  AURORA: 0.28, FIREFLIES: 0.18, RAIN: 0.25,
 };
 
 export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
@@ -202,6 +203,10 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   let boltPending = false, boltFlash = 0;
   let nextBoltAt = 1.2;
   const bolts = Array.from({ length: BOLT_POOL }, () => ({ active: false, t: 0, life: 0.5, segs: [] }));
+  // Preallocated per-frame scratch colors (zero allocations in update())
+  const _bc = new THREE.Color(), _cA = new THREE.Color(), _cB = new THREE.Color(), _cMix = new THREE.Color();
+  const _cBodyA = new THREE.Color(), _cBodyB = new THREE.Color();
+  let dynCloudMode = 0; // 0=static, 1=AURORA, 2=PETALS, 3=FIREFLIES, 4=EMBERFALL, 5=METEORS
 
   function applyLook() {
     const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
@@ -265,6 +270,14 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     dataRainVis = CYBER_THEMES.includes(game.env.theme) && rain > 0.15 && !dim;
     dataMat.color.set(pal.head || "#22d3ee");
     dataMat.opacity = 0.1 + 0.26 * rain;
+
+    // Dynamic breathing/animated cloud modes for scenic weather spectacles.
+    const wid = game.env.weather;
+    dynCloudMode = wid === "AURORA" ? 1
+      : wid === "PETALS" ? 2
+      : wid === "FIREFLIES" ? 3
+      : wid === "EMBERFALL" ? 4
+      : wid === "METEORS" ? 5 : 0;
   }
 
   function spawnBolt() {
@@ -306,14 +319,131 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     if (boltPending) { spawnBolt(); boltPending = false; }
     boltFlash = Math.max(0, boltFlash - dt * 3.2);
 
-    // Storm lightning lifts the whole cast: bodies brighten, underglow spikes.
-    for (let di = 0; di < DECKS.length; di++) {
-      bodyMats[di].color.copy(baseBody[di]);
-      const lift = f * 0.28 + boltFlash * 0.14;
-      if (lift) bodyMats[di].color.lerp(WHITE, lift);
+    // Storm lightning lifts the whole cast; scenic weathers breathe cloud
+    // bodies, underglows, crowns, and streaks in sync with the whole scene.
+    const tSec = ts * 0.001;
+    if (dynCloudMode === 1) {
+      // AURORA: refined cyan <-> magenta breathing matching CYBER's palette
+      const breath = 0.5 + 0.5 * Math.sin(tSec * 0.55);
+      _cBodyA.set("#0e2438");
+      _cBodyB.set("#281030");
+      _cA.set("#22d3ee");
+      _cB.set("#ec4899");
+      for (let di = 0; di < DECKS.length; di++) {
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.1);
+      }
+      for (let i = 0; i < clouds.length; i++) {
+        const split = 0.5 + 0.5 * Math.sin(clouds[i].a * 2.0 + tSec * 0.45);
+        _cMix.copy(_cA).lerp(_cB, split);
+        glowMesh.setColorAt(i, _cMix);
+        crownMesh.setColorAt(i, _cMix);
+      }
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+      glowMat.opacity = 0.36 + 0.16 * breath;
+      crownMat.opacity = 0.56 + 0.14 * breath;
+      streakMat.color.copy(_cA).lerp(_cB, 1 - breath);
+      streakMat.opacity = 0.24 + 0.10 * breath;
+    } else if (dynCloudMode === 2) {
+      // PETALS: soft sakura-pink clouds pulsing gently with wind gusts
+      const gust = 0.5 + 0.5 * Math.sin(tSec * 0.9);
+      _cBodyA.set("#301630");
+      _cBodyB.set("#4c1d45");
+      _cA.set("#f9a8d4");
+      _cB.set("#fbcfe8");
+      for (let di = 0; di < DECKS.length; di++) {
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, gust * 0.65 + di * 0.1);
+      }
+      for (let i = 0; i < clouds.length; i++) {
+        const wave = 0.5 + 0.5 * Math.sin(clouds[i].a * 1.5 + tSec * 0.7);
+        _cMix.copy(_cA).lerp(_cB, wave);
+        glowMesh.setColorAt(i, _cMix);
+        crownMesh.setColorAt(i, _cMix);
+      }
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+      glowMat.opacity = 0.42 + 0.16 * gust;
+      crownMat.opacity = 0.66 + 0.14 * gust;
+      streakMat.color.set("#fbcfe8");
+      streakMat.opacity = 0.28 + 0.12 * gust;
+    } else if (dynCloudMode === 3) {
+      // FIREFLIES (CYBER): twilight clouds tinted cyan/magenta with warm gold accents
+      const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.05);
+      _cBodyA.set("#101b30");
+      _cBodyB.set("#261233");
+      for (let di = 0; di < DECKS.length; di++) {
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, pulse * 0.7);
+      }
+      for (let i = 0; i < clouds.length; i++) {
+        const wave = 0.5 + 0.5 * Math.sin(tSec * 1.25 + clouds[i].phase);
+        if (i % 4 === 0) _cMix.set("#fde047").multiplyScalar(0.75 + 0.25 * wave);
+        else {
+          _cA.set("#22d3ee"); _cB.set("#ec4899");
+          _cMix.copy(_cA).lerp(_cB, (i & 1) ? wave : 1 - wave);
+        }
+        glowMesh.setColorAt(i, _cMix);
+        crownMesh.setColorAt(i, _cMix);
+      }
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+      glowMat.opacity = 0.42 + 0.20 * pulse;
+      crownMat.opacity = 0.58 + 0.16 * pulse;
+      streakMat.color.set("#22d3ee").lerp(_cB.set("#ec4899"), pulse);
+      streakMat.opacity = 0.24 + 0.14 * pulse;
+    } else if (dynCloudMode === 4) {
+      // EMBERFALL: dark volcanic clouds underlit with flickering furnace amber-red
+      const flick = 0.5 + 0.5 * Math.sin(tSec * 5.2) * Math.cos(tSec * 2.7);
+      _cBodyA.set("#210d09");
+      _cBodyB.set("#3f150a");
+      _cA.set("#ff5a1f");
+      _cB.set("#fb923c");
+      for (let di = 0; di < DECKS.length; di++) {
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, flick * 0.8);
+      }
+      for (let i = 0; i < clouds.length; i++) {
+        const wv = 0.5 + 0.5 * Math.sin(tSec * 3.4 + clouds[i].phase * 2.1);
+        _cMix.copy(_cA).lerp(_cB, wv);
+        glowMesh.setColorAt(i, _cMix);
+        crownMesh.setColorAt(i, _cMix);
+      }
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+      glowMat.opacity = 0.54 + 0.26 * flick;
+      crownMat.opacity = 0.68 + 0.20 * flick;
+      streakMat.color.set("#fb923c");
+      streakMat.opacity = 0.34 + 0.16 * flick;
+    } else if (dynCloudMode === 5) {
+      // METEORS (CYBER): dark cyber-indigo clouds underlit with cyan/magenta
+      // holographic glow matching the background rock landmark.
+      const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.4);
+      _cBodyA.set("#121226");
+      _cBodyB.set("#26112f");
+      _cA.set("#22d3ee");
+      _cB.set("#ec4899");
+      for (let di = 0; di < DECKS.length; di++) {
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, 0.4 + 0.35 * pulse);
+      }
+      for (let i = 0; i < clouds.length; i++) {
+        const wv = 0.5 + 0.5 * Math.sin(tSec * 1.2 + clouds[i].phase);
+        _cMix.copy(_cA).lerp(_cB, wv);
+        glowMesh.setColorAt(i, _cMix);
+        crownMesh.setColorAt(i, _cMix);
+      }
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+      glowMat.opacity = 0.44 + 0.16 * pulse;
+      crownMat.opacity = 0.60 + 0.14 * pulse;
+      streakMat.color.copy(_cA).lerp(_cB, pulse);
+      streakMat.opacity = 0.30 + 0.12 * pulse;
+    } else {
+      for (let di = 0; di < DECKS.length; di++) {
+        bodyMats[di].color.copy(baseBody[di]);
+        const lift = f * 0.28 + boltFlash * 0.14;
+        if (lift) bodyMats[di].color.lerp(WHITE, lift);
+      }
+      glowMat.opacity = baseGlowOp + f * 0.55 + boltFlash * 0.4;
+      crownMat.opacity = baseCrownOp + f * 0.4 + boltFlash * 0.35;
     }
-    glowMat.opacity = baseGlowOp + f * 0.55 + boltFlash * 0.4;
-    crownMat.opacity = baseCrownOp + f * 0.4 + boltFlash * 0.35;
     dataMesh.visible = dataRainVis;
 
     // Tangential drift + gentle bob; slab offsets ride the cloud's yaw.
@@ -356,7 +486,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     crownMesh.instanceMatrix.needsUpdate = true;
 
     // Beacon masts + blinking warning lights ride their clouds.
-    const bc = new THREE.Color();
     for (let i = 0; i < beaconClouds.length; i++) {
       const c = beaconClouds[i];
       const cx = Math.cos(c.a) * c.r, cz = Math.sin(c.a) * c.r;
@@ -373,7 +502,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       beaconMesh.setMatrixAt(i, dummy.matrix);
       // Sharp aviation-style pulse: mostly dark, snaps bright.
       const pulse = Math.sin(ts * 0.003 + c.blinkPhase) > 0.72 ? 1 : 0.12;
-      beaconMesh.setColorAt(i, bc.copy(boltColor).multiplyScalar(pulse));
+      beaconMesh.setColorAt(i, _bc.copy(boltColor).multiplyScalar(pulse));
     }
     mastMesh.instanceMatrix.needsUpdate = true;
     beaconMesh.instanceMatrix.needsUpdate = true;
@@ -403,7 +532,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
         else dummy.scale.set(0.13 * (0.5 + env * 0.5), s.len * 1.15, 0.13 * (0.5 + env * 0.5));
         dummy.updateMatrix();
         boltMesh.setMatrixAt(boltCount, dummy.matrix);
-        boltMesh.setColorAt(boltCount, bc.copy(boltColor).multiplyScalar(env * s.bright));
+        boltMesh.setColorAt(boltCount, _bc.copy(boltColor).multiplyScalar(env * s.bright));
         boltCount++;
       }
     }

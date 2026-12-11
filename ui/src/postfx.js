@@ -53,12 +53,12 @@ export const POSTFX_PROFILES = {
   EERIE: { bloomStrength: 0.62, bloomThreshold: 0.76, bloomRadius: 0.55, brightness: -0.02, contrast: 1.17, saturation: 0.5, tint: "#9db894", grain: 0.055, scanline: 0.045, vignette: 0.24, chromaticAberration: 0.0016 },
   // Fire/ash weathers: lower threshold so embers/lava/meteors glow harder.
   LAVARAIN: { bloomStrength: 0.75, bloomThreshold: 0.72, bloomRadius: 0.5, brightness: 0, contrast: 1.04, saturation: 1.02, tint: "#ffd9c4", grain: 0.012, scanline: 0, vignette: 0.06, chromaticAberration: 0 },
-  EMBERFALL: { bloomStrength: 0.7, bloomThreshold: 0.74, bloomRadius: 0.5, brightness: 0, contrast: 1.02, saturation: 1.03, tint: "#ffe3c9", grain: 0.01, scanline: 0, vignette: 0.03, chromaticAberration: 0 },
-  METEORS: { bloomStrength: 0.8, bloomThreshold: 0.7, bloomRadius: 0.55, brightness: 0, contrast: 1.05, saturation: 1.0, tint: "#ffd9c9", grain: 0.012, scanline: 0, vignette: 0.05, chromaticAberration: 0 },
+  EMBERFALL: { bloomStrength: 0.78, bloomThreshold: 0.70, bloomRadius: 0.54, brightness: 0, contrast: 1.05, saturation: 1.06, tint: "#ffdcc2", grain: 0.012, scanline: 0, vignette: 0.05, chromaticAberration: 0 },
+  METEORS: { bloomStrength: 0.78, bloomThreshold: 0.70, bloomRadius: 0.54, brightness: 0, contrast: 1.04, saturation: 1.06, tint: "#f0eaff", grain: 0.010, scanline: 0, vignette: 0.05, chromaticAberration: 0 },
   ASHFALL: { bloomStrength: 0.5, bloomThreshold: 0.86, bloomRadius: 0.45, brightness: 0, contrast: 1.02, saturation: 0.8, tint: "#d8d8d4", grain: 0.02, scanline: 0, vignette: 0.06, chromaticAberration: 0 },
-  PETALS: { bloomStrength: 0.5, bloomThreshold: 0.84, bloomRadius: 0.45, brightness: 0, contrast: 1.0, saturation: 1.05, tint: "#fff0f6", grain: 0, scanline: 0, vignette: 0.02, chromaticAberration: 0 },
-  FIREFLIES: { bloomStrength: 0.85, bloomThreshold: 0.68, bloomRadius: 0.55, brightness: 0, contrast: 1.0, saturation: 1.05, tint: "#fffbe8", grain: 0.008, scanline: 0, vignette: 0, chromaticAberration: 0 },
-  AURORA: { bloomStrength: 0.75, bloomThreshold: 0.72, bloomRadius: 0.6, brightness: 0, contrast: 1.0, saturation: 1.06, tint: "#eafff5", grain: 0, scanline: 0, vignette: 0.02, chromaticAberration: 0 },
+  PETALS: { bloomStrength: 0.58, bloomThreshold: 0.80, bloomRadius: 0.48, brightness: 0.01, contrast: 1.02, saturation: 1.08, tint: "#ffe8f3", grain: 0, scanline: 0, vignette: 0.03, chromaticAberration: 0 },
+  FIREFLIES: { bloomStrength: 0.90, bloomThreshold: 0.64, bloomRadius: 0.58, brightness: 0, contrast: 1.04, saturation: 1.08, tint: "#fff8db", grain: 0.008, scanline: 0, vignette: 0.03, chromaticAberration: 0 },
+  AURORA: { bloomStrength: 0.72, bloomThreshold: 0.74, bloomRadius: 0.54, brightness: 0, contrast: 1.02, saturation: 1.04, tint: "#f5f8ff", grain: 0, scanline: 0, vignette: 0.03, chromaticAberration: 0 },
 };
 
 // Reactive-mood grading overlays (data.js MOODS): blended over the weather

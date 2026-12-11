@@ -96,6 +96,14 @@ import { createPostFx } from './postfx.js';
       const strobeLight = new THREE.DirectionalLight(0x8a1220, 0);
       strobeLight.position.set(-7, 15, 10);
       scene.add(strobeLight, strobeLight.target);
+      // AURORA dramatic split lighting: two opposing directional lights that
+      // wash opposite faces of buildings & ground (CYBER: electric cyan vs
+      // deep magenta; other themes: emerald vs violet). Zero intensity elsewhere.
+      const auroraL = new THREE.DirectionalLight(0x22d3ee, 0);
+      auroraL.position.set(-18, 14, -12);
+      const auroraR = new THREE.DirectionalLight(0xec4899, 0);
+      auroraR.position.set(18, 12, 14);
+      scene.add(auroraL, auroraR, auroraL.target, auroraR.target);
 
       // One InstancedMesh per block class (one draw call each). Materials stay
       // white where per-instance colors carry the palette (ground/rocks/body/
@@ -418,7 +426,7 @@ import { createPostFx } from './postfx.js';
         new THREE.Color("#f9a8d4"),   // petals: pink drift
         new THREE.Color("#191310"),   // scorch: charred dark
       ];
-      const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.68, 0.75];
+      const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.88, 0.75];
       // Ambient-cue edge state (issue #62): district-ring membership with a
       // hysteresis band. Reset when sandbox mode flips so re-entry never
       // machine-guns a cue.
@@ -1423,6 +1431,9 @@ import { createPostFx } from './postfx.js';
       function writeTowerKits() {
         const skin = sandboxSkin(game.env.theme);
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+        const wCap = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+        const capCover = tune && tune.snowCover != null ? tune.snowCover : (wCap.snowCover || 0);
+        const capHex = wCap.capColor || null;
         let bi = 0, ci = 0, pi = 0, si = 0, wi = 0;
         for (let t = 0; t < towerCount; t++) {
           const tw = towerSlots[t];
@@ -1447,13 +1458,14 @@ import { createPostFx } from './postfx.js';
             sandTowers.setColorAt(bi, tmpColor);
             bi++;
           }
-          // rooftop snow cap
+          // rooftop snow / petal / ember cap
           if (pi < SAND_TOWER_MAX) {
             dummy.position.set(tw.x - cx, tw.h * shrink + 0.035 + tw.gy, tw.y - cz);
             dummy.scale.set(tw.w * 0.94 * shrink, 0.09, tw.w * 0.94 * shrink);
             dummy.updateMatrix();
             sandCaps.setMatrixAt(pi, dummy.matrix);
-            tmpColor.copy(sandCapC);
+            if (capHex) tmpColor.set(capHex);
+            else tmpColor.copy(sandCapC);
             if (tw.taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * tw.taper); tmpColor.lerp(matHorizon.color, 1 - tw.taper); }
             sandCaps.setColorAt(pi, tmpColor);
             pi++;
@@ -1522,6 +1534,25 @@ import { createPostFx } from './postfx.js';
               bi++;
             }
             topY += h;
+          }
+          // Weather rooftop blanket on generated Sandbox towers (SNOW/SNOWSTORM
+          // white drifts, PETALS sakura pink blanket, EMBERFALL smoldering ash).
+          if (!isCut && capCover > 0.02 && pi < SAND_TOWER_MAX) {
+            const topSetback = 1 - (nT - 1) * 0.16;
+            const capH = 0.06 + capCover * 0.09;
+            dummy.position.set(ccx - cx, topY + capH * 0.5 - 0.01, ccz - cz);
+            dummy.rotation.set(0, yaw, 0);
+            dummy.scale.set(
+              Math.max(0.12, s.fw * topSetback * (0.62 + 0.38 * s.taper) * 0.96),
+              capH,
+              Math.max(0.12, s.fh * topSetback * (0.62 + 0.38 * s.taper) * 0.96));
+            dummy.updateMatrix();
+            sandCaps.setMatrixAt(pi, dummy.matrix);
+            if (capHex) tmpColor.set(capHex);
+            else tmpColor.set("#eef6ff");
+            if (s.taper < 1) { tmpColor.multiplyScalar(0.4 + 0.6 * s.taper); tmpColor.lerp(matHorizon.color, 1 - s.taper); }
+            sandCaps.setColorAt(pi, tmpColor);
+            pi++;
           }
           // worm#86: neon facade bands on generated structures — skipped while
           // cut away so the hologram stays clean.
@@ -2763,8 +2794,14 @@ import { createPostFx } from './postfx.js';
         // so the whole town — not just the playable tiles — reads snow-covered.
         blizzard: { rough: 0.50, metal: 0.08, horizon: 0.82, hMetal: 0.04, decor: 0.70, emissive: "#e6f0fa", eIntensity: 0.22, fill: "#eef6ff", fillI: 0.62 },
         ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
-        petals: { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#e8c9d8", fillI: 0.14 },
+        petals: { rough: 0.60, metal: 0.06, horizon: 0.72, hMetal: 0.04, decor: 0.64, emissive: "#f472b6", eIntensity: 0.14, fill: "#f9a8d4", fillI: 0.42 },
+        aurora: { rough: 0.46, metal: 0.20, horizon: 0.58, hMetal: 0.14, decor: 0.46, emissive: "#0e3b52", eIntensity: 0.10, fill: "#22d3ee", fillI: 0.28 },
+        fireflies: { rough: 0.48, metal: 0.18, horizon: 0.62, hMetal: 0.10, decor: 0.52, emissive: "#164e63", eIntensity: 0.14, fill: "#fde047", fillI: 0.32 },
+        ember:  { rough: 0.44, metal: 0.22, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#9a3412", eIntensity: 0.24, fill: "#fb923c", fillI: 0.48 },
+        meteor: { rough: 0.44, metal: 0.24, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#164e63", eIntensity: 0.14, fill: "#22d3ee", fillI: 0.36 },
       };
+      // Preallocated scratch colors for per-frame weather breathing (zero allocs)
+      const dynColA = new THREE.Color(), dynColB = new THREE.Color(), dynColMix = new THREE.Color();
 
       function applyWeatherLook() {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
@@ -2805,6 +2842,7 @@ import { createPostFx } from './postfx.js';
         // lift) instead of the gentle single-flake snow response.
         const sd = w.sheen ? RESIDUE_SHEEN.wet
           : w.blizzard ? RESIDUE_SHEEN.blizzard
+          : w.sheenKey ? RESIDUE_SHEEN[w.sheenKey]
           : w.residue ? RESIDUE_SHEEN[w.residue] : undefined;
         // Carry fill: cool (or residue-tinted) light from the side AWAY from
         // the theme's neon district so the wet treatment carries on the far
@@ -2830,12 +2868,26 @@ import { createPostFx } from './postfx.js';
           matGround.emissiveIntensity = sd.eIntensity;
           matHorizon.emissive.set(sd.emissive);
           matHorizon.emissiveIntensity = sd.eIntensity * 0.6;
+          matSand.emissive.set(sd.emissive);
+          matSand.emissiveIntensity = sd.eIntensity * 0.75;
         } else {
           matGround.emissive.set(0x000000);
           matGround.emissiveIntensity = 1;
           matHorizon.emissive.set(0x000000);
           matHorizon.emissiveIntensity = 1;
+          matSand.emissive.set(0x000000);
+          matSand.emissiveIntensity = 1;
         }
+        // Rooftop cap emissive (resets cleanly to 0 when leaving cover weather)
+        if (w.capEmissive) {
+          matCap.emissive.set(w.capEmissive);
+          matCap.emissiveIntensity = w.capEmissiveI || 0.16;
+        } else {
+          matCap.emissive.set(0x000000);
+          matCap.emissiveIntensity = 0;
+        }
+        // Refresh Sandbox rooftop caps immediately when weather changes
+        if (game.sandbox && (towerCount > 0 || structSlotCount > 0)) writeTowerKits();
         // Weather-only change (theme untouched): re-apply scene colors so the
         // registry tint blend rides on top of the current theme/mood colors.
         if (curAtm) applySceneColors(livePal, curAtm);
@@ -3346,6 +3398,7 @@ import { createPostFx } from './postfx.js';
         }
         if (motes.instanceColor) motes.instanceColor.needsUpdate = true;
 
+        if (moodK === 0 && sandTintOn) updateSandMoodTint(0, null, null);
         buildDecor(game.env.theme);
         applyWeatherLook();
       }
@@ -3619,7 +3672,7 @@ import { createPostFx } from './postfx.js';
           // bake the theme palette at rebuild time, so the mood rides here as
           // a multiplicative material tint instead (see updateSandMoodTint).
           // moodK === 0 on the release frame drives the reset-to-identity path.
-          if (sandOn) updateSandMoodTint(moodK * tune.moodFloor, moodK > 0 && m ? m.palette.grid : null, themePal.grid);
+          if (sandOn || sandTintOn) updateSandMoodTint(sandOn ? moodK * tune.moodFloor : 0, sandOn && moodK > 0 && m ? m.palette.grid : null, themePal.grid);
           livePal = pal;
           updateCreatureGlow();
         }
@@ -4032,6 +4085,143 @@ import { createPostFx } from './postfx.js';
           wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
           // Rare deep-crimson emergency wash (brokenCity): irregular timer,
           // fast exponential decay — a short strobe pulse, never rhythmic.
+          // Dynamic whole-city atmospheric lighting for AURORA, FIREFLIES,
+          // EMBERFALL, and METEORS. Zeroes & springs back cleanly on weather exit.
+          const aw = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
+          const tSec = ts * 0.001;
+          const fx = game.sandbox ? cam.target.x : 0;
+          const fz = game.sandbox ? cam.target.z : 0;
+          if (aw.auroraLight) {
+            // Refined cyan <-> magenta breathing matching CYBER's palette
+            // (emerald <-> violet in non-CYBER themes): tasteful split lighting
+            // and gentle whole-scene breath without washing out the city.
+            const isCyber = game.env.theme === "CYBER";
+            const breath = 0.5 + 0.5 * Math.sin(tSec * 0.55);
+            const sway = Math.sin(tSec * 0.32) * 0.34;
+            const cA = Math.cos(sway), sA = Math.sin(sway);
+            auroraL.position.set(fx + (-22 * cA - -12 * sA), 14, fz + (-22 * sA + -12 * cA));
+            auroraL.target.position.set(fx, 0, fz);
+            auroraR.position.set(fx + (22 * cA - 12 * sA), 12, fz + (22 * sA + 12 * cA));
+            auroraR.target.position.set(fx, 0, fz);
+            if (isCyber) {
+              auroraL.color.set(0x22d3ee);
+              auroraR.color.set(0xec4899);
+              dynColA.set(0x091628); dynColB.set(0x1b0d26);
+            } else {
+              auroraL.color.set(0x10b981);
+              auroraR.color.set(0xa855f7);
+              dynColA.set(0x081a18); dynColB.set(0x180e28);
+            }
+            auroraL.intensity = 0.85 + 0.75 * breath;
+            auroraR.intensity = 0.85 + 0.75 * (1 - breath);
+            if (!tune.fogColor) {
+              dynColMix.copy(dynColA).lerp(dynColB, breath);
+              clearColor.copy(dynColMix);
+              scene.fog.color.copy(dynColMix);
+              renderer.setClearColor(clearColor, 1);
+            }
+            if (!tune.ambColor) {
+              dynColA.set(isCyber ? 0x67e8f9 : 0x34d399);
+              dynColB.set(isCyber ? 0xf472b6 : 0xc084fc);
+              ambient.color.copy(dynColA).lerp(dynColB, breath);
+            }
+            dynColA.set(isCyber ? 0x0e4d64 : 0x065f46);
+            dynColB.set(isCyber ? 0x631742 : 0x581c87);
+            dynColMix.copy(dynColA).lerp(dynColB, breath);
+            const eBreath = 0.06 + 0.07 * (0.5 + 0.5 * Math.sin(tSec * 1.1));
+            matGround.emissive.copy(dynColMix);
+            matGround.emissiveIntensity = eBreath;
+            matHorizon.emissive.copy(dynColMix);
+            matHorizon.emissiveIntensity = eBreath * 0.6;
+            matSand.emissive.copy(dynColMix);
+            matSand.emissiveIntensity = eBreath * 0.75;
+            wetFill.color.copy(isCyber ? dynColA.set(0x22d3ee) : dynColA.set(0x10b981))
+              .lerp(isCyber ? dynColB.set(0xec4899) : dynColB.set(0xa855f7), 1 - breath);
+          } else if (aw.fireflyGlow) {
+            // Moody twilight firefly lighting: CYBER uses cyan/magenta primary
+            // wash with subtle golden highlight so it harmonizes with the city;
+            // non-CYBER themes keep classic warm golden twilight.
+            const isCyber = game.env.theme === "CYBER";
+            const pulseL = 0.5 + 0.5 * Math.sin(tSec * 1.1);
+            const pulseR = 0.5 + 0.5 * Math.cos(tSec * 0.85 + 1.1);
+            auroraL.position.set(fx - 16, 11, fz - 14);
+            auroraL.target.position.set(fx, 0, fz);
+            auroraR.position.set(fx + 16, 10, fz + 14);
+            auroraR.target.position.set(fx, 0, fz);
+            if (isCyber) {
+              auroraL.color.set(0x22d3ee);
+              auroraR.color.set(0xec4899);
+              auroraL.intensity = 1.15 + 0.55 * pulseL;
+              auroraR.intensity = 1.05 + 0.55 * pulseR;
+              dynColA.set(0x0e5b73); dynColB.set(0x701a4a);
+              dynColMix.copy(dynColA).lerp(dynColB, pulseL);
+              matGround.emissive.copy(dynColMix);
+              matSand.emissive.copy(dynColMix);
+              wetFill.color.set(0xfde047);
+            } else {
+              auroraL.color.set(0xfde047);
+              auroraR.color.set(0xf59e0b);
+              auroraL.intensity = 1.25 + 0.65 * pulseL;
+              auroraR.intensity = 1.00 + 0.55 * pulseR;
+              matGround.emissive.set(0x854d0e);
+              matSand.emissive.set(0x854d0e);
+              wetFill.color.set(0xfde047);
+            }
+            const ePulse = 0.14 + 0.08 * pulseL;
+            matGround.emissiveIntensity = ePulse;
+            matSand.emissiveIntensity = ePulse * 0.85;
+          } else if (aw.emberFurnace) {
+            // Smoldering volcanic furnace flicker across opposing building faces
+            const flick = 0.5 + 0.5 * Math.sin(tSec * 5.8) * Math.cos(tSec * 2.9);
+            const flick2 = 0.5 + 0.5 * Math.sin(tSec * 4.1 + 1.6);
+            auroraL.position.set(fx - 18, 12, fz - 16);
+            auroraL.target.position.set(fx, 0, fz);
+            auroraR.position.set(fx + 18, 10, fz + 16);
+            auroraR.target.position.set(fx, 0, fz);
+            auroraL.color.set(0xff6a2a);
+            auroraR.color.set(0xef4444);
+            auroraL.intensity = 1.85 + 0.85 * flick;
+            auroraR.intensity = 1.35 + 0.65 * flick2;
+            const eFlick = 0.26 + 0.14 * flick;
+            matGround.emissiveIntensity = eFlick;
+            matSand.emissiveIntensity = eFlick * 0.92;
+          } else if (aw.meteorLoom) {
+            // Steady sky-light from the distant background rock: CYBER uses
+            // cyan/magenta holographic lighting matching the rock; non-CYBER
+            // themes keep classic molten orange-red lighting.
+            const isCyber = game.env.theme === "CYBER";
+            const shimmer = 0.5 + 0.5 * Math.sin(tSec * 1.6);
+            auroraL.position.set(fx - 26, 18, fz - 32);
+            auroraL.target.position.set(fx, 0, fz);
+            auroraR.position.set(fx + 18, 10, fz + 16);
+            auroraR.target.position.set(fx, 0, fz);
+            if (isCyber) {
+              auroraL.color.set(0x22d3ee);
+              auroraR.color.set(0xec4899);
+              auroraL.intensity = 1.45 + 0.40 * shimmer;
+              auroraR.intensity = 1.25 + 0.35 * (1 - shimmer);
+              dynColA.set(0x0e4d64); dynColB.set(0x631742);
+              dynColMix.copy(dynColA).lerp(dynColB, shimmer * 0.65);
+              matGround.emissive.copy(dynColMix);
+              matSand.emissive.copy(dynColMix);
+              const eHeat = 0.11 + 0.05 * shimmer;
+              matGround.emissiveIntensity = eHeat;
+              matSand.emissiveIntensity = eHeat * 0.8;
+            } else {
+              auroraL.color.set(0xff5a1f);
+              auroraR.color.set(0xdc2626);
+              auroraL.intensity = 2.0 + 0.45 * shimmer;
+              auroraR.intensity = 1.05 + 0.30 * shimmer;
+              matGround.emissive.set(0x991b1b);
+              matSand.emissive.set(0x991b1b);
+              const eHeat = 0.20 + 0.06 * shimmer;
+              matGround.emissiveIntensity = eHeat;
+              matSand.emissiveIntensity = eHeat * 0.85;
+            }
+          } else if (auroraL.intensity !== 0 || auroraR.intensity !== 0) {
+            auroraL.intensity = 0;
+            auroraR.intensity = 0;
+          }
           if (strobeOn) {
             if (ts > nextStrobeAt) {
               strobeEnv = 1;

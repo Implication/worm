@@ -413,3 +413,20 @@ test("weather rig: fireBolt arms storm bolts + impact sparks", () => {
   assert.ok(d.bolts > 0, "bolt fired");
   assert.equal(rig.validate().ok, true);
 });
+
+test("weather rig: scenic spectacles (AURORA/PETALS/FIREFLIES/EMBERFALL/METEORS) validate & spring back", () => {
+  const ctx = makeRigCtx("AURORA");
+  const rig = createWeatherFx(THREE_STUB, ctx);
+  for (const wid of ["AURORA", "PETALS", "FIREFLIES", "EMBERFALL", "METEORS"]) {
+    ctx.game.env.weather = wid;
+    for (let i = 0; i < 45; i++) rig.update(1 / 60, 1000 + i * 16);
+    const v = rig.validate();
+    assert.equal(v.ok, true, `${wid} clean: ${v.bad.join(",")}`);
+  }
+  ctx.game.env.weather = "CLEAR";
+  for (let i = 0; i < 90; i++) rig.update(1 / 60, 4000 + i * 16);
+  const d = rig.debug();
+  assert.equal(d.layers.precip, 0, "CLEAR springs precip back to 0");
+  assert.equal(d.layers.sheets, 0, "CLEAR springs sheets back to 0");
+  assert.equal(rig.validate().ok, true, "CLEAR clean after scenic cycle");
+});

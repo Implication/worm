@@ -403,31 +403,6 @@
         </div>
       </div>
 
-      <!-- Compact Floating HUD: Live Neural Pilot Brain (collapsible) -->
-      <div id="hud-brain" class="hud hud-bl w-panel px-3 py-2" data-collapsible="brain" data-collapsible-label="Pilot Brain">
-        <div class="flex items-center justify-between text-[11px] mb-1.5 gap-2">
-          <span class="font-semibold tx">Pilot Brain <code class="text-[10px] tx-accent font-mono">step_worm()</code></span>
-          <span class="flex items-center gap-1.5">
-            <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
-            <button id="collapse-brain" type="button" class="w-min-btn" title="Minimize pilot brain" aria-label="Minimize pilot brain">▾</button>
-          </span>
-        </div>
-        <div class="grid grid-cols-3 gap-2.5 text-[10px]">
-          <div>
-            <div class="flex justify-between tx-dim mb-0.5"><span>Left</span><span id="p-left" class="font-mono">0%</span></div>
-            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-left" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#e879f9"></div></div>
-          </div>
-          <div>
-            <div class="flex justify-between tx-dim mb-0.5"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
-            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-straight" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:var(--w-accent)"></div></div>
-          </div>
-          <div>
-            <div class="flex justify-between tx-dim mb-0.5"><span>Right</span><span id="p-right" class="font-mono">0%</span></div>
-            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-inset)"><div id="bar-right" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#34d399"></div></div>
-          </div>
-        </div>
-      </div>
-
       <!-- On-Screen Controls for Manual Mode -->
       <div id="manual-controls" class="hud hud-bc w-panel p-2 hidden flex items-center justify-center gap-2.5">
         <span class="text-[11px] tx-dim hidden sm:inline">Arrows / WASD:</span>
@@ -484,11 +459,13 @@
               <button type="button" class="wc-btn" data-val="FEAST">FEAST</button>
               <button type="button" class="wc-btn" data-val="FRENZY">FRENZY</button>
             </div>
-            <div class="pt-2 space-y-2.5" style="border-top:1px solid var(--w-border)">
+            <div class="pt-3" style="border-top:1px solid var(--w-border)">
               <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="theme">
-                <span class="w-rowlabel pt-1">Theme</span>
+                <span class="w-rowlabel pt-1">Themes</span>
                 <!-- theme buttons injected from THEME_REGISTRY -->
               </div>
+            </div>
+            <div class="pt-3" style="border-top:1px solid var(--w-border)">
               <div class="wc-row flex items-start gap-1.5 flex-wrap" data-attr="weather">
                 <span class="w-rowlabel pt-1">Weather</span>
                 <!-- weather buttons injected from WEATHER_REGISTRY -->
@@ -605,10 +582,32 @@
           </div>
         </div>
 
-        <!-- TAB 5: Reactive / LLM / WASI Sandbox Inspector -->
+        <!-- TAB 5: Reactive / LLM / Pilot Brain / WASI Sandbox Inspector -->
         <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" hidden>
           <div class="dock-panel-inner space-y-4">
-            <div class="space-y-2">
+            <!-- Live Neural Pilot Brain (moved out of canvas corner so nothing is blocked) -->
+            <div id="hud-brain" class="w-inset p-2.5 space-y-2">
+              <div class="flex items-center justify-between text-[11px] gap-2">
+                <span class="font-semibold tx">Live Pilot Brain <code class="text-[10px] tx-accent font-mono">step_worm()</code></span>
+                <span id="pilot-action-pill" class="w-chip tx-accent font-mono">STRAIGHT</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2.5 text-[10px]">
+                <div>
+                  <div class="flex justify-between tx-dim mb-0.5"><span>Left</span><span id="p-left" class="font-mono">0%</span></div>
+                  <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-bg)"><div id="bar-left" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#e879f9"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between tx-dim mb-0.5"><span>Straight</span><span id="p-straight" class="font-mono">0%</span></div>
+                  <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-bg)"><div id="bar-straight" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:var(--w-accent)"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between tx-dim mb-0.5"><span>Right</span><span id="p-right" class="font-mono">0%</span></div>
+                  <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:var(--w-bg)"><div id="bar-right" class="bar-smooth h-1.5 rounded-full" style="width:0%;background:#34d399"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
               <div class="w-label">Cluster &amp; LLM Drive</div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world (CYBER theme)">Reactive: Off</button>
