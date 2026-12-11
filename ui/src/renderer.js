@@ -3989,8 +3989,14 @@ import { createPostFx } from './postfx.js';
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem("worm-clouds") !== "0"); } catch (e) { /* private mode */ }
 
+      function releaseIslandBatches() {
+        if (builtDecor !== "VOLCANO") return;
+        for (const mesh of decorGroup.children) if (mesh.isInstancedMesh) mesh.dispose();
+      }
+
       function buildDecor(themeId) {
         if (themeId === builtDecor) return;
+        releaseIslandBatches();
         builtDecor = themeId;
         for (const m of decorMats) m.dispose();
         decorMats.length = 0;
@@ -5011,6 +5017,7 @@ import { createPostFx } from './postfx.js';
         postfx.dispose();
         renderer.dispose();
         for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();
         emberSeams.material.dispose();
