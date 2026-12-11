@@ -96,6 +96,14 @@ import { createPostFx } from './postfx.js';
       const strobeLight = new THREE.DirectionalLight(0x8a1220, 0);
       strobeLight.position.set(-7, 15, 10);
       scene.add(strobeLight, strobeLight.target);
+      // AURORA dramatic split lighting: two opposing directional lights that
+      // wash opposite faces of buildings & ground (CYBER: electric cyan vs
+      // deep magenta; other themes: emerald vs violet). Zero intensity elsewhere.
+      const auroraL = new THREE.DirectionalLight(0x22d3ee, 0);
+      auroraL.position.set(-18, 14, -12);
+      const auroraR = new THREE.DirectionalLight(0xec4899, 0);
+      auroraR.position.set(18, 12, 14);
+      scene.add(auroraL, auroraR, auroraL.target, auroraR.target);
 
       // One InstancedMesh per block class (one draw call each). Materials stay
       // white where per-instance colors carry the palette (ground/rocks/body/
@@ -418,7 +426,7 @@ import { createPostFx } from './postfx.js';
         new THREE.Color("#f9a8d4"),   // petals: pink drift
         new THREE.Color("#191310"),   // scorch: charred dark
       ];
-      const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.68, 0.75];
+      const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.88, 0.75];
       // Ambient-cue edge state (issue #62): district-ring membership with a
       // hysteresis band. Reset when sandbox mode flips so re-entry never
       // machine-guns a cue.
@@ -4032,6 +4040,34 @@ import { createPostFx } from './postfx.js';
           wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
           // Rare deep-crimson emergency wash (brokenCity): irregular timer,
           // fast exponential decay — a short strobe pulse, never rhythmic.
+          // AURORA dramatic split lighting: sweeping opposing directional washes
+          // across every building face (CYBER: bold cyan vs magenta split; other
+          // themes: emerald vs violet). Immediately zeroes when leaving AURORA.
+          if (wk.auroraLight) {
+            const at = ts * 0.00055;
+            const sway = Math.sin(at) * 0.38;
+            const cA = Math.cos(sway), sA = Math.sin(sway);
+            const fx = game.sandbox ? cam.target.x : 0;
+            const fz = game.sandbox ? cam.target.z : 0;
+            auroraL.position.set(fx + (-22 * cA - -12 * sA), 14, fz + (-22 * sA + -12 * cA));
+            auroraL.target.position.set(fx, 0, fz);
+            auroraR.position.set(fx + (22 * cA - 12 * sA), 12, fz + (22 * sA + 12 * cA));
+            auroraR.target.position.set(fx, 0, fz);
+            if (game.env.theme === "CYBER") {
+              auroraL.color.set(0x22d3ee);
+              auroraR.color.set(0xec4899);
+            } else {
+              auroraL.color.set(0x10b981);
+              auroraR.color.set(0xa855f7);
+            }
+            const pulseL = 0.78 + 0.34 * Math.sin(ts * 0.0011);
+            const pulseR = 0.78 + 0.34 * Math.cos(ts * 0.00095 + 0.8);
+            auroraL.intensity = 2.05 * pulseL;
+            auroraR.intensity = 1.95 * pulseR;
+          } else if (auroraL.intensity !== 0 || auroraR.intensity !== 0) {
+            auroraL.intensity = 0;
+            auroraR.intensity = 0;
+          }
           if (strobeOn) {
             if (ts > nextStrobeAt) {
               strobeEnv = 1;

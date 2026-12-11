@@ -420,9 +420,9 @@ const WEATHER_REGISTRY = {
     blizzard: true, pockets: true, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
   LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
   EMBERFALL: { rain: 0.85, fogMul: 1.15, vignette: 0.14, sound: "shimmer", rainColor: "#fb923c", rise: true, wind: 2.0, speed: 1.35, glow: true, residue: "ember" },
-  PETALS: { rain: 0.85, fogMul: 1.05, vignette: 0.05, snow: true, wind: 2.2, sound: "air", rainColor: "#f9a8d4", speed: 0.95, residue: "petals", splash: true },
+  PETALS: { rain: 0.95, fogMul: 1.08, vignette: 0.06, snow: true, wind: 3.4, gust: 1.8, sound: "air", rainColor: "#f9a8d4", speed: 0.95, residue: "petals", splash: true },
   FIREFLIES: { rain: 0.35, fogMul: 1.05, vignette: 0.08, sound: "shimmer", rainColor: "#fde047", rise: true, speed: 0.45, glow: true, residue: "ember" },
-  AURORA:      { rain: 0.5, fogMul: 1.08, vignette: 0.1, sound: "shimmer", rainColor: "#34d399", rise: true, speed: 0.45, glow: true },
+  AURORA:      { rain: 0.35, fogMul: 1.15, vignette: 0.22, dark: true, lightMul: 0.42, auroraLight: true, tint: "#164e63", tintStr: 0.38, sound: "shimmer", rainColor: "#34d399", rise: true, speed: 0.4, glow: true },
   METEORS: { rain: 0.22, fogMul: 1.0, vignette: 0.04, sound: "swell", rainColor: "#ff7a2f", speed: 12, glow: true, meteor: true, residue: "scorch", splash: true },
   ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8, residue: "ash", splash: true },
 };
