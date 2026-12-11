@@ -31,12 +31,17 @@ interface Window {
   __chronicleClear?: () => number;
   __chronicleAdd?: (kind: string, x: number, y: number, data?: Record<string, any>) => any;
   __chronicleWorld?: (x: number, y: number) => any;
-  // Ecosystem & dream hooks (worm#67).
+  // Decoupled species/brain, dreams, and sandbox NPC ecosystem hooks.
   __ecosystem?: () => any;
   __dreamState?: () => any;
   __dreamForce?: (id?: string) => any;
-  __ecoToggle?: (on: boolean) => any;
+  __dreamClear?: () => any;
+  __dreamsToggle?: (on: boolean) => any;
+  __dreamsReset?: () => any;
+  __speciesSet?: (id: string | null) => any;
   __speciesCycle?: (dir?: number) => any;
+  __speciesState?: () => any;
+  __ecoToggle?: (on: boolean) => any;
   __ecoReset?: () => any;
   __ecoState?: () => any;
   // worm#68: Timeline Scrubber + spectator free-roam. These are objects with
