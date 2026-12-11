@@ -1,6 +1,6 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin, effectiveWeather, wormStyleOf } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
 import { overlayOf, OV } from './chronicle.js';
@@ -1526,13 +1526,29 @@ import { createPostFx } from './postfx.js';
         return true;
       }
 
+      // Building see-through cutaway toggle (default per theme: true for CYBER,
+      // false for GARDEN; user can override via the HUD Cutaway toggle).
+      let cutawayEnabled = defaultCutawayOf(game.env.theme);
+      function setCutawayEnabled(v) {
+        const next = !!v;
+        if (next === cutawayEnabled) return;
+        cutawayEnabled = next;
+        if (game.sandbox && (towerCount > 0 || structSlotCount > 0)) {
+          computeTowerCutMarks();
+          computeStructCutMarks();
+          prevCutMark.set(cutMark);
+          prevStructCutMark.set(structCutMark);
+          writeTowerKits();
+        }
+      }
+
       // ---- worm#61: tall-structure cutaway ----------------------------------
       // Tall chunk towers overlapping the worm (any segment, Chebyshev <= 1)
       // OR blocking the camera-to-worm line of sight rewrite into the
       // semi-transparent holographic mesh so the worm stays clearly visible.
       function computeTowerCutMarks() {
         cutMark.fill(0, 0, towerCount);
-        if (!game.sandbox || !game.worm.length || towerCount === 0) return;
+        if (!cutawayEnabled || !game.sandbox || !game.worm.length || towerCount === 0) return;
         const x0 = sandOX - SAND_HALF, y0 = sandOY - SAND_HALF;
         const worm = game.worm;
         for (let i = 0; i < worm.length; i++) {
@@ -1567,7 +1583,7 @@ import { createPostFx } from './postfx.js';
       // worm ghost into the holographic mesh so skyscrapers never blind play.
       function computeStructCutMarks() {
         structCutMark.fill(0, 0, structSlotCount);
-        if (!game.sandbox || !game.worm.length || structSlotCount === 0) return;
+        if (!cutawayEnabled || !game.sandbox || !game.worm.length || structSlotCount === 0) return;
         const x0 = sandOX - SAND_HALF, y0 = sandOY - SAND_HALF;
         const worm = game.worm;
         for (let i = 0; i < worm.length; i++) {
@@ -4961,7 +4977,9 @@ import { createPostFx } from './postfx.js';
         toggleFreeCam() { cam.free = !cam.free; return cam.free; },
         get camDist() { return cam.dist; },
         setClouds(on) { skyClouds.setCloudsEnabled(on); return skyClouds.cloudsEnabled; },
-        get cloudsOn() { return skyClouds.group.visible; },
+        get cloudsOn() { return skyClouds.group.visible || skyClouds.gardenCloudGroup.visible; },
+        setCutawayEnabled,
+        get cutawayEnabled() { return cutawayEnabled; },
         get headPos() { return segPos[0] ? [+segPos[0].x.toFixed(2), +segPos[0].z.toFixed(2)] : null; },
         get clearColorHex() { return "#" + clearColor.getHexString(); },
         get wallsVisible() { return walls.visible; },

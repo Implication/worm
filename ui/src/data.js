@@ -42,6 +42,7 @@ const THEME_REGISTRY = {
     // legible misty daylight, moss-and-stone base, vermillion torii, sakura
     // blush, warm stone-lantern amber, and a smooth rounded koi-spirit worm.
     wormStyle: "smooth",
+    buildingCutaway: false,
     palette: { bg: "#16221e", grid: "#364f3b", head: "#f6eee0", body: "#56a082", food: "#f97316", rock: "#7a867e", border: "#d94336" },
     atmosphere: { fog: 0.015, sun: "#eef5ea", sunI: 1.24, amb: "#31463b", ambI: 0.80, fill: "#f5b041", fillI: 0.34, motes: "petals" },
     chrome: { bg: "#121c18", panel: "rgba(20,33,26,0.78)", inset: "rgba(9,16,12,0.55)", border: "rgba(138,160,142,0.24)", text: "#dde9df", dim: "#8ea693", strong: "#f6fbf7", accent: "#d94336", accent2: "#f9a8d4", onAccent: "#fff7f2", overlay: "rgba(11,18,14,0.78)" },
@@ -570,5 +571,9 @@ function wormStyleOf(themeId) {
   const t = THEME_REGISTRY[themeId];
   return (t && t.wormStyle) || "blocky";
 }
+function defaultCutawayOf(themeId) {
+  const t = THEME_REGISTRY[themeId];
+  return t && typeof t.buildingCutaway === "boolean" ? t.buildingCutaway : true;
+}
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf };

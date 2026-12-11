@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -73,6 +73,7 @@ function syncWorldUI() {
     });
   });
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
+  syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
 }
 
 // Theme and weather buttons are generated from the registries, so a new
@@ -494,6 +495,29 @@ function syncCloudsBtn() {
   const on = cloudsPref();
   b.textContent = on ? "Clouds: On" : "Clouds: Off";
   b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+// Building see-through cutaway toggle: defaults per theme (false for GARDEN,
+// true for CYBER) unless the user explicitly toggles it for that theme.
+const cutawayOverride = {};
+function cutawayPref(themeId = game.env.theme) {
+  if (themeId in cutawayOverride) return cutawayOverride[themeId];
+  return defaultCutawayOf(themeId);
+}
+function syncCutawayBtn() {
+  const on = cutawayPref(game.env.theme);
+  if (voxel3D && voxel3D.setCutawayEnabled) voxel3D.setCutawayEnabled(on);
+  const b = document.getElementById("btn-cutaway");
+  if (!b) return;
+  b.textContent = on ? "See-Through: On" : "See-Through: Off";
+  b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+const btnCutaway = document.getElementById("btn-cutaway");
+if (btnCutaway) {
+  btnCutaway.addEventListener("click", () => {
+    sfx.play("ui");
+    cutawayOverride[game.env.theme] = !cutawayPref(game.env.theme);
+    syncCutawayBtn();
+  });
 }
 document.getElementById("btn-clouds").addEventListener("click", () => {
   sfx.play("ui");

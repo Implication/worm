@@ -41,18 +41,18 @@ export function createGardenRig(THREE, ctx) {
   const matFly = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false });
   const matLife = new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.06 });
 
-  const KOI_MAX = 28;          // 2 instances each: body + tail
+  const KOI_MAX = 32;          // 2 instances each: body + tail
   const RIPPLE_MAX = 24;
   const BAMBOO_MAX = 360;
   const FLAME_MAX = 128;
   const CAP_MAX = 512;
   const PETAL_MAX = 160;
   const FLY_MAX = 40;
-  const FROG_MAX = 10;         // 2 parts each: body + eye crest
+  const FROG_MAX = 14;         // 3 parts each: body + left eye + right eye
   const DRAGONFLY_MAX = 10;    // 3 parts each: body + 2 wings
   const BIRD_MAX = 8;          // 3 parts each: body + 2 wings
   const VISITOR_MAX = 8;       // 5 parts each: kimono, obi, head, hair, rain wagasa parasol
-  const LIFE_MAX = FROG_MAX * 2 + DRAGONFLY_MAX * 3 + BIRD_MAX * 3 + VISITOR_MAX * 5;
+  const LIFE_MAX = FROG_MAX * 3 + DRAGONFLY_MAX * 3 + BIRD_MAX * 3 + VISITOR_MAX * 5;
 
   const koi = new THREE.InstancedMesh(box, matKoi, KOI_MAX * 2);
   const ripples = new THREE.InstancedMesh(rippleGeo, matRipple, RIPPLE_MAX);
@@ -125,41 +125,41 @@ export function createGardenRig(THREE, ctx) {
     snowCover += (target - snowCover) * Math.min(1, dt * 0.5);
 
     // --- koi ----------------------------------------------------------------
-    // Each fish circles a home pond cell on a Lissajous ellipse; fish beyond
-    // the culling radius hide. Clear nights brighten the scales (the pond is
-    // the garden's ambient light show).
+    // Each fish circles a home pond cell on a Lissajous ellipse; sits cleanly
+    // above the opaque water slab surface in both Sandbox and Arena.
     let ki = 0;
     const wN = active.waters.n;
-    const koiGlow = night ? 1.45 : wet ? 1.1 : 1;
+    const koiGlow = night ? 1.45 : wet ? 1.15 : 1.05;
+    const surfOff = game.sandbox ? 0.115 : 0.025;
     if (wN > 0) {
-      const koiWant = Math.min(KOI_MAX, game.sandbox ? KOI_MAX : Math.max(6, wN));
+      const koiWant = Math.min(KOI_MAX, game.sandbox ? KOI_MAX : Math.max(10, wN));
       for (let i = 0; i < koiWant; i++) {
         const a = active.waters[(i * 7 + 3) % wN];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 900) continue;               // 30-cell cull
         const ph = i * 2.399963;                              // golden-angle spread
         const sp = 0.24 + (i % 5) * 0.045 + (storm ? 0.2 : 0);
-        const rx = (game.sandbox ? 0.9 : 0.65) + (i % 3) * (game.sandbox ? 0.55 : 0.28);
-        const rz = (game.sandbox ? 0.7 : 0.45) + ((i + 1) % 3) * (game.sandbox ? 0.5 : 0.22);
+        const rx = (game.sandbox ? 0.55 : 0.65) + (i % 3) * (game.sandbox ? 0.35 : 0.28);
+        const rz = (game.sandbox ? 0.45 : 0.45) + ((i + 1) % 3) * (game.sandbox ? 0.30 : 0.22);
         const px = a.x + Math.cos(tSec * sp + ph) * rx;
         const pz = a.z + Math.sin(tSec * sp * 1.31 + ph) * rz;
         const heading = Math.atan2(-Math.sin(tSec * sp + ph) * rx * sp,
           Math.cos(tSec * sp * 1.31 + ph) * rz * sp * 1.31);
-        const y = a.gy + 0.055;
+        const y = a.gy + surfOff + 0.045;
         // body — yaw faces the swim direction (velocity = d/dt of the ellipse)
         dummy.position.set(px, y, pz);
         dummy.rotation.set(0, heading, 0);
-        dummy.scale.set(0.16, 0.07, 0.34);
+        dummy.scale.set(0.25, 0.10, 0.54);
         dummy.updateMatrix();
         koi.setMatrixAt(ki * 2, dummy.matrix);
         tmpColor.set(KOI_COL[i % KOI_COL.length]).multiplyScalar(koiGlow);
         koi.setColorAt(ki * 2, tmpColor);
-        // tail (small trailing fin behind the body, wags with the swim)
+        // tail (trailing fin behind the body, wags with the swim)
         dummy.position.set(
-          px - Math.sin(heading) * 0.19 + Math.sin(tSec * 6 + ph) * 0.035,
-          y, pz - Math.cos(heading) * 0.19);
-        dummy.rotation.set(0, heading + Math.sin(tSec * 6 + ph) * 0.5, 0);
-        dummy.scale.set(0.07, 0.05, 0.12);
+          px - Math.sin(heading) * 0.31 + Math.sin(tSec * 6 + ph) * 0.05,
+          y, pz - Math.cos(heading) * 0.31);
+        dummy.rotation.set(0, heading + Math.sin(tSec * 6 + ph) * 0.55, 0);
+        dummy.scale.set(0.12, 0.08, 0.20);
         dummy.updateMatrix();
         koi.setMatrixAt(ki * 2 + 1, dummy.matrix);
         tmpColor.set(i % 3 === 0 ? "#f8fafc" : KOI_COL[i % KOI_COL.length]).multiplyScalar(koiGlow);
@@ -187,7 +187,7 @@ export function createGardenRig(THREE, ctx) {
         if (dx * dx + dz * dz > 784) continue;             // 28-cell cull
         const life = (tSec * speed * 0.85 + k * 0.618) % 1;
         const r = 0.18 + life * maxR * 1.15;
-        dummy.position.set(a.x, a.gy + 0.13, a.z);
+        dummy.position.set(a.x, a.gy + surfOff + 0.015, a.z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(r, 1, r);
         dummy.updateMatrix();
@@ -412,42 +412,47 @@ export function createGardenRig(THREE, ctx) {
     const calmWeather = !storm && weather !== "SNOW" && weather !== "SNOWSTORM";
     const needParasol = wet || weather === "SNOW" || weather === "SNOWSTORM";
 
-    // 1. Hopping garden frogs around koi ponds & lily pads
+    // 1. Hopping garden frogs around koi ponds, lily pads & mossy banks
     if (wN > 0 && weather !== "SNOW" && weather !== "SNOWSTORM") {
-      const fWant = Math.min(FROG_MAX, Math.max(5, Math.floor(wN * 0.6)));
-      for (let i = 0; i < fWant && wi + 2 <= LIFE_MAX; i++) {
+      const fWant = Math.min(FROG_MAX, Math.max(8, Math.floor(wN * 0.75)));
+      for (let i = 0; i < fWant && wi + 3 <= LIFE_MAX; i++) {
         const a = active.waters[(i * 3 + 2) % wN];
         const dx = a.x - fx, dz = a.z - fz;
         if (dx * dx + dz * dz > 784) continue;
         const ph = i * 1.93;
-        const cycle = (tSec * 0.48 + ph) % 3.2; // 2.4s sit, 0.8s parabolic hop
-        const hopIdx = Math.floor((tSec * 0.48 + ph) / 3.2);
-        const hopU = cycle > 2.4 ? (cycle - 2.4) / 0.8 : 0;
+        const cycle = (tSec * 0.85 + ph) % 2.1; // 1.4s sit, 0.7s lively hop
+        const hopIdx = Math.floor((tSec * 0.85 + ph) / 2.1);
+        const hopU = cycle > 1.4 ? (cycle - 1.4) / 0.7 : 0;
         const a0 = ((hopIdx * 137 + i * 31) % 360) * 0.01745;
         const a1 = (((hopIdx + 1) * 137 + i * 31) % 360) * 0.01745;
-        const r0 = 0.35 + (i % 3) * 0.25;
+        const r0 = 0.45 + (i % 3) * 0.35;
         const x0 = a.x + Math.cos(a0) * r0, z0 = a.z + Math.sin(a0) * r0;
         const x1 = a.x + Math.cos(a1) * r0, z1 = a.z + Math.sin(a1) * r0;
         const px = x0 + (x1 - x0) * hopU;
         const pz = z0 + (z1 - z0) * hopU;
-        const hopY = hopU > 0 ? 4 * hopU * (1 - hopU) * 0.46 : 0;
+        const hopY = hopU > 0 ? 4 * hopU * (1 - hopU) * 0.82 : 0;
         const yaw = Math.atan2(x1 - x0, z1 - z0);
-        // Plump voxel frog body
-        dummy.position.set(px, a.gy + 0.16 + hopY, pz);
-        dummy.rotation.set(hopU > 0 ? -0.25 : 0, yaw, 0);
-        dummy.scale.set(0.18, 0.12, 0.22);
+        const baseY = a.gy + surfOff + 0.13 + hopY;
+        // Plump, clearly visible vibrant lime-emerald voxel frog body
+        dummy.position.set(px, baseY, pz);
+        dummy.rotation.set(hopU > 0 ? -0.28 : 0, yaw, 0);
+        dummy.scale.set(0.36, 0.22, 0.40);
         dummy.updateMatrix();
         wildlife.setMatrixAt(wi, dummy.matrix);
         tmpColor.set(i % 2 === 0 ? "#4ade80" : "#22c55e");
         wildlife.setColorAt(wi++, tmpColor);
-        // Tiny golden-green frog eye ridge
-        dummy.position.set(px + Math.sin(yaw) * 0.06, a.gy + 0.23 + hopY, pz + Math.cos(yaw) * 0.06);
-        dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(0.14, 0.06, 0.08);
-        dummy.updateMatrix();
-        wildlife.setMatrixAt(wi, dummy.matrix);
-        tmpColor.set("#bbf7d0");
-        wildlife.setColorAt(wi++, tmpColor);
+        // Two distinct bright white bulging eyes on top of the head
+        const fwdX = Math.sin(yaw) * 0.12, fwdZ = Math.cos(yaw) * 0.12;
+        const rgtX = Math.cos(yaw) * 0.11, rgtZ = -Math.sin(yaw) * 0.11;
+        for (const side of [-1, 1]) {
+          dummy.position.set(px + fwdX + rgtX * side, baseY + 0.14, pz + fwdZ + rgtZ * side);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(0.11, 0.11, 0.11);
+          dummy.updateMatrix();
+          wildlife.setMatrixAt(wi, dummy.matrix);
+          tmpColor.set("#f8fafc");
+          wildlife.setColorAt(wi++, tmpColor);
+        }
         frogCount++;
       }
     }

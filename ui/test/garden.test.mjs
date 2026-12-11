@@ -14,7 +14,7 @@ import {
 } from "../src/sandbox.js";
 import {
   THEME_REGISTRY, SANDBOX_SKINS, WEATHER_REGISTRY, sandboxSkin,
-  isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf,
+  isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf,
 } from "../src/data.js";
 
 const GARDEN = resolveArchitecture("GARDEN", null);
@@ -267,6 +267,8 @@ test("GARDEN theme identity: rainy-garden feel target, sakura signature, smooth 
   assert.equal(g.audio.synth, "lofiKoto", "lofi koto audio profile active");
   assert.equal(wormStyleOf("GARDEN"), "smooth", "GARDEN uses the smooth rounded worm");
   assert.equal(wormStyleOf("CYBER"), "blocky", "CYBER keeps the classic blocky worm");
+  assert.equal(defaultCutawayOf("GARDEN"), false, "GARDEN defaults building cutaway off");
+  assert.equal(defaultCutawayOf("CYBER"), true, "CYBER keeps building cutaway on by default");
 });
 
 test("weather feature flags gate cyber/apocalyptic weathers out of GARDEN while keeping CYBER unrestricted", () => {
