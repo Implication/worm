@@ -42,21 +42,25 @@ test("resident species: sandbox is deterministic per seed, arena stays Forager",
 
 test("warpSensors: identity at neutral gains, group-wise scaling otherwise", () => {
   const neutral = SPECIES_BY_ID.FORAGER;
-  const raw = [0, 1, 0, 0, 1, 0, 1, 1];
+  // v2 12-dim contract (worm#64): danger 0-2, phase 3-5, food 6-9, drought
+  // 10, coil 11. Values chosen so every group is individually distinguishable.
+  const raw = [0, 1, 0, 0.5, 0.5, 0.5, 1, 1, 1, 1, 0.25, 0.75];
   assert.deepEqual(warpSensors(neutral, raw), raw, "Forager is the neutral baseline warp");
 
   const cautious = SPECIES_BY_ID.CAUTIOUS;
   const warped = warpSensors(cautious, raw);
   assert.equal(warped[1], 2.1, "danger dim scales by danger gain");
-  assert.equal(warped[4], 0.6, "food dim scales by food gain");
-  assert.equal(warped[7], 1.0, "speed gain is 1.0 for Cautious");
+  assert.equal(warped[7], 0.6, "food dim scales by food gain");
+  assert.equal(warped[3], 0.5, "phase dims carry no warp group (pass through)");
+  assert.equal(warped[10], 0.25, "drought passes through");
+  assert.equal(warped[11], 0.75, "coil passes through");
   assert.notEqual(warped, raw, "warp returns a fresh array");
-  assert.deepEqual(raw, [0, 1, 0, 0, 1, 0, 1, 1], "input never mutated");
+  assert.deepEqual(raw, [0, 1, 0, 0.5, 0.5, 0.5, 1, 1, 1, 1, 0.25, 0.75], "input never mutated");
 });
 
 test("warpSensors: gains floored — a dim can never fully mute or invert", () => {
-  const zeroGain = { sensorGain: { danger: 0, food: -3, speed: 0.01 } };
-  const out = warpSensors(zeroGain, [1, 1, 1, 1, 1, 1, 1, 1]);
+  const zeroGain = { sensorGain: { danger: 0, food: -3 } };
+  const out = warpSensors(zeroGain, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
   for (const v of out) {
     assert.ok(v >= 0.05, `gained value ${v} below floor`);
     assert.ok(Number.isFinite(v));

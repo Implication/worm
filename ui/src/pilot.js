@@ -1,11 +1,31 @@
-// Neural pilot: embedded WASM director + CSP fallback mirror + probe.
+// Neural pilot: generated 12->16->3 autopilot net (client half of the worm#64
+// single-source-of-truth pipeline) + embedded WASM director + CSP fallback.
+//
+// worm#64: the pilot ALWAYS runs `runPilotStep`'s JS net over the weights in
+// `./autopilot-weights.js` — the same trained tensors `src/weights.rs` ships
+// server-side (one `train/build_autopilot_brain.py --train` run generates
+// both; ui/test/autopilot.test.mjs asserts value parity + selftest parity).
+// The embedded WASM (wasm-binary.js) keeps serving the legacy environment
+// director's `_start` path only; its stale 8-dim `step_worm` export is dead.
+// The arithmetic below is f32-faithful (Math.fround per op, matching
+// src/brains.rs::step's f32 accumulation order) so client and server produce
+// bit-identical actions for identical inputs.
 import { WASM_BYTES } from './wasm-binary.js';
+import { AUTO_W1, AUTO_B1, AUTO_W2, AUTO_B2, AUTO_INPUT, AUTO_HIDDEN } from './autopilot-weights.js';
 import { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS } from './data.js';
 
 let compiledMod = null;
 let pilotInstance = null;
 let wasmBlocked = false;
 let fallbackW = null;
+
+// f32 views of the generated tensors (the JS literals are f64 decimal
+// expansions; Math.fround reproduces the f32 rounding src/weights.rs gets
+// from the compiler, so both sides run the identical weight values).
+const AW1 = AUTO_W1.map(Math.fround);
+const AB1 = AUTO_B1.map(Math.fround);
+const AW2 = AUTO_W2.map(Math.fround);
+const AB2 = AUTO_B2.map(Math.fround);
 
 function softmax(arr) {
   const m = Math.max(...arr);
@@ -14,7 +34,10 @@ function softmax(arr) {
   return ex.map(v => v / s);
 }
 
-// Parse all 8 float32 weight tensors from WASM_BYTES Data Section (only if CSP blocks WebAssembly.compile)
+// Parse all 8 float32 weight tensors from WASM_BYTES Data Section (only if CSP blocks WebAssembly.compile).
+// worm#64 note: segs[0..3] (the legacy 8-dim pilot tensors) are parsed for
+// parity/debug and for train/harvest_corpus.mjs's legacy benchmark policy —
+// the live pilot no longer consumes them (it runs the generated net above).
 function extractWeights(bytes) {
   let pos = 8;
   const uleb = () => { let r = 0, sh = 0; while (true) { const b = bytes[pos++]; r |= (b & 0x7f) << sh; if (!(b & 0x80)) return r; sh += 7; } };
@@ -51,6 +74,10 @@ async function initWasm() {
       }
     });
   } catch (e) {
+    // Legacy environment director (_start WASM path blocked) — runWasiDirector
+    // falls back to its JS mirror on the extracted Data Section weights.
+    // worm#64: the autopilot is unaffected either way (it runs the generated
+    // JS net unconditionally, WASM or not).
     wasmBlocked = true;
     fallbackW = extractWeights(WASM_BYTES);
     const pill = document.getElementById("engine-pill");
@@ -59,25 +86,29 @@ async function initWasm() {
   }
 }
 
-// Real-time Neural Pilot call (every game tick!)
+// Real-time Neural Pilot call (every game tick!).
+// worm#64: 12->16->3 over the generated autopilot weights (AW*/AB* above),
+// f32-faithful: every multiply/add rounds to f32 in the same accumulation
+// order as src/brains.rs::step, and inputs are f32-rounded first, so client
+// and server derive bit-identical actions from identical sensor vectors.
+// The embedded WASM's stale 8-dim `step_worm` export is no longer called —
+// the legacy tensors it ran (extractWeights segs[0..3]) survive only for
+// train/harvest_corpus.mjs's before/after benchmark policy.
 function runPilotStep(sensors) {
-  if (!wasmBlocked && pilotInstance) {
-    const action = pilotInstance.exports.step_worm(...sensors);
-    const logits = Array.from(new Float32Array(pilotInstance.exports.memory.buffer, 0x00A0, 3));
-    return { action, probs: softmax(logits) };
-  }
-  // Fallback mirror using exact extracted weights
-  const { WW1, Wb1, WW2, Wb2 } = fallbackW;
-  const h = new Float32Array(12);
-  for (let j = 0; j < 12; j++) {
-    let a = Wb1[j];
-    for (let i = 0; i < 8; i++) a += WW1[j * 8 + i] * sensors[i];
+  const h = new Float32Array(AUTO_HIDDEN);
+  for (let j = 0; j < AUTO_HIDDEN; j++) {
+    let a = AB1[j];
+    for (let i = 0; i < AUTO_INPUT; i++) {
+      a = Math.fround(a + Math.fround(AW1[j * AUTO_INPUT + i] * Math.fround(sensors[i])));
+    }
     h[j] = a > 0 ? a : 0;
   }
   const y = [0, 0, 0];
   for (let k = 0; k < 3; k++) {
-    let a = Wb2[k];
-    for (let j = 0; j < 12; j++) a += WW2[k * 12 + j] * h[j];
+    let a = AB2[k];
+    for (let j = 0; j < AUTO_HIDDEN; j++) {
+      a = Math.fround(a + Math.fround(AW2[k * AUTO_HIDDEN + j] * h[j]));
+    }
     y[k] = a;
   }
   let best = 0;
