@@ -3,19 +3,25 @@
 //
 // Every milestone — high-score run, epic crash site, stuck-escape, merged PR
 // (baked at CI build time into chronicle-gitops.js), reactive LLM surge —
-// appends one typed ChronicleEvent. Chunk generation (sandbox.js) layers the
-// events' mutations on top of the base terrain:
+// appends one typed ChronicleEvent. The event LOG is the persistent record
+// (lore, scrubber, HUD); the WORLD mutation it drives is slot-based and lives
+// in world-ledger.js (worm#106):
 //
-//   CRASH_SITE   → overgrown/sparking voxel ruins   (cells turn solid RUIN)
+//   CRASH_SITE   → log/lore only. Death used to stamp voxel ruin piles; it no
+//                  longer touches terrain — the nearest architecture slot takes
+//                  a DAMAGE/COLLAPSE mutation from the World Mutation Ledger.
 //   HIGH_SCORE   → neon boulevards / mature district (trail cells become
-//                  open BOULEVARD, clearing district blocks into lit paths)
-//   MERGED_PR    → voxel obelisk monument + billboard carrying the PR lore
-//   STUCK_ESCAPE → reclaim patch where the worm broke out (solids cleared)
-//   LLM_SURGE    → beacon pillar where the worm stood when load spiked
+//                  open BOULEVARD, clearing district blocks into lit paths).
+//                  The one chronicle kind that still stamps terrain: a
+//                  boulevard is authored path, not a debris pile.
+//   MERGED_PR    → log/lore only (scrubber + billboard history). No voxel
+//                  obelisks/billboards on the map (worm#106).
+//   STUCK_ESCAPE → log/lore only. No reclaim patches (worm#106).
+//   LLM_SURGE    → log/lore only. No beacon pillars (worm#106).
 //
 // Determinism contract (the issue's acceptance criterion): the world is a
-// pure function of (seed, chronicle). Overlay footprints depend ONLY on
-// (kind, x, y, geometry data) — never on timestamps or store sequence — and
+// pure function of (seed, chronicle, ledger). Overlay footprints depend ONLY
+// on (kind, x, y, geometry data) — never on timestamps or store sequence — and
 // contested cells resolve through the total order (overlay rank, geometry
 // hash, event id), independent of log order. Same seed + same chronicle ⇒
 // same world, on every client, after any eviction or reload.
@@ -38,9 +44,14 @@ const KIND_SALT = {
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
-// the same cell, the higher code wins (monuments beat boulevards beat
-// reclamations beat beacons), so the world stays stable no matter what order
-// events arrive in.
+// the same cell, the higher code wins, so the world stays stable no matter
+// what order events arrive in.
+//
+// DEPRECATED (worm#106): RUIN / OBELISK / BILLBOARD / RECLAIM / BEACON no
+// longer stamp terrain — the destructive voxel piles fought the authored
+// architecture. They stay in the vocabulary for wire/history compatibility
+// (old persisted chronicles normalize fine; their footprints simply yield no
+// cells). BOULEVARD is the only code footprint() still emits.
 const OV = { NONE: 0, BEACON: 1, RECLAIM: 2, BOULEVARD: 3, RUIN: 4, OBELISK: 5, BILLBOARD: 6 };
 const OV_NAME = { 0: "none", 1: "beacon", 2: "reclaim", 3: "boulevard", 4: "ruin", 5: "obelisk", 6: "billboard" };
 
@@ -197,22 +208,17 @@ function geometryHash(ev) {
 
 // One overlay cell descriptor.
 // @returns {{x:number,y:number,code:number,h:number,tint:number,flags:number}}
+//
+// worm#106: only HIGH_SCORE stamps terrain (boulevards are authored path, not
+// debris). The destructive codes — RUIN (CRASH_SITE), OBELISK + BILLBOARD
+// (MERGED_PR), RECLAIM (STUCK_ESCAPE), BEACON (LLM_SURGE) — yielded no cells:
+// their events stay in the log for lore/scrubber/HUD, and the world changes
+// they cause now happen through slot-based World Mutation Ledger mutations
+// (world-ledger.js), never raw voxel piles on the landscape.
 function* footprint(ev) {
   const { x, y } = ev;
   const inSafe = (cx, cy) => Math.max(Math.abs(cx), Math.abs(cy)) <= SAFE_ZONE;
   switch (ev.kind) {
-    case "CRASH_SITE": {
-      const r = crashRadius(ev);
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          const cx = x + dx, cy = y + dy;
-          if (inSafe(cx, cy)) continue; // spawn zone stays pristine
-          const h = hashCell(0xc002 ^ KIND_SALT.CRASH_SITE, cx, cy);
-          yield { x: cx, y: cy, code: OV.RUIN, h: (h % 1000) / 1000, tint: (h >>> 10) & 3, flags: ((h >>> 12) & 3) === 0 ? 1 : 0 }; // flags bit0: spark
-        }
-      }
-      break;
-    }
     case "HIGH_SCORE": {
       const trail = ev.data.trail || [];
       for (const p of trail) {
@@ -223,40 +229,9 @@ function* footprint(ev) {
       }
       break;
     }
-    case "MERGED_PR": {
-      if (!inSafe(x, y)) {
-        const h = hashCell(KIND_SALT.MERGED_PR, x, y);
-        yield { x, y, code: OV.OBELISK, h: (h % 1000) / 1000, tint: (h >>> 10) & 3, flags: 0 };
-      }
-      // Billboard on a deterministic side of the monument (one of 4 dirs).
-      const side = hashCell(KIND_SALT.MERGED_PR ^ 0x5eed, x, y) % 4;
-      const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-      const bx = x + dirs[side][0], by = y + dirs[side][1];
-      if (!inSafe(bx, by)) {
-        const h2 = hashCell(KIND_SALT.MERGED_PR ^ 0x5eed, bx, by);
-        yield { x: bx, y: by, code: OV.BILLBOARD, h: 0.6 + ((h2 % 100) / 100) * 0.4, tint: (h2 >>> 8) & 3, flags: 0 };
-      }
-      break;
-    }
-    case "STUCK_ESCAPE": {
-      const r = reclaimRadius(ev);
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          const cx = x + dx, cy = y + dy;
-          if (inSafe(cx, cy)) continue;
-          const h = hashCell(KIND_SALT.STUCK_ESCAPE, cx, cy);
-          yield { x: cx, y: cy, code: OV.RECLAIM, h: (h % 1000) / 1000, tint: (h >>> 10) & 3, flags: ((h >>> 12) & 7) === 0 ? 1 : 0 };
-        }
-      }
-      break;
-    }
-    case "LLM_SURGE": {
-      if (inSafe(x, y)) break;
-      const h = hashCell(KIND_SALT.LLM_SURGE, x, y);
-      yield { x, y, code: OV.BEACON, h: clampUnit(ev.data.intensity), tint: (h >>> 8) & 3, flags: 0 };
-      break;
-    }
     default:
+      // CRASH_SITE / MERGED_PR / STUCK_ESCAPE / LLM_SURGE: log + lore only
+      // (worm#106) — no terrain mutation.
       break;
   }
 }

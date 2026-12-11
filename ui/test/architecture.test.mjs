@@ -495,12 +495,15 @@ test("surgical chronicle invalidation only re-decodes affected chunks and report
   stream.ensure(0, 0);
   const loadedBefore = stream.stats().loaded;
   const genBefore = stream.stats().generated;
+  // worm#106: HIGH_SCORE boulevards are the only kind that still stamps
+  // terrain (the destructive overlays are retired), so invalidation is
+  // verified through boulevard trails.
   // Append an off-screen milestone far away at (200, 200): should not touch [-16..16]
-  chron.append(makeEvent("LLM_SURGE", 200, 200, {}));
+  chron.append(makeEvent("HIGH_SCORE", 200, 200, { trail: [{ x: 200, y: 200 }, { x: 201, y: 200 }] }));
   assert.equal(stream.touchedInRect(-16, -16, 32, 32), false, "off-screen milestone must not dirty visible rect");
   assert.equal(stream.stats().redecoded, 0, "off-screen milestone must not evict loaded chunks");
   // Append an on-screen milestone at (10, 10): only its chunk should re-decode
-  chron.append(makeEvent("LLM_SURGE", 10, 10, {}));
+  chron.append(makeEvent("HIGH_SCORE", 10, 10, { trail: [{ x: 10, y: 10 }, { x: 11, y: 10 }] }));
   assert.equal(stream.touchedInRect(-16, -16, 32, 32), true, "on-screen milestone must dirty visible rect");
   assert.ok(stream.stats().redecoded >= 1 && stream.stats().redecoded < loadedBefore,
     `expected surgical invalidation (< ${loadedBefore}), got ${stream.stats().redecoded}`);

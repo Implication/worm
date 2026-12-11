@@ -353,32 +353,14 @@ function overlapsPlacement(a, ax, ay, fw, fh) {
   return false;
 }
 
-/**
- * What does district slot (sx, sy) hold? Returns null for an empty slot, else
- * the structure/landmark profile (pure: same seed+spec ⇒ same plan).
- * @param {number} seed
- * @param {number} sx slot column (floor(x / slot))
- * @param {number} sy slot row
- * @param {object} arch resolved spec
- */
-export function slotPlan(seed, sx, sy, arch) {
-  const a = arch || defaultArchitecture();
-  if (!a.structures.length && !a.landmarks.length) return null; // no architecture layer
+// Shared geometry derivation (worm#106): footprint option, in-slot offset,
+// continuous height, tier count and facade — every bit a pure function of the
+// detail hash. Returns null when the placement rules reject the footprint
+// (spawn clearing or a downtown placement overlap). slotPlan and constructPlan
+// share this so a ledger-built structure follows EXACTLY the same geometry
+// contract as a procedural one (sensors + renderer agree by construction).
+function planGeometry(a, sx, sy, blueprint, category, hDet) {
   const S = a.slot;
-  // Category roll (density). Landmarks are checked first and are rarer.
-  const hCat = hashCell((seed | 0) ^ a.salt, sx, sy);
-  const r = hCat % 100;
-  let category, list;
-  if (r < a.landmarkPct && a.landmarks.length) {
-    category = 2; list = a.landmarks;
-  } else if (r < a.landmarkPct + a.structurePct && a.structures.length) {
-    category = 1; list = a.structures;
-  } else {
-    return null; // empty slot
-  }
-  // Detail hash (independent salt) drives blueprint pick + geometry.
-  const hDet = hashCell((seed | 0) ^ (a.salt ^ 0x9e3779b1), sx, sy);
-  const blueprint = weightedPick(list, (hDet >>> 3) % 1000);
   // Footprint option + in-slot offset.
   const fp = blueprint.footprints[(hDet >>> 0) % blueprint.footprints.length];
   const fw = fp[0], fh = fp[1];
@@ -416,6 +398,81 @@ export function slotPlan(seed, sx, sy, arch) {
   };
 }
 
+/**
+ * What does district slot (sx, sy) hold? Returns null for an empty slot, else
+ * the structure/landmark profile (pure: same seed+spec ⇒ same plan).
+ * @param {number} seed
+ * @param {number} sx slot column (floor(x / slot))
+ * @param {number} sy slot row
+ * @param {object} arch resolved spec
+ */
+export function slotPlan(seed, sx, sy, arch) {
+  const a = arch || defaultArchitecture();
+  if (!a.structures.length && !a.landmarks.length) return null; // no architecture layer
+  const S = a.slot;
+  // Category roll (density). Landmarks are checked first and are rarer.
+  const hCat = hashCell((seed | 0) ^ a.salt, sx, sy);
+  const r = hCat % 100;
+  let category, list;
+  if (r < a.landmarkPct && a.landmarks.length) {
+    category = 2; list = a.landmarks;
+  } else if (r < a.landmarkPct + a.structurePct && a.structures.length) {
+    category = 1; list = a.structures;
+  } else {
+    return null; // empty slot
+  }
+  // Detail hash (independent salt) drives blueprint pick + geometry.
+  const hDet = hashCell((seed | 0) ^ (a.salt ^ 0x9e3779b1), sx, sy);
+  const blueprint = weightedPick(list, (hDet >>> 3) % 1000);
+  return planGeometry(a, sx, sy, blueprint, category, hDet);
+}
+
+// World Mutation Ledger (worm#106): hash salt for ledger-built structures —
+// independent of the procedural density/detail salts so a CONSTRUCT pick
+// never correlates with the slot's base density roll.
+export const CONSTRUCT_SALT = 0x51ed270c;
+
+/**
+ * Build a structure profile for an EMPTY slot from the active theme's
+ * blueprint registry (worm#106 CONSTRUCT). bpId selects a blueprint by id —
+ * validated against the resolved spec, so a theme swap can never crash the
+ * fold (an unknown id falls back to the deterministic pick). No bpId ⇒
+ * weighted pick over the spec's structures (landmarks when a spec ships no
+ * structures) from CONSTRUCT_SALT: deterministic per (seed, slot), same
+ * seed + same theme spec ⇒ same building. The spawn-safe-zone and
+ * downtown-placement rules are inherited from planGeometry — a ledger-built
+ * structure can never trap the spawn or touch the authored core. Returns the
+ * profile, or null when the spec has no blueprints or the placement rules
+ * reject the footprint (the CONSTRUCT then reads as a no-op).
+ * @param {number} seed
+ * @param {number} sx slot column
+ * @param {number} sy slot row
+ * @param {object} arch resolved spec
+ * @param {string} [bpId] optional blueprint id (spec structures first, then landmarks)
+ */
+export function constructPlan(seed, sx, sy, arch, bpId) {
+  const a = arch || defaultArchitecture();
+  if (!a.structures.length && !a.landmarks.length) return null;
+  let blueprint = null, category = 1;
+  const want = typeof bpId === "string" && bpId ? bpId : null;
+  if (want) {
+    const s = a.structures.find((b) => b.id === want);
+    if (s) { blueprint = s; category = 1; }
+    else {
+      const l = a.landmarks.find((b) => b.id === want);
+      if (l) { blueprint = l; category = 2; }
+    }
+  }
+  if (!blueprint) {
+    const list = a.structures.length ? a.structures : a.landmarks;
+    const roll = hashCell((seed | 0) ^ CONSTRUCT_SALT, sx, sy);
+    blueprint = weightedPick(list, (roll >>> 3) % 1000);
+    category = a.landmarks.some((b) => b.id === blueprint.id) ? 2 : 1;
+  }
+  const hDet = hashCell((seed | 0) ^ (a.salt ^ 0x9e3779b1) ^ CONSTRUCT_SALT, sx, sy);
+  return planGeometry(a, sx, sy, blueprint, category, hDet);
+}
+
 // Authored downtown retention set (worm#83): fixed anchors ported from the
 // arena city's hand-built skyline (decor/cyber.js). Seed-independent and
 // immune to street rejection (sandbox.js archStructureAt) — main's city core
@@ -423,7 +480,9 @@ export function slotPlan(seed, sx, sy, arch) {
 // footprint = the blueprint's first option, height = authored (or the bp
 // midpoint), tiers = the bp midpoint. Placement wins over the procedural
 // slot scan, so sensors and renderer read the same profile by construction.
-function placedAt(a, x, y) {
+// Exported (worm#106) so the World Mutation Ledger can keep authored cores
+// immune: ledger mutations only ever target procedural slots.
+export function placedAt(a, x, y) {
   if (!a.placements || !a.placements.length) return null;
   for (const p of a.placements) {
     const bp = a.structures.find((b) => b.id === p.bp) || a.landmarks.find((b) => b.id === p.bp);

@@ -17,13 +17,17 @@
 // itself lives in chronicle.js (worm#66) so terrain and chronicle share one
 // mixer; this module re-exports it for existing callers.
 //
-// The World Scribe (worm#66): every terrain read takes an optional chronicle
-// (createChronicle() instance). When present, cellAt/cellSolid/cellBlocked
-// layer the chronicle's deterministic overlay mutations on top of the base
-// terrain — crash-site ruins and PR obelisks turn cells solid, high-score
-// boulevards and stuck-escape reclamations clear them. The chronicle is part
-// of the world function: same seed + same chronicle ⇒ same world, sensors and
-// renderer alike (chunk caches invalidate on chronicle rev bumps).
+// The World Scribe (worm#66) + World Mutation Ledger (worm#106): every terrain
+// read takes an optional chronicle (createChronicle() instance) and an
+// optional ledger (createWorldLedger() instance). The chronicle's overlay
+// layer is now boulevards only — the destructive voxel piles (ruins,
+// obelisks, billboards, reclamations, beacons) were retired in worm#106
+// because they fought the authored architecture. The ledger layers the
+// slot-based mutations instead: CONSTRUCT cells are solid terrain (sensors and
+// renderer read the same profile by construction), DAMAGE/COLLAPSE/REPAIR
+// reshape or clear them, COAT tints the ground. Both are part of the world
+// function: same seed + same chronicle + same ledger ⇒ same world (chunk
+// caches invalidate on chronicle/ledger rev bumps).
 //
 // Skins: terrain reads are theme-agnostic; the renderer paints them with the
 // active theme's SANDBOX_SKINS template (data.js). The one per-theme terrain
@@ -47,6 +51,13 @@
 
 import { hashCell, overlayOf, OV } from './chronicle.js';
 import { SAFE_RADIUS, structureAt as specStructureAt, propMixKind, defaultArchitecture, hasArchitecture } from './architecture.js';
+import { COAT_CODE } from './world-ledger.js';   // worm#106: COAT wire codes for the chunk payload
+
+// Local 0..1 clamp for the coat depth byte (world-ledger.js keeps its own).
+const clamp01 = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
+};
 
 export { SAFE_RADIUS };   // owned by architecture.js (placement rule); re-exported for legacy callers
 
@@ -105,18 +116,23 @@ export function avenueStep(obstacles) {
 }
 
 /**
- * Merged spec-structure query (worm#83 × worm#61): the architecture spec's
- * structure profile covering cell (x, y), with the district street grid
- * respected. A PROCEDURAL structure whose footprint touches an avenue/plaza
- * cell yields entirely — a half-street tower reads worse than a gap, and
- * sensors/renderer stay in agreement by construction (both read this).
- * Authored placements (the CYBER downtown retention set) carry
- * `placed: true` and are immune: the spawn neighborhood is stable regardless
- * of the obstacles dial.
+ * Merged spec-structure query (worm#83 × worm#61 × worm#106): the active
+ * world function's structure profile covering cell (x, y), with the district
+ * street grid respected. `ledger` (optional): the World Mutation Ledger — when
+ * present it is the structure source (authored placements + slot-resolved
+ * CONSTRUCT/DAMAGE/COLLAPSE/REPAIR state); absent ⇒ the pure procedural spec
+ * scan (bit-identical legacy behavior). A PROCEDURAL structure whose footprint
+ * touches an avenue/plaza cell yields entirely — a half-street tower reads
+ * worse than a gap, and sensors/renderer stay in agreement by construction
+ * (both read this). Authored placements (the CYBER downtown retention set)
+ * carry `placed: true` and are immune: the spawn neighborhood is stable
+ * regardless of the obstacles dial.
  */
-export function archStructureAt(seed, x, y, obstacles, arch) {
+export function archStructureAt(seed, x, y, obstacles, arch, ledger) {
   const a = arch || defaultArchitecture();
-  const st = specStructureAt(seed, x, y, a);
+  const st = ledger && typeof ledger.structureAt === "function"
+    ? ledger.structureAt(seed, a, x, y)
+    : specStructureAt(seed, x, y, a);
   if (!st || st.placed) return st;
   if (!districtPreset(obstacles)) return st;
   // worm#55: the zen garden is an open, contemplative landscape — the urban
@@ -138,8 +154,11 @@ export function archStructureAt(seed, x, y, obstacles, arch) {
 // Cells inside the spawn safe zone are always open so a reset never traps —
 // chronicle overlays never touch the zone either (pristine spawn).
 // `chron` (optional, worm#66): World Scribe overlay mutations layered on the
-// base terrain — RUIN/OBELISK cells turn solid, BOULEVARD/RECLAIM cells open
-// up. Absent chron ⇒ pure base world (unchanged behavior for all callers).
+// base terrain — worm#106: HIGH_SCORE boulevards are the only kind that still
+// touches terrain (their trail cells open up as lit paths); the destructive
+// codes (RUIN/OBELISK/BILLBOARD/BEACON/RECLAIM) are retired — their events
+// stay in the log for lore, and world changes happen through the ledger.
+// Absent chron ⇒ pure base world (unchanged behavior for all callers).
 // `obstacles` (optional, worm#61): district density preset. With a usable
 // preset the avenue/plaza grid carves solid cells back open (streets read
 // clear to sensors and renderer alike). Block density: an active architecture
@@ -151,30 +170,35 @@ export function archStructureAt(seed, x, y, obstacles, arch) {
 // profile so the renderer can draw the tower. Structures are permanent —
 // chron overlay codes do not carve them (documented POC boundary). Absent
 // arch ⇒ DEFAULT spec, bit-identical to the pre-#83 world.
-export function cellAt(seed, x, y, chron, obstacles, arch) {
+// `ledger` (optional, worm#106): World Mutation Ledger. When present, the
+// structure source is the ledger (authored placements + slot-resolved
+// CONSTRUCT/DAMAGE/COLLAPSE/REPAIR state) — a ledger-built cell is solid
+// terrain like any block, and a COLLAPSED slot reads open again. Absent
+// ledger ⇒ pure procedural structures (unchanged behavior for all callers).
+export function cellAt(seed, x, y, chron, obstacles, arch, ledger) {
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return { solid: false, variant: 0, struct: null };
   const a = arch || defaultArchitecture();
   const d = districtPreset(obstacles);
   const h = hashCell(seed, x, y);
   const variant = (h >>> 8) & 3;
-  // Spec structures (worm#83) own their cells: permanent solid terrain.
-  const struct = archStructureAt(seed, x, y, obstacles, a);
+  // Spec structures (worm#83) + ledger mutations (worm#106) own their cells:
+  // permanent solid terrain.
+  const struct = archStructureAt(seed, x, y, obstacles, a, ledger);
   if (struct) return { solid: true, variant, struct };
   let solid = (h % 100) < (hasArchitecture(a) ? a.basePct : (d ? d.solidPct : a.basePct));
   // District carving (worm#61): avenue/plaza cells are open street corridors.
   if (d && districtOf(seed, x, y, obstacles) !== DIST.NONE) solid = false;
   if (chron) {
+    // worm#106: boulevards are the only chronicle overlay that still touches
+    // terrain — high-score trail cells open up as lit paths.
     const ov = overlayOf(chron, x, y, SAFE_RADIUS);
-    if (ov) {
-      if (ov.code === OV.RUIN || ov.code === OV.OBELISK) solid = true;
-      else if (ov.code === OV.BOULEVARD || ov.code === OV.RECLAIM) solid = false;
-    }
+    if (ov && ov.code === OV.BOULEVARD) solid = false;
   }
   return { solid, variant, struct: null };
 }
 
-export function cellSolid(seed, x, y, chron, obstacles, arch) {
-  return cellAt(seed, x, y, chron, obstacles, arch).solid;
+export function cellSolid(seed, x, y, chron, obstacles, arch, ledger) {
+  return cellAt(seed, x, y, chron, obstacles, arch, ledger).solid;
 }
 
 // Strata band codes (issue #63 groundY hook, worm#55 Zen garden). One cell
@@ -276,11 +300,11 @@ export function bridgeAt(seed, x, y, strata) {
 // (cumulative percent per kind) + props.heightScale — an active spec owns
 // prop content and density; without one an obstacles preset (worm#61) shifts
 // density with its propPct over the legacy kind mix (DEFAULT's mix reproduces
-// that mix exactly). Chronicle-solid cells (worm#66 ruins/obelisks) and
-// structure cells (worm#83 towers) carry no props; district street cells
-// (avenues/plazas) carry none either — streets stay clear.
-export function propAt(seed, x, y, chron, obstacles, arch) {
-  if (cellSolid(seed, x, y, chron, obstacles, arch)) return { kind: 0, tint: 0, h: 0 };
+// that mix exactly). Solid cells (worm#83 towers, worm#106 ledger-built
+// structures) carry no props; district street cells (avenues/plazas) carry
+// none either — streets stay clear.
+export function propAt(seed, x, y, chron, obstacles, arch, ledger) {
+  if (cellSolid(seed, x, y, chron, obstacles, arch, ledger)) return { kind: 0, tint: 0, h: 0 };
   const d = districtPreset(obstacles);
   if (d && districtOf(seed, x, y, obstacles) !== DIST.NONE) return { kind: 0, tint: 0, h: 0 };
   const a = arch || defaultArchitecture();
@@ -345,9 +369,10 @@ export function monorailDeckAt(x, y, obstacles) {
  * elevated line; ST.STEAM_VENT — flush street grate on avenue cells;
  * ST.SNOW_POCKET — lit-snow drift over plazas and ordinary open ground.
  * `arch` (optional, worm#83): the live architecture spec, so the solid/prop
- * gates read the same world the sensors do.
+ * gates read the same world the sensors do. `ledger` (optional, worm#106):
+ * the World Mutation Ledger, threaded into the solid/prop gates.
  */
-export function structureAt(seed, x, y, chron, obstacles, arch) {
+export function structureAt(seed, x, y, chron, obstacles, arch, ledger) {
   const d = districtPreset(obstacles);
   if (!d) return ST.NONE;
   // worm#55: the open zen garden carries no urban district furniture — no
@@ -358,7 +383,7 @@ export function structureAt(seed, x, y, chron, obstacles, arch) {
   if (arch && arch.garden && arch.garden.style === "zen") return ST.NONE;
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return ST.NONE;
   if (chron && overlayOf(chron, x, y, SAFE_RADIUS)) return ST.NONE;
-  if (cellSolid(seed, x, y, chron, obstacles, arch)) return ST.NONE;
+  if (cellSolid(seed, x, y, chron, obstacles, arch, ledger)) return ST.NONE;
   if (districtOf(seed, x, y, obstacles) === DIST.AVENUE) {
     const av = d.avenueStep;
     if ((monorailXLine(y, av) && fmod(x, 4) === 0) || (monorailZLine(x, av) && fmod(y, 4) === 0)) {
@@ -369,11 +394,11 @@ export function structureAt(seed, x, y, chron, obstacles, arch) {
   }
   // Chunk billboard: one deterministic slot cell per chunk (hash of the
   // chunk coords), claimed only when it lands on ordinary open ground with
-  // no base prop — towers/streets/chronicle structures always win their cell.
+  // no base prop — towers/streets/ledger structures always win their cell.
   const ccx = Math.floor(x / CHUNK), ccy = Math.floor(y / CHUNK);
   const hc = hashCell(seed ^ 0x3c9b41d, ccx, ccy);
   if (x === ccx * CHUNK + (hc & (CHUNK - 1)) && y === ccy * CHUNK + ((hc >>> 8) & (CHUNK - 1))) {
-    if (districtOf(seed, x, y, obstacles) === DIST.NONE && propAt(seed, x, y, chron, obstacles, arch).kind === 0) {
+    if (districtOf(seed, x, y, obstacles) === DIST.NONE && propAt(seed, x, y, chron, obstacles, arch, ledger).kind === 0) {
       return ST.BILLBOARD;
     }
   }
@@ -410,23 +435,26 @@ export function towerAt(seed, x, y) {
 // effect — see SANDBOX_SKINS.phase); movement never blocks on them. Sensors
 // keep reading cellAt/cellSolid/propAt unchanged; food spawning avoids the
 // zone.
-// `chron` (optional, worm#66): chronicle mutations count as terrain — a ruin
-// cell is phase-zone blocked, a boulevard cell food can spawn on.
+// `chron` (optional, worm#66): chronicle mutations count as terrain — a
+// boulevard cell food can spawn on (worm#106: boulevards are the only
+// chronicle overlay left).
 // `obstacles` (optional, worm#61): district density preset — with it, the
 // district structures join the phase zone. `arch` (optional, worm#83): spec
 // structures are solid cells, inherited via cellSolid like any block.
-export function cellBlocked(seed, x, y, chron, obstacles, arch) {
-  if (cellSolid(seed, x, y, chron, obstacles, arch)) return true;
+// `ledger` (optional, worm#106): ledger-built structures are solid cells,
+// inherited via cellSolid like any block.
+export function cellBlocked(seed, x, y, chron, obstacles, arch, ledger) {
+  if (cellSolid(seed, x, y, chron, obstacles, arch, ledger)) return true;
   if (chron) {
     const ov = overlayOf(chron, x, y, SAFE_RADIUS);
-    // Cleared cells (boulevard/reclaim) are open ground: the overlay
-    // structure suppresses the base decor visually, so sensors must not see
-    // a phantom blocker there either.
-    if (ov && (ov.code === OV.BOULEVARD || ov.code === OV.RECLAIM)) return false;
+    // Cleared cells (boulevard) are open ground: the overlay structure
+    // suppresses the base decor visually, so sensors must not see a phantom
+    // blocker there either.
+    if (ov && ov.code === OV.BOULEVARD) return false;
   }
-  const k = propAt(seed, x, y, chron, obstacles, arch).kind;
+  const k = propAt(seed, x, y, chron, obstacles, arch, ledger).kind;
   if (k === 1 || k === 3) return true;
-  const s = structureAt(seed, x, y, chron, obstacles, arch);
+  const s = structureAt(seed, x, y, chron, obstacles, arch, ledger);
   return s === ST.BILLBOARD || s === ST.MONORAIL_PYLON;
 }
 
@@ -441,13 +469,14 @@ export function cellBlocked(seed, x, y, chron, obstacles, arch) {
  * @param {object} [chron]
  * @param {string} [obstacles] worm#61: district density preset
  * @param {object} [arch] resolved architecture spec (worm#83)
+ * @param {object} [ledger] World Mutation Ledger (worm#106)
  * @returns {number[]}
  */
-export function phasingSegments(seed, worm, out, chron, obstacles, arch) {
+export function phasingSegments(seed, worm, out, chron, obstacles, arch, ledger) {
   const res = out || [];
   res.length = 0;
   for (let i = 0; i < worm.length; i++) {
-    if (cellBlocked(seed, worm[i].x, worm[i].y, chron, obstacles, arch)) res.push(i);
+    if (cellBlocked(seed, worm[i].x, worm[i].y, chron, obstacles, arch, ledger)) res.push(i);
   }
   return res;
 }
@@ -476,14 +505,21 @@ export function phasingSegments(seed, worm, out, chron, obstacles, arch) {
  * `arch` (optional, worm#83): resolved architecture spec — spec structures
  * are solid cells in the payload like any block (the struct profile itself
  * is read per-cell by the renderer from the same world function).
+ * `ledger` (optional, worm#106): World Mutation Ledger — the payload carries
+ * a per-cell COAT layer (surface code + depth byte) alongside terrain, and
+ * the whole cache re-decodes when the ledger rev bumps. Ledger mutations are
+ * sparse (per death / weather threshold) and each affects one 8×8 slot, so a
+ * full re-decode of the ≤121 cached chunks is cheaper than a surgical diff —
+ * same cost class as a theme switch.
  */
-export function createChunkStream(seed, radius = 4, chron = null, obstacles = null, arch = null) {
-  /** @type {Map<string, {cx:number, cy:number, solid:Uint8Array, variant:Uint8Array, props:Int8Array, propTint:Uint8Array, propH:Uint8Array, overlay:Uint8Array, ovH:Uint8Array, ovTint:Uint8Array, ovFlags:Uint8Array}>} */
+export function createChunkStream(seed, radius = 4, chron = null, obstacles = null, arch = null, ledger = null) {
+  /** @type {Map<string, {cx:number, cy:number, solid:Uint8Array, variant:Uint8Array, props:Int8Array, propTint:Uint8Array, propH:Uint8Array, overlay:Uint8Array, ovH:Uint8Array, ovTint:Uint8Array, ovFlags:Uint8Array, coat:Uint8Array, coatAmt:Uint8Array}>} */
   const chunks = new Map();
   let generated = 0, evicted = 0, redecoded = 0;
   let lastCX = NaN, lastCY = NaN;
   const archId = arch ? arch.id : "DEFAULT";
   let seenRev = chron && typeof chron.rev === "function" ? chron.rev() : -1;
+  let seenLedgerRev = ledger && typeof ledger.rev === "function" ? ledger.rev() : -1;
   /** @type {Map<string, string>} */
   let prevOvSig = new Map();
   /** @type {Set<string>} */
@@ -506,6 +542,18 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
   // against our last snapshot and drop ONLY chunks whose winning overlay
   // actually changed (instead of clearing all 81-121 cached chunks).
   function maybeInvalidate() {
+    // worm#106: ledger mutations reshape slot terrain + coats; a rev bump
+    // re-decodes everything (sparse mutations, cheap full rebuild). Counted
+    // as redecoded like the surgical path — every loaded chunk goes away.
+    if (ledger && typeof ledger.rev === "function") {
+      const lr = ledger.rev();
+      if (lr !== seenLedgerRev) {
+        seenLedgerRev = lr;
+        redecoded += chunks.size;
+        chunks.clear();
+        lastCX = NaN; lastCY = NaN;
+      }
+    }
     if (!chron || typeof chron.rev !== "function") return;
     const r = chron.rev();
     if (r === seenRev) return;
@@ -552,13 +600,15 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
     const ovH = new Uint8Array(CHUNK * CHUNK);
     const ovTint = new Uint8Array(CHUNK * CHUNK);
     const ovFlags = new Uint8Array(CHUNK * CHUNK);
+    const coat = new Uint8Array(CHUNK * CHUNK);      // worm#106: COAT_CODE per cell (0 = none)
+    const coatAmt = new Uint8Array(CHUNK * CHUNK);   // worm#106: coat depth × 255
     for (let ly = 0; ly < CHUNK; ly++) {
       for (let lx = 0; lx < CHUNK; lx++) {
         const x = cx * CHUNK + lx, y = cy * CHUNK + ly, i = ly * CHUNK + lx;
-        const c = cellAt(seed, x, y, chron, obstacles, arch);
+        const c = cellAt(seed, x, y, chron, obstacles, arch, ledger);
         solid[i] = c.solid ? 1 : 0;
         variant[i] = c.variant;
-        const p = propAt(seed, x, y, chron, obstacles, arch);
+        const p = propAt(seed, x, y, chron, obstacles, arch, ledger);
         props[i] = p.kind;
         propTint[i] = p.tint;
         propH[i] = Math.round(p.h * 255);
@@ -569,10 +619,17 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
           ovTint[i] = ov.tint;
           ovFlags[i] = ov.flags;
         }
+        if (ledger && typeof ledger.coatAt === "function") {
+          const ct = ledger.coatAt(seed, arch, x, y);
+          if (ct) {
+            coat[i] = COAT_CODE[ct.surface] || 0;
+            coatAmt[i] = Math.round(clamp01(ct.depth) * 255);
+          }
+        }
       }
     }
     generated++;
-    return { cx, cy, solid, variant, props, propTint, propH, overlay, ovH, ovTint, ovFlags };
+    return { cx, cy, solid, variant, props, propTint, propH, overlay, ovH, ovTint, ovFlags, coat, coatAmt };
   }
 
   function chunkAt(cx, cy) {

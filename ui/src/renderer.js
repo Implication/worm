@@ -422,7 +422,7 @@ import { createPostFx } from './postfx.js';
       // cutaway mesh exactly like a district tower.
       const structSlots = [];
       for (let i = 0; i < SAND_STRUCT_MAX; i++) {
-        structSlots.push({ key: "", ax: 0, ay: 0, fw: 1, fh: 1, height: 0, tiers: 1, facade: "", beacon: false, isLandmark: false, taper: 1, gy: 0, cut: 0, tall: false });
+        structSlots.push({ key: "", ax: 0, ay: 0, fw: 1, fh: 1, height: 0, tiers: 1, facade: "", beacon: false, isLandmark: false, damaged: false, taper: 1, gy: 0, cut: 0, tall: false });
       }
       let structSlotCount = 0;
       const structCellMap = new Map();   // window-offset cell key -> struct slot index
@@ -454,6 +454,10 @@ import { createPostFx } from './postfx.js';
       const tallIdxBuf = new Int16Array(64);
       const sandSolidBuf = new Uint8Array(SAND_N);
       const sandOvBuf = new Uint8Array(SAND_N);
+      // World Mutation Ledger (worm#106): per-cell COAT layer from the chunk
+      // payload — surface code (0 = none, else COAT_CODE) + depth byte.
+      const sandCoatBuf = new Uint8Array(SAND_N);
+      const sandCoatAmtBuf = new Uint8Array(SAND_N);
 
       function hasCyberCityLife() {
         return !!(game.sandbox && game.arch && game.arch.cityLife && game.arch.cityLife.style === "cyber-tokyo");
@@ -489,6 +493,16 @@ import { createPostFx } from './postfx.js';
         new THREE.Color("#191310"),   // scorch: charred dark
       ];
       const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.88, 0.75];
+      // World Mutation Ledger (worm#106) COAT surface tints — theme-agnostic
+      // surface states, indexed by COAT_CODE (slot 0 = none, never tinted):
+      // water / snow / petals / ash / scorch.
+      const coatTints = [null,
+        new THREE.Color("#1e3a5f"),   // water: dark reflective pool
+        new THREE.Color("#e8f2fc"),   // snow: fresh white drift
+        new THREE.Color("#f9a8d4"),   // petals: pink drift
+        new THREE.Color("#6b7280"),   // ash: grey dusting
+        new THREE.Color("#27272a"),   // scorch: charred dark
+      ];
       // Ambient-cue edge state (issue #62): district-ring membership with a
       // hysteresis band. Reset when sandbox mode flips so re-entry never
       // machine-guns a cue.
@@ -533,7 +547,7 @@ import { createPostFx } from './postfx.js';
         // (and the district state), and swapping the resolved architecture
         // spec (worm#83) rebuilds the cache from scratch.
         if (!sandStream || sandSeed !== game.seed || sandObs !== obs || sandArch !== game.arch) {
-          sandStream = createChunkStream(game.seed, 5, game.chron, obs, game.arch);
+          sandStream = createChunkStream(game.seed, 5, game.chron, obs, game.arch, game.ledger);
           sandSeed = game.seed;
           sandObs = obs;
           sandArch = game.arch;
@@ -577,6 +591,8 @@ import { createPostFx } from './postfx.js';
         // instead of re-running cellAt() + archStructureAt() + overlayOf() 5,184 times.
         sandSolidBuf.fill(0);
         sandOvBuf.fill(0);
+        sandCoatBuf.fill(0);
+        sandCoatAmtBuf.fill(0);
         for (let ci = 0; ci < winChunks.length; ci++) {
           const ch = winChunks[ci];
           const bx = ch.cx * CHUNK, by = ch.cy * CHUNK;
@@ -591,6 +607,10 @@ import { createPostFx } from './postfx.js';
               const gi0 = rowOff + wx;
               sandSolidBuf[gi0] = ch.solid[chRow + lx];
               if (ch.overlay) sandOvBuf[gi0] = ch.overlay[chRow + lx];
+              if (ch.coat) {
+                sandCoatBuf[gi0] = ch.coat[chRow + lx];
+                sandCoatAmtBuf[gi0] = ch.coatAmt[chRow + lx];
+              }
             }
           }
         }
@@ -641,14 +661,16 @@ import { createPostFx } from './postfx.js';
             // Cached chunk payload reads (identical to cellAt/overlayOf, 0 extra hashes).
             if (sandSolidBuf[gi]) tmpColor.multiplyScalar(skin.solidDim);
             // Ground tint under chronicle structures (worm#66): boulevards
-            // light up as neon road, reclamations heal toward the head tint,
-            // beacon pools glow, ruins stay scoured dark.
+            // light up as neon road. (worm#106: the ruin/reclaim/beacon tints
+            // went with their retired overlay codes.)
             const govCode = sandOvBuf[gi];
-            if (govCode) {
-              if (govCode === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
-              else if (govCode === OV.RUIN) tmpColor.multiplyScalar(0.62);
-              else if (govCode === OV.RECLAIM) tmpColor.lerp(sandTrace.set(cpal.head), 0.16);
-              else if (govCode === OV.BEACON) tmpColor.lerp(sandTrace.set(cpal.food), 0.22);
+            if (govCode === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
+            // World Mutation Ledger (worm#106): COAT surface states tint the
+            // ground — theme-agnostic surface colors, blended by deposit depth.
+            const coatCode = sandCoatBuf[gi];
+            if (coatCode) {
+              const ct = coatTints[coatCode];
+              if (ct) tmpColor.lerp(ct, 0.22 + 0.4 * (sandCoatAmtBuf[gi] / 255));
             }
             // worm#55: the pond floor darkens under the water slab.
             if (band === BAND.WATER) tmpColor.multiplyScalar(0.55);
@@ -732,6 +754,9 @@ import { createPostFx } from './postfx.js';
           s.key = st.key; s.ax = st.ax; s.ay = st.ay; s.fw = st.fw; s.fh = st.fh;
           s.height = st.height; s.tiers = st.tiers; s.facade = st.facade;
           s.beacon = !!st.beacon; s.isLandmark = !!st.isLandmark;
+          // worm#106: World Mutation Ledger DAMAGE state — the writer pass
+          // dims the body and drops the beacon light on damaged structures.
+          s.damaged = !!st.damaged;
           // Same horizon dissolve as base terrain: border structures shrink
           // and dim into the fog instead of ending at a hard window edge.
           const ccx = st.ax + (st.fw - 1) / 2, ccz = st.ay + (st.fh - 1) / 2;
@@ -794,7 +819,7 @@ import { createPostFx } from './postfx.js';
               // district streets — except the open zen garden, worm#55; authored
               // placements are immune).
               if (hasArch) {
-                const st = archStructureAt(game.seed, x, y, obs, game.arch);
+                const st = archStructureAt(game.seed, x, y, obs, game.arch, game.ledger);
                 if (st) {
                   if (!structDrawn.has(st.key)) {
                     structDrawn.add(st.key);
@@ -803,40 +828,16 @@ import { createPostFx } from './postfx.js';
                   continue;
                 }
               }
-              // ---- World Scribe (worm#66): a chronicle structure owns this
-              // cell. Same deterministic footprints the sensors read through
-              // cellAt/cellBlocked — the base block/prop is suppressed so
-              // monument, ruin and boulevard read as architecture, not noise.
+              // ---- World Scribe (worm#66 × worm#106): a chronicle overlay
+              // cell owns this ground. The destructive piles (ruins, obelisks,
+              // billboards, reclamations, beacons) were retired in worm#106 —
+              // boulevards are the only code left in the chunk payload, so a
+              // high-score trail reads as lit neon path over open ground.
               const ov = ch.overlay ? ch.overlay[i] : 0;
               if (ov) {
                 sandOvCount++;
                 const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
-                if (ov === OV.RUIN) {
-                  // Crash site: overgrown, half-collapsed ruin block — some
-                  // still spark (live current in the debris).
-                  if (bi < SAND_BLOCK_MAX) {
-                    const rh = 0.45 + oh * 0.8;
-                    dummy.position.set(x - cx, rh / 2 - 0.02 + gy, y - cz);
-                    dummy.rotation.set(ot & 1 ? 0.16 : -0.13, ot * 0.8, ot & 2 ? -0.15 : 0.11);
-                    dummy.scale.set(0.8, rh, 0.8);
-                    dummy.updateMatrix();
-                    sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandRock.set(cpal.rock).multiplyScalar(0.34 + oh * 0.3);
-                    sandRock.lerp(sandCA.set(cpal.border), 0.16); // neon moss overgrowth
-                    sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
-                    bi++;
-                  }
-                  if (of & 1 && skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, 0.55 + oh * 0.8 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.2, 0.16, 0.2);
-                    dummy.updateMatrix();
-                    sandGlow.setMatrixAt(pi, dummy.matrix);
-                    sandGlowC.set(cpal.border);
-                    sandGlow.setColorAt(pi, sandGlowC);
-                    pi++;
-                  }
-                } else if (ov === OV.BOULEVARD) {
+                if (ov === OV.BOULEVARD) {
                   // High-score trail: neon boulevard strip; every few cells a
                   // mature-district pylon upgrades the road.
                   if (skin.glowProps && pi < SAND_GLOW_MAX) {
@@ -865,100 +866,6 @@ import { createPostFx } from './postfx.js';
                     dummy.updateMatrix();
                     sandBlocks.setMatrixAt(bi, dummy.matrix);
                     sandBlocks.setColorAt(bi, tmpColor.set(cpal.border).multiplyScalar(0.5));
-                    bi++;
-                  }
-                } else if (ov === OV.OBELISK) {
-                  // Merged PR: tall neon obelisk monument (45° yaw, lit edges).
-                  const mh = 2.1 + oh * 1.7;
-                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, mh / 2 - 0.02 + gy, y - cz);
-                    dummy.rotation.set(0, Math.PI / 4, 0);
-                    dummy.scale.set(0.22, mh, 0.22);
-                    dummy.updateMatrix();
-                    sandGlow.setMatrixAt(pi, dummy.matrix);
-                    sandGlowC.set(ot & 1 ? cpal.border : cpal.head);
-                    sandGlow.setColorAt(pi, sandGlowC);
-                    pi++;
-                  } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, mh / 2 - 0.02 + gy, y - cz);
-                    dummy.rotation.set(0, Math.PI / 4, 0);
-                    dummy.scale.set(0.24, mh, 0.24);
-                    dummy.updateMatrix();
-                    sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.border).multiplyScalar(0.75));
-                    bi++;
-                  }
-                } else if (ov === OV.BILLBOARD) {
-                  // Procedural billboard: post + glowing lore panel (the live
-                  // world stats/lore readout — HUD mirrors the same strings).
-                  if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.62 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.1, 1.25, 0.1);
-                    dummy.updateMatrix();
-                    sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.rock).multiplyScalar(0.5));
-                    bi++;
-                  }
-                  if (skin.glowProps) {
-                    if (pi < SAND_GLOW_MAX) {
-                      dummy.position.set(x - cx, 1.5 + oh * 0.25 + gy, y - cz);
-                      dummy.rotation.set(0, ot & 1 ? 0.3 : -0.3, 0);
-                      dummy.scale.set(0.85, 0.5, 0.07);
-                      dummy.updateMatrix();
-                      sandGlow.setMatrixAt(pi, dummy.matrix);
-                      sandGlowC.set(cpal.food);
-                      sandGlow.setColorAt(pi, sandGlowC);
-                      pi++;
-                    }
-                  } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 1.5 + oh * 0.25 + gy, y - cz);
-                    dummy.rotation.set(0, ot & 1 ? 0.3 : -0.3, 0);
-                    dummy.scale.set(0.85, 0.5, 0.07);
-                    dummy.updateMatrix();
-                    sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.food).multiplyScalar(0.7));
-                    bi++;
-                  }
-                } else if (ov === OV.RECLAIM) {
-                  // Stuck-escape: healed ground patch where the wedge broke.
-                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, 0.03 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.82, 0.06, 0.82);
-                    dummy.updateMatrix();
-                    sandGlow.setMatrixAt(pi, dummy.matrix);
-                    sandGlowC.set(cpal.head).multiplyScalar(0.4 + oh * 0.25);
-                    sandGlow.setColorAt(pi, sandGlowC);
-                    pi++;
-                  } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, 0.03 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.82, 0.06, 0.82);
-                    dummy.updateMatrix();
-                    sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.head).multiplyScalar(0.3));
-                    bi++;
-                  }
-                } else if (ov === OV.BEACON) {
-                  // LLM surge: pillar of light where the worm stood under load.
-                  const bh = 1.1 + oh * 1.5;
-                  if (skin.glowProps && pi < SAND_GLOW_MAX) {
-                    dummy.position.set(x - cx, bh / 2 - 0.02 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.17, bh, 0.17);
-                    dummy.updateMatrix();
-                    sandGlow.setMatrixAt(pi, dummy.matrix);
-                    sandGlowC.set(ot & 1 ? cpal.food : cpal.border);
-                    sandGlow.setColorAt(pi, sandGlowC);
-                    pi++;
-                  } else if (bi < SAND_BLOCK_MAX) {
-                    dummy.position.set(x - cx, bh / 2 - 0.02 + gy, y - cz);
-                    dummy.rotation.set(0, 0, 0);
-                    dummy.scale.set(0.18, bh, 0.18);
-                    dummy.updateMatrix();
-                    sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    sandBlocks.setColorAt(bi, tmpColor.set(cpal.food).multiplyScalar(0.6));
                     bi++;
                   }
                 }
@@ -1129,7 +1036,7 @@ import { createPostFx } from './postfx.js';
               // which keeps cellBlocked honest; this gate also covers the
               // monorail deck, which is drawn straight from monorailDeckAt).
               if (districts && !ch.solid[i] && !gardenKitOn) {
-                const st = structureAt(game.seed, x, y, game.chron, obs, game.arch);
+                const st = structureAt(game.seed, x, y, game.chron, obs, game.arch, game.ledger);
                 if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                   // post + glowing lore panel (district furniture; the
                   // chronicle's own billboards keep their overlay footprint)
@@ -1697,6 +1604,11 @@ import { createPostFx } from './postfx.js';
           const isCut = !!structCutMark[t];
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
           const lit = 0.45 + 0.55 * s.taper;
+          // worm#106: ledger-damaged structures read dimmer — the body tiers
+          // multiply down and the beacon light drops (below). The GARDEN kit
+          // (hand-built voxel art: torii/lanterns/bamboo) stays pristine by
+          // design; ledger damage there still reshapes terrain solidity.
+          const dmg = s.damaged ? 0.62 : 1;
           const zone = cyberCity ? cyberNeighborhood(game.seed, s.ax, s.ay) : null;
           const isYellow = zone === "yellow";
           const isPurple = zone === "purple";
@@ -1724,7 +1636,7 @@ import { createPostFx } from './postfx.js';
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(Math.max(0.1, s.fw * setback * (0.62 + 0.38 * s.taper)), h, Math.max(0.1, s.fh * setback * (0.62 + 0.38 * s.taper)));
             dummy.updateMatrix();
-            tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * k) * lit);
+            tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * k) * lit * dmg);
             if (k === nT - 1) tmpColor.lerp(sandStructEdge, 0.22 * lit);   // crown tier catches the neon edge
             if (isCut) {
               // hologram ghost: body tiers only, no beacon/windows (pure hologram).
@@ -1872,7 +1784,7 @@ import { createPostFx } from './postfx.js';
               wy += h;
             }
           }
-          if (s.beacon && !isCut && si < SAND_STRIP_MAX) {
+          if (s.beacon && !isCut && !s.damaged && si < SAND_STRIP_MAX) {
             // worm#55: the pagoda's beacon is the gold sorin — a tall spire
             // crowned with the hōju (jewel orb), unlit so it glows against the
             // night garden. Other themes keep the generic neon beacon tip.

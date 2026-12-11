@@ -16,7 +16,8 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin } from './data.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
-import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, overlayOf, OV, TRAIL_PATH_CAP } from './chronicle.js';
+import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
+import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep, runClassicPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
@@ -105,6 +106,11 @@ const game = {
   // committed GitOps seed (merged-PR monuments baked at CI build time).
   // Terrain reads (sandbox.js) layer its deterministic overlays on the world.
   chron: createChronicle({ seedEvents: GITOPS_CHRONICLE }),
+  // World Mutation Ledger (worm#106): slot-based world mutations replacing the
+  // retired destructive voxel overlays. Bounded, localStorage-persisted,
+  // deterministic: world state = f(seed, themeSpec, ledger). Sandbox terrain
+  // reads (sandbox.js) + the renderer resolve it per cell.
+  ledger: createWorldLedger(),
   // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
   // (bounded), baked into the HIGH_SCORE event when a new best run ends.
   trail: /** @type {{x:number, y:number}[]} */ ([]),
@@ -185,6 +191,10 @@ function simConfig() {
     // (solidity feeds sensors only, never collision), so a mid-run spec swap
     // can't trap the worm and a spectator theme-hop keeps its simulation.
     arch: game.arch,
+    // World Mutation Ledger (worm#106): live reference, same treatment as
+    // chron — sensors and food placement see the ledger-built terrain the
+    // renderer streams. NOT part of simConfigKey (same phase-through reasoning).
+    ledger: game.ledger,
   };
 }
 
@@ -204,16 +214,17 @@ function isOccupied(x, y) {
 
 // Phaseable matter: the sandbox cellBlocked zone (solid district blocks plus
 // cell-occupying pylons/slabs). Always false in the arena (no phase terrain).
-// Chronicle-aware (worm#66): overlay mutations are terrain — ruins join the
-// phaseable/blocking set, boulevards and reclaim patches leave it.
+// Chronicle-aware (worm#66): overlay mutations are terrain — boulevards leave
+// the phaseable/blocking set (worm#106: the destructive overlays are retired).
 // District-aware (worm#61): the Obstacles preset is part of the world read,
 // so phasing sees exactly the structures the renderer draws.
 // Architecture-aware (worm#83): generated spec structures are terrain too —
 // food placement phases exactly what the renderer streams.
+// Ledger-aware (worm#106): ledger-built structures are terrain like any block.
 // Sensor contract v2 (worm#64): computeSensors reads this for its phase S/L/R
 // channel; movement phases straight through, so it is never lethal.
 function isPhaseable(pos) {
-  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles, game.arch);
+  return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles, game.arch, game.ledger);
 }
 
 // Sandbox food spot: a ring around the head on non-phaseable, unoccupied
@@ -321,12 +332,34 @@ function recordStuckEscape(ep) {
 // cell the worm died ON. Score/length are passed in (not read off `game`)
 // because sim.stepWorld resets the field on AI auto-respawn before returning;
 // stepGame captures them immediately before the step.
+//
+// World Mutation Ledger (worm#106): death no longer stamps a voxel ruin pile
+// onto the landscape. Instead the nearest LIVE architecture slot takes a typed
+// mutation: an intact structure takes DAMAGE, an already-damaged one (or an
+// epic crash, intensity ≥ 0.75) takes COLLAPSE. No structure in range ⇒ no
+// mutation — the landscape stays clean. Sandbox only (the ledger targets
+// architecture slots); makeMutation/append/nearestStructureSlot are fail-soft
+// by contract, so this emitter can never throw into the game loop.
 function recordRunEnd(deathPos, score, length) {
   const head = deathPos || game.worm[0];
   if (!head) return;
-  game.chron.append(makeEvent("CRASH_SITE", head.x, head.y,
-    { intensity: crashIntensity(score, length), score, length },
-    { seed: game.sandbox ? game.seed : null }));
+  const intensity = crashIntensity(score, length);
+  const crashEv = makeEvent("CRASH_SITE", head.x, head.y,
+    { intensity, score, length },
+    { seed: game.sandbox ? game.seed : null });
+  game.chron.append(crashEv);
+  if (game.sandbox && game.ledger && crashEv) {
+    const r = crashRadius(crashEv);
+    // entries ⇒ only slots that still resolve to a structure are candidates:
+    // repeated deaths never re-damage COLLAPSED ground.
+    const target = nearestStructureSlot(game.seed, game.arch, head.x, head.y, r, game.ledger.list());
+    if (target) {
+      const state = game.ledger.slotState(game.seed, game.arch, target.sx, target.sy);
+      const kind = state.damaged || intensity >= 0.75 ? "COLLAPSE" : "DAMAGE";
+      game.ledger.append(makeMutation(kind, target.sx, target.sy,
+        kind === "DAMAGE" ? { amount: 1 } : {}, { seed: game.seed }));
+    }
+  }
   if (score > 0 && score > game.bestAtRunStart) {
     game.chron.append(makeEvent("HIGH_SCORE", head.x, head.y,
       { score, trail: interpolateTrail(game.trail, TRAIL_PATH_CAP) },
@@ -1134,7 +1167,7 @@ function stepGame() {
       focus: game.worm[0],
       // Live world read: districts + arch spec keep eco food out of streamed
       // terrain (worm#61×#83); chron stays null — the eco ring is milestone-agnostic.
-      blocked: (x, y) => cellBlocked(game.seed, x, y, null, game.env.obstacles, game.arch),
+      blocked: (x, y) => cellBlocked(game.seed, x, y, null, game.env.obstacles, game.arch, game.ledger),
       onEat: (worm, idx) => { game.foods.splice(idx, 1); syncFoodCount(); },
       nowMs: performance.now(),
     });
@@ -1159,14 +1192,14 @@ function drawGame(ts = 0) {
 
   // Sandbox terrain: deterministic district blocks inside the head-centered
   // window (pure world function — no chunk cache needed for the 2D fallback).
-  // Chronicle mutations are part of the world function (worm#66), so the
-  // fallback view matches the sensor/renderer truth: ruins read solid,
-  // boulevards read open.
+  // The ledger is part of the world function (worm#106), so the fallback view
+  // matches the sensor/renderer truth: ledger-built structures read solid,
+  // boulevards read open. Chronicle voxel overlays are retired (worm#106).
   if (game.sandbox) {
     ctx.fillStyle = pal.rock;
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (!cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch)) continue;
+        if (!cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch, game.ledger)) continue;
         const pad = 2;
         ctx.beginPath();
         ctx.roundRect((x - vx) * cellSize + pad, (y - vy) * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
@@ -1177,51 +1210,27 @@ function drawGame(ts = 0) {
     // layer rejects, so the fallback view matches collision.
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
-        if (cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch)) continue;
-        const p = propAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch);
+        if (cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch, game.ledger)) continue;
+        const p = propAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch, game.ledger);
         if (p.kind !== 1 && p.kind !== 3) continue;
         const s = p.kind === 1 ? cellSize * 0.3 : cellSize * 0.62;
         ctx.fillStyle = p.kind === 1 ? pal.border : pal.rock;
         ctx.fillRect((x - vx + 0.5) * cellSize - s / 2, (y - vy + 0.5) * cellSize - s / 2, s, s);
       }
     }
-    // World Scribe (worm#66): chronicle overlay markers — compact 2D reads of
-    // the same deterministic footprints the 3D renderer instances.
-    for (let y = vy; y < vy + ROWS; y++) {
-      for (let x = vx; x < vx + COLS; x++) {
-        const ov = overlayOf(game.chron, x, y, SAFE_RADIUS);
-        if (!ov) continue;
-        const cx = (x - vx + 0.5) * cellSize, cy = (y - vy + 0.5) * cellSize;
-        ctx.save();
-        if (ov.code === OV.RUIN) {
-          if (ov.flags & 1) { // spark: overgrown ruin still crackles
-            ctx.fillStyle = pal.border;
-            ctx.fillRect(cx - cellSize * 0.09, cy - cellSize * 0.09, cellSize * 0.18, cellSize * 0.18);
-          }
-        } else if (ov.code === OV.BOULEVARD) {
-          ctx.globalAlpha = 0.4;
-          ctx.fillStyle = pal.border; // neon boulevard strip
-          ctx.fillRect(cx - cellSize * 0.4, cy - cellSize * 0.12, cellSize * 0.8, cellSize * 0.24);
-        } else if (ov.code === OV.OBELISK) {
-          ctx.fillStyle = pal.head; // merged-PR monument
-          ctx.fillRect(cx - cellSize * 0.14, cy - cellSize * 0.46, cellSize * 0.28, cellSize * 0.92);
-          ctx.fillStyle = pal.food;
-          ctx.fillRect(cx + cellSize * 0.16, cy - cellSize * 0.1, cellSize * 0.16, cellSize * 0.2);
-        } else if (ov.code === OV.BILLBOARD) {
-          ctx.fillStyle = pal.food; // lore panel
-          ctx.fillRect(cx - cellSize * 0.24, cy - cellSize * 0.3, cellSize * 0.48, cellSize * 0.34);
-        } else if (ov.code === OV.RECLAIM) {
-          ctx.globalAlpha = 0.2;
-          ctx.fillStyle = pal.head; // stuck-escape reclaim patch
-          ctx.fillRect(cx - cellSize * 0.35, cy - cellSize * 0.35, cellSize * 0.7, cellSize * 0.7);
-        } else if (ov.code === OV.BEACON) {
-          ctx.fillStyle = pal.food; // LLM-surge beacon
-          ctx.beginPath();
-          ctx.arc(cx, cy, cellSize * 0.16, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
+    // World Scribe (worm#66): high-score boulevard markers — a compact 2D read
+    // of the same deterministic trail the 3D renderer instances. worm#106: the
+    // destructive voxel overlay markers (ruins/obelisks/billboards/beacons/
+    // reclaim patches) are retired; only the boulevard remains.
+    for (const ev of game.chron.events()) {
+      if (ev.kind !== "HIGH_SCORE" || !ev.data.trail || ev.data.trail.length < 2) continue;
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ev.data.trail.forEach((p, i) => i === 0 ? ctx.moveTo(p.x + 0.5, p.y + 0.5) : ctx.lineTo(p.x + 0.5, p.y + 0.5));
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
 

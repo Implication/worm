@@ -25,6 +25,9 @@
 // AI sees chronicle-decorated cells as solid, exactly like game.js. Food
 // placement deliberately stays on BASE terrain, so a replay reproduces the run
 // faithfully even as the persistent chronicle keeps growing underneath it.
+// Ledger awareness (World Mutation Ledger / worm#106): the config also carries
+// `config.ledger` — sensors, phasing and food placement see ledger-built
+// structures as terrain, exactly like the renderer streams them.
 
 import { COLS, ROWS, DIRS, FOOD_COUNT, ENDLESS_MAX_LENGTH } from "./data.js";
 import { cellSolid, cellBlocked } from "./sandbox.js";
@@ -60,10 +63,12 @@ function sandboxFoodSpot(state, config, head) {
     const r = SANDBOX_RING_MIN + rng.next() * SANDBOX_RING_SPAN;
     const x = head.x + Math.round(Math.cos(ang) * r);
     const y = head.y + Math.round(Math.sin(ang) * r);
-    // Full world read (worm#61/#66/#83): never under a block/pylon/slab —
-    // district structures, chronicle ruins and generated spec towers all
-    // count as terrain (same read the renderer draws and sensors avoid).
-    if (cellBlocked(config.seed, x, y, config.chron, config.obstacles, config.arch)) continue;
+    // Full world read (worm#61/#66/#83/#106): never under a block/pylon/slab —
+    // district structures, ledger-built/mutated towers and generated spec
+    // towers all count as terrain (same read the renderer draws and sensors
+    // avoid). Chronicle overlays no longer stamp terrain (worm#106 retired the
+    // destructive voxel piles); only boulevards remain, and they clear.
+    if (cellBlocked(config.seed, x, y, config.chron, config.obstacles, config.arch, config.ledger)) continue;
     if (isOccupied(state, x, y)) continue;
     return { x, y };
   }
@@ -147,8 +152,9 @@ export function isDanger(state, config, pos) {
     // streams (Obstacles preset included) — no phantom walls over carved
     // avenues, no blind spots where district towers stand.
     // Architecture-aware (worm#83): generated spec structures are terrain
-    // too — sensors see exactly what the renderer streams.
-    if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles, config.arch)) return true;
+    // too — sensors see exactly what the renderer streams. Ledger-aware
+    // (worm#106): ledger-built/mutated structures are terrain like any block.
+    if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles, config.arch, config.ledger)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
     if (state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
