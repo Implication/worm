@@ -2798,7 +2798,7 @@ import { createPostFx } from './postfx.js';
         aurora: { rough: 0.46, metal: 0.20, horizon: 0.58, hMetal: 0.14, decor: 0.46, emissive: "#0e3b52", eIntensity: 0.10, fill: "#22d3ee", fillI: 0.28 },
         fireflies: { rough: 0.48, metal: 0.18, horizon: 0.62, hMetal: 0.10, decor: 0.52, emissive: "#164e63", eIntensity: 0.14, fill: "#fde047", fillI: 0.32 },
         ember:  { rough: 0.44, metal: 0.22, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#9a3412", eIntensity: 0.24, fill: "#fb923c", fillI: 0.48 },
-        meteor: { rough: 0.40, metal: 0.26, horizon: 0.48, hMetal: 0.18, decor: 0.42, emissive: "#991b1b", eIntensity: 0.26, fill: "#ff5a1f", fillI: 0.55 },
+        meteor: { rough: 0.44, metal: 0.24, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#164e63", eIntensity: 0.14, fill: "#22d3ee", fillI: 0.36 },
       };
       // Preallocated scratch colors for per-frame weather breathing (zero allocs)
       const dynColA = new THREE.Color(), dynColB = new THREE.Color(), dynColMix = new THREE.Color();
@@ -4186,20 +4186,38 @@ import { createPostFx } from './postfx.js';
             matGround.emissiveIntensity = eFlick;
             matSand.emissiveIntensity = eFlick * 0.92;
           } else if (aw.meteorLoom) {
-            // Steady ominous molten + holographic sky-light from the distant
-            // giant background rock (no morphing/resetting cycle).
-            const shimmer = 0.5 + 0.5 * Math.sin(tSec * 2.4);
+            // Steady sky-light from the distant background rock: CYBER uses
+            // cyan/magenta holographic lighting matching the rock; non-CYBER
+            // themes keep classic molten orange-red lighting.
+            const isCyber = game.env.theme === "CYBER";
+            const shimmer = 0.5 + 0.5 * Math.sin(tSec * 1.6);
             auroraL.position.set(fx - 26, 18, fz - 32);
             auroraL.target.position.set(fx, 0, fz);
             auroraR.position.set(fx + 18, 10, fz + 16);
             auroraR.target.position.set(fx, 0, fz);
-            auroraL.color.set(0xff5a1f);
-            auroraR.color.set(game.env.theme === "CYBER" ? 0x22d3ee : 0xdc2626);
-            auroraL.intensity = 2.15 + 0.45 * shimmer;
-            auroraR.intensity = game.env.theme === "CYBER" ? 0.85 + 0.25 * (1 - shimmer) : 1.05 + 0.30 * shimmer;
-            const eHeat = 0.22 + 0.06 * shimmer;
-            matGround.emissiveIntensity = eHeat;
-            matSand.emissiveIntensity = eHeat * 0.85;
+            if (isCyber) {
+              auroraL.color.set(0x22d3ee);
+              auroraR.color.set(0xec4899);
+              auroraL.intensity = 1.45 + 0.40 * shimmer;
+              auroraR.intensity = 1.25 + 0.35 * (1 - shimmer);
+              dynColA.set(0x0e4d64); dynColB.set(0x631742);
+              dynColMix.copy(dynColA).lerp(dynColB, shimmer * 0.65);
+              matGround.emissive.copy(dynColMix);
+              matSand.emissive.copy(dynColMix);
+              const eHeat = 0.11 + 0.05 * shimmer;
+              matGround.emissiveIntensity = eHeat;
+              matSand.emissiveIntensity = eHeat * 0.8;
+            } else {
+              auroraL.color.set(0xff5a1f);
+              auroraR.color.set(0xdc2626);
+              auroraL.intensity = 2.0 + 0.45 * shimmer;
+              auroraR.intensity = 1.05 + 0.30 * shimmer;
+              matGround.emissive.set(0x991b1b);
+              matSand.emissive.set(0x991b1b);
+              const eHeat = 0.20 + 0.06 * shimmer;
+              matGround.emissiveIntensity = eHeat;
+              matSand.emissiveIntensity = eHeat * 0.85;
+            }
           } else if (auroraL.intensity !== 0 || auroraR.intensity !== 0) {
             auroraL.intensity = 0;
             auroraR.intensity = 0;

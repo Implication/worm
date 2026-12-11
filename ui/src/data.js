@@ -433,9 +433,9 @@ const WEATHER_REGISTRY = {
   AURORA: { rain: 0, fogMul: 1.28, vignette: 0.18, dark: true, lightMul: 0.60, auroraLight: true, sheenKey: "aurora", decorFog: true,
     fogColor: "#0c1428", colorBlend: 0.38, lightTint: "#22d3ee", lightBlend: 0.32, fillTint: "#ec4899", fillBlend: 0.38,
     sound: "shimmer", rainColor: "#22d3ee", rise: true, speed: 0.4, glow: true },
-  METEORS: { rain: 0.65, fogMul: 1.48, vignette: 0.30, meteorLoom: true, sheenKey: "meteor", decorFog: true,
-    fogColor: "#2c0904", colorBlend: 0.68, lightTint: "#ff7a2f", lightBlend: 0.72, fillTint: "#dc2626", fillBlend: 0.80, lightMul: 0.76,
-    sound: "swell", rainColor: "#ff7a2f", speed: 13.5, glow: true, meteor: true, residue: "scorch", splash: true },
+  METEORS: { rain: 0, fogMul: 1.32, vignette: 0.22, meteorLoom: true, sheenKey: "meteor", decorFog: true,
+    fogColor: "#140e24", colorBlend: 0.48, lightTint: "#67e8f9", lightBlend: 0.44, fillTint: "#ec4899", fillBlend: 0.56, lightMul: 0.72,
+    sound: "swell", rainColor: "#22d3ee", speed: 12.5, glow: true, meteor: true, residue: "scorch", splash: true },
   ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8, residue: "ash", splash: true },
 };
 

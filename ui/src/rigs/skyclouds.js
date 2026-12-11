@@ -413,27 +413,28 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       streakMat.color.set("#fb923c");
       streakMat.opacity = 0.34 + 0.16 * flick;
     } else if (dynCloudMode === 5) {
-      // METEORS: steady dark ominous clouds with warm molten + holo-cyan underglow
-      const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.8);
-      _cBodyA.set("#220b09");
-      _cBodyB.set("#38120c");
-      _cA.set("#dc2626");
-      _cB.set("#ff7a2f");
+      // METEORS (CYBER): dark cyber-indigo clouds underlit with cyan/magenta
+      // holographic glow matching the background rock landmark.
+      const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.4);
+      _cBodyA.set("#121226");
+      _cBodyB.set("#26112f");
+      _cA.set("#22d3ee");
+      _cB.set("#ec4899");
       for (let di = 0; di < DECKS.length; di++) {
-        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, 0.45 + 0.35 * pulse);
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, 0.4 + 0.35 * pulse);
       }
       for (let i = 0; i < clouds.length; i++) {
-        const wv = 0.5 + 0.5 * Math.sin(tSec * 1.6 + clouds[i].phase);
+        const wv = 0.5 + 0.5 * Math.sin(tSec * 1.2 + clouds[i].phase);
         _cMix.copy(_cA).lerp(_cB, wv);
         glowMesh.setColorAt(i, _cMix);
         crownMesh.setColorAt(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.58 + 0.18 * pulse;
-      crownMat.opacity = 0.72 + 0.14 * pulse;
-      streakMat.color.set("#ff7a2f");
-      streakMat.opacity = 0.38 + 0.14 * pulse;
+      glowMat.opacity = 0.44 + 0.16 * pulse;
+      crownMat.opacity = 0.60 + 0.14 * pulse;
+      streakMat.color.copy(_cA).lerp(_cB, pulse);
+      streakMat.opacity = 0.30 + 0.12 * pulse;
     } else {
       for (let di = 0; di < DECKS.length; di++) {
         bodyMats[di].color.copy(baseBody[di]);
