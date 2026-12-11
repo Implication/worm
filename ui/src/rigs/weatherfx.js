@@ -182,13 +182,45 @@ export function createWeatherFx(THREE, ctx) {
   specMesh.renderOrder = 6;
   scene.add(specMesh);
 
+  // Stylized Sakura petal geometry: tapered base, rounded widening lobes,
+  // iconic V-notch at the tip, and subtle 3D cup so tumbling petals catch light
+  // unmistakably as cherry blossoms (falls back to box under headless THREE mocks).
+  let petalGeo = box;
+  if (THREE.Shape && THREE.ShapeGeometry) {
+    const petalShape = new THREE.Shape();
+    petalShape.moveTo(0, -0.5);
+    petalShape.bezierCurveTo(0.32, -0.32, 0.42, 0.14, 0.18, 0.48);
+    petalShape.lineTo(0, 0.30);     // iconic sakura tip notch
+    petalShape.lineTo(-0.18, 0.48);
+    petalShape.bezierCurveTo(-0.42, 0.14, -0.32, -0.32, 0, -0.5);
+    petalGeo = new THREE.ShapeGeometry(petalShape, 5);
+    const pPos = petalGeo.attributes.position;
+    for (let i = 0; i < pPos.count; i++) {
+      const px = pPos.getX(i), py = pPos.getY(i);
+      pPos.setZ(i, -(px * px) * 0.45 + Math.sin((py + 0.5) * Math.PI) * 0.08);
+    }
+    petalGeo.computeVertexNormals();
+  }
+
   const PETAL_MAX = 320;
-  const matPetal = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.92 });
-  const petalMesh = new THREE.InstancedMesh(box, matPetal, PETAL_MAX);
+  const matPetal = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.94, side: THREE.DoubleSide });
+  const petalMesh = new THREE.InstancedMesh(petalGeo, matPetal, PETAL_MAX);
   petalMesh.frustumCulled = false;
   petalMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   petalMesh.count = 0;
   scene.add(petalMesh);
+
+  // Additive holo-sakura petal mesh (CYBER artificial-spring luminous petals)
+  const matHoloPetal = new THREE.MeshBasicMaterial({
+    transparent: true, opacity: 0.88, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const holoPetalMesh = new THREE.InstancedMesh(petalGeo, matHoloPetal, PETAL_MAX);
+  holoPetalMesh.frustumCulled = false;
+  holoPetalMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  holoPetalMesh.count = 0;
+  holoPetalMesh.renderOrder = 6;
+  scene.add(holoPetalMesh);
 
   // Preallocated spectacle state (zero per-frame allocations)
   const EMBER_SPEC_N = 180;
@@ -899,89 +931,92 @@ export function createWeatherFx(THREE, ctx) {
     const rcx = cam.target.x, rcz = cam.target.z;
     const halfX = game.sandbox ? SAND_HALF * 0.85 : COLS / 2 + 12;
     const halfZ = game.sandbox ? SAND_HALF * 0.85 : ROWS / 2 + 10;
-    let si = 0, pi = 0;
+    let si = 0, pi = 0, hpi = 0;
 
     if (wid === "AURORA") {
-      // Distant northern-horizon aurora backdrop (far behind the city, never
-      // hovering over the worm) paired with renderer.js's split lighting wash.
-      const ribbons = 2, cols = 38;
-      const span = 104;
+      // True distant sky-dome aurora backdrop (far behind the horizon at r=95..110,
+      // y=18..34 — acts like the night sky itself, never sliding or tethering to
+      // the worm) paired with renderer.js's dramatic split lighting wash.
+      const ribbons = 2, cols = 44;
       for (let r = 0; r < ribbons; r++) {
-        const zBase = rcz - 46 - r * 11;
-        const yBase = 13.5 + r * 3.2;
+        const radius = 92 + r * 14;
+        const yBase = 17.5 + r * 4.5;
         for (let c = 0; c < cols && si < SPEC_MAX - 2; c++) {
           const u = c / (cols - 1);
-          const x = rcx - span * 0.5 + u * span;
-          const wave = Math.sin(u * 7.5 + t * (0.45 + r * 0.14) + r * 2.1) * 3.2
-                     + Math.cos(u * 13.0 - t * 0.7 + r) * 1.1;
-          const z = zBase + wave;
-          const breath = 0.5 + 0.5 * Math.sin(u * 10.0 - t * 1.1 + r * 1.7);
-          const colH = 4.5 + breath * 6.5;
+          // Wide northern sky arc (-68° to +68° around -Z)
+          const ang = (u - 0.5) * 2.35;
+          const wave = Math.sin(ang * 5.5 + t * (0.38 + r * 0.1) + r * 2.1) * 4.2
+                     + Math.cos(ang * 10.5 - t * 0.55 + r) * 1.6;
+          const rr = radius + wave;
+          const wx = rcx + Math.sin(ang) * rr;
+          const wz = rcz - Math.cos(ang) * rr;
+          const breath = 0.5 + 0.5 * Math.sin(ang * 7.0 - t * 0.9 + r * 1.7);
+          const colH = 9.0 + breath * 12.0;
           const edgeFade = Math.sin(u * Math.PI);
-          const bright = (0.24 + 0.48 * breath) * edgeFade;
+          const bright = (0.26 + 0.5 * breath) * edgeFade;
           if (bright < 0.04) continue;
           if (isCyber) {
-            // Bold cyan-to-magenta split across the distant horizon
             SPEC_COL_A.set(0x22d3ee);
             SPEC_COL_B.set(0xec4899);
-            tmpColor.copy(SPEC_COL_A).lerp(SPEC_COL_B, Math.max(0, Math.min(1, u * 1.2 - 0.1 + Math.sin(t * 0.35 + r) * 0.2)));
+            const split = 0.5 + 0.5 * Math.sin(ang * 2.2 + t * 0.22 + r * 1.4);
+            tmpColor.copy(SPEC_COL_A).lerp(SPEC_COL_B, split);
           } else {
             SPEC_COL_A.set(0x10b981);
             SPEC_COL_B.set(0x22d3ee);
             SPEC_COL_C.set(0xa855f7);
-            const hp = (u * 1.8 + t * 0.1 + r * 0.3) % 1;
+            const hp = (((u * 1.6 + t * 0.06 + r * 0.3) % 1) + 1) % 1;
             if (hp < 0.5) tmpColor.copy(SPEC_COL_A).lerp(SPEC_COL_B, hp * 2);
             else tmpColor.copy(SPEC_COL_B).lerp(SPEC_COL_C, (hp - 0.5) * 2);
           }
 
+          const segW = (2.35 * radius / cols) * 1.12;
           // Tall distant sky curtain
-          dummy.position.set(x, yBase + colH * 0.5, z);
-          dummy.rotation.set(0, Math.sin(u * 4 + t * 0.25) * 0.2, 0);
-          dummy.scale.set(span / cols * 1.05, colH, 0.35);
+          dummy.position.set(wx, yBase + colH * 0.5, wz);
+          dummy.rotation.set(0, -ang, 0);
+          dummy.scale.set(segW, colH, 0.5);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.copy(tmpColor).multiplyScalar(bright * 0.44);
+          SPEC_COL_C.copy(tmpColor).multiplyScalar(bright * 0.42);
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
 
-          // Soft glowing lower rim
-          dummy.position.set(x, yBase + 0.35, z);
-          dummy.scale.set(span / cols * 1.08, 0.65, 0.4);
+          // Soft glowing lower ionization rim
+          dummy.position.set(wx, yBase + 0.55, wz);
+          dummy.scale.set(segW * 1.04, 1.1, 0.55);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.copy(tmpColor).lerp(cWhite, 0.28).multiplyScalar(bright * 0.85);
+          SPEC_COL_C.copy(tmpColor).lerp(cWhite, 0.25).multiplyScalar(bright * 0.82);
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
         }
       }
-      // CYBER ground tech-atmosphere: subtle ionized ground motes & low
-      // electromagnetic shimmer hovering gently over the city pavement.
+      // CYBER ground tech-atmosphere: true world-space ionized motes & subtle
+      // floor pulse pads hovering over the pavement (100% worm-independent).
       if (isCyber) {
         const ionN = 84;
+        const loX = rcx - halfX, loZ = rcz - halfZ;
+        const spanX = halfX * 2, spanZ = halfZ * 2;
         for (let i = 0; i < ionN && si < SPEC_MAX; i++) {
           const ph = ffPh[i];
-          const cyc = (t * (0.28 + (i % 5) * 0.05) + ph) % 1;
+          const cyc = (t * (0.26 + (i % 5) * 0.05) + ph) % 1;
           const env = Math.sin(cyc * Math.PI);
           if (env < 0.05) continue;
-          const ix = rcx + ((ffX[i] - rcx + halfX * 3) % (halfX * 2) - halfX);
-          const iz = rcz + ((ffZ[i] - rcz + halfZ * 3) % (halfZ * 2) - halfZ);
+          const ix = loX + (((ffX[i] - loX) % spanX) + spanX) % spanX;
+          const iz = loZ + (((ffZ[i] - loZ) % spanZ) + spanZ) % spanZ;
           const iy = 0.08 + cyc * 1.15;
           const isPad = (i % 4 === 0);
           dummy.position.set(ix, iy, iz);
           dummy.rotation.set(0, isPad ? Math.PI / 4 : 0, 0);
           if (isPad) {
-            // Subtle flat ionized floor pulse ring/pad
             const ps = 0.22 + cyc * 0.42;
             dummy.scale.set(ps, 0.025, ps);
           } else {
-            // Calm rising ion speck
             const ms = 0.055 * (0.5 + 0.6 * env);
             dummy.scale.set(ms, ms * 2.2, ms);
           }
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          // Split cyan on west side, magenta on east side to echo the sky lighting
-          const sideCol = ix < rcx ? 0x22d3ee : 0xec4899;
+          const sideCol = Math.sin(ix * 0.09 + t * 0.28) >= 0 ? 0x22d3ee : 0xec4899;
           SPEC_COL_C.set(sideCol).multiplyScalar(env * (isPad ? 0.35 : 0.72));
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
@@ -1036,102 +1071,14 @@ export function createWeatherFx(THREE, ctx) {
         si++;
       }
     } else if (wid === "PETALS") {
-      // 1. Giant distant Sakura tree in the background (like Hurricane's distant
-      //    twisters): in CYBER, an artificial cyber-sakura with metallic dark
-      //    trunk, glowing cyan/magenta neon branches & a luminous pink holo-canopy
-      //    shedding blossom streams into the wind.
-      const treeX = (game.sandbox ? rcx : 0) - 18;
-      const treeZ = (game.sandbox ? rcz : 0) - 29;
-      const sway = Math.sin(t * 0.85) * 0.38;
-      const trunkCol = isCyber ? 0x162038 : 0x3b241c;
-      // Trunk segments (slight organic curve)
-      for (let k = 0; k < 5 && pi < PETAL_MAX; k++) {
-        const ty = k * 2.3 + 1.15;
-        const lean = k * 0.35 + sway * (k * 0.18);
-        const w = 1.45 - k * 0.16;
-        dummy.position.set(treeX + lean, ty, treeZ);
-        dummy.rotation.set(0, 0, -0.08 - sway * 0.03);
-        dummy.scale.set(w, 2.45, w);
-        dummy.updateMatrix();
-        petalMesh.setMatrixAt(pi, dummy.matrix);
-        SPEC_COL_C.set(trunkCol);
-        petalMesh.setColorAt(pi, SPEC_COL_C);
-        pi++;
-        // CYBER glowing cyan energy veins along the trunk
-        if (isCyber && si < SPEC_MAX) {
-          dummy.position.set(treeX + lean + w * 0.42, ty, treeZ + w * 0.42);
-          dummy.scale.set(0.16, 2.35, 0.16);
-          dummy.updateMatrix();
-          specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.set((k & 1) ? 0x22d3ee : 0xec4899).multiplyScalar(0.85);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
-        }
-      }
-      // Sweeping boughs (glowing cyan/magenta cyber-branches in CYBER)
-      const boughs = [
-        [-3.4, 11.4, 0.4, 6.2, 0.55, 0.65, 0.35],
-        [4.2, 11.8, -0.6, 7.2, 0.55, 0.65, -0.32],
-        [1.4, 13.0, 2.4, 5.4, 0.5, 0.6, -0.22],
-        [-1.8, 12.6, -2.6, 5.2, 0.5, 0.6, 0.25],
-      ];
-      for (let b = 0; b < boughs.length; b++) {
-        const [bx, by, bz, bl, bh, bd, rz] = boughs[b];
-        dummy.position.set(treeX + bx + sway * 0.8, by, treeZ + bz);
-        dummy.rotation.set(0, b * 0.45, rz + sway * 0.05);
-        dummy.scale.set(bl, bh, bd);
-        dummy.updateMatrix();
-        if (isCyber && si < SPEC_MAX) {
-          specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.set((b & 1) ? 0x22d3ee : 0xec4899).multiplyScalar(0.75);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
-        } else if (pi < PETAL_MAX) {
-          petalMesh.setMatrixAt(pi, dummy.matrix);
-          SPEC_COL_C.set(trunkCol);
-          petalMesh.setColorAt(pi, SPEC_COL_C);
-          pi++;
-        }
-      }
-      // Massive voxel sakura blossom canopy clusters (luminous cyber-pink holo
-      // canopy in CYBER, lush sakura pink in other themes)
-      const canopy = [
-        [0.8, 14.4, 0, 8.8, 3.2, 6.8, 0xf472b6],
-        [-4.6, 13.0, 0.6, 6.4, 2.8, 5.4, 0xf9a8d4],
-        [5.6, 13.4, -0.5, 7.0, 2.8, 5.6, 0xec4899],
-        [1.8, 15.8, -1.2, 6.0, 2.4, 5.0, 0xfce7f3],
-        [-2.2, 14.6, 2.6, 5.2, 2.3, 4.4, 0xf472b6],
-        [4.2, 14.4, 2.4, 5.0, 2.2, 4.2, 0xf9a8d4],
-      ];
-      for (let c = 0; c < canopy.length; c++) {
-        const [cx0, cy0, cz0, sx0, sy0, sz0, col] = canopy[c];
-        const bob = Math.sin(t * 1.1 + c * 1.3) * 0.16;
-        dummy.position.set(treeX + cx0 + sway * 1.15, cy0 + bob, treeZ + cz0);
-        dummy.rotation.set(0, Math.sin(t * 0.4 + c) * 0.08, sway * 0.04);
-        dummy.scale.set(sx0, sy0, sz0);
-        dummy.updateMatrix();
-        if (isCyber && si < SPEC_MAX) {
-          // Luminous cyber-pink holographic canopy with subtle pulse
-          const holoPulse = 0.72 + 0.14 * Math.sin(t * 2.2 + c * 1.9);
-          specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.set(col).multiplyScalar(holoPulse);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
-        } else if (pi < PETAL_MAX) {
-          petalMesh.setMatrixAt(pi, dummy.matrix);
-          SPEC_COL_C.set(col);
-          petalMesh.setColorAt(pi, SPEC_COL_C);
-          pi++;
-        }
-      }
-
-      // 2. Wind-swept tumbling sakura petals + low swirling street eddies.
-      //    CYBER twist: ~35% luminous cyan/magenta holo-petals + subtle
-      //    holographic phase-out shimmer on grounded petals.
+      // Heavy wind-swept sakura blossom flurries using true notched sakura-petal
+      // geometry (no background tree, no pink square dots) + low street eddies +
+      // CYBER luminous holo-petals & subtle artificial-spring ground phase-out.
       const gust = Math.sin(t * 0.75) * 2.1 + Math.cos(t * 1.85) * 1.05;
       const windX = 3.2 + gust;
-      const petalBudget = Math.min(PETAL_MAX - pi, 270);
-      for (let i = 0; i < petalBudget; i++) {
+      const loX = rcx - halfX, loZ = rcz - halfZ;
+      const spanX = halfX * 2, spanZ = halfZ * 2;
+      for (let i = 0; i < PETAL_MAX; i++) {
         const eddy = ptEddy[i] === 1;
         if (eddy) {
           const ang = t * (2.6 + (i % 5) * 0.25) + ptPh[i];
@@ -1144,33 +1091,26 @@ export function createWeatherFx(THREE, ctx) {
           ptZ[i] += (1.1 + Math.cos(t * 1.4 + ptPh[i] * 1.7) * 0.95 + gust * 0.35) * dt;
           if (ptY[i] < 0.08) {
             onLand(ptX[i], ptZ[i], curW || WEATHER_REGISTRY.PETALS);
-            ptY[i] = 9.0 + Math.random() * 5.0;
-            // Bias some fresh petals to stream out from the distant sakura tree!
-            if (i % 4 === 0) {
-              ptX[i] = treeX + (Math.random() - 0.5) * 12;
-              ptZ[i] = treeZ + (Math.random() - 0.5) * 8;
-              ptY[i] = 11.5 + Math.random() * 3.5;
-            } else {
-              ptX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
-              ptZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
-            }
+            ptY[i] = 8.5 + Math.random() * 5.0;
+            ptX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
+            ptZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
           }
         }
-        if (ptX[i] > rcx + halfX) ptX[i] -= halfX * 2; else if (ptX[i] < rcx - halfX) ptX[i] += halfX * 2;
-        if (ptZ[i] > rcz + halfZ) ptZ[i] -= halfZ * 2; else if (ptZ[i] < rcz - halfZ) ptZ[i] += halfZ * 2;
+        if (ptX[i] > rcx + halfX) ptX[i] -= spanX; else if (ptX[i] < rcx - halfX) ptX[i] += spanX;
+        if (ptZ[i] > rcz + halfZ) ptZ[i] -= spanZ; else if (ptZ[i] < rcz - halfZ) ptZ[i] += spanZ;
 
-        const sc = eddy ? 1.15 : (0.9 + (i % 4) * 0.18);
+        const sc = (eddy ? 0.34 : 0.26) + (i % 4) * 0.045;
         dummy.position.set(ptX[i], ptY[i], ptZ[i]);
-        dummy.rotation.set(t * 3.1 + ptPh[i], t * 3.9 + i, Math.sin(t * 2.4 + ptPh[i]) * 1.5);
-        dummy.scale.set(0.18 * sc, 0.028, 0.12 * sc);
+        dummy.rotation.set(t * 2.6 + ptPh[i], t * 3.4 + i, Math.sin(t * 2.1 + ptPh[i]) * 1.4);
+        dummy.scale.set(sc, sc, sc);
         dummy.updateMatrix();
 
-        const holoPetal = isCyber && (i % 3 === 0) && si < SPEC_MAX;
+        const holoPetal = isCyber && (i % 3 === 0) && hpi < PETAL_MAX;
         if (holoPetal) {
-          specMesh.setMatrixAt(si, dummy.matrix);
+          holoPetalMesh.setMatrixAt(hpi, dummy.matrix);
           SPEC_COL_C.set((i & 1) ? 0xec4899 : 0x22d3ee).multiplyScalar(0.88);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
+          holoPetalMesh.setColorAt(hpi, SPEC_COL_C);
+          hpi++;
         } else if (pi < PETAL_MAX) {
           petalMesh.setMatrixAt(pi, dummy.matrix);
           SPEC_COL_C.set(PETAL_PAL[i % PETAL_PAL.length]);
@@ -1178,27 +1118,25 @@ export function createWeatherFx(THREE, ctx) {
           pi++;
         }
       }
-      // 3. CYBER artificial-spring ground phase-out shimmer: grounded petals
-      //    subtly pulse translucent cyan/pink and dissolve away so it reads as
-      //    a holographic spring simulation.
+      // CYBER artificial-spring ground phase-out: grounded sakura petals linger
+      // flat on the street, then subtly flicker-phase out in cyan/pink.
       if (isCyber) {
-        for (let g = 0; g < 36 && si < SPEC_MAX; g++) {
+        for (let g = 0; g < 44 && hpi < PETAL_MAX; g++) {
           const ph = ffPh[g];
           const cyc = (t * 0.35 + ph) % 1;
-          // Linger flat on the ground, then subtly flicker-phase out near end of life
           const phasing = cyc > 0.65;
-          const flick = phasing ? ((((t * 18 + g * 7) | 0) & 1) ? (1 - (cyc - 0.65) / 0.35) : 0.12) : 0.55;
-          const gx = rcx + ((ffX[g] - rcx + halfX * 3) % (halfX * 2) - halfX);
-          const gz = rcz + ((ffZ[g] - rcz + halfZ * 3) % (halfZ * 2) - halfZ);
-          dummy.position.set(gx, 0.03 + (phasing ? (cyc - 0.65) * 0.18 : 0), gz);
-          dummy.rotation.set(0, ph * 3, 0);
-          const gs = 0.24 * (phasing ? Math.max(0.15, 1 - (cyc - 0.65) * 2.1) : 1);
-          dummy.scale.set(gs, 0.02, gs * 0.72);
+          const flick = phasing ? ((((t * 18 + g * 7) | 0) & 1) ? (1 - (cyc - 0.65) / 0.35) : 0.12) : 0.6;
+          const gx = loX + (((ffX[g] - loX) % spanX) + spanX) % spanX;
+          const gz = loZ + (((ffZ[g] - loZ) % spanZ) + spanZ) % spanZ;
+          dummy.position.set(gx, 0.035 + (phasing ? (cyc - 0.65) * 0.18 : 0), gz);
+          dummy.rotation.set(-Math.PI / 2, ph * 3, 0);
+          const gs = 0.32 * (phasing ? Math.max(0.15, 1 - (cyc - 0.65) * 2.1) : 1);
+          dummy.scale.set(gs, gs, gs);
           dummy.updateMatrix();
-          specMesh.setMatrixAt(si, dummy.matrix);
+          holoPetalMesh.setMatrixAt(hpi, dummy.matrix);
           SPEC_COL_C.set(phasing ? 0x22d3ee : 0xf472b6).multiplyScalar(flick);
-          specMesh.setColorAt(si, SPEC_COL_C);
-          si++;
+          holoPetalMesh.setColorAt(hpi, SPEC_COL_C);
+          hpi++;
         }
       }
     } else if (wid === "FIREFLIES") {
@@ -1258,8 +1196,10 @@ export function createWeatherFx(THREE, ctx) {
 
     specMesh.count = si;
     petalMesh.count = pi;
+    holoPetalMesh.count = hpi;
     if (si) { specMesh.instanceMatrix.needsUpdate = true; if (specMesh.instanceColor) specMesh.instanceColor.needsUpdate = true; }
     if (pi) { petalMesh.instanceMatrix.needsUpdate = true; if (petalMesh.instanceColor) petalMesh.instanceColor.needsUpdate = true; }
+    if (hpi) { holoPetalMesh.instanceMatrix.needsUpdate = true; if (holoPetalMesh.instanceColor) holoPetalMesh.instanceColor.needsUpdate = true; }
   }
 
   // ---- Per-frame update --------------------------------------------------
@@ -1525,6 +1465,6 @@ export function createWeatherFx(THREE, ctx) {
     sheetCount: () => sheetActive,
     layerCounts: () => ({ precip: precip.count, blizzard: blizzard.count, sheets: sheetActive, sheetCells: sheets.count, bursts: burstsAlive }),
     precipColorHex: () => matPrecip.color.getHexString(),
-    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matPetal],
+    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matPetal, matHoloPetal],
   };
 }
