@@ -2796,7 +2796,7 @@ import { createPostFx } from './postfx.js';
         ash:    { rough: 0.72, metal: 0.04, horizon: 0.85, hMetal: 0.02, decor: 0.75, fill: "#b9c4d4", fillI: 0.14 },
         petals: { rough: 0.60, metal: 0.06, horizon: 0.72, hMetal: 0.04, decor: 0.64, emissive: "#f472b6", eIntensity: 0.14, fill: "#f9a8d4", fillI: 0.42 },
         aurora: { rough: 0.34, metal: 0.32, horizon: 0.44, hMetal: 0.24, decor: 0.34, emissive: "#164e63", eIntensity: 0.20, fill: "#22d3ee", fillI: 0.45 },
-        fireflies: { rough: 0.52, metal: 0.14, horizon: 0.65, hMetal: 0.08, decor: 0.56, emissive: "#854d0e", eIntensity: 0.15, fill: "#fde047", fillI: 0.38 },
+        fireflies: { rough: 0.48, metal: 0.18, horizon: 0.62, hMetal: 0.10, decor: 0.52, emissive: "#164e63", eIntensity: 0.14, fill: "#fde047", fillI: 0.32 },
         ember:  { rough: 0.44, metal: 0.22, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#9a3412", eIntensity: 0.24, fill: "#fb923c", fillI: 0.48 },
         meteor: { rough: 0.40, metal: 0.26, horizon: 0.48, hMetal: 0.18, decor: 0.42, emissive: "#991b1b", eIntensity: 0.26, fill: "#ff5a1f", fillI: 0.55 },
       };
@@ -4140,20 +4140,38 @@ import { createPostFx } from './postfx.js';
             wetFill.color.copy(isCyber ? dynColA.set(0x22d3ee) : dynColA.set(0x10b981))
               .lerp(isCyber ? dynColB.set(0xff2a9d) : dynColB.set(0xa855f7), 1 - breath);
           } else if (aw.fireflyGlow) {
-            // Moody twilight bathed in warm pulsing golden firefly glow
-            const pulseL = 0.5 + 0.5 * Math.sin(tSec * 1.15);
-            const pulseR = 0.5 + 0.5 * Math.cos(tSec * 0.9 + 1.1);
+            // Moody twilight firefly lighting: CYBER uses cyan/magenta primary
+            // wash with subtle golden highlight so it harmonizes with the city;
+            // non-CYBER themes keep classic warm golden twilight.
+            const isCyber = game.env.theme === "CYBER";
+            const pulseL = 0.5 + 0.5 * Math.sin(tSec * 1.1);
+            const pulseR = 0.5 + 0.5 * Math.cos(tSec * 0.85 + 1.1);
             auroraL.position.set(fx - 16, 11, fz - 14);
             auroraL.target.position.set(fx, 0, fz);
             auroraR.position.set(fx + 16, 10, fz + 14);
             auroraR.target.position.set(fx, 0, fz);
-            auroraL.color.set(0xfde047);
-            auroraR.color.set(0xf59e0b);
-            auroraL.intensity = 1.25 + 0.65 * pulseL;
-            auroraR.intensity = 1.00 + 0.55 * pulseR;
-            const ePulse = 0.18 + 0.11 * pulseL;
+            if (isCyber) {
+              auroraL.color.set(0x22d3ee);
+              auroraR.color.set(0xec4899);
+              auroraL.intensity = 1.15 + 0.55 * pulseL;
+              auroraR.intensity = 1.05 + 0.55 * pulseR;
+              dynColA.set(0x0e5b73); dynColB.set(0x701a4a);
+              dynColMix.copy(dynColA).lerp(dynColB, pulseL);
+              matGround.emissive.copy(dynColMix);
+              matSand.emissive.copy(dynColMix);
+              wetFill.color.set(0xfde047);
+            } else {
+              auroraL.color.set(0xfde047);
+              auroraR.color.set(0xf59e0b);
+              auroraL.intensity = 1.25 + 0.65 * pulseL;
+              auroraR.intensity = 1.00 + 0.55 * pulseR;
+              matGround.emissive.set(0x854d0e);
+              matSand.emissive.set(0x854d0e);
+              wetFill.color.set(0xfde047);
+            }
+            const ePulse = 0.14 + 0.08 * pulseL;
             matGround.emissiveIntensity = ePulse;
-            matSand.emissiveIntensity = ePulse * 0.9;
+            matSand.emissiveIntensity = ePulse * 0.85;
           } else if (aw.emberFurnace) {
             // Smoldering volcanic furnace flicker across opposing building faces
             const flick = 0.5 + 0.5 * Math.sin(tSec * 5.8) * Math.cos(tSec * 2.9);
@@ -4170,22 +4188,20 @@ import { createPostFx } from './postfx.js';
             matGround.emissiveIntensity = eFlick;
             matSand.emissiveIntensity = eFlick * 0.92;
           } else if (aw.meteorLoom) {
-            // Majora's Mask looming molten sky-light: shines from the northwest
-            // burning rock and intensifies as it slowly approaches the city.
-            const loomT = (tSec / 45) % 1;
-            const threat = loomT < 0.88 ? Math.sin((loomT / 0.88) * Math.PI * 0.5) : Math.max(0, 1 - (loomT - 0.88) / 0.12);
-            const shimmer = 0.5 + 0.5 * Math.sin(tSec * 6.5);
-            auroraL.position.set(fx - 20, 16, fz - 22);
+            // Steady ominous molten + holographic sky-light from the distant
+            // giant background rock (no morphing/resetting cycle).
+            const shimmer = 0.5 + 0.5 * Math.sin(tSec * 2.4);
+            auroraL.position.set(fx - 26, 18, fz - 32);
             auroraL.target.position.set(fx, 0, fz);
-            auroraR.position.set(fx + 16, 10, fz + 14);
+            auroraR.position.set(fx + 18, 10, fz + 16);
             auroraR.target.position.set(fx, 0, fz);
             auroraL.color.set(0xff5a1f);
-            auroraR.color.set(0xdc2626);
-            auroraL.intensity = 1.85 + 1.45 * threat + 0.35 * shimmer;
-            auroraR.intensity = 0.90 + 0.60 * threat;
-            const eHeat = 0.20 + 0.18 * threat + 0.04 * shimmer;
+            auroraR.color.set(game.env.theme === "CYBER" ? 0x22d3ee : 0xdc2626);
+            auroraL.intensity = 2.15 + 0.45 * shimmer;
+            auroraR.intensity = game.env.theme === "CYBER" ? 0.85 + 0.25 * (1 - shimmer) : 1.05 + 0.30 * shimmer;
+            const eHeat = 0.22 + 0.06 * shimmer;
             matGround.emissiveIntensity = eHeat;
-            matSand.emissiveIntensity = eHeat * 0.88;
+            matSand.emissiveIntensity = eHeat * 0.85;
           } else if (auroraL.intensity !== 0 || auroraR.intensity !== 0) {
             auroraL.intensity = 0;
             auroraR.intensity = 0;

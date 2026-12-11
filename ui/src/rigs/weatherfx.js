@@ -182,20 +182,63 @@ export function createWeatherFx(THREE, ctx) {
   specMesh.renderOrder = 6;
   scene.add(specMesh);
 
-  // Volcanic rock chunks for METEORS: the looming Majora's Mask-style burning
-  // asteroid core + slowly descending background meteor boulders (fog:false so
-  // they loom crisp & menacing through the crimson haze).
-  const METEOR_ROCK_MAX = 64;
+  // Sculpted craggy rock sphere for METEORS: faceted low-poly asteroid ball
+  // with deterministic crater/ridge displacement (falls back to box in tests).
+  let rockGeo = box;
+  if (THREE.IcosahedronGeometry) {
+    rockGeo = new THREE.IcosahedronGeometry(1, 2);
+    const pos = rockGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      // Multi-frequency rocky ridges + crater depressions (constant, sculpted rock)
+      const n1 = Math.sin(vx * 3.1 + vy * 2.7) * Math.cos(vz * 3.3 - vx * 1.9);
+      const n2 = Math.sin(vx * 6.4 - vz * 5.2) * Math.sin(vy * 5.8 + 1.1);
+      const crater = Math.max(0, 0.28 - Math.hypot(vx - 0.45, vy + 0.25, vz - 0.48)) * 0.42
+                   + Math.max(0, 0.24 - Math.hypot(vx + 0.52, vy - 0.38, vz - 0.35)) * 0.38;
+      const r = 1.0 + n1 * 0.11 + n2 * 0.045 - crater;
+      pos.setXYZ(i, vx * r, vy * r, vz * r);
+    }
+    rockGeo.computeVertexNormals();
+  }
+  const ringGeo = THREE.TorusGeometry ? new THREE.TorusGeometry(1, 0.016, 8, 56) : box;
+
+  // Background horizon meteor rock + orbiting debris + slow falling rock meteors
+  // (fog:false so the distant horizon rock reads huge & crisp like hurricane.js).
+  const METEOR_ROCK_MAX = 40;
   const matMeteorRock = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.92, metalness: 0.14, flatShading: true,
-    emissive: 0x7c1d0c, emissiveIntensity: 0.45, fog: false,
+    color: 0xffffff, roughness: 0.94, metalness: 0.14, flatShading: true,
+    emissive: 0x3b120a, emissiveIntensity: 0.34, fog: false,
   });
-  const meteorRockMesh = new THREE.InstancedMesh(box, matMeteorRock, METEOR_ROCK_MAX);
+  const meteorRockMesh = new THREE.InstancedMesh(rockGeo, matMeteorRock, METEOR_ROCK_MAX);
   meteorRockMesh.frustumCulled = false;
   meteorRockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   meteorRockMesh.count = 0;
   meteorRockMesh.renderOrder = 5;
   scene.add(meteorRockMesh);
+
+  // Holographic faceted wireframe projection shell over the giant rock ball
+  const matMeteorHolo = new THREE.MeshBasicMaterial({
+    color: 0xffffff, wireframe: true, transparent: true, opacity: 0.32,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false,
+  });
+  const meteorHoloMesh = new THREE.InstancedMesh(rockGeo, matMeteorHolo, 2);
+  meteorHoloMesh.frustumCulled = false;
+  meteorHoloMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  meteorHoloMesh.count = 0;
+  meteorHoloMesh.renderOrder = 6;
+  scene.add(meteorHoloMesh);
+
+  // Holographic scan / orbital rings around the giant rock (hurricane.js language)
+  const matMeteorRing = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.62,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false,
+  });
+  const meteorRingMesh = new THREE.InstancedMesh(ringGeo, matMeteorRing, 4);
+  meteorRingMesh.frustumCulled = false;
+  meteorRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  meteorRingMesh.count = 0;
+  meteorRingMesh.renderOrder = 6;
+  scene.add(meteorRingMesh);
 
   // Stylized Sakura petal geometry: tapered base, rounded widening lobes,
   // iconic V-notch at the tip, and subtle 3D cup so tumbling petals catch light
@@ -278,36 +321,36 @@ export function createWeatherFx(THREE, ctx) {
     ffRad[i] = 0.9 + Math.random() * 2.4;
   }
 
-  // Looming Majora's Mask asteroid craggy rock chunks (deterministic Fibonacci
-  // sphere layout so the silhouette reads as a massive irregular burning boulder)
-  const LOOM_CHUNKS = 32;
-  const lcX = new Float32Array(LOOM_CHUNKS), lcY = new Float32Array(LOOM_CHUNKS),
-        lcZ = new Float32Array(LOOM_CHUNKS), lcS = new Float32Array(LOOM_CHUNKS),
-        lcRx = new Float32Array(LOOM_CHUNKS), lcRy = new Float32Array(LOOM_CHUNKS);
+  // Background horizon meteor rock landmark (modeled after hurricane.js's
+  // TORN_POS = { x: -52, z: -70 }): fixed independent of the worm, constant
+  // rock ball silhouette (never changes shape/shrinks/pops), with holographic
+  // scan rings & steady orbiting rock debris.
+  const METEOR_POS = { x: -48, y: 19.5, z: -62 };
+  const METEOR_R = 15.5;
+  let meteorAnchored = false, meteorAnchorX = 0, meteorAnchorZ = 0, meteorSandboxSnap = false;
+  const ORBIT_DEB_N = 20;
+  const odAng = new Float32Array(ORBIT_DEB_N), odRad = new Float32Array(ORBIT_DEB_N),
+        odY = new Float32Array(ORBIT_DEB_N), odW = new Float32Array(ORBIT_DEB_N),
+        odSz = new Float32Array(ORBIT_DEB_N);
   {
     let sd = 4201;
     const rnd = () => { sd = (sd * 1664525 + 1013904223) >>> 0; return sd / 4294967296; };
-    for (let i = 0; i < LOOM_CHUNKS; i++) {
-      const y = 1 - (i / (LOOM_CHUNKS - 1)) * 2;
-      const rad = Math.sqrt(Math.max(0, 1 - y * y));
-      const th = i * 2.3999632;
-      const rr = i < 4 ? 0.25 + rnd() * 0.25 : 0.62 + rnd() * 0.32;
-      lcX[i] = Math.cos(th) * rad * rr;
-      lcY[i] = y * rr * 0.92;
-      lcZ[i] = Math.sin(th) * rad * rr;
-      lcS[i] = i < 4 ? 0.72 + rnd() * 0.2 : 0.36 + rnd() * 0.26;
-      lcRx[i] = rnd() * Math.PI;
-      lcRy[i] = rnd() * Math.PI;
+    for (let i = 0; i < ORBIT_DEB_N; i++) {
+      odAng[i] = rnd() * Math.PI * 2;
+      odRad[i] = METEOR_R * (1.22 + rnd() * 0.42);
+      odY[i] = (rnd() - 0.5) * METEOR_R * 1.15;
+      odW[i] = (0.14 + rnd() * 0.18) * (i % 2 ? 1 : -1);
+      odSz[i] = 0.55 + rnd() * 1.05;
     }
   }
-  // 6 slowly descending background flaming meteors framing the skyline
+  // 6 slowly descending background flaming rock meteors along the distant horizon
   const BG_METEOR_N = 6;
-  const bgmAng = new Float32Array([-0.75, -0.42, 0.34, 0.65, -0.18, 0.85]);
-  const bgmDist = new Float32Array([13.2, 14.8, 13.8, 15.6, 16.5, 14.0]);
-  const bgmSize = new Float32Array([0.78, 0.64, 0.72, 0.56, 0.86, 0.60]);
+  const bgmAng = new Float32Array([-0.92, -0.52, 0.28, 0.62, -0.22, 0.94]);
+  const bgmDist = new Float32Array([54, 66, 58, 70, 76, 62]);
+  const bgmSize = new Float32Array([2.2, 1.75, 2.0, 1.55, 2.4, 1.65]);
   const bgmPh = new Float32Array([0.1, 0.42, 0.73, 0.26, 0.58, 0.87]);
-  // 56 fast diagonal blazing fireball streaks raining across the city
-  const FAST_METEOR_N = 56;
+  // 52 fast diagonal blazing fireball streaks raining across the city
+  const FAST_METEOR_N = 52;
   const fmX = new Float32Array(FAST_METEOR_N), fmY = new Float32Array(FAST_METEOR_N),
         fmZ = new Float32Array(FAST_METEOR_N), fmSpd = new Float32Array(FAST_METEOR_N),
         fmSz = new Float32Array(FAST_METEOR_N);
@@ -323,7 +366,8 @@ export function createWeatherFx(THREE, ctx) {
   const PETAL_PAL = [0xf9a8d4, 0xf472b6, 0xfce7f3, 0xec4899, 0xfbcfe8, 0xffffff];
   const EMBER_PAL = [0xff4500, 0xfb923c, 0xfacc15, 0xfef08a];
   const FIREFLY_PAL = [0xfde047, 0xbef264, 0xfef08a, 0xfacc15];
-  const BASALT_PAL = [0x241311, 0x2f1814, 0x1a0e0c, 0x3b1b13];
+  const CYBER_FIREFLY_PAL = [0x22d3ee, 0xec4899, 0x67e8f9, 0xf472b6, 0x22d3ee, 0xec4899, 0xfde047, 0xfacc15];
+  const BASALT_PAL = [0x3d353c, 0x4b4046, 0x2f282f, 0x54444a];
   const AURORA_RIBBONS = [
     { radius: 34, yBase: 1.6, hBase: 5.5, hAmp: 5.5, cols: 34, arc: 1.9, gain: 0.72 },
     { radius: 78, yBase: 11.5, hBase: 10.0, hAmp: 12.0, cols: 38, arc: 2.3, gain: 0.58 },
@@ -1002,7 +1046,11 @@ export function createWeatherFx(THREE, ctx) {
     const rcx = cam.target.x, rcz = cam.target.z;
     const halfX = game.sandbox ? SAND_HALF * 0.85 : COLS / 2 + 12;
     const halfZ = game.sandbox ? SAND_HALF * 0.85 : ROWS / 2 + 10;
-    let si = 0, pi = 0, hpi = 0, mri = 0;
+    let si = 0, pi = 0, hpi = 0, mri = 0, mhi = 0, mgi = 0;
+    if (wid !== "METEORS" || meteorSandboxSnap !== !!game.sandbox) {
+      meteorAnchored = false;
+      meteorSandboxSnap = !!game.sandbox;
+    }
 
     if (wid === "AURORA") {
       // Sky-anchored aurora backdrop (never sliding with the worm: fixed at
@@ -1233,40 +1281,23 @@ export function createWeatherFx(THREE, ctx) {
         }
       }
     } else if (wid === "FIREFLIES") {
-      // 260 bioluminescent fireflies + swelling halos + 64 warm golden ground
-      // light pools across the city so twilight warmth reads clearly zoomed out.
-      // CYBER twist: mostly warm gold fireflies + subtle cyan/magenta bio-drones.
-      const loX = rcx - halfX, loZ = rcz - halfZ;
+      // 260 clean floating bioluminescent fireflies + soft halos (no messy
+      // ground squares). In CYBER, cyan & magenta lead with warm yellow/gold
+      // as a supporting accent so the swarm harmonizes with the city; non-CYBER
+      // themes keep classic golden/lime fireflies.
       const spanX = halfX * 2, spanZ = halfZ * 2;
-      // 64 warm golden street/plaza light pools hugging the ground (y=0.06 avoids
-      // z-fighting with Arena floor tiles so they glow unmistakably in both modes)
-      for (let g = 0; g < 64 && si < SPEC_MAX; g++) {
-        const ph = ffPh[g];
-        const gx = loX + (((ffX[g] - loX) % spanX) + spanX) % spanX;
-        const gz = loZ + (((ffZ[g] - loZ) % spanZ) + spanZ) % spanZ;
-        const gp = 0.45 + 0.55 * Math.sin(t * (0.9 + (g % 4) * 0.22) + ph);
-        const ps = 1.9 + gp * 2.2;
-        dummy.position.set(gx, 0.06, gz);
-        dummy.rotation.set(0, ph, 0);
-        dummy.scale.set(ps, 0.035, ps);
-        dummy.updateMatrix();
-        specMesh.setMatrixAt(si, dummy.matrix);
-        SPEC_COL_C.set(0xfde047).multiplyScalar(0.24 + 0.26 * gp);
-        specMesh.setColorAt(si, SPEC_COL_C);
-        si++;
-      }
       for (let i = 0; i < FIREFLY_N && si < SPEC_MAX - 2; i++) {
         if (ffX[i] > rcx + halfX) ffX[i] -= spanX; else if (ffX[i] < rcx - halfX) ffX[i] += spanX;
         if (ffZ[i] > rcz + halfZ) ffZ[i] -= spanZ; else if (ffZ[i] < rcz - halfZ) ffZ[i] += spanZ;
 
-        const isDrone = isCyber && (i % 5 === 0);
+        const isDrone = isCyber && (i % 6 === 0);
         const ph = ffPh[i];
         const fq = ffFreq[i];
         let wx, wy, wz;
         if (isDrone) {
-          const qt = Math.floor(t * 2.4 + ph) * 0.42;
-          wx = ffX[i] + Math.sin(qt * 1.3 + ph) * ffRad[i] * 1.25;
-          wz = ffZ[i] + Math.cos(qt * 0.9 + ph * 1.4) * ffRad[i] * 1.25;
+          const qt = Math.floor(t * 2.2 + ph) * 0.45;
+          wx = ffX[i] + Math.sin(qt * 1.3 + ph) * ffRad[i] * 1.2;
+          wz = ffZ[i] + Math.cos(qt * 0.9 + ph * 1.4) * ffRad[i] * 1.2;
           wy = ffY[i] + Math.sin(t * 2.0 + ph) * 0.35;
         } else {
           wx = ffX[i] + Math.sin(t * 0.55 * fq + ph) * ffRad[i];
@@ -1276,10 +1307,12 @@ export function createWeatherFx(THREE, ctx) {
         const wave = 0.5 + 0.5 * Math.sin(t * 0.9 + wx * 0.14 + wz * 0.14);
         const rawPulse = 0.5 + 0.5 * Math.sin(t * fq * 1.65 + ph);
         const pulse = 0.18 + 0.82 * Math.pow(rawPulse, isDrone ? 2 : 3) * (0.65 + 0.35 * wave);
-        const colHex = isDrone ? ((i & 1) ? 0x22d3ee : 0xec4899) : FIREFLY_PAL[i % FIREFLY_PAL.length];
+        const colHex = isCyber
+          ? CYBER_FIREFLY_PAL[i % CYBER_FIREFLY_PAL.length]
+          : FIREFLY_PAL[i % FIREFLY_PAL.length];
 
-        // Bright readable core
-        const coreS = (isDrone ? 0.14 : 0.145) * (0.7 + 0.7 * pulse);
+        // Bright floating firefly core
+        const coreS = 0.135 * (0.7 + 0.7 * pulse);
         dummy.position.set(wx, wy, wz);
         dummy.rotation.set(0, isDrone ? t * 3 + i : 0, 0);
         dummy.scale.set(coreS, coreS, coreS);
@@ -1289,7 +1322,7 @@ export function createWeatherFx(THREE, ctx) {
         specMesh.setColorAt(si, SPEC_COL_C);
         si++;
 
-        // Lush additive glow halo
+        // Soft additive glow halo
         if (pulse > 0.18 && si < SPEC_MAX) {
           const haloS = coreS * (3.0 + pulse * 2.2);
           dummy.scale.set(haloS, haloS, haloS);
@@ -1301,133 +1334,121 @@ export function createWeatherFx(THREE, ctx) {
         }
       }
     } else if (wid === "METEORS") {
-      // Majora's Mask-style colossal looming burning asteroid + 6 slowly
-      // falling background flaming meteors + 56 fast blazing diagonal meteors
-      // raining across the city with fiery tails and impact bursts.
-      const skyX = rcx;
-      const skyZ = rcz;
-      const distScale = Math.max(1, (cam.dist || 23) / 23);
-      // 45-second ominous descent cycle: approaches slowly, swells & heats up,
-      // then smoothly fades out over the final 12% before reappearing high.
-      const loomT = (t / 45) % 1;
-      const approach = Math.min(1, loomT / 0.88);
-      const fadeEnv = loomT < 0.06 ? loomT / 0.06 : (loomT > 0.88 ? Math.max(0, 1 - (loomT - 0.88) / 0.12) : 1);
-      const ease = approach * approach * (3 - 2 * approach);
-      // Calibrated northwest sky framing: entire cracked rock + glowing corona
-      // sits cleanly below the top navbar in BOTH Arena & Sandbox at default zoom!
-      const loomD = (10.4 - 1.5 * ease) * distScale;
-      const loomY = (3.9 - 0.8 * ease) * distScale;
-      const loomX = skyX - 0.62 * loomD;
-      const loomZ = skyZ - 0.785 * loomD;
-      const loomR = (2.45 + 0.65 * ease) * (0.85 + 0.15 * distScale) * (0.7 + 0.3 * fadeEnv);
-      const spinY = t * 0.14;
-      const spinX = t * 0.09;
-      const cosSY = Math.cos(spinY), sinSY = Math.sin(spinY);
-      const heatPulse = 0.78 + 0.22 * Math.sin(t * 5.2);
+      // Hurricane-style independent background horizon landmark: a colossal
+      // sculpted craggy rock ball (constant shape, never morphs or tracks the
+      // worm) lit with holographic wireframe projection & orbital scan rings,
+      // plus slow background falling rock meteors and fast diagonal streaks.
+      if (!meteorAnchored) {
+        meteorAnchorX = game.sandbox ? rcx : 0;
+        meteorAnchorZ = game.sandbox ? rcz : 0;
+        meteorAnchored = true;
+      }
+      const bx0 = meteorAnchorX + METEOR_POS.x;
+      const by0 = METEOR_POS.y;
+      const bz0 = meteorAnchorZ + METEOR_POS.z;
+      const spinY = t * 0.08;
+      const spinX = 0.24 + t * 0.03;
 
-      // 1. Craggy dark volcanic-basalt asteroid core (32 rotated voxel chunks)
-      matMeteorRock.emissiveIntensity = (0.4 + 0.55 * ease) * fadeEnv;
-      for (let i = 0; i < LOOM_CHUNKS && mri < METEOR_ROCK_MAX; i++) {
-        const ox = lcX[i] * loomR, oy = lcY[i] * loomR * 0.82, oz = lcZ[i] * loomR;
-        const rx = ox * cosSY - oz * sinSY;
-        const rz = ox * sinSY + oz * cosSY;
-        const cs = lcS[i] * loomR;
-        dummy.position.set(loomX + rx, loomY + oy, loomZ + rz);
-        dummy.rotation.set(lcRx[i] + spinX, lcRy[i] + spinY, 0);
-        dummy.scale.set(cs, cs * 0.84, cs);
+      // 1. Giant sculpted rock ball (constant shape, slow majestic axial rotation)
+      if (matMeteorRock.emissive) matMeteorRock.emissive.set(isCyber ? 0x3b120e : 0x5c180a);
+      matMeteorRock.emissiveIntensity = 0.34;
+      dummy.position.set(bx0, by0, bz0);
+      dummy.rotation.set(spinX, spinY, 0.15);
+      dummy.scale.set(METEOR_R, METEOR_R * 0.96, METEOR_R);
+      dummy.updateMatrix();
+      meteorRockMesh.setMatrixAt(mri, dummy.matrix);
+      SPEC_COL_C.set(0x453b42);
+      meteorRockMesh.setColorAt(mri, SPEC_COL_C);
+      mri++;
+
+      // 2. Holographic wireframe lighting shell hugging the rock's rocky facets
+      const holoPulse = 0.5 + 0.5 * Math.sin(t * 0.9);
+      dummy.position.set(bx0, by0, bz0);
+      dummy.rotation.set(spinX, spinY, 0.15);
+      dummy.scale.set(METEOR_R * 1.032, METEOR_R * 0.992, METEOR_R * 1.032);
+      dummy.updateMatrix();
+      meteorHoloMesh.setMatrixAt(mhi, dummy.matrix);
+      if (isCyber) {
+        SPEC_COL_A.set(0x22d3ee); SPEC_COL_B.set(0xec4899);
+        SPEC_COL_C.copy(SPEC_COL_A).lerp(SPEC_COL_B, holoPulse * 0.55);
+      } else {
+        SPEC_COL_C.set(0xff6a2a);
+      }
+      meteorHoloMesh.setColorAt(mhi, SPEC_COL_C);
+      mhi++;
+
+      // Subtle outer atmospheric heat-glow wireframe aura
+      dummy.position.set(bx0, by0 - 0.6, bz0);
+      dummy.rotation.set(spinX * 0.7, -spinY * 0.5, 0.3);
+      dummy.scale.set(METEOR_R * 1.11, METEOR_R * 1.06, METEOR_R * 1.11);
+      dummy.updateMatrix();
+      meteorHoloMesh.setMatrixAt(mhi, dummy.matrix);
+      SPEC_COL_C.set(isCyber ? 0xff5a1f : 0xfb923c).multiplyScalar(0.55 + 0.2 * holoPulse);
+      meteorHoloMesh.setColorAt(mhi, SPEC_COL_C);
+      mhi++;
+
+      // 3. Crisp counter-rotating holographic scan/containment rings (hurricane style)
+      for (let r = 0; r < 4; r++) {
+        const rr = METEOR_R * (r === 3 ? 1.09 : 1.22 + r * 0.13);
+        const dir = (r & 1) ? -1 : 1;
+        dummy.position.set(bx0, by0 + (r === 3 ? -METEOR_R * 0.22 : 0), bz0);
+        dummy.rotation.set(
+          r === 3 ? Math.PI * 0.5 + 0.18 : (0.95 + r * 0.36),
+          t * (0.14 + r * 0.04) * dir + r * 1.1,
+          r * 0.48);
+        dummy.scale.set(rr, rr, rr);
+        dummy.updateMatrix();
+        meteorRingMesh.setMatrixAt(mgi, dummy.matrix);
+        if (r === 3) SPEC_COL_C.set(0xff5a1f).multiplyScalar(0.85);
+        else if (isCyber) SPEC_COL_C.set(r === 0 ? 0x22d3ee : r === 1 ? 0xec4899 : 0x67e8f9);
+        else SPEC_COL_C.set(r === 1 ? 0xfde047 : 0xff7a2f);
+        meteorRingMesh.setColorAt(mgi, SPEC_COL_C);
+        mgi++;
+      }
+
+      // 4. 20 Steady orbiting rock debris chunks around the giant rock ball
+      for (let i = 0; i < ORBIT_DEB_N && mri < METEOR_ROCK_MAX; i++) {
+        const a = odAng[i] + t * odW[i];
+        dummy.position.set(
+          bx0 + Math.cos(a) * odRad[i],
+          by0 + odY[i] + Math.sin(t * 0.6 + i) * 0.6,
+          bz0 + Math.sin(a) * odRad[i]);
+        dummy.rotation.set(t * 0.5 + i, t * 0.7 + i * 2, i);
+        const ds = odSz[i];
+        dummy.scale.set(ds, ds * 0.85, ds * 1.08);
         dummy.updateMatrix();
         meteorRockMesh.setMatrixAt(mri, dummy.matrix);
-        SPEC_COL_C.set(BASALT_PAL[i % BASALT_PAL.length]).multiplyScalar(0.85 + 0.25 * ease);
+        SPEC_COL_C.set(BASALT_PAL[i % BASALT_PAL.length]);
         meteorRockMesh.setColorAt(mri, SPEC_COL_C);
         mri++;
       }
 
-      // 2. Blazing molten magma fissures + incandescent bow-shock heat corona
-      for (let i = 0; i < 24 && si < SPEC_MAX; i++) {
-        const fi = (i * 5) % LOOM_CHUNKS;
-        const ox = lcX[fi] * loomR * 1.03, oy = lcY[fi] * loomR * 0.85, oz = lcZ[fi] * loomR * 1.03;
-        const rx = ox * cosSY - oz * sinSY;
-        const rz = ox * sinSY + oz * cosSY;
-        const fl = 0.72 + 0.28 * Math.sin(t * 7.5 + i * 1.9);
-        dummy.position.set(loomX + rx, loomY + oy, loomZ + rz);
-        dummy.rotation.set(lcRx[fi] + spinX, lcRy[fi] + spinY, i * 0.5);
-        dummy.scale.set(loomR * 0.36, loomR * 0.10, loomR * 0.36);
-        dummy.updateMatrix();
-        specMesh.setMatrixAt(si, dummy.matrix);
-        SPEC_COL_C.set(i % 3 === 0 ? 0xfef08a : 0xff5a1f).multiplyScalar(fl * (0.78 + 0.65 * ease) * fadeEnv);
-        specMesh.setColorAt(si, SPEC_COL_C);
-        si++;
-      }
-      // Atmospheric re-entry bow-shock heat shield & billowing fiery corona
-      for (let i = 0; i < 36 && si < SPEC_MAX; i++) {
-        const u = i / 36;
-        const ang = u * Math.PI * 2 + t * 0.35;
-        const ring = i % 3;
-        const flick = 0.68 + 0.32 * Math.sin(t * (8.5 + ring * 2.5) + i * 2.1);
-        if (ring === 0) {
-          const rad = loomR * (1.04 + 0.12 * flick);
-          dummy.position.set(
-            loomX + Math.cos(ang) * rad * 0.72 + 0.32 * loomR,
-            loomY - loomR * (0.42 + 0.12 * Math.sin(ang * 2 + t * 3)),
-            loomZ + Math.sin(ang) * rad * 0.72 + 0.32 * loomR);
-          dummy.rotation.set(t * 1.4 + i, ang, 0);
-          const sc = loomR * (0.34 + 0.12 * ease);
-          dummy.scale.set(sc * 1.25, sc * 0.52, sc * 1.25);
-          SPEC_COL_C.set(0xfde047).lerp(cWhite, 0.35 * ease).multiplyScalar(0.58 * flick * heatPulse * fadeEnv);
-        } else if (ring === 1) {
-          const rad = loomR * (1.24 + 0.15 * flick);
-          dummy.position.set(
-            loomX + Math.cos(ang) * rad,
-            loomY + Math.sin(ang * 1.5) * loomR * 0.45 - 0.12 * loomR,
-            loomZ + Math.sin(ang) * rad);
-          dummy.rotation.set(ang, t + i, 0);
-          const sc = loomR * (0.40 + 0.15 * ease);
-          dummy.scale.set(sc, sc * 0.78, sc);
-          SPEC_COL_C.set(0xff5a1f).multiplyScalar(0.38 * flick * (0.7 + 0.5 * ease) * fadeEnv);
-        } else {
-          // Upward-trailing atmospheric re-entry fire & plasma wake
-          const wake = ((t * 0.55 + u * 3) % 1);
-          const spread = loomR * (0.50 + wake * 0.75);
-          dummy.position.set(
-            loomX - wake * loomR * 1.2 + Math.cos(ang) * spread * 0.52,
-            loomY + loomR * (0.45 + wake * 1.8),
-            loomZ - wake * loomR * 1.4 + Math.sin(ang) * spread * 0.52);
-          dummy.rotation.set(0, ang, -0.35);
-          const sc = loomR * (0.44 * (1 - wake * 0.65));
-          dummy.scale.set(sc, sc * 1.5, sc);
-          SPEC_COL_C.set(wake < 0.4 ? 0xfb923c : 0xdc2626).multiplyScalar((1 - wake) * 0.44 * fadeEnv);
-        }
-        dummy.updateMatrix();
-        specMesh.setMatrixAt(si, dummy.matrix);
-        specMesh.setColorAt(si, SPEC_COL_C);
-        si++;
-      }
-
-      // 3. 6 Slowly descending background flaming meteor boulders around the skyline
+      // 5. 6 Slowly falling background flaming rock meteors along the distant sky
+      //    (anchored to meteorAnchorX/Z, completely independent of the worm)
       const nwAngle = -0.66;
       for (let i = 0; i < BG_METEOR_N && mri < METEOR_ROCK_MAX && si < SPEC_MAX - 4; i++) {
-        const cyc = (t * (0.045 + (i % 3) * 0.012) + bgmPh[i]) % 1;
-        const env = cyc < 0.08 ? cyc / 0.08 : (cyc > 0.85 ? Math.max(0, 1 - (cyc - 0.85) / 0.15) : 1);
+        const cyc = (t * (0.038 + (i % 3) * 0.01) + bgmPh[i]) % 1;
+        const env = cyc < 0.08 ? cyc / 0.08 : (cyc > 0.86 ? Math.max(0, 1 - (cyc - 0.86) / 0.14) : 1);
         const a = nwAngle + bgmAng[i];
-        const dd = bgmDist[i] * distScale;
-        const bx = skyX + Math.sin(a) * dd + cyc * 2.8;
-        const bz = skyZ - Math.cos(a) * dd + cyc * 2.0;
-        const by = (5.2 - cyc * 4.2) * distScale;
-        const bs = bgmSize[i] * (0.75 + 0.25 * distScale) * env;
+        const dd = bgmDist[i];
+        const bx = meteorAnchorX + Math.sin(a) * dd + cyc * 9.5;
+        const bz = meteorAnchorZ - Math.cos(a) * dd + cyc * 6.5;
+        const by = 32.0 - cyc * 28.0;
+        const bs = bgmSize[i] * env;
         dummy.position.set(bx, by, bz);
-        dummy.rotation.set(t * 0.8 + i, t * 1.1 + i * 2, i);
-        dummy.scale.set(bs, bs * 0.88, bs * 1.08);
+        dummy.rotation.set(t * 0.6 + i, t * 0.9 + i * 2, i);
+        dummy.scale.set(bs, bs * 0.9, bs * 1.06);
         dummy.updateMatrix();
         meteorRockMesh.setMatrixAt(mri, dummy.matrix);
         SPEC_COL_C.set(BASALT_PAL[i % BASALT_PAL.length]);
         meteorRockMesh.setColorAt(mri, SPEC_COL_C);
         mri++;
         for (let seg = 0; seg < 3 && si < SPEC_MAX; seg++) {
-          const tsOff = seg * bs * 1.02;
+          const tsOff = seg * bs * 1.15;
           dummy.position.set(bx - tsOff * 0.42, by + tsOff * 0.92, bz - tsOff * 0.3);
           dummy.rotation.set(0, 0, -0.4);
-          const sc = bs * (1.28 - seg * 0.26);
-          dummy.scale.set(sc * 0.72, sc * (seg === 0 ? 1.05 : 1.75), sc * 0.72);
+          const sc = bs * (1.18 - seg * 0.24);
+          dummy.scale.set(sc * 0.62, sc * (seg === 0 ? 1.0 : 1.85), sc * 0.62);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
           SPEC_COL_C.set(seg === 0 ? 0xfde047 : seg === 1 ? 0xff6a2a : 0xdc2626)
@@ -1437,7 +1458,7 @@ export function createWeatherFx(THREE, ctx) {
         }
       }
 
-      // 4. 56 Fast blazing diagonal meteor streaks raining across the city
+      // 6. 52 Fast blazing diagonal meteor streaks raining around the city
       const loX = rcx - halfX, loZ = rcz - halfZ;
       const spanX = halfX * 2, spanZ = halfZ * 2;
       for (let i = 0; i < FAST_METEOR_N && si < SPEC_MAX - 2; i++) {
@@ -1479,10 +1500,14 @@ export function createWeatherFx(THREE, ctx) {
     petalMesh.count = pi;
     holoPetalMesh.count = hpi;
     meteorRockMesh.count = mri;
+    meteorHoloMesh.count = mhi;
+    meteorRingMesh.count = mgi;
     if (si) { specMesh.instanceMatrix.needsUpdate = true; if (specMesh.instanceColor) specMesh.instanceColor.needsUpdate = true; }
     if (pi) { petalMesh.instanceMatrix.needsUpdate = true; if (petalMesh.instanceColor) petalMesh.instanceColor.needsUpdate = true; }
     if (hpi) { holoPetalMesh.instanceMatrix.needsUpdate = true; if (holoPetalMesh.instanceColor) holoPetalMesh.instanceColor.needsUpdate = true; }
     if (mri) { meteorRockMesh.instanceMatrix.needsUpdate = true; if (meteorRockMesh.instanceColor) meteorRockMesh.instanceColor.needsUpdate = true; }
+    if (mhi) { meteorHoloMesh.instanceMatrix.needsUpdate = true; if (meteorHoloMesh.instanceColor) meteorHoloMesh.instanceColor.needsUpdate = true; }
+    if (mgi) { meteorRingMesh.instanceMatrix.needsUpdate = true; if (meteorRingMesh.instanceColor) meteorRingMesh.instanceColor.needsUpdate = true; }
   }
 
   // ---- Per-frame update --------------------------------------------------
@@ -1748,6 +1773,6 @@ export function createWeatherFx(THREE, ctx) {
     sheetCount: () => sheetActive,
     layerCounts: () => ({ precip: precip.count, blizzard: blizzard.count, sheets: sheetActive, sheetCells: sheets.count, bursts: burstsAlive }),
     precipColorHex: () => matPrecip.color.getHexString(),
-    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matMeteorRock, matPetal, matHoloPetal],
+    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matMeteorRock, matMeteorHolo, matMeteorRing, matPetal, matHoloPetal],
   };
 }
