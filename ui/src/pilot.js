@@ -117,6 +117,39 @@ function runPilotStep(sensors) {
   return { action: best, probs: softmax(y) };
 }
 
+// Classic 8->12->3 snake brain (original embedded WASM weights): commits to
+// clean straight runs without the 12-dim v2 brain's diagonal zigzagging.
+// Consumes the shared 12-dim sensor vector by projecting lethal danger [0..2]
+// + food heading [6..9] + turbo flag into the classic 8-input layout.
+let classicW = null;
+function runClassicPilotStep(sensors12, isTurbo = false) {
+  if (!classicW) {
+    const w = extractWeights(WASM_BYTES);
+    classicW = { WW1: w.WW1, Wb1: w.Wb1, WW2: w.WW2, Wb2: w.Wb2 };
+  }
+  const s8 = [
+    sensors12[0], sensors12[1], sensors12[2],
+    sensors12[6], sensors12[7], sensors12[8], sensors12[9],
+    isTurbo ? 1.0 : 0.0,
+  ];
+  const h = new Float32Array(12);
+  for (let j = 0; j < 12; j++) {
+    let a = classicW.Wb1[j];
+    for (let i = 0; i < 8; i++) a += classicW.WW1[j * 8 + i] * s8[i];
+    h[j] = a > 0 ? a : 0;
+  }
+  const y = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    let a = classicW.Wb2[k];
+    for (let j = 0; j < 12; j++) a += classicW.WW2[k * 12 + j] * h[j];
+    y[k] = a;
+  }
+  let best = 0;
+  if (y[1] > y[best]) best = 1;
+  if (y[2] > y[best]) best = 2;
+  return { action: best, probs: softmax(y) };
+}
+
 // WASI CLI Environment Director call (_start via fd_read -> fd_write)
 async function runWasiDirector(text, allowIo) {
   const syscalls = [];
@@ -225,4 +258,4 @@ async function runWasiDirector(text, allowIo) {
   return { parsed, stdoutText, elapsedNs: Math.round((performance.now() - t0) * 1e6), syscalls };
 }
 
-export { softmax, extractWeights, initWasm, runPilotStep, runWasiDirector };
+export { softmax, extractWeights, initWasm, runPilotStep, runClassicPilotStep, runWasiDirector };

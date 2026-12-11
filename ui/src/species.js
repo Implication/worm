@@ -43,6 +43,7 @@
  * @property {string} blurb
  * @property {string} color        identification color (NPC worms + HUD chips)
  * @property {string} brainVariant A/B telemetry tag (#9 bridge)
+ * @property {"classic-v1"|"autopilot-v2"} pilotBrain which player autopilot net this species drives
  * @property {{ danger: number, food: number }} sensorGain
  * @property {[number, number, number]} actionBias  logit bias: [straight, left, right]
  * @property {number} speedMul     movement cadence multiplier (1 = one cell per tick)
@@ -57,8 +58,8 @@ const SPECIES_REGISTRY = {
   // with the pre-ecosystem pilot while the warp pipeline is live.
   FORAGER: {
     id: "FORAGER", label: "Forager",
-    blurb: "Balanced opener — steady food pull, moderate caution.",
-    color: "#4ade80", brainVariant: "policy-v1",
+    blurb: "Balanced opener — classic smooth snake movement, steady food pull.",
+    color: "#4ade80", brainVariant: "policy-v1", pilotBrain: "classic-v1",
     sensorGain: { danger: 1.0, food: 1.0 },
     actionBias: [0, 0, 0],
     speedMul: 1.0, maxLen: 12,
@@ -67,7 +68,7 @@ const SPECIES_REGISTRY = {
   CAUTIOUS: {
     id: "CAUTIOUS", label: "Cautious",
     blurb: "Keeps its distance from matter — slow, safe, deliberate.",
-    color: "#38bdf8", brainVariant: "policy-v1",
+    color: "#38bdf8", brainVariant: "policy-v1", pilotBrain: "classic-v1",
     sensorGain: { danger: 2.1, food: 0.6 },
     // Straight-committing bias: fewer erratic turns near the edge of things.
     actionBias: [0.3, -0.15, -0.15],
@@ -77,7 +78,7 @@ const SPECIES_REGISTRY = {
   SPRINT: {
     id: "SPRINT", label: "Greedy Sprinter",
     blurb: "All food, all the time — outruns danger it should have respected.",
-    color: "#facc15", brainVariant: "policy-v1",
+    color: "#facc15", brainVariant: "policy-v1", pilotBrain: "classic-v1",
     sensorGain: { danger: 0.45, food: 1.9 },
     actionBias: [0.15, 0, 0],
     speedMul: 1.35, maxLen: 16,
@@ -86,7 +87,7 @@ const SPECIES_REGISTRY = {
   SCAVENGER: {
     id: "SCAVENGER", label: "Scavenger",
     blurb: "Hunts the distant scraps other worms leave behind.",
-    color: "#a3a3a3", brainVariant: "policy-v1",
+    color: "#a3a3a3", brainVariant: "policy-v1", pilotBrain: "classic-v1",
     sensorGain: { danger: 1.15, food: 0.85 },
     actionBias: [0, 0.1, 0.1],
     speedMul: 0.85, maxLen: 11,
@@ -96,8 +97,8 @@ const SPECIES_REGISTRY = {
   },
   APEX: {
     id: "APEX", label: "Apex Glitch-Eater",
-    blurb: "Feeds on phase-zone matter — the district blocks are a pantry.",
-    color: "#e879f9", brainVariant: "policy-v1",
+    blurb: "Aggressive 12-dim autopilot brain — zigzags through phase-zone matter.",
+    color: "#e879f9", brainVariant: "policy-v1", pilotBrain: "autopilot-v2",
     sensorGain: { danger: 0.7, food: 1.5 },
     actionBias: [0, 0.05, 0.05],
     speedMul: 1.15, maxLen: 18,
