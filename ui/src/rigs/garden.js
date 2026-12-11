@@ -412,28 +412,26 @@ export function createGardenRig(THREE, ctx) {
     const calmWeather = !storm && weather !== "SNOW" && weather !== "SNOWSTORM";
     const needParasol = wet || weather === "SNOW" || weather === "SNOWSTORM";
 
-    // 1. Hopping garden frogs around koi ponds, lily pads & mossy banks
-    if (wN > 0 && weather !== "SNOW" && weather !== "SNOWSTORM") {
-      const fWant = Math.min(FROG_MAX, Math.max(8, Math.floor(wN * 0.75)));
-      for (let i = 0; i < fWant && wi + 3 <= LIFE_MAX; i++) {
-        const a = active.waters[(i * 3 + 2) % wN];
-        const dx = a.x - fx, dz = a.z - fz;
-        if (dx * dx + dz * dz > 784) continue;
+    // 1. Hopping garden frogs: mostly around the mossy garden (near trees &
+    // stone lanterns), with only a couple by the pond so the koi fish stand out.
+    if (weather !== "SNOW" && weather !== "SNOWSTORM") {
+      const placeFrog = (ax, az, gy, i, radiusBase) => {
+        const dx = ax - fx, dz = az - fz;
+        if (dx * dx + dz * dz > 784) return false;
         const ph = i * 1.93;
         const cycle = (tSec * 0.85 + ph) % 2.1; // 1.4s sit, 0.7s lively hop
         const hopIdx = Math.floor((tSec * 0.85 + ph) / 2.1);
         const hopU = cycle > 1.4 ? (cycle - 1.4) / 0.7 : 0;
         const a0 = ((hopIdx * 137 + i * 31) % 360) * 0.01745;
         const a1 = (((hopIdx + 1) * 137 + i * 31) % 360) * 0.01745;
-        const r0 = 0.45 + (i % 3) * 0.35;
-        const x0 = a.x + Math.cos(a0) * r0, z0 = a.z + Math.sin(a0) * r0;
-        const x1 = a.x + Math.cos(a1) * r0, z1 = a.z + Math.sin(a1) * r0;
+        const r0 = radiusBase + (i % 3) * 0.35;
+        const x0 = ax + Math.cos(a0) * r0, z0 = az + Math.sin(a0) * r0;
+        const x1 = ax + Math.cos(a1) * r0, z1 = az + Math.sin(a1) * r0;
         const px = x0 + (x1 - x0) * hopU;
         const pz = z0 + (z1 - z0) * hopU;
         const hopY = hopU > 0 ? 4 * hopU * (1 - hopU) * 0.82 : 0;
         const yaw = Math.atan2(x1 - x0, z1 - z0);
-        const baseY = a.gy + surfOff + 0.13 + hopY;
-        // Plump, clearly visible vibrant lime-emerald voxel frog body
+        const baseY = gy + 0.13 + hopY;
         dummy.position.set(px, baseY, pz);
         dummy.rotation.set(hopU > 0 ? -0.28 : 0, yaw, 0);
         dummy.scale.set(0.36, 0.22, 0.40);
@@ -441,7 +439,6 @@ export function createGardenRig(THREE, ctx) {
         wildlife.setMatrixAt(wi, dummy.matrix);
         tmpColor.set(i % 2 === 0 ? "#4ade80" : "#22c55e");
         wildlife.setColorAt(wi++, tmpColor);
-        // Two distinct bright white bulging eyes on top of the head
         const fwdX = Math.sin(yaw) * 0.12, fwdZ = Math.cos(yaw) * 0.12;
         const rgtX = Math.cos(yaw) * 0.11, rgtZ = -Math.sin(yaw) * 0.11;
         for (const side of [-1, 1]) {
@@ -453,7 +450,24 @@ export function createGardenRig(THREE, ctx) {
           tmpColor.set("#f8fafc");
           wildlife.setColorAt(wi++, tmpColor);
         }
-        frogCount++;
+        return true;
+      };
+      // Only 2–3 frogs at the pond so the koi remain the focal point
+      const pondWant = wN > 0 ? Math.min(2, wN) : 0;
+      for (let i = 0; i < pondWant && wi + 3 <= LIFE_MAX; i++) {
+        const a = active.waters[(i * 7 + 1) % wN];
+        if (placeFrog(a.x, a.z, a.gy + surfOff, i, 0.55)) frogCount++;
+      }
+      // Remaining frogs hop around the mossy garden near trees & stone lanterns
+      const gardenWant = FROG_MAX - pondWant;
+      const tN = active.trees.n, lN = active.lanterns.n;
+      for (let i = 0; i < gardenWant && wi + 3 <= LIFE_MAX; i++) {
+        const useLantern = (i % 3 === 0 && lN > 0) || tN === 0;
+        const host = useLantern
+          ? (lN > 0 ? active.lanterns[(i * 2) % lN] : null)
+          : (tN > 0 ? active.trees[(i * 3 + 1) % tN] : null);
+        if (!host) continue;
+        if (placeFrog(host.x, host.z, host.gy, pondWant + i, 1.05)) frogCount++;
       }
     }
 
