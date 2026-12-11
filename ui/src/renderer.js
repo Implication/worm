@@ -14,6 +14,7 @@ import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
+import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
 import { createPostFx } from './postfx.js';
@@ -3968,6 +3969,10 @@ import { createPostFx } from './postfx.js';
       // lantern flames, snow caps, sakura petals, fireflies + pond glow.
       // Gated on theme + arch layer like cityLife (zero bleed); focus follows
       // cam.target (issue #57). Reads the per-rebuild garden anchor state.
+      const volcanoRig = createVolcanoRig(THREE, {
+        box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam,
+        anchors: volcanoAnchors, arenaAnchors: arenaVolcanoAnchors,
+      });
       const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
       // mood color grading + horror FX hooks, built on three core classes only
@@ -4771,6 +4776,7 @@ import { createPostFx } from './postfx.js';
         weatherFx.update(dt, ts);
         fireworks.update(dt);
         cityLife.update(dt, ts);
+        volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
         cyberRig.update(dt, ts);
 
@@ -5004,7 +5010,8 @@ import { createPostFx } from './postfx.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        volcanoRig.dispose();
         volcanoKit.dispose();
         emberSeams.material.dispose();
         emberSeams.dispose();
@@ -5068,7 +5075,7 @@ import { createPostFx } from './postfx.js';
         cityFxDebug: () => cityLife.debug(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
-        volcanoDebug: () => ({ kit: volcanoKit.debug(), seams: emberSeams.count }),
+        volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({
           eerie: wormEerie,
