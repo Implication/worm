@@ -273,9 +273,9 @@ const SAFE_ZONE = 3;
  * desc, event id asc — so the result is independent of event order in the
  * log. Events inside the spawn safe zone are skipped (pristine spawn).
  *
- * @param {object[]} events  normalized ChronicleEvents (any order)
+ * @param {Record<string, any>[]} events  normalized ChronicleEvents (any order)
  * @param {number} [safeRadius]
- * @returns {Map<string, object>}
+ * @returns {Map<string, Record<string, any>>}
  */
 function buildOverlayIndex(events, safeRadius = SAFE_ZONE) {
   const map = new Map();
@@ -421,7 +421,7 @@ function normalizeStored(ev) {
  * monuments) is merged in canonical order and never evicted. `rev` bumps on
  * every mutation so consumers (chunk streams) can invalidate caches.
  *
- * @param {{ storage?: object|null, capacity?: number, seedEvents?: object[], enabled?: boolean }} [opts]
+ * @param {{ storage?: Pick<Storage, "getItem" | "setItem">|null, capacity?: number, seedEvents?: Record<string, any>[], enabled?: boolean }} [opts]
  */
 function createChronicle(opts = {}) {
   const capacity = clampInt(opts.capacity === undefined ? CHRONICLE_CAP : opts.capacity, 1, 4096);
@@ -433,7 +433,7 @@ function createChronicle(opts = {}) {
     .map(normalizeStored)
     .filter(Boolean)
     .sort((a, b) => (a.data.pr | 0) - (b.data.pr | 0) || (a.id < b.id ? -1 : 1));
-  /** @type {object[]} */ let local = [];
+  /** @type {NonNullable<ReturnType<typeof normalizeStored>>[]} */ let local = [];
   let seqCounter = 0;
   let rev = 0;
   /** @type {{rev:number, safeRadius:number, map:Map}|null} */

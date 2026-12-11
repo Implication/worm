@@ -240,9 +240,8 @@ function normalizeProps(p, fallback) {
 /**
  * Resolve the architecture spec for a world.
  * @param {string} [themeId] theme whose registry spec is the default
- * @param {string|object|null} [override] a spec id (ARCH_REGISTRY key) or a
+ * @param {string|Record<string, any>|null} [override] a spec id (ARCH_REGISTRY key) or a
  *   partial spec object merged over the theme default
- * @returns {object} a fully-normalized spec (never undefined fields)
  */
 export function resolveArchitecture(themeId, override) {
   let base = ARCH_REGISTRY[themeId] || ARCH_REGISTRY.DEFAULT;

@@ -118,7 +118,7 @@ const game = {
   species: "FORAGER",
   eco: /** @type {ReturnType<typeof createEcosystem> | null} */ (null),
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
-  dream: /** @type {{ id: string, def: object, startedAt: number, endsAt: number, weather: string, fruit: object } | null} */ (null),
+  dream: /** @type {{ id: string, def: Record<string, any>, startedAt: number, endsAt: number, weather: string, fruit: Record<string, any> } | null} */ (null),
   speciesEaten: 0, // player meals under the resident species — #9 A/B telemetry
   // Master switch + user species pick (Dusk review): persisted prefs,
   // opt-out (default ON) — same pattern as the chronicle/clouds toggles.
