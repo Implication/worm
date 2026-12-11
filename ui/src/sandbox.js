@@ -119,6 +119,12 @@ export function archStructureAt(seed, x, y, obstacles, arch) {
   const st = specStructureAt(seed, x, y, a);
   if (!st || st.placed) return st;
   if (!districtPreset(obstacles)) return st;
+  // worm#55: the zen garden is an open, contemplative landscape — the urban
+  // district grid (avenues/plazas) never suppresses garden structures, so the
+  // pagoda landmark and the torii/lantern/tree kit always place. Isolation
+  // contract: fires only when the resolved spec carries the garden layer
+  // (garden.style === "zen"), so CYBER/MATRIX/ARCTIC keep street-yielding.
+  if (a.garden && a.garden.style === "zen") return st;
   for (let fx = st.ax; fx < st.ax + st.fw; fx++) {
     for (let fy = st.ay; fy < st.ay + st.fh; fy++) {
       if (districtOf(seed, fx, fy, obstacles) !== DIST.NONE) return null;
@@ -171,6 +177,64 @@ export function cellSolid(seed, x, y, chron, obstacles, arch) {
   return cellAt(seed, x, y, chron, obstacles, arch).solid;
 }
 
+// Strata band codes (issue #63 groundY hook, worm#55 Zen garden). One cell
+// maps to exactly one band, so pond/terrace placement, bridge anchors and
+// moss tinting can never disagree with the ground heights the tiles ride on.
+//   BASE    — ordinary meadow/ground (the remaining cells)
+//   WATER   — a koi-pond cell (the theme's `water` height; the renderer lays
+//             a dark water slab + koi on it, rain ripples it)
+//   TERRACE — a raised moss/earth bed (the theme's `terrace` height)
+export const BAND = { BASE: 0, WATER: 1, TERRACE: 2 };
+
+// Deterministic 2D smooth value noise in [0, 1] on an integer lattice of step
+// `scale`. Pure, allocation-free, seed-sensitive — turns per-cell strata bands
+// into contiguous koi ponds, meandering streams, and stepped moss hills instead
+// of 1x1 white-noise speckles.
+function smoothLatticeNoise(seed, x, y, scale) {
+  const gx = Math.floor(x / scale);
+  const gy = Math.floor(y / scale);
+  const tx = (x - gx * scale) / scale;
+  const ty = (y - gy * scale) / scale;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sy = ty * ty * (3 - 2 * ty);
+  const v00 = (hashCell(seed, gx, gy) & 0xffff) / 65535;
+  const v10 = (hashCell(seed, gx + 1, gy) & 0xffff) / 65535;
+  const v01 = (hashCell(seed, gx, gy + 1) & 0xffff) / 65535;
+  const v11 = (hashCell(seed, gx + 1, gy + 1) & 0xffff) / 65535;
+  const a = v00 + (v10 - v00) * sx;
+  const b = v01 + (v11 - v01) * sx;
+  return a + (b - a) * sy;
+}
+
+// Two-octave elevation field normalized through a logistic CDF so the spatial
+// field is smooth (contiguous ponds & terraces) while its marginal distribution
+// stays uniform in (0, 1) — waterPct and terracePct track their targets cleanly.
+function gardenElevation01(seed, x, y) {
+  const n1 = smoothLatticeNoise(seed ^ 0x2b71c5a3, x, y, 6);
+  const n2 = smoothLatticeNoise(seed ^ 0x6c8e9cf5, x, y, 3);
+  const v = n1 * 0.72 + n2 * 0.28;
+  return 1 / (1 + Math.exp(-(v - 0.5) * 9.3));
+}
+
+// Per-cell strata band. `strata` is the active theme's SANDBOX_SKINS[theme]
+// .groundY profile ({water, base, terrace, waterPct, terracePct}). Deterministic
+// (integer hash, same seed => same bands) and presentation-only — sensors and
+// collision keep reading cellAt/cellSolid/propAt unchanged. The spawn safe zone
+// always reads BASE (flat, never a pond or a step edge), mirroring cellAt's
+// "a reset never traps" rule. Themes without a profile read BASE everywhere.
+// Water occupies the lowest elevation band and terrace the highest, so koi
+// ponds are naturally ringed by flat meadow banks rather than abrupt cliffs.
+export function bandAt(seed, x, y, strata) {
+  if (!strata) return BAND.BASE;
+  if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return BAND.BASE;
+  const waterPct = strata.waterPct ?? 0;
+  const terracePct = strata.terracePct ?? 0;
+  const e = gardenElevation01(seed, x, y) * 100;
+  if (e < waterPct) return BAND.WATER;
+  if (e >= 100 - terracePct) return BAND.TERRACE;
+  return BAND.BASE;
+}
+
 // Per-cell elevation hook (issue #63 work item 3). `strata` is the active
 // theme's SANDBOX_SKINS[theme].groundY profile ({water, base, terrace,
 // waterPct, terracePct} — see data.js for the schema). Returns the cell's
@@ -185,13 +249,24 @@ export function cellSolid(seed, x, y, chron, obstacles, arch) {
 export function groundYAt(seed, x, y, strata) {
   if (!strata) return 0;
   const base = strata.base ?? 0;
-  if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return base;
-  const waterPct = strata.waterPct ?? 0;
-  const terracePct = strata.terracePct ?? 0;
-  const r = hashCell(seed ^ 0x2b71c5a3, x, y) % 100;
-  if (r < waterPct) return strata.water ?? base;
-  if (r < waterPct + terracePct) return strata.terrace ?? base;
+  const band = bandAt(seed, x, y, strata);
+  if (band === BAND.WATER) return strata.water ?? base;
+  if (band === BAND.TERRACE) return strata.terrace ?? base;
   return base;
+}
+
+// Taiko-bashi anchor (worm#55): a deterministic arched wooden footbridge over
+// a koi-pond cell. Only WATER-band cells bordering dry land (a real crossing
+// edge) can host one, and the hash gate keeps them sparse so ponds get a
+// graceful crossing without clutter. Pure: same seed + strata => same bridges.
+// Presentation-only like groundYAt — collision never reads it.
+export function bridgeAt(seed, x, y, strata) {
+  if (!strata || (strata.waterPct ?? 0) <= 0) return false;
+  if (bandAt(seed, x, y, strata) !== BAND.WATER) return false;
+  const bankX = bandAt(seed, x - 1, y, strata) !== BAND.WATER || bandAt(seed, x + 1, y, strata) !== BAND.WATER;
+  const bankY = bandAt(seed, x, y - 1, strata) !== BAND.WATER || bandAt(seed, x, y + 1, strata) !== BAND.WATER;
+  if (!bankX && !bankY) return false;
+  return (hashCell(seed ^ 0x5a17e9b3, x, y) % 100) < 12;
 }
 
 // Decor prop for one open cell. kind: 0 none, 1 neon pylon (glow),
@@ -275,6 +350,12 @@ export function monorailDeckAt(x, y, obstacles) {
 export function structureAt(seed, x, y, chron, obstacles, arch) {
   const d = districtPreset(obstacles);
   if (!d) return ST.NONE;
+  // worm#55: the open zen garden carries no urban district furniture — no
+  // billboards, monorail pylons, steam vents or snow pockets bleed into it.
+  // Returning NONE here also keeps cellBlocked honest (no invisible blockers
+  // and no phantom phasing glitches on empty garden cells). Same isolation
+  // contract as archStructureAt: only the garden-style spec opts out.
+  if (arch && arch.garden && arch.garden.style === "zen") return ST.NONE;
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return ST.NONE;
   if (chron && overlayOf(chron, x, y, SAFE_RADIUS)) return ST.NONE;
   if (cellSolid(seed, x, y, chron, obstacles, arch)) return ST.NONE;

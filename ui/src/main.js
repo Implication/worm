@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf } from './data.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -57,13 +57,23 @@ function syncWorldUI() {
   document.getElementById("pill-weather").textContent = game.env.weather;
   applyChrome(game.env.theme);
   sfx.setTheme(game.env.theme);
+  sfx.syncAmbient();
   document.querySelectorAll(".wc-row").forEach((/** @type {HTMLElement} */ row) => {
     const attr = row.dataset.attr;
     row.querySelectorAll(".wc-btn").forEach((/** @type {HTMLElement} */ b) => {
       b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
+      if (attr === "weather") {
+        const supported = isWeatherSupported(game.env.theme, b.dataset.val);
+        /** @type {HTMLButtonElement} */ (b).disabled = !supported;
+        b.classList.toggle("wc-disabled", !supported);
+        b.style.opacity = supported ? "" : "0.32";
+        b.style.cursor = supported ? "" : "not-allowed";
+        b.title = supported ? "" : `${b.dataset.val} is not enabled for ${game.env.theme}`;
+      }
     });
   });
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
+  syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
 }
 
 // Theme and weather buttons are generated from the registries, so a new
@@ -248,12 +258,26 @@ let weatherTouched = false;
 function applyWorld(patch, showFeedback = true) {
   const prevObs = game.env.obstacles;
   const prevTheme = game.env.theme, prevWeather = game.env.weather;
-  if (patch.weather) weatherTouched = true;
-  // Themes may carry their own weather (e.g. ARCTIC -> SNOW) unless the
-  // user has explicitly picked one.
-  if (patch.theme && !patch.weather && !weatherTouched) {
-    const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
-    if (hint) patch = { ...patch, weather: hint };
+  const nextTheme = patch.theme || game.env.theme;
+  if (patch.weather) {
+    if (!isWeatherSupported(nextTheme, patch.weather)) {
+      const resolved = resolveThemeWeather(nextTheme, patch.weather);
+      if (showFeedback) showToast(`${patch.weather} is disabled for ${nextTheme} — using ${resolved}`);
+      patch = { ...patch, weather: resolved };
+    } else {
+      weatherTouched = true;
+    }
+  }
+  // Themes may carry their own primary weather (e.g. GARDEN -> RAIN, ARCTIC -> SNOW)
+  // unless the user explicitly picked a weather supported by that theme.
+  if (patch.theme && !patch.weather) {
+    const curSupported = isWeatherSupported(patch.theme, game.env.weather);
+    if (!curSupported) {
+      patch = { ...patch, weather: resolveThemeWeather(patch.theme, game.env.weather) };
+    } else if (!weatherTouched) {
+      const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
+      if (hint) patch = { ...patch, weather: hint };
+    }
   }
   game.env = { ...game.env, ...patch };
   // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps
@@ -471,6 +495,29 @@ function syncCloudsBtn() {
   const on = cloudsPref();
   b.textContent = on ? "Clouds: On" : "Clouds: Off";
   b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+// Building see-through cutaway toggle: defaults per theme (false for GARDEN,
+// true for CYBER) unless the user explicitly toggles it for that theme.
+const cutawayOverride = {};
+function cutawayPref(themeId = game.env.theme) {
+  if (themeId in cutawayOverride) return cutawayOverride[themeId];
+  return defaultCutawayOf(themeId);
+}
+function syncCutawayBtn() {
+  const on = cutawayPref(game.env.theme);
+  if (voxel3D && voxel3D.setCutawayEnabled) voxel3D.setCutawayEnabled(on);
+  const b = document.getElementById("btn-cutaway");
+  if (!b) return;
+  b.textContent = on ? "See-Through: On" : "See-Through: Off";
+  b.className = on ? "w-btn w-btn-primary" : "w-btn";
+}
+const btnCutaway = document.getElementById("btn-cutaway");
+if (btnCutaway) {
+  btnCutaway.addEventListener("click", () => {
+    sfx.play("ui");
+    cutawayOverride[game.env.theme] = !cutawayPref(game.env.theme);
+    syncCutawayBtn();
+  });
 }
 document.getElementById("btn-clouds").addEventListener("click", () => {
   sfx.play("ui");
@@ -749,6 +796,7 @@ window.__voxelDebug = () => ({
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
+  garden: voxel3D && voxel3D.gardenDebug ? voxel3D.gardenDebug() : null,
   sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
   sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,

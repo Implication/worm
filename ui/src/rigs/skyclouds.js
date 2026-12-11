@@ -189,6 +189,57 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   dataMesh.visible = false;
   group.add(dataMesh);
 
+  // ---- GARDEN independent voxel clouds: linear wind-drifted cumulus/stratus
+  // (never orbiting the scene like CYBER), driven directly by weather state.
+  const gardenCloudGroup = new THREE.Group();
+  gardenCloudGroup.visible = false;
+  scene.add(gardenCloudGroup);
+  const G_CLOUD_N = 28;
+  const G_PUFFS_PER = 6;
+  const gCloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: true, transparent: true, opacity: 0.78, depthWrite: false });
+  const gCloudMesh = new THREE.InstancedMesh(box, gCloudMat, G_CLOUD_N * G_PUFFS_PER);
+  gCloudMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  gCloudMesh.frustumCulled = false;
+  gardenCloudGroup.add(gCloudMesh);
+  const G_SPAN = 180;
+  const gClouds = [];
+  for (let i = 0; i < G_CLOUD_N; i++) {
+    const h1 = ((i * 2654435761) >>> 0) / 4294967296;
+    const h2 = (((i + 17) * 2246822519) >>> 0) / 4294967296;
+    const h3 = (((i + 53) * 3266489917) >>> 0) / 4294967296;
+    const sx = 5.5 + h1 * 7.5;
+    const sy = 1.1 + h2 * 1.1;
+    const sz = 4.0 + h3 * 5.0;
+    const puffs = [
+      { ox: 0, oy: 0, oz: 0, sx, sy, sz, shade: 0.92 },
+      { ox: -sx * 0.34, oy: -0.18, oz: sz * 0.14, sx: sx * 0.62, sy: sy * 0.76, sz: sz * 0.72, shade: 0.84 },
+      { ox: sx * 0.36, oy: -0.14, oz: -sz * 0.12, sx: sx * 0.58, sy: sy * 0.78, sz: sz * 0.68, shade: 0.86 },
+      { ox: -sx * 0.12, oy: sy * 0.44, oz: -sz * 0.08, sx: sx * 0.56, sy: sy * 0.68, sz: sz * 0.58, shade: 1.04 },
+      { ox: sx * 0.18, oy: sy * 0.36, oz: sz * 0.16, sx: sx * 0.44, sy: sy * 0.56, sz: sz * 0.48, shade: 1.02 },
+      { ox: 0, oy: -sy * 0.36, oz: 0, sx: sx * 0.86, sy: sy * 0.36, sz: sz * 0.82, shade: 0.76 },
+    ];
+    gClouds.push({
+      x: (h1 - 0.5) * G_SPAN,
+      z: (h2 - 0.5) * G_SPAN,
+      y: 16.5 + h3 * 7.0,
+      spd: 0.75 + h1 * 0.55,
+      puffs,
+    });
+  }
+  const _gcTop = new THREE.Color(), _gcTmp = new THREE.Color();
+  const G_WEATHER = {
+    CLEAR:     { count: 12, yOff: 3.0,  spd: 1.1, op: 0.55, col: "#edf3ec", flat: 1.0 },
+    PETALS:    { count: 16, yOff: 1.8,  spd: 2.0, op: 0.64, col: "#f7ebf0", flat: 1.0 },
+    RAIN:      { count: 24, yOff: -1.8, spd: 2.8, op: 0.82, col: "#5d7174", flat: 0.88 },
+    STORM:     { count: 28, yOff: -3.2, spd: 5.4, op: 0.92, col: "#2b3940", flat: 0.82 },
+    FOG:       { count: 22, yOff: -4.0, spd: 0.9, op: 0.62, col: "#859992", flat: 0.60 },
+    WETFOG:    { count: 24, yOff: -3.6, spd: 1.3, op: 0.70, col: "#748b87", flat: 0.65 },
+    SNOW:      { count: 24, yOff: -1.4, spd: 1.8, op: 0.80, col: "#cddce8", flat: 0.90 },
+    SNOWSTORM: { count: 28, yOff: -2.6, spd: 4.8, op: 0.90, col: "#dbe8f2", flat: 0.84 },
+    FIREFLIES: { count: 10, yOff: 3.4,  spd: 0.7, op: 0.44, col: "#314445", flat: 0.95 },
+  };
+  let gCloudClock = 0;
+
   // ---- look state: recomputed when theme or weather changes
   let lookKey = "";
   // HUD toggle (renderer persists the preference). The rig is CYBER-gated
@@ -309,6 +360,43 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   }
 
   function update(dt, ts, flash) {
+    // GARDEN independent weather-driven clouds (linear wind drift across open sky)
+    const isGarden = game.env.theme === "GARDEN";
+    gardenCloudGroup.visible = isGarden && cloudsEnabled;
+    if (gardenCloudGroup.visible) {
+      gCloudClock += dt;
+      const gp = G_WEATHER[game.env.weather] || G_WEATHER.RAIN;
+      const f = flash > 0.01 ? flash : 0;
+      gCloudMat.opacity = gp.op;
+      _gcTop.set(gp.col);
+      if (f > 0) _gcTop.lerp(WHITE, Math.min(0.65, f * 0.55));
+      const nUse = Math.min(G_CLOUD_N, gp.count);
+      let gi = 0;
+      const half = G_SPAN * 0.5;
+      for (let i = 0; i < nUse; i++) {
+        const c = gClouds[i];
+        c.x += gp.spd * c.spd * dt;
+        c.z += gp.spd * c.spd * 0.24 * dt;
+        if (c.x > half) c.x -= G_SPAN;
+        if (c.z > half) c.z -= G_SPAN;
+        const cy = c.y + gp.yOff + Math.sin(gCloudClock * 0.25 + i) * 0.22;
+        for (let p = 0; p < c.puffs.length; p++) {
+          const pf = c.puffs[p];
+          dummy.position.set(c.x + pf.ox, cy + pf.oy * gp.flat, c.z + pf.oz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(pf.sx, pf.sy * gp.flat, pf.sz);
+          dummy.updateMatrix();
+          gCloudMesh.setMatrixAt(gi, dummy.matrix);
+          _gcTmp.copy(_gcTop).multiplyScalar(pf.shade);
+          gCloudMesh.setColorAt(gi, _gcTmp);
+          gi++;
+        }
+      }
+      gCloudMesh.count = gi;
+      gCloudMesh.instanceMatrix.needsUpdate = true;
+      if (gCloudMesh.instanceColor) gCloudMesh.instanceColor.needsUpdate = true;
+    }
+
     // CYBER-only rig + user toggle: hide the whole group and skip the work
     // (lookKey goes stale, so re-enabling re-tints on the next frame).
     group.visible = game.env.theme === "CYBER" && cloudsEnabled;
@@ -597,7 +685,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   }
 
   return {
-    group, mats: [...bodyMats, glowMat, crownMat, streakMat, mastMat, beaconMat, boltMat, dataMat],
+    group, gardenCloudGroup, mats: [...bodyMats, glowMat, crownMat, streakMat, mastMat, beaconMat, boltMat, dataMat, gCloudMat],
     update, debug, forceBolt: spawnBolt, setCloudsEnabled,
     get cloudsEnabled() { return cloudsEnabled; },
   };

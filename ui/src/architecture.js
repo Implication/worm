@@ -62,6 +62,7 @@ const DEFAULT_SPEC = {
   structures: [],          // no architecture layer ⇒ structureAt always null
   landmarks: [],
   cityLife: null,          // opt-in city-life layer (ONLY CYBER ships cyber-tokyo; other themes stay clean)
+  garden: null,            // opt-in zen-garden layer (ONLY GARDEN ships zen; other themes stay clean)
   props: { salt: 0x5f3a7c11, pct: 10, mix: [[1, 4], [2, 7], [3, 10]], heightScale: 1 },
 };
 
@@ -163,6 +164,41 @@ export const ARCH_REGISTRY = {
     ],
     props: { salt: 0x4411aa22, pct: 10, mix: [[2, 4], [1, 7], [3, 10]], heightScale: 1.0 },
   },
+  // GARDEN — the Zen garden ward (worm#55): a low, spread-out kit instead of
+  // vertical towers. Torii mark precincts, ishidoro stone lanterns are the
+  // rhythm lights along every path, and the planting kit (bamboo stands, red
+  // maple, cherry blossom, bonsai) fills the ground between them; the five-tier
+  // pagoda is the horizon landmark. Slot 6 keeps the contemplative spacing and
+  // the densities stay low so open ground — koi ponds, raked sand, stepping-
+  // stone paths — dominates. Facade strings are GARDEN KIT vocabulary: the
+  // renderer's garden pass draws them as voxel torii/lanterns/trees, never as
+  // generic tiered towers (only the pagoda rides the tiered kit, reskinned).
+  GARDEN: {
+    id: "GARDEN",
+    slot: 4,
+    salt: 0x2f6b4f13,
+    landmarkPct: 3,
+    structurePct: 72,
+    basePct: 2,
+    structures: [
+      bp("teahouse", [[3, 2], [2, 3], [2, 2]], 1.9, 2.5, [1, 1], ["teahouse"], 3),
+      bp("wall", [[3, 1], [1, 3], [2, 1], [1, 2]], 1.2, 1.5, [1, 1], ["wall"], 3),
+      bp("torii", [[2, 1], [1, 2]], 2.1, 2.8, [1, 1], ["torii"], 4),
+      bp("ishidoro", [[1, 1]], 1.0, 1.5, [1, 1], ["lantern"], 5),
+      bp("bamboo", [[1, 1], [2, 1], [1, 2]], 2.8, 4.4, [1, 2], ["bamboo"], 5),
+      bp("kaede", [[2, 2], [1, 1]], 1.8, 2.6, [1, 1], ["maple"], 6),
+      bp("sakura", [[2, 2], [2, 1]], 1.9, 2.9, [1, 1], ["sakura"], 7),
+      bp("bonsai", [[1, 1]], 1.0, 1.5, [1, 1], ["bonsai"], 5),
+    ],
+    landmarks: [
+      bp("pagoda", [[3, 3], [2, 2]], 6.2, 9.2, [5, 5], ["pagoda"], 1, true),
+    ],
+    props: { salt: 0x3f7a2c19, pct: 32, mix: [[2, 12], [3, 24], [1, 32]], heightScale: 0.95 },
+    // GARDEN-only living-garden layer (strictly isolated from every other
+    // theme, mirrors cityLife): the renderer's garden pass + rigs/garden.js
+    // read this to mount the dense voxel kit, koi, flora, wildlife, people & ripples.
+    garden: { style: "zen" },
+  },
   DEFAULT: DEFAULT_SPEC,
 };
 
@@ -245,6 +281,12 @@ export function resolveArchitecture(themeId, override) {
         districts: !!merged.cityLife.districts,
       }
     : null;
+  // Zen-garden layer (worm#55): same opt-in isolation as cityLife — only the
+  // GARDEN spec ships it, so the garden rig/pass can never bleed into another
+  // theme. `style` names the kit vocabulary the renderer reads.
+  const garden = merged.garden && typeof merged.garden === "object"
+    ? { style: String(merged.garden.style || "zen") }
+    : null;
   return {
     id: String(merged.id || base.id || "DEFAULT"),
     slot,
@@ -256,6 +298,7 @@ export function resolveArchitecture(themeId, override) {
     landmarks,
     placements,
     cityLife,
+    garden,
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
   };
 }
