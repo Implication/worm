@@ -8,6 +8,8 @@ import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, ste
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
+import { buildFeedEntries } from './world-feed.js';
+import { GITOPS_BRANCH } from './chronicle-gitops.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { SPECIES_BY_ID, SPECIES_IDS } from './species.js';
@@ -554,8 +556,8 @@ document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
   const m = game.ledger ? game.ledger.clear() : 0;
   updateChroniclePanel();
   showToast((n || m)
-    ? `History reset — ${n} chronicle event${n === 1 ? "" : "s"} & ${m} world mutation${m === 1 ? "" : "s"} cleared`
-    : "History already clear");
+    ? `History reset — ${n} chronicle event${n === 1 ? "" : "s"} & ${m} world mutation${m === 1 ? "" : "s"} cleared (GitOps feed kept)`
+    : "History already clear (GitOps feed kept)");
 });
 syncChronicleBtn();
 
@@ -590,17 +592,98 @@ function updateSandboxStats() {
   const st = d.structures || { towers: 0, landmarks: 0 };
   el.textContent = `seed ${d.seed} · arch ${d.arch || "DEFAULT"} · towers ${st.towers} · landmarks ${st.landmarks} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
-// World Chronicle panel (worm#66): milestone counts + the latest lore lines
-// (the same strings the billboard structures carry into the 3D world).
+// World Chronicle panel → Living World Feed (worm#66 → worm#109): milestone
+// counts + the scrollable World History Feed. Entry mapping lives in
+// world-feed.js (pure); the DOM rebuilds only when the chronicle rev bumps,
+// and spatial entries focus the camera on click. GitOps entries render as
+// read-only rows (never map geometry, never camera-focusable).
+let feedRenderedRev = -1;
+/** @type {Record<string, any>[]} */
+let feedEntries = [];
 function updateChroniclePanel() {
   const el = document.getElementById("chronicle-stats");
-  const loreEl = document.getElementById("chronicle-lore");
-  if (!el || !loreEl || !game.chron) return;
+  const feedEl = document.getElementById("world-feed");
+  if (!el || !feedEl || !game.chron) return;
   const s = game.chron.stats();
-  el.textContent = `chronicle ${s.total} · pr ${s.byKind.MERGED_PR} · crash ${s.byKind.CRASH_SITE} · best ${s.byKind.HIGH_SCORE} · escape ${s.byKind.STUCK_ESCAPE} · surge ${s.byKind.LLM_SURGE}`;
-  const recent = game.chron.events().slice(-2).reverse();
-  loreEl.textContent = recent.length ? "latest: " + recent.map((e) => loreFor(e)).join(" · ") : "";
+  el.textContent = `chronicle ${s.total} · pr ${s.byKind.MERGED_PR} · commit ${s.byKind.GITOPS_COMMIT} · crash ${s.byKind.CRASH_SITE} · best ${s.byKind.HIGH_SCORE} · escape ${s.byKind.STUCK_ESCAPE} · surge ${s.byKind.LLM_SURGE}`;
+  const rev = game.chron.rev();
+  if (rev === feedRenderedRev) return; // no world mutation since last render
+  feedRenderedRev = rev;
+  feedEntries = buildFeedEntries(game.chron.events());
+  renderWorldFeed(feedEl);
 }
+function renderWorldFeed(feedEl) {
+  feedEl.textContent = "";
+  if (!feedEntries.length) {
+    const empty = document.createElement("div");
+    empty.className = "w-feed-empty";
+    empty.textContent = "no world history yet — play a run or merge a PR";
+    feedEl.appendChild(empty);
+    return;
+  }
+  for (const entry of feedEntries) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "w-feed-row";
+    row.dataset.tone = entry.tone;
+    row.dataset.id = entry.id;
+    if (!entry.spatial) row.setAttribute("aria-disabled", "true");
+    row.title = entry.spatial
+      ? "Focus the camera on this event"
+      : "Read-only feed entry — GitOps history never touches the map";
+    const head = document.createElement("div");
+    head.className = "w-feed-head";
+    const glyph = document.createElement("span");
+    glyph.className = "w-feed-glyph";
+    glyph.textContent = entry.glyph;
+    const label = document.createElement("span");
+    label.className = "w-feed-label";
+    label.textContent = entry.label;
+    head.appendChild(glyph);
+    head.appendChild(label);
+    if (entry.readOnly) {
+      const badge = document.createElement("span");
+      badge.className = "w-feed-badge";
+      badge.textContent = "read-only";
+      head.appendChild(badge);
+    }
+    const meta = document.createElement("span");
+    meta.className = "w-feed-meta";
+    meta.textContent = `day ${entry.day} · ${entry.date}${entry.x !== null ? ` · ${entry.x},${entry.y}` : ""}`;
+    head.appendChild(meta);
+    const text = document.createElement("div");
+    text.className = "w-feed-text";
+    text.textContent = entry.text || entry.kind;
+    row.appendChild(head);
+    row.appendChild(text);
+    feedEl.appendChild(row);
+  }
+}
+// Click-to-focus (worm#109): a spatial entry pans the camera to the event
+// cell; read-only GitOps entries never focus (no map presence to jump to).
+function focusWorldEntry(id) {
+  const entry = feedEntries.find((e) => e.id === id);
+  if (!entry) return;
+  if (entry.readOnly || !entry.spatial) {
+    showToast("Read-only feed entry — GitOps history never touches the map");
+    return;
+  }
+  if (voxel3D && voxel3D.focusCell) {
+    voxel3D.focusCell(entry.x, entry.y);
+    showToast(`Camera focused — ${entry.label} @ ${entry.x},${entry.y}`);
+  } else {
+    // 2D fallback: own the sandbox viewport until the TTL expires.
+    game.focusView = { x: entry.x, y: entry.y, until: performance.now() + 6000 };
+    showToast(`View focused — ${entry.label} @ ${entry.x},${entry.y}`);
+  }
+}
+document.getElementById("world-feed").addEventListener("click", (e) => {
+  const row = e.target instanceof HTMLElement ? e.target.closest(".w-feed-row") : null;
+  if (row instanceof HTMLElement && row.dataset.id) { sfx.play("ui"); focusWorldEntry(row.dataset.id); }
+});
+// Branch scope label (worm#109): the HEAD branch the chronicle seed baked.
+const feedBranchEl = document.getElementById("world-feed-branch");
+if (feedBranchEl && GITOPS_BRANCH) feedBranchEl.textContent = `branch: ${GITOPS_BRANCH}`;
 
 // Species, sandbox NPC ecosystem, and dream status lines (decoupled):
 // same 600 ms cadence as the sandbox stats.
@@ -921,6 +1004,21 @@ window.__chronicleWorld = (x, y) => ({
   overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
   ledger: game.ledger.slotState(game.seed, game.arch, Math.floor(x / game.arch.slot), Math.floor(y / game.arch.slot)),
 });
+// Living World Feed probe (worm#109): feed shape + counts for headless
+// drivers — spatial (camera-focusable) vs read-only GitOps entries.
+window.__worldFeed = () => {
+  const entries = buildFeedEntries(game.chron.events());
+  return {
+    count: entries.length,
+    branch: GITOPS_BRANCH || "",
+    spatial: entries.filter((e) => e.spatial).length,
+    readOnly: entries.filter((e) => e.readOnly).length,
+    latest: entries.slice(0, 5).map((e) => ({
+      kind: e.kind, day: e.day, date: e.date, text: e.text,
+      spatial: e.spatial, readOnly: e.readOnly,
+    })),
+  };
+};
 
 // World Mutation Ledger hooks (worm#106): slot-based world evolution replacing
 // the retired destructive voxel overlays. __ledger() = stats + recent

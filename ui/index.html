@@ -112,6 +112,25 @@
     .w-btn:disabled:hover { background: color-mix(in srgb, var(--w-text) 9%, transparent); }
     .w-btn:disabled:active { transform: none; }
 
+    /* Living World Feed (worm#109): scrollable world-history entries. Play
+       events focus the camera on click; GitOps entries are read-only rows. */
+    .w-feed { max-height: 236px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; scrollbar-width: thin; }
+    .w-feed-row { display: block; width: 100%; text-align: left; background: var(--w-inset); border: 1px solid var(--w-border); border-radius: 8px; padding: 5px 8px; cursor: pointer; transition: border-color 0.2s ease, background-color 0.2s ease; }
+    .w-feed-row:hover { border-color: var(--w-accent); }
+    .w-feed-row[aria-disabled="true"] { cursor: default; }
+    .w-feed-row[aria-disabled="true"]:hover { border-color: var(--w-border); }
+    .w-feed-head { display: flex; align-items: baseline; gap: 6px; }
+    .w-feed-glyph { color: var(--w-accent); flex-shrink: 0; }
+    .w-feed-label { color: var(--w-strong); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; font-size: 9.5px; white-space: nowrap; }
+    .w-feed-badge { color: var(--w-dim); border: 1px solid var(--w-border); border-radius: 4px; padding: 0 4px; font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
+    .w-feed-meta { margin-left: auto; color: var(--w-dim); font-family: 'JetBrains Mono', monospace; font-size: 9.5px; white-space: nowrap; }
+    .w-feed-text { color: var(--w-text); font-size: 10.5px; font-family: 'JetBrains Mono', monospace; overflow-wrap: anywhere; }
+    .w-feed-row[data-tone="warn"] .w-feed-glyph { color: #f59e0b; }
+    .w-feed-row[data-tone="ok"] .w-feed-glyph { color: #4ade80; }
+    .w-feed-row[data-tone="gitops"] .w-feed-glyph,
+    .w-feed-row[data-tone="dim"] .w-feed-glyph { color: var(--w-dim); }
+    .w-feed-empty { color: var(--w-dim); font-size: 10.5px; font-family: 'JetBrains Mono', monospace; }
+
     .wc-btn {
       min-block-size: 25px;
       padding: 2px 8px;
@@ -603,13 +622,16 @@
             </div>
 
             <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">World History</div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Living World Feed</span>
+                <span id="world-feed-branch" class="text-[10px] tx-dim font-mono"></span>
+              </div>
               <div class="grid grid-cols-2 gap-1.5">
                 <button id="btn-chronicle" type="button" class="w-btn" title="Toggle world history / chronicle tracking">Chronicle: On</button>
-                <button id="btn-chronicle-reset" type="button" class="w-btn" title="Clear accumulated play history">Reset History</button>
+                <button id="btn-chronicle-reset" type="button" class="w-btn" title="Clear accumulated play history &amp; world mutations (GitOps feed entries stay)">Reset History</button>
               </div>
               <div id="chronicle-stats" class="text-[11px] tx-dim font-mono">chronicle —</div>
-              <div id="chronicle-lore" class="text-[11px] tx-dim font-mono" style="min-height:14px"></div>
+              <div id="world-feed" class="w-feed" role="log" aria-label="World history feed — click a spatial entry to focus the camera"></div>
             </div>
 
             <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">

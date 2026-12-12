@@ -14,10 +14,13 @@
 //                  open BOULEVARD, clearing district blocks into lit paths).
 //                  The one chronicle kind that still stamps terrain: a
 //                  boulevard is authored path, not a debris pile.
-//   MERGED_PR    → log/lore only (scrubber + billboard history). No voxel
-//                  obelisks/billboards on the map (worm#106).
 //   STUCK_ESCAPE → log/lore only. No reclaim patches (worm#106).
 //   LLM_SURGE    → log/lore only. No beacon pillars (worm#106).
+//
+// GitOps history (worm#109) is READ-ONLY FEED DATA, never map geometry:
+//   MERGED_PR / GITOPS_COMMIT → Living World Feed entries only — they never
+//   spawn voxel obelisks/billboards (the pre-#109 monuments are gone; the
+//   chronicle-log entries stay so the feed can render them).
 //
 // Determinism contract (the issue's acceptance criterion): the world is a
 // pure function of (seed, chronicle, ledger). Overlay footprints depend ONLY
@@ -34,24 +37,26 @@
 // Event vocabulary
 // ---------------------------------------------------------------------------
 
-/** Typed milestone kinds. Adding a kind = adding it here + a footprint rule. */
-const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE"];
+/** Typed milestone kinds. Adding a kind = adding it here + a footprint rule
+ *  (a kind MAY omit the footprint rule — GitOps feed kinds are read-only). */
+const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT"];
 
 // Stable numeric salts per kind (mixing material for geometry hashes).
 const KIND_SALT = {
   HIGH_SCORE: 0x485343, CRASH_SITE: 0x435253, STUCK_ESCAPE: 0x535445,
-  MERGED_PR: 0x4d5052, LLM_SURGE: 0x4c4c4d,
+  MERGED_PR: 0x4d5052, LLM_SURGE: 0x4c4c4d, GITOPS_COMMIT: 0x47434d,
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
 // the same cell, the higher code wins, so the world stays stable no matter
 // what order events arrive in.
 //
-// DEPRECATED (worm#106): RUIN / OBELISK / BILLBOARD / RECLAIM / BEACON no
-// longer stamp terrain — the destructive voxel piles fought the authored
-// architecture. They stay in the vocabulary for wire/history compatibility
-// (old persisted chronicles normalize fine; their footprints simply yield no
-// cells). BOULEVARD is the only code footprint() still emits.
+// DEPRECATED (worm#106 / worm#109): RUIN / OBELISK / BILLBOARD / RECLAIM /
+// BEACON no longer stamp terrain — the destructive voxel piles fought the
+// authored architecture, and GitOps kinds are read-only feed entries. They
+// stay in the vocabulary for wire/history compatibility (old persisted
+// chronicles normalize fine; their footprints simply yield no cells).
+// BOULEVARD is the only code footprint() still emits.
 const OV = { NONE: 0, BEACON: 1, RECLAIM: 2, BOULEVARD: 3, RUIN: 4, OBELISK: 5, BILLBOARD: 6 };
 const OV_NAME = { 0: "none", 1: "beacon", 2: "reclaim", 3: "boulevard", 4: "ruin", 5: "obelisk", 6: "billboard" };
 
@@ -135,6 +140,15 @@ function sanitizeData(kind, data) {
         workers: clampInt(d.workers, 0, 1e9),
         severity: str(d.severity, 12),
         intensity: clampUnit(d.intensity === undefined ? 0.65 : d.intensity),
+      };
+    case "GITOPS_COMMIT":
+      // Read-only feed payload (worm#109): commit metadata baked from the
+      // HEAD branch. Display-only — never reaches world geometry.
+      return {
+        sha: str(d.sha, 40),
+        message: str(d.message, 120),
+        author: str(d.author, 40),
+        branch: str(d.branch, 80),
       };
     default:
       return null;
@@ -230,8 +244,8 @@ function* footprint(ev) {
       break;
     }
     default:
-      // CRASH_SITE / MERGED_PR / STUCK_ESCAPE / LLM_SURGE: log + lore only
-      // (worm#106) — no terrain mutation.
+      // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE:
+      // log + lore / read-only feed only (worm#106 / worm#109) — no terrain.
       break;
   }
 }
@@ -285,6 +299,8 @@ function loreFor(ev) {
       return `stuck-escape — broke out after ${d.ticks} ticks (${d.resolution || "escaped"})`;
     case "LLM_SURGE":
       return `${d.tier || "surge"} LLM surge — ${d.workers} workers in flight`;
+    case "GITOPS_COMMIT":
+      return `commit ${String(d.sha || "").slice(0, 7)} on ${d.branch || "HEAD"} — ${d.message}`.slice(0, 200);
     default:
       return "";
   }
@@ -392,8 +408,9 @@ function normalizeStored(ev) {
 /**
  * Bounded, persisted ChronicleEvent log. Local (play) events append with a
  * monotonic seq and mirror to localStorage (feature-detected, quota-guarded,
- * capacity-capped oldest-first); the GitOps seed (committed merged-PR
- * monuments) is merged in canonical order and never evicted. `rev` bumps on
+ * capacity-capped oldest-first); the GitOps seed (HEAD-branch PR + commit
+ * feed entries, worm#109) is merged in canonical order and never evicted.
+ * `rev` bumps on
  * every mutation so consumers (chunk streams) can invalidate caches.
  *
  * @param {{ storage?: Pick<Storage, "getItem" | "setItem">|null, capacity?: number, seedEvents?: Record<string, any>[], enabled?: boolean }} [opts]
