@@ -1111,8 +1111,11 @@ window.__voxelDebug = () => ({
 // Synchronous frame pump for headless probes: rAF never fires under
 // --dump-dom virtual time, so drivers call this to advance the renderer
 // deterministically between assertions (render only — no game stepping).
-window.__voxelStep = (n = 1, dt = 1 / 60) => {
-  const t0 = performance.now();
+// worm#128: the optional t0Base pins the render clock (absolute ms base) so
+// visual-capture harnesses get time-deterministic animation phase; omitting
+// it keeps the wall-clock behaviour every existing probe relies on.
+window.__voxelStep = (n = 1, dt = 1 / 60, t0Base = null) => {
+  const t0 = t0Base == null ? performance.now() : t0Base;
   for (let i = 0; i < n; i++) {
     if (rendererMode === "3d" && voxel3D) voxel3D.render(t0 + i * 16.7, dt);
   }
