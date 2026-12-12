@@ -85,27 +85,27 @@ export const MAX_DISTRICT_DAMAGED = 6;
  *  (coating cap — the world's visible surface stays readable). */
 export const MAX_DISTRICT_COATED = 12;
 /** The CONSTRUCT lane only proposes inside this many slots of the focus. */
-export const DIRECTOR_RADIUS_SLOTS = 6;
+export const DIRECTOR_RADIUS_SLOTS = 4;
 /** Empty-slot candidate sampling density (per-mille of the scan window). */
-export const BUILD_CANDIDATE_PPM = 180;
+export const BUILD_CANDIDATE_PPM = 260;
 /** The MATURATION lane ranks districts inside this many slots of the focus. */
-export const MATURATION_RING_SLOTS = 24;
+export const MATURATION_RING_SLOTS = 8;
 /** How many ranked districts the MATURATION lane span-scans per proposal. */
 export const MATURATION_SCAN_CAP = 4;
 
 // ---- schedule ----------------------------------------------------------------
 
 /** First proposal lands somewhere in [min, max) ticks after world start. */
-export const FIRST_DELAY_MIN_TICKS = 450;
-export const FIRST_DELAY_MAX_TICKS = 1600;
+export const FIRST_DELAY_MIN_TICKS = 70;
+export const FIRST_DELAY_MAX_TICKS = 160;
 /** Gaps between proposals (drawn per fired proposal, deterministic). */
-export const GAP_MIN_TICKS = 1200;
-export const GAP_MAX_TICKS = 3200;
+export const GAP_MIN_TICKS = 140;
+export const GAP_MAX_TICKS = 340;
 /** A skipped proposal retries after this many ticks (fixed, not drawn). */
-export const SKIP_RETRY_TICKS = 900;
+export const SKIP_RETRY_TICKS = 60;
 /** Weather front lifetime range (ticks). */
-export const FRONT_MIN_TICKS = 600;
-export const FRONT_MAX_TICKS = 1700;
+export const FRONT_MIN_TICKS = 220;
+export const FRONT_MAX_TICKS = 480;
 /** Per-step dt clamp — one pathological caller tick cannot fast-forward the
  *  whole schedule (speed multipliers compose through this seam). */
 export const MAX_DT_TICKS = 64;

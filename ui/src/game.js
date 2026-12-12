@@ -561,19 +561,38 @@ function forceDream(id) {
   return r;
 }
 
-// ---- World Director weather seam (worm#108) --------------------------------
-// A front morphs env.weather — the renderer re-applies weather per frame, so
-// particles/fog/lighting follow automatically; only the HUD pill + toast need
-// syncing here. The resolve is MATCH-GUARDED: if something else (a dream
-// sweep, a reactive event, the player) changed the weather while the front was
-// up, restoring the front's baseline would clobber it — so the baseline is
-// only restored when the world still shows the front's weather.
-function applyDirectorFront(p) {
-  if (!p || p.lane !== "WEATHER_FRONT") return;
-  game.env.weather = p.weather;
-  const pill = document.getElementById("pill-weather");
-  if (pill) pill.textContent = p.weather;
-  showToast(`A ${String(p.weather).toLowerCase()} front rolls in over the district.`);
+// ---- World Director proposal & weather seam (worm#108) ---------------------
+// A WEATHER_FRONT morphs env.weather — the renderer re-applies weather per
+// frame, so particles/fog/lighting follow automatically; only the HUD pill +
+// toast need syncing here. Spatial proposals (CONSTRUCT/REPAIR/MATURATION)
+// announce themselves with a toast and a 3D particle/ripple burst right at the
+// affected slot so the player actually sees the world evolve.
+function applyDirectorProposal(p) {
+  if (!p) return;
+  if (p.lane === "WEATHER_FRONT") {
+    game.env.weather = p.weather;
+    const pill = document.getElementById("pill-weather");
+    if (pill) pill.textContent = p.weather;
+    showToast(`World Director — ${String(p.weather).toLowerCase()} front rolls in`);
+    return;
+  }
+  const S = (game.arch && game.arch.slot) || 4;
+  const cx = Number.isFinite(p.sx) ? p.sx * S + (S >> 1) : 0;
+  const cy = Number.isFinite(p.sy) ? p.sy * S + (S >> 1) : 0;
+  if (p.lane === "CONSTRUCT" || p.lane === "MATURATION") {
+    const label = p.bp || "structure";
+    showToast(p.lane === "MATURATION"
+      ? `World Director — district matured (${label} @ ${cx},${cy})`
+      : `World Director — built ${label} @ ${cx},${cy}`);
+    if (rendererMode === "3d" && voxel3D && voxel3D.burst) {
+      voxel3D.burst(cx, cy, "#22d3ee", 22, 1.45);
+    }
+  } else if (p.lane === "REPAIR") {
+    showToast(`World Director — repaired structure @ ${cx},${cy}`);
+    if (rendererMode === "3d" && voxel3D && voxel3D.burst) {
+      voxel3D.burst(cx, cy, "#4ade80", 18, 1.25);
+    }
+  }
 }
 function resolveDirectorFront(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
@@ -581,12 +600,11 @@ function resolveDirectorFront(r) {
   game.env.weather = r.baseline;
   const pill = document.getElementById("pill-weather");
   if (pill) pill.textContent = r.baseline;
-  showToast(`The ${String(r.weather).toLowerCase()} front passes — the world settles.`);
+  showToast(`World Director — ${String(r.weather).toLowerCase()} front passes`);
 }
 
-// Probe/demo lane (main.js __directorForce): queue one director proposal and
-// step the clock once so headless drivers see the result synchronously
-// (dtTicks 0 — a probe never fast-forwards the schedule itself).
+// Probe/demo lane (main.js __directorForce + Living tab Force button): queue
+// one director proposal and step the clock once synchronously.
 function forceDirector(lane) {
   const dir = game.director;
   if (!dir) return { ok: false, reason: "no world director" };
@@ -601,7 +619,7 @@ function forceDirector(lane) {
     dtTicks: 0,
     nowMs: Date.now(),
   });
-  if (out.fired) applyDirectorFront(out.fired);
+  if (out.fired) applyDirectorProposal(out.fired);
   if (out.resolved) resolveDirectorFront(out.resolved);
   return { ok: true, queued: true, lane: r.lane, fired: out.fired, resolved: out.resolved, skipped: out.skipped };
 }
@@ -1071,7 +1089,7 @@ function stepGame() {
       dtTicks: game.directorSpeed,
       nowMs: Date.now(),
     });
-    if (dirRes.fired) applyDirectorFront(dirRes.fired);
+    if (dirRes.fired) applyDirectorProposal(dirRes.fired);
     if (dirRes.resolved) resolveDirectorFront(dirRes.resolved);
   }
 

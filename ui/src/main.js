@@ -798,11 +798,68 @@ function syncNpcControls() {
   if (ecoBtn) ecoBtn.textContent = `Ecosystem: ${game.ecoEnabled ? "On" : "Off"}`;
   updateEcoStats();
 }
+function syncDirectorControls() {
+  const toggleBtn = document.getElementById("btn-director-toggle");
+  const forceBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-director-force"));
+  const statusEl = document.getElementById("director-status");
+  const speedGroup = document.getElementById("director-speed");
+  if (toggleBtn) toggleBtn.textContent = `Director: ${game.directorEnabled ? "On" : "Off"}`;
+  if (forceBtn) forceBtn.disabled = !game.sandbox;
+  if (speedGroup) {
+    speedGroup.querySelectorAll("[data-dir-speed]").forEach((/** @type {HTMLElement} */ b) => {
+      b.classList.toggle("wc-on", Number(b.dataset.dirSpeed) === game.directorSpeed);
+    });
+  }
+  if (!statusEl) return;
+  if (!game.sandbox) {
+    statusEl.textContent = "director: sandbox-only — enable Sandbox to run";
+  } else if (!game.directorEnabled) {
+    statusEl.textContent = "director: off";
+  } else if (game.director) {
+    const snap = game.director.snapshot();
+    const tickMs = game.env.speed === "TURBO" ? 55 : game.env.speed === "SLOW" ? 150 : 95;
+    const effSpeed = Math.max(0.1, game.directorSpeed || 1);
+    const nextSec = Math.max(0, Math.round((snap.nextInTicks / effSpeed) * tickMs / 1000));
+    const frontTxt = snap.activeFront ? ` · front: ${snap.activeFront.weather}` : "";
+    statusEl.textContent = `director: next ~${nextSec}s (${game.directorSpeed}x) · ${snap.count} fired${frontTxt}`;
+  }
+}
 function syncEcoControls() {
+  syncDirectorControls();
   syncSpeciesControls();
   syncDreamControls();
   syncNpcControls();
 }
+document.getElementById("btn-director-toggle")?.addEventListener("click", () => {
+  const r = setDirectorEnabled(!game.directorEnabled);
+  showToast(r.enabled ? "World Director on — autonomous world evolution active" : "World Director paused");
+  sfx.play("ui");
+  syncDirectorControls();
+});
+document.getElementById("btn-director-force")?.addEventListener("click", () => {
+  if (!game.sandbox) {
+    showToast("Enable Sandbox mode for World Director events");
+    return;
+  }
+  const r = forceDirector();
+  if (!r.ok && "reason" in r && r.reason) showToast(`World Director — ${r.reason}`);
+  else if ("skipped" in r && r.skipped) showToast(`World Director — skipped (${r.skipped})`);
+  sfx.play("ui");
+  updateChroniclePanel();
+  syncDirectorControls();
+});
+document.getElementById("director-speed")?.addEventListener("click", (ev) => {
+  const target = ev.target;
+  const btn = target instanceof Element ? target.closest("[data-dir-speed]") : null;
+  if (!(btn instanceof HTMLElement)) return;
+  const n = Number(btn.dataset.dirSpeed);
+  if (Number.isFinite(n) && n > 0) {
+    game.directorSpeed = n;
+    showToast(`World Director speed: ${n}x`);
+    sfx.play("ui");
+    syncDirectorControls();
+  }
+});
 document.getElementById("btn-species").addEventListener("click", () => {
   const r = cycleSpecies(1);
   if (r.ok) showToast(`${r.label} (${r.pilotBrain}) — ${r.blurb}`);
