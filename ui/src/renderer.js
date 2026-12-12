@@ -5071,6 +5071,16 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         get shake() { return cam.shake; },
         get freeCam() { return camOwner.free; },
         toggleFreeCam() { camOwner.setFree(!camOwner.free, performance.now()); return camOwner.free; },
+        // worm#120: synchronous theme-hop hook. applyWorld() calls this the
+        // moment the theme changes so a live feed focus drops immediately —
+        // not deferred to the next render frame, and never missed by a
+        // same-frame round-trip hop. The render() loop keeps an identical
+        // game.env.theme check as a fallback for changes that bypass
+        // applyWorld.
+        onThemeHop() {
+          lastCamTheme = game.env.theme;
+          camOwner.themeHop(performance.now());
+        },
         // Living World Feed (worm#109): click-to-focus camera jump — pans the
         // view to a world cell for ~`ms` milliseconds, then head-follow
         // resumes. User pointer/wheel input cancels the focus early. Returns
@@ -5083,8 +5093,10 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
           return true;
         },
         get feedFocusActive() { return focusActive(); },
-        // worm#120 read-only probes: the single owner of this frame plus a
-        // frozen pose snapshot. Reads never mutate camera or pilot state.
+        // worm#120 read-only probes: the single owner of this frame, a frozen
+        // pose snapshot, and the full ownership state (prevOwner,
+        // lastEvent.reason, focus slot, version). Reads never mutate camera
+        // or pilot state.
         get cameraOwner() { return camOwner.owner; },
         get cameraPose() {
           return Object.freeze({
@@ -5094,6 +5106,7 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
             az: cam.az, el: cam.el, dist: cam.dist,
           });
         },
+        get cameraOwnerState() { return camOwner.snapshot(); },
         get camDist() { return cam.dist; },
         setClouds(on) { skyClouds.setCloudsEnabled(on); return skyClouds.cloudsEnabled; },
         get cloudsOn() { return skyClouds.group.visible || skyClouds.gardenCloudGroup.visible; },

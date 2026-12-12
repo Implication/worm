@@ -12,7 +12,7 @@
   - App shell & orchestration: `main.js`, `game.js`, `sim.js`, `eventbus.js`, `rng.js`, `toast.js`.
   - Registries & world data: `data.js` (themes, weather, world cues, dreams), `species.js`, `architecture.js`, `ecosystem.js`.
   - Infinite sandbox & terrain: `sandbox.js` (hash/chunk terrain — must match `src/world_sim.rs`).
-  - Rendering & FX: `renderer.js` (3D Three.js voxel diorama + 2D fallback), `postfx.js`, `reactive.js`, `tuner.js`, `decor/` (per-theme diorama builders registered in `decor/index.js`), `rigs/` (animated environmental rigs).
+  - Rendering & FX: `renderer.js` (3D Three.js voxel diorama + 2D fallback), `camera-owner.js` (per-frame camera-ownership machine — follow/focus/free with recorded transition reasons), `postfx.js`, `reactive.js`, `tuner.js`, `decor/` (per-theme diorama builders registered in `decor/index.js`), `rigs/` (animated environmental rigs).
   - Audio: `audio.js`, `audio-profiles.js`.
   - AI, pilot & LLM integration: `pilot.js`, `autopilot-weights.js` (**generated** — do not hand-edit), `stuck-guard.js`, `llm-source.js`, `wasm-binary.js`.
   - Chronicle, replay & spectator: `chronicle.js`, `chronicle-gitops.js`, `chronicle-scrubber.js`, `replay.js`, `spectator.js`, `dreams.js`.

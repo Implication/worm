@@ -97,6 +97,18 @@ test("user input without a live focus is a silent no-op", () => {
   assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
 });
 
+test("user input after the TTL lapsed records expired, not the input reason", () => {
+  const c = createCameraOwner();
+  c.focusCell(3, 3, 100, T0);
+  // No frame() between T0+100 and the drag (throttled rAF / paused loop):
+  // the focus lapsed on its own and must not be blamed on the user.
+  assert.equal(c.userInput(CAMERA_REASON.USER_POINTER, T0 + 500), false);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+  assert.equal(c.focus, null);
+});
+
 test("repeated focusCell replaces the slot — single focus, one owner at a time", () => {
   const c = createCameraOwner();
   c.focusCell(1, 1, 100, T0);
@@ -116,6 +128,19 @@ test("zero-ms focus self-expires on the next frame without resurrecting", () => 
   assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
 });
 
+test("non-finite ms collapses to zero — a focus can never become immortal", () => {
+  const c = createCameraOwner();
+  c.focusCell(1, 1, NaN, T0);
+  assert.deepEqual(c.focus, { x: 1, z: 1, until: T0 });
+  assert.equal(c.focusActive(T0), false);
+  assert.equal(c.frame(T0), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
+  assert.equal(c.focus, null);
+  const d = createCameraOwner();
+  d.focusCell(2, 2, Infinity, T0);
+  assert.deepEqual(d.focus, { x: 2, z: 2, until: T0 }, "Infinity is not a finite duration");
+});
+
 test("free-cam toggles: enter detaches (cancels focus), exit reattaches follow; same-value toggle is a no-op", () => {
   const c = createCameraOwner();
   c.focusCell(7, 7, 5000, T0);
@@ -132,6 +157,19 @@ test("free-cam toggles: enter detaches (cancels focus), exit reattaches follow; 
   assert.equal(c.free, false);
   assert.equal(c.lastEvent.reason, CAMERA_REASON.FREE_CAM);
   assert.equal(c.frame(T0 + 5), CAMERA_OWNER.FOLLOW);
+});
+
+test("re-asserting Free Cam while a feed focus is live cancels the focus and reclaims free", () => {
+  const c = createCameraOwner();
+  c.setFree(true, T0);
+  c.focusCell(5, 5, 5000, T0 + 1); // focus outranks free while live
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.free, true);
+  assert.equal(c.setFree(true, T0 + 2), CAMERA_OWNER.FREE);
+  assert.equal(c.focus, null, "re-toggling Free Cam wins over a transient focus");
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.FREE_CAM);
+  assert.equal(c.frame(T0 + 3), CAMERA_OWNER.FREE);
 });
 
 test("feed focus outranks free cam while live; cancelling it returns to free, not follow", () => {
@@ -168,6 +206,17 @@ test("theme hop without a live focus is a silent no-op; hop under free cam keeps
   assert.equal(c.themeHop(T0 + 2), false);
   assert.equal(c.owner, CAMERA_OWNER.FREE);
   assert.equal(c.version, 1);
+});
+
+test("theme hop after the TTL lapsed records expired, not theme-hop", () => {
+  const c = createCameraOwner();
+  c.focusCell(4, 4, 100, T0);
+  // The hop lands after the focus lapsed with no frame() in between:
+  // expiry owns the transition record, the hop stays a no-op.
+  assert.equal(c.themeHop(T0 + 500), false);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
+  assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+  assert.equal(c.focus, null);
 });
 
 test("every recorded transition carries owner, prevOwner, reason and timestamp", () => {

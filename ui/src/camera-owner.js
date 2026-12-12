@@ -109,6 +109,20 @@ export function createCameraOwner() {
     return true;
   }
 
+  /**
+   * Expire a dead focus slot (TTL reached) before an intent reads or cancels
+   * ownership. A focus that lapsed between frames (throttled rAF, paused loop,
+   * zero-ms TTL) is recorded as EXPIRED here, so a later user input or theme
+   * hop is never misattributed as the cause. Pure: uses the injected clock.
+   * @param {number} now
+   */
+  function expireIfDead(now) {
+    if (focus && now >= focus.until) {
+      focus = null;
+      record(free ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW, CAMERA_REASON.EXPIRED, now);
+    }
+  }
+
   return {
     get owner() { return owner; },
     get prevOwner() { return prevOwner; },
@@ -130,7 +144,7 @@ export function createCameraOwner() {
      * @param {number} now
      * @returns {boolean} true when a focus slot was dropped
      */
-    userInput(reason, now) { return dropFocus(reason, now); },
+    userInput(reason, now) { expireIfDead(now); return dropFocus(reason, now); },
 
     /**
      * Timed feed focus: suspends automatic framing until `ms` elapses unless
@@ -138,26 +152,30 @@ export function createCameraOwner() {
      * finite coordinates.
      * @param {number} x
      * @param {number} z
-     * @param {number} ms focus duration (clamped at zero)
+     * @param {number} ms focus duration (clamped at zero; non-finite collapses
+     * to zero so a focus can never become immortal)
      * @param {number} now
      * @returns {boolean} always true — the slot was taken
      */
     focusCell(x, z, ms, now) {
-      focus = { x, z, until: now + Math.max(0, ms) };
+      const dur = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+      focus = { x, z, until: now + dur };
       record(CAMERA_OWNER.FOCUS, CAMERA_REASON.FEED_FOCUS, now);
       return true;
     },
 
     /**
      * Free Cam toggle. Entering cancels any focus (free cam owns the pose);
-     * leaving reattaches head-follow. A same-value toggle is a no-op.
+     * leaving reattaches head-follow. A same-value toggle is a no-op unless a
+     * live feed focus is set — then it re-asserts this ownership and cancels
+     * the focus, so re-toggling Free Cam always wins over a transient focus.
      * @param {boolean} on
      * @param {number} now
      * @returns {string} the resulting owner
      */
     setFree(on, now) {
       const next = !!on;
-      if (next === free) return owner;
+      if (next === free && !focus) return owner;
       free = next;
       focus = null;
       record(next ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW, CAMERA_REASON.FREE_CAM, now);
@@ -170,7 +188,7 @@ export function createCameraOwner() {
      * @param {number} now
      * @returns {boolean} true when a focus slot was dropped
      */
-    themeHop(now) { return dropFocus(CAMERA_REASON.THEME_HOP, now); },
+    themeHop(now) { expireIfDead(now); return dropFocus(CAMERA_REASON.THEME_HOP, now); },
 
     /**
      * Per-frame owner resolution: expires a dead focus first, then reports
@@ -180,10 +198,7 @@ export function createCameraOwner() {
      * @returns {string} a CAMERA_OWNER value
      */
     frame(now) {
-      if (focus && now >= focus.until) {
-        focus = null;
-        record(free ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW, CAMERA_REASON.EXPIRED, now);
-      }
+      expireIfDead(now);
       return owner;
     },
 
