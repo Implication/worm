@@ -12,6 +12,7 @@ import { buildFeedEntries } from './world-feed.js';
 import { GITOPS_BRANCH } from './chronicle-gitops.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
+import { residentSummary } from './residents.js';
 import { SPECIES_BY_ID, SPECIES_IDS } from './species.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initTuner } from './tuner.js';
@@ -702,7 +703,9 @@ function updateEcoStats() {
   } else if (game.sandbox && game.eco) {
     const alive = game.eco.worms.filter((w) => w.alive).length;
     const eaten = game.eco.worms.reduce((s, w) => s + w.eaten, 0);
-    el.textContent = `ecosystem: ${alive}/${game.eco.worms.length} NPCs · NPC meals ${eaten}`;
+    const residents = game.residents ? game.residents.residents.length : 0;
+    el.textContent = `ecosystem: ${alive}/${game.eco.worms.length} NPCs · NPC meals ${eaten}`
+      + (residents ? ` · ${residents} named residents` : "");
   } else {
     el.textContent = "ecosystem: on (sandbox-only — enable Sandbox for NPCs)";
   }
@@ -1163,10 +1166,15 @@ window.__ecoState = () => ({
   species: game.species,
   override: game.speciesOverride,
   npcs: game.eco ? game.eco.worms.filter((w) => w.alive).length : 0,
+  // Named NPC Residents (worm#110): cast size + per-resident routine state.
+  residents: game.residents ? game.residents.residents.length : 0,
   dreamActive: game.dream ? game.dream.id : null,
   scheduler: !!game.dreamScheduler,
   playerMeals: game.speciesEaten,
 });
+// Named NPC Residents (worm#110): the full cast snapshot — names, archetypes,
+// species/brains, home slots, routine states, moods, milestone counters.
+window.__residents = () => residentSummary(game.residents);
 
 // ---- Timeline Scrubber + Free-Cam spectator (worm#68) ---------------------
 // The scrubber rewinds this run's replay log — a deterministic re-simulation

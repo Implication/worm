@@ -8,6 +8,7 @@ import {
   FEED_META, FEED_CAP, WORLD_DAY_MS,
 } from "../src/world-feed.js";
 import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
+import { CHRONICLE_KINDS } from "../src/chronicle.js";
 
 const TONES = ["accent", "warn", "ok", "gitops", "dim", "director"];
 
@@ -18,12 +19,9 @@ function ev(kind, x, y, data = {}, opts = {}) {
 }
 
 test("FEED_META covers every chronicle kind with a resolvable tone", () => {
-  const kinds = [
-    "CRASH_SITE", "HIGH_SCORE", "STUCK_ESCAPE", "LLM_SURGE", "MERGED_PR", "GITOPS_COMMIT",
-    // World Director (worm#108): autonomous evolution rows.
-    "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE",
-  ];
-  for (const k of kinds) {
+  // Derived from the chronicle vocabulary (worm#110): every kind MUST have a
+  // feed row — a hardcoded list would silently drift when kinds are added.
+  for (const k of CHRONICLE_KINDS) {
     const m = FEED_META[k];
     assert.ok(m, `meta for ${k}`);
     assert.ok(m.label && m.glyph, `label+glyph for ${k}`);

@@ -58,6 +58,10 @@ export const FEED_META = {
   WORLD_REPAIR: { label: "Repair", glyph: "✚", tone: "director" },
   WORLD_FRONT: { label: "Weather Front", glyph: "≋", tone: "director" },
   WORLD_MATURE: { label: "District Growth", glyph: "✦", tone: "director" },
+  // Named-NPC life milestones (worm#110): spatial like the play events — the
+  // x,y anchor is the resident's position, so clicking focuses the camera on
+  // where the milestone happened. Log/lore only: never map geometry.
+  RESIDENT_MILESTONE: { label: "Resident", glyph: "✦", tone: "ok" },
 };
 
 const FALLBACK_META = { label: "", glyph: "•", tone: "dim" };

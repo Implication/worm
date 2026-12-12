@@ -4524,8 +4524,8 @@ import { createPostFx } from './postfx.js';
         // one instanced pool; species color per instance, heads lifted +
         // brightened so the world reads as creatures, not debris. Direct
         // placement (no glide) — they step at tick cadence in the background.
+        let npcCount = 0;
         if (game.sandbox && game.eco) {
-          let npcCount = 0;
           for (const w of game.eco.worms) {
             if (!w.alive) continue;
             const len = w.segments.length;
@@ -4546,12 +4546,40 @@ import { createPostFx } from './postfx.js';
               npcCount++;
             }
           }
-          npcBody.count = npcCount;
-          npcBody.instanceMatrix.needsUpdate = true;
-          if (npcBody.instanceColor) npcBody.instanceColor.needsUpdate = true;
-        } else if (npcBody.count !== 0) {
-          npcBody.count = 0;
         }
+        // Named NPC Residents (worm#110, sandbox only): the named cast rides
+        // the SAME instanced pool — one taller, archetype-colored figure per
+        // resident (a standing beacon, not a worm), state-tinted: sheltering
+        // residents crouch and dim, investigating/visiting ones brighten, and
+        // the universal ANOMALY shimmers — never quite at rest.
+        if (game.sandbox && game.residents && game.residents.residents) {
+          for (const r of game.residents.residents) {
+            if (npcCount >= NPC_MAX) break;
+            const sheltering = r.state === "SHELTER";
+            const busy = r.state === "VISIT" || r.state === "INVESTIGATE";
+            const s = sheltering ? 0.62 : 0.8;
+            dummy.position.set(r.pos.x - cx, s * 0.5 + (sheltering ? 0.02 : 0.06), r.pos.y - cz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(s, sheltering ? s * 0.7 : s * 1.25, s);
+            dummy.updateMatrix();
+            npcBody.setMatrixAt(npcCount, dummy.matrix);
+            tmpColor.set(r.color);
+            if (r.archetype === "ANOMALY") {
+              tmpColor.lerp(WHITE, 0.25 + 0.2 * Math.sin(ts * 0.004 + r.id));
+            } else if (sheltering) {
+              tmpColor.multiplyScalar(0.7);
+            } else if (busy) {
+              tmpColor.lerp(WHITE, 0.18);
+            } else {
+              tmpColor.lerp(WHITE, 0.3); // head-like brightening (eco parity)
+            }
+            npcBody.setColorAt(npcCount, tmpColor);
+            npcCount++;
+          }
+        }
+        npcBody.count = npcCount;
+        npcBody.instanceMatrix.needsUpdate = true;
+        if (npcBody.instanceColor) npcBody.instanceColor.needsUpdate = true;
 
         // Neural-link spine: pulsing energy strip along the worm's back.
         if (isCyber && bodyCount > 0) {

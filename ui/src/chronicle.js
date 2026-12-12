@@ -38,15 +38,16 @@
 // ---------------------------------------------------------------------------
 
 /** Typed milestone kinds. Adding a kind = adding it here + a footprint rule
- *  (a kind MAY omit the footprint rule — the GitOps and World Director feed
- *  kinds are read-only and stamp no terrain). */
-const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE"];
+ *  (a kind MAY omit the footprint rule — GitOps, World Director, and Resident
+ *  feed kinds are read-only and stamp no terrain). */
+const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE"];
 
 // Stable numeric salts per kind (mixing material for geometry hashes).
 const KIND_SALT = {
   HIGH_SCORE: 0x485343, CRASH_SITE: 0x435253, STUCK_ESCAPE: 0x535445,
   MERGED_PR: 0x4d5052, LLM_SURGE: 0x4c4c4d, GITOPS_COMMIT: 0x47434d,
   WORLD_BUILD: 0x574244, WORLD_REPAIR: 0x575250, WORLD_FRONT: 0x574652, WORLD_MATURE: 0x574d54,
+  RESIDENT_MILESTONE: 0x524553, // "RES"
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
@@ -168,6 +169,16 @@ function sanitizeData(kind, data) {
       return {
         weather: str(d.weather, 24),
       };
+    case "RESIDENT_MILESTONE":
+      // Named-NPC life milestone (worm#110): log + Living World Feed only —
+      // residents witness the world, they never reshape it (worm#106/#109
+      // philosophy). x,y anchor the feed row's camera focus, nothing else.
+      return {
+        resident: str(d.resident, 40),
+        archetype: str(d.archetype, 16),
+        milestone: str(d.milestone, 24),
+        detail: str(d.detail, 120),
+      };
     default:
       return null;
   }
@@ -263,8 +274,8 @@ function* footprint(ev) {
     }
     default:
       // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE /
-      // WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE: log + lore /
-      // read-only feed only (worm#106 / worm#109 / worm#108) — no terrain.
+      // WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE /
+      // RESIDENT_MILESTONE: log + lore / read-only feed only — no terrain.
       break;
   }
 }
@@ -328,6 +339,8 @@ function loreFor(ev) {
       return `repair — a damaged structure in district ${d.district} is restored`.slice(0, 200);
     case "WORLD_FRONT":
       return `weather front — ${d.weather} rolls over the district`.slice(0, 200);
+    case "RESIDENT_MILESTONE":
+      return `${d.resident || "a resident"} — ${d.detail || "lives on"}`.slice(0, 200);
     default:
       return "";
   }
