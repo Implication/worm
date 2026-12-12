@@ -1,0 +1,886 @@
+// Deterministic shot planner (worm#121). Pure module: the callers own the
+// clock, the input and the renderer — this file reads no globals, runs no
+// timers and touches no DOM. Given elapsed seconds, aspect, motion
+// preference, the current pose and a stable candidate list it plans a
+// repeatable camera sequence: wide hold → slow lateral arc → follow, with
+// quiet holds between moves. Every choice comes from a private seeded
+// splitmix64 stream (ui/src/rng.js) — never the game RNG, never an unseeded
+// source — so the same seed replays the identical shot list at any frame rate.
+//
+// Contract highlights (all verified by ui/test/shot-planner.test.mjs):
+//   * Phases: hold (quiet wide framing, 12–22 s seeded), arc (slow lateral
+//     move, 3–6 s seeded, eased, bounded speed) and follow (quiet tracking
+//     on the framed subject). The opening three shots are hold → arc →
+//     follow; afterwards the walk is arc → quiet → arc, so every move is
+//     followed by a rest.
+//   * Shortest-angle interpolation for azimuth; every angle, distance and
+//     target is finite-clamped. Smoothstep easing peaks at 1.5× mean rate,
+//     so eased-move durations extend (never shorten) when needed to keep
+//     peak angular/target speed within maxAzSpeed/maxElSpeed/maxDistSpeed/
+//     maxTargetSpeed. No hard cut on dropped frames: elapsed deltas are
+//     clamped to resumeClampS (hidden-tab gaps) and pose changes resume
+//     from the last commanded pose.
+//   * A user drag/wheel (an input pose deviating from the command) is
+//     adopted verbatim for one cooldown beat, then the schedule resumes
+//     from the adopted pose — the planner never fights the player.
+//   * Missing/nonfinite candidates are rejected; an empty candidate list
+//     holds a safe wide fallback; a vanished or teleported subject triggers
+//     a bounded reframe instead of a cut. Reduced motion freezes static
+//     framing — no orbit, no shake, no move.
+//   * Rate parity: scheduled boundaries are logically anchored (each chained
+//     shot starts at the previous shot's logical end), so the boundary
+//     timeline is a pure function of the seed and 30 Hz / 60 Hz fake-clock
+//     runs agree within 1e-6 at common sample times. When an event is
+//     detected on a non-identical frame (vanished subject), the rates anchor
+//     it one sample apart and may differ by at most one sample of
+//     independent motion at the lower rate — bounded per quantity by the
+//     planner's own speed limits (maxAzSpeed/maxElSpeed/maxDistSpeed/
+//     maxTargetSpeed × 1/30 s).
+//
+// Shot IDs are monotonic (`shot-0001`, …): unique per shot, so a trace can
+// show them; "no consecutive repeats" is enforced at selection events —
+// arcs and the opening hold never re-select the same candidate when another
+// qualifies, while quiet phases intentionally inherit the subject the
+// preceding arc revealed (continuity, not repetition).
+
+import { createRng } from "./rng.js";
+
+/**
+ * @typedef {"hold" | "arc" | "follow" | "fallback"} ShotPhase
+ * @typedef {{ id: string, x: number, y?: number, z: number }} CandidateInput
+ * @typedef {{ azimuth: number, elevation: number, distance: number, target: { x: number, y?: number, z: number } }} PoseInput
+ * @typedef {{ shotId: string, phase: ShotPhase, targetId: string | null, target: { x: number, y: number, z: number }, azimuth: number, elevation: number, distance: number }} Shot
+ */
+
+export const SHOT_PHASE = Object.freeze({
+  HOLD: "hold",
+  ARC: "arc",
+  FOLLOW: "follow",
+  FALLBACK: "fallback",
+});
+
+export const MOTION = Object.freeze({
+  FULL: "full",
+  REDUCED: "reduced",
+});
+
+const DEG = Math.PI / 180;
+const EL_MIN = -Math.PI / 2 + 2 * DEG;
+const EL_MAX = Math.PI / 2 - 2 * DEG;
+
+/**
+ * Tunable defaults (issue #121: "Try 12–22 s holds and 3–6 s eased moves as
+ * tunable defaults"). Every value can be overridden per planner via
+ * createShotPlanner opts; finite numeric overrides only.
+ */
+export const SHOT_DEFAULTS = Object.freeze({
+  // Private RNG seed (splitmix64, ui/src/rng.js). Never the game RNG.
+  seed: 121,
+  // Phase durations (seconds). Holds 12–22, eased moves 3–6 (may extend for
+  // the speed bound; never below the seeded minimum).
+  holdMinS: 12,
+  holdMaxS: 22,
+  moveMinS: 3,
+  moveMaxS: 6,
+  // Lateral arc sweep (radians) and the small elevation/distance drift that
+  // makes the move read as a camera move, not a spin.
+  azSweepMin: 12 * DEG,
+  azSweepMax: 34 * DEG,
+  elSweepMax: 6 * DEG,
+  distSweepMax: 1.5,
+  // Speed bounds (peak, rad/s and units/s). Smoothstep peaks at 1.5× mean,
+  // so eased durations are extended when a seeded sweep would exceed these.
+  maxAzSpeed: 0.3,
+  maxElSpeed: 0.12,
+  maxDistSpeed: 2.0,
+  maxTargetSpeed: 6.0,
+  // Resume clamp: a hidden tab can starve frames for minutes; the internal
+  // clock advances at most this much per call, so nothing hard-cuts.
+  resumeClampS: 0.25,
+  // Quiet beat after a user takeover before the schedule resumes.
+  cooldownS: 2.5,
+  // Vanish/teleport reframe: bounded ease to the new subject, then a quiet
+  // hold before the schedule resumes.
+  reframeMoveS: 4.0,
+  holdEventS: 3.0,
+  // A subject that jumps farther than this between frames is treated as
+  // teleported (reframe), not chased.
+  teleportUnits: 12,
+  // User-takeover detection: deviation of an input pose from the commanded
+  // pose above these thresholds adopts the input pose.
+  takeoverAzRad: 0.05,
+  takeoverElRad: 0.05,
+  takeoverDistUnits: 0.75,
+  takeoverTargetUnits: 3.0,
+  // Safe wide framing (also the reduced-motion frame and the fallback).
+  defaultAz: Math.PI - 0.2,
+  defaultEl: 41 * DEG,
+  wideDist: 32,
+  distMin: 9,
+  finalDistMax: 60,
+  // Elevation clamp (finite bounds, just short of the poles).
+  elMin: -Math.PI / 2 + 2 * DEG,
+  elMax: Math.PI / 2 - 2 * DEG,
+  targetYDefault: 0.4,
+  targetYMin: 0,
+  targetYMax: 40,
+  // Portrait/narrow viewports widen the framing so subjects stay in frame.
+  aspectWidenRef: 16 / 9,
+  aspectMin: 0.2,
+  aspectMax: 5,
+});
+
+/** Wrap an angle to [-π, π) (shortest-angle representation). */
+export function wrapAngle(a) {
+  const twoPi = Math.PI * 2;
+  let x = a % twoPi;
+  if (x >= Math.PI) x -= twoPi;
+  if (x < -Math.PI) x += twoPi;
+  return x;
+}
+
+/** Signed shortest rotation from `from` to `to`, in (-π, π]. */
+export function shortestAngleDelta(from, to) {
+  return wrapAngle(to - from);
+}
+
+/** Smoothstep easing: zero slope at both ends, peak rate 1.5× mean. */
+export function smooth01(t) {
+  const x = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return x * x * (3 - 2 * x);
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function clamp01(v) {
+  return clamp(v, 0, 1);
+}
+
+function finiteOr(v, d) {
+  return Number.isFinite(v) ? v : d;
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function lerp3(a, b, t) {
+  return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) };
+}
+
+function clampMag(v, cap) {
+  return Math.max(-cap, Math.min(cap, v));
+}
+
+function freeze(o) {
+  if (o && o.target && typeof o.target === "object") Object.freeze(o.target);
+  return Object.freeze(o);
+}
+
+function nextShotId(counter) {
+  return `shot-${String(counter).padStart(4, "0")}`;
+}
+
+/**
+ * Create a deterministic shot planner.
+ *
+ * @param {object} [opts] Finite numeric overrides of SHOT_DEFAULTS (keys
+ *   outside SHOT_DEFAULTS are ignored). The seed fixes the private stream;
+ *   the same seed replays the identical sequence at any frame rate.
+ * @returns {{ plan: (t: number, input?: { aspect?: number, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => object }}
+ */
+export function createShotPlanner(opts = {}) {
+  const D = { ...SHOT_DEFAULTS };
+  for (const key of Object.keys(SHOT_DEFAULTS)) {
+    const v = Number(opts[key]);
+    if (Number.isFinite(v)) D[key] = v;
+  }
+
+  const rng = createRng(D.seed);
+  const EL_MIN = D.elMin;
+  const EL_MAX = D.elMax;
+
+  // ---- state (all deterministic; no wall-clock, no globals) --------------
+  let version = 0;
+  let shotCounter = 0;
+  let internalT = 0;
+  let lastWallT = null;
+  let attempts = 0; // stream position: schedule attempts made (draws are fixed per attempt)
+  let lastEntry = null; // last activated scheduled entry (phase walk)
+  let current = null; // active descriptor
+  let lastSelectedId = null; // last framed candidate id (no-consecutive-repeat memory)
+  let lastValidTarget = null; // frozen target of the last candidate-derived shot (fallback anchor)
+  let lastTracked = null; // { id, x, z } teleport guard for the framed subject
+  let reduced = null; // reduced-motion state (null in full motion)
+  /** @type {string} */
+  let motionNow = MOTION.FULL;
+
+  function nextId() {
+    return nextShotId(++shotCounter);
+  }
+
+  function widenOf(aspect) {
+    return Math.max(1, D.aspectWidenRef / clamp(aspect, D.aspectMin, D.aspectMax));
+  }
+
+  function defaultPose() {
+    return { azimuth: D.defaultAz, elevation: D.defaultEl, distance: D.wideDist, target: { x: 0, y: D.targetYDefault, z: 0 } };
+  }
+
+  // ---- input sanitising (missing/nonfinite rejected, never trusted) ------
+  function sanitizePose(pose) {
+    if (!pose || typeof pose !== "object") return null;
+    const az = pose.azimuth;
+    const el = pose.elevation;
+    const dist = pose.distance;
+    if (typeof az !== "number" || typeof el !== "number" || typeof dist !== "number") return null;
+    if (!Number.isFinite(az) || !Number.isFinite(el) || !Number.isFinite(dist)) return null;
+    const t = pose.target;
+    if (!t || typeof t !== "object") return null;
+    const x = t.x;
+    const z = t.z;
+    if (typeof x !== "number" || typeof z !== "number") return null;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    const yRaw = t.y;
+    const y = typeof yRaw === "number" && Number.isFinite(yRaw) ? clamp(yRaw, D.targetYMin, D.targetYMax) : D.targetYDefault;
+    return { azimuth: az, elevation: el, distance: dist, target: { x, y, z } };
+  }
+
+  function sanitizeCandidates(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const c of raw) {
+      if (!c || typeof c !== "object") continue;
+      const id = c.id;
+      if (typeof id !== "string" && typeof id !== "number") continue;
+      const key = String(id);
+      if (seen.has(key)) continue;
+      // Strict geometry: only finite numbers qualify (null/undefined/strings
+      // are rejected, never coerced — Number(null) === 0 would fake a hit).
+      const x = c.x;
+      const z = c.z;
+      if (typeof x !== "number" || typeof z !== "number") continue;
+      if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+      const yRaw = c.y;
+      const y = typeof yRaw === "number" && Number.isFinite(yRaw) ? clamp(yRaw, D.targetYMin, D.targetYMax) : D.targetYDefault;
+      seen.add(key);
+      out.push({ id: key, x, y, z });
+    }
+    // Deterministic order: sorted by string id. Selection is order-driven,
+    // so caller array order must never influence the stream.
+    out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return out;
+  }
+
+  function hasId(valid, id) {
+    if (id === null || id === undefined) return false;
+    return valid.some((c) => c.id === String(id));
+  }
+
+  function posOf(valid, id) {
+    const key = String(id);
+    for (const c of valid) if (c.id === key) return c;
+    return null;
+  }
+
+  /** Deterministic pick: first sorted candidate that is not the last-framed one. */
+  function selectDeterministic(valid) {
+    if (!valid.length) return null;
+    for (const c of valid) if (c.id !== String(lastSelectedId)) return c.id;
+    return valid[0].id; // only candidate available: repeating it is the safe choice
+  }
+
+  // ---- schedule generation (fixed draw count per attempt) ----------------
+  // Seven u64 draws per attempt keep the stream position a pure function of
+  // the attempt count: phase, duration, candidate index, arc sign, sweep,
+  // elevation drift, distance drift. Unused draws (dead candidate branch,
+  // quiet-phase candidate draw) are still consumed.
+
+  function makeEntry(from, valid) {
+    const phaseDraw = rng.next();
+    const durDraw = rng.next();
+    let drawIndex;
+    if (valid.length > 0) drawIndex = rng.pick(valid.length);
+    else { rng.next(); drawIndex = 0; } // dead-branch draw keeps the stream uniform
+    const signDraw = rng.next();
+    const sweepDraw = rng.next();
+    const elDraw = rng.next();
+    const distDraw = rng.next();
+
+    const index = attempts;
+    attempts += 1;
+
+    // Phase walk: the opening sequence is hold → arc → follow, then the
+    // cadence is arc → quiet → arc (every move is followed by a rest).
+    let phase;
+    if (index === 0) phase = SHOT_PHASE.HOLD;
+    else if (index === 1) phase = SHOT_PHASE.ARC;
+    else if (index === 2) phase = SHOT_PHASE.FOLLOW;
+    else if (!lastEntry || lastEntry.phase === SHOT_PHASE.ARC) phase = phaseDraw < 0.5 ? SHOT_PHASE.FOLLOW : SHOT_PHASE.HOLD;
+    else phase = SHOT_PHASE.ARC;
+
+    const durS = phase === SHOT_PHASE.ARC
+      ? D.moveMinS + durDraw * (D.moveMaxS - D.moveMinS)
+      : D.holdMinS + durDraw * (D.holdMaxS - D.holdMinS);
+
+    // Candidate resolution. Selection events (arcs, opening hold) pick a
+    // fresh candidate and never repeat the previous selection when another
+    // qualifies. Quiet phases inherit the subject the preceding arc revealed
+    // — continuity, and it keeps arc→quiet handoffs cut-free.
+    let targetId = null;
+    const selection = phase === SHOT_PHASE.ARC || index === 0;
+    if (valid.length) {
+      if (selection) {
+        const alt = valid.filter((c) => c.id !== String(lastSelectedId));
+        const pool = valid.length >= 2 && alt.length ? alt : valid;
+        targetId = pool[drawIndex % pool.length].id;
+      } else if (hasId(valid, lastSelectedId)) {
+        targetId = String(lastSelectedId);
+      } else {
+        targetId = selectDeterministic(valid);
+      }
+    }
+
+    const entry = {
+      index,
+      shotId: nextId(),
+      phase,
+      durS,
+      drawIndex,
+      targetId,
+      from: {
+        azimuth: from.azimuth,
+        elevation: clamp(from.elevation, EL_MIN, EL_MAX),
+        distance: clamp(from.distance, D.distMin, D.finalDistMax),
+        target: { x: from.target.x, y: from.target.y, z: from.target.z },
+      },
+      deltas: null,
+      startT: internalT,
+      endT: internalT + durS,
+    };
+    if (phase === SHOT_PHASE.ARC) {
+      entry.deltas = {
+        dAz: (signDraw < 0.5 ? -1 : 1) * (D.azSweepMin + sweepDraw * (D.azSweepMax - D.azSweepMin)),
+        dEl: (elDraw - 0.5) * 2 * D.elSweepMax,
+        dDist: (distDraw - 0.5) * 2 * D.distSweepMax,
+      };
+    }
+    return entry;
+  }
+
+  /** Duration needed so peak eased rates (1.5× mean) stay within bounds. */
+  function boundedDuration(deltas, from, live) {
+    if (!deltas) return 0;
+    const need = (mag, speed) => (mag > 0 ? (1.5 * mag) / speed : 0);
+    let needS = Math.max(
+      need(Math.abs(deltas.dAz), D.maxAzSpeed),
+      need(Math.abs(deltas.dEl), D.maxElSpeed),
+      need(Math.abs(deltas.dDist), D.maxDistSpeed),
+    );
+    if (live) {
+      needS = Math.max(needS, need(Math.hypot(live.x - from.target.x, live.z - from.target.z), D.maxTargetSpeed));
+    }
+    return needS;
+  }
+
+  function startEntry(from, valid, anchorT = null) {
+    const entry = makeEntry(from, valid);
+    if (!entry.targetId) {
+      // No valid candidate: the attempt is dead (draws already consumed —
+      // stream position stays a pure function of attempts). Hold wide.
+      startFallback(from);
+      return;
+    }
+    if (entry.phase === SHOT_PHASE.ARC && entry.deltas) {
+      const live = posOf(valid, entry.targetId);
+      // Bounded speed wins over the seeded 3–6 s span: extend, never cut.
+      entry.durS = Math.max(entry.durS, boundedDuration(entry.deltas, entry.from, live));
+      entry.deltas.dAz = clampMag(entry.deltas.dAz, (D.maxAzSpeed * entry.durS) / 1.5);
+      entry.deltas.dEl = clampMag(entry.deltas.dEl, (D.maxElSpeed * entry.durS) / 1.5);
+      entry.deltas.dDist = clampMag(entry.deltas.dDist, (D.maxDistSpeed * entry.durS) / 1.5);
+    }
+    // Logical anchoring: a chained shot starts at the previous shot's
+    // logical end, not at the observed sample time. The boundary timeline
+    // is then a pure function of the seed — identical at every frame rate —
+    // so 30 Hz and 60 Hz runs chain at the same logical times and only the
+    // observation of the boundary differs by at most one frame.
+    entry.startT = anchorT !== null ? anchorT : internalT;
+    entry.endT = entry.startT + entry.durS;
+    current = { kind: "entry", entry };
+    lastEntry = entry;
+    lastSelectedId = entry.targetId;
+    lastTracked = null;
+    version += 1;
+  }
+
+  function startReframe(from, pickId, valid) {
+    const live = posOf(valid, pickId);
+    const dTgt = live ? Math.hypot(live.x - from.target.x, live.z - from.target.z) : 0;
+    const easeDur = Math.max(D.reframeMoveS, (1.5 * dTgt) / D.maxTargetSpeed);
+    current = {
+      kind: "reframe",
+      shotId: nextId(),
+      startT: internalT,
+      easeDur,
+      easeEnd: internalT + easeDur,
+      holdUntil: internalT + easeDur + D.holdEventS,
+      from: {
+        azimuth: from.azimuth,
+        elevation: clamp(from.elevation, EL_MIN, EL_MAX),
+        distance: clamp(from.distance, D.distMin, D.finalDistMax),
+      },
+      targetFrom: { x: from.target.x, y: from.target.y, z: from.target.z },
+      targetId: pickId,
+      lastLive: live ? { x: live.x, z: live.z } : null,
+    };
+    lastSelectedId = pickId;
+    lastTracked = live ? { id: pickId, x: live.x, z: live.z } : null;
+    version += 1;
+  }
+
+  function startFallback(from) {
+    const tgt = lastValidTarget ?? { x: 0, y: D.targetYDefault, z: 0 };
+    const dAz = Math.abs(shortestAngleDelta(from.azimuth, D.defaultAz));
+    const dEl = Math.abs(from.elevation - D.defaultEl);
+    const dDist = Math.abs(from.distance - D.wideDist);
+    const dTgt = Math.hypot(from.target.x - tgt.x, from.target.z - tgt.z);
+    const easeDur = Math.max(
+      D.reframeMoveS,
+      (1.5 * dAz) / D.maxAzSpeed,
+      (1.5 * dEl) / D.maxElSpeed,
+      (1.5 * dDist) / D.maxDistSpeed,
+      (1.5 * dTgt) / D.maxTargetSpeed,
+    );
+    current = {
+      kind: "fallback",
+      shotId: nextId(),
+      startT: internalT,
+      easeDur,
+      easeEnd: internalT + easeDur,
+      from: {
+        azimuth: from.azimuth,
+        elevation: clamp(from.elevation, EL_MIN, EL_MAX),
+        distance: clamp(from.distance, D.distMin, D.finalDistMax),
+      },
+      fromTarget: { x: from.target.x, y: from.target.y, z: from.target.z },
+      target: { x: tgt.x, y: tgt.y, z: tgt.z },
+    };
+    lastTracked = null;
+    version += 1;
+  }
+
+  function startCooldown(pose, phase, targetId, mode, resumeAt, pausedEntry = null) {
+    current = {
+      kind: "cooldown",
+      shotId: nextId(),
+      phase,
+      targetId,
+      pose: {
+        azimuth: pose.azimuth,
+        elevation: clamp(pose.elevation, EL_MIN, EL_MAX),
+        distance: clamp(pose.distance, D.distMin, D.finalDistMax),
+        target: { x: pose.target.x, y: pose.target.y, z: pose.target.z },
+      },
+      resumeAt,
+      mode,
+      pausedEntry,
+    };
+    lastTracked = null;
+    version += 1;
+  }
+
+  /** User takeover: hold the input pose verbatim for one cooldown beat. */
+  function startAdopt(pose, aspect) {
+    const held = {
+      azimuth: wrapAngle(pose.azimuth),
+      elevation: clamp(pose.elevation, EL_MIN, EL_MAX),
+      distance: clamp(pose.distance / widenOf(aspect), D.distMin, D.finalDistMax),
+      target: { x: pose.target.x, y: pose.target.y, z: pose.target.z },
+    };
+    const wasEntry = current && current.kind === "entry";
+    const pausedEntry = wasEntry ? current.entry : null;
+    if (wasEntry) {
+      // Reanchor on resume: the paused shot replays from the adopted pose.
+      pausedEntry.from = { ...held, target: { ...held.target } };
+    }
+    startCooldown(held, SHOT_PHASE.HOLD, null, wasEntry ? "reanchor" : "generate", internalT + D.cooldownS, pausedEntry);
+    lastEntry = null;
+    lastSelectedId = null;
+  }
+
+  function resolveCooldown(valid) {
+    const c = current;
+    if (c.mode === "reanchor" && c.pausedEntry) {
+      const e = c.pausedEntry;
+      e.startT = internalT;
+      e.endT = internalT + e.durS;
+      current = { kind: "entry", entry: e };
+      lastEntry = e;
+      lastSelectedId = e.targetId;
+      lastTracked = null;
+    } else if (c.mode === "recover" && valid.length) {
+      startReframe(c.pose, selectDeterministic(valid), valid);
+      return;
+    } else if (valid.length) {
+      startEntry({ ...c.pose }, valid);
+      return;
+    } else {
+      startFallback(c.pose);
+      return;
+    }
+    version += 1;
+  }
+
+  // ---- pose helpers -------------------------------------------------------
+
+  /** Base (unwrapped, pre-widen) commanded pose of the active descriptor. */
+  function currentPose(valid) {
+    const c = current;
+    if (!c) return defaultPose();
+    if (c.kind === "entry") return entryPose(c.entry, valid, internalT);
+    if (c.kind === "reframe") {
+      const live = posOf(valid, c.targetId);
+      const span = c.easeEnd - c.startT;
+      const p = span > 0 ? smooth01(clamp01((internalT - c.startT) / span)) : 1;
+      const target = live ? lerp3(c.targetFrom, live, p) : { ...c.targetFrom };
+      return { azimuth: c.from.azimuth, elevation: c.from.elevation, distance: c.from.distance, target };
+    }
+    if (c.kind === "fallback") {
+      const span = c.easeEnd - c.startT;
+      const p = span > 0 ? smooth01(clamp01((internalT - c.startT) / span)) : 1;
+      return {
+        azimuth: c.from.azimuth + shortestAngleDelta(c.from.azimuth, D.defaultAz) * p,
+        elevation: lerp(c.from.elevation, D.defaultEl, p),
+        distance: lerp(c.from.distance, D.wideDist, p),
+        target: lerp3(c.fromTarget, c.target, p),
+      };
+    }
+    return { ...c.pose, target: { ...c.pose.target } };
+  }
+
+  function entryPose(e, valid, t) {
+    const live = e.targetId !== null ? posOf(valid, e.targetId) : null;
+    const target = live ? { x: live.x, y: live.y, z: live.z } : { ...e.from.target };
+    if (e.phase === SHOT_PHASE.ARC && e.deltas) {
+      const span = e.endT - e.startT;
+      const p = span > 0 ? smooth01(clamp01((t - e.startT) / span)) : 1;
+      return {
+        azimuth: e.from.azimuth + e.deltas.dAz * p,
+        elevation: clamp(e.from.elevation + e.deltas.dEl * p, EL_MIN, EL_MAX),
+        distance: clamp(e.from.distance + e.deltas.dDist * p, D.distMin, D.finalDistMax),
+        target: live ? lerp3(e.from.target, live, p) : { ...e.from.target },
+      };
+    }
+    return { azimuth: e.from.azimuth, elevation: e.from.elevation, distance: e.from.distance, target };
+  }
+
+  function goalPose(e, valid) {
+    const live = e.targetId !== null ? posOf(valid, e.targetId) : null;
+    const target = live ? { x: live.x, y: live.y, z: live.z } : { ...e.from.target };
+    if (e.phase === SHOT_PHASE.ARC && e.deltas) {
+      return {
+        azimuth: e.from.azimuth + e.deltas.dAz,
+        elevation: clamp(e.from.elevation + e.deltas.dEl, EL_MIN, EL_MAX),
+        distance: clamp(e.from.distance + e.deltas.dDist, D.distMin, D.finalDistMax),
+        target,
+      };
+    }
+    return { azimuth: e.from.azimuth, elevation: e.from.elevation, distance: e.from.distance, target };
+  }
+
+  // ---- output -------------------------------------------------------------
+
+  function shotOf(desc, valid, aspect) {
+    const widen = widenOf(aspect);
+    if (desc.kind === "entry") {
+      const e = desc.entry;
+      const base = entryPose(e, valid, internalT);
+      return freeze({
+        shotId: e.shotId,
+        phase: e.phase,
+        targetId: e.targetId,
+        target: base.target,
+        azimuth: wrapAngle(base.azimuth),
+        elevation: clamp(base.elevation, EL_MIN, EL_MAX),
+        distance: clamp(base.distance * widen, D.distMin, D.finalDistMax),
+      });
+    }
+    if (desc.kind === "reframe") {
+      const live = posOf(valid, desc.targetId);
+      const span = desc.easeEnd - desc.startT;
+      const p = span > 0 ? smooth01(clamp01((internalT - desc.startT) / span)) : 1;
+      const target = live ? lerp3(desc.targetFrom, live, p) : { ...desc.targetFrom };
+      return freeze({
+        shotId: desc.shotId,
+        phase: internalT >= desc.easeEnd ? SHOT_PHASE.HOLD : SHOT_PHASE.ARC,
+        targetId: desc.targetId,
+        target,
+        azimuth: wrapAngle(desc.from.azimuth),
+        elevation: clamp(desc.from.elevation, EL_MIN, EL_MAX),
+        distance: clamp(desc.from.distance * widen, D.distMin, D.finalDistMax),
+      });
+    }
+    if (desc.kind === "fallback") {
+      const span = desc.easeEnd - desc.startT;
+      const p = span > 0 ? smooth01(clamp01((internalT - desc.startT) / span)) : 1;
+      return freeze({
+        shotId: desc.shotId,
+        phase: SHOT_PHASE.FALLBACK,
+        targetId: null,
+        target: lerp3(desc.fromTarget, desc.target, p),
+        azimuth: wrapAngle(desc.from.azimuth + shortestAngleDelta(desc.from.azimuth, D.defaultAz) * p),
+        elevation: clamp(lerp(desc.from.elevation, D.defaultEl, p), EL_MIN, EL_MAX),
+        distance: clamp(lerp(desc.from.distance, D.wideDist, p) * widen, D.distMin, D.finalDistMax),
+      });
+    }
+    // cooldown: held pose, verbatim
+    return freeze({
+      shotId: desc.shotId,
+      phase: desc.phase,
+      targetId: desc.targetId,
+      target: { ...desc.pose.target },
+      azimuth: wrapAngle(desc.pose.azimuth),
+      elevation: clamp(desc.pose.elevation, EL_MIN, EL_MAX),
+      distance: clamp(desc.pose.distance * widen, D.distMin, D.finalDistMax),
+    });
+  }
+
+  // ---- reduced motion: static framing, no orbit, no shake -----------------
+
+  function enterReduced(valid) {
+    const base = current ? currentPose(valid) : defaultPose();
+    const pickId = valid.length ? selectDeterministic(valid) : null;
+    const live = pickId ? posOf(valid, pickId) : null;
+    const dTgt = live ? Math.hypot(live.x - base.target.x, live.z - base.target.z) : 0;
+    const easeDur = Math.max(D.reframeMoveS, (1.5 * dTgt) / D.maxTargetSpeed);
+    reduced = {
+      shotId: nextId(),
+      azimuth: wrapAngle(base.azimuth),
+      elevation: clamp(base.elevation, EL_MIN, EL_MAX),
+      distFrom: clamp(base.distance, D.distMin, D.finalDistMax),
+      targetFrom: { x: base.target.x, y: base.target.y, z: base.target.z },
+      lastOut: { x: base.target.x, y: base.target.y, z: base.target.z },
+      targetId: pickId,
+      lastLive: live ? { x: live.x, z: live.z } : null,
+      startT: internalT,
+      easeDur,
+      easeEnd: internalT + easeDur,
+    };
+    version += 1;
+  }
+
+  function reducedShot(valid, aspect) {
+    const widen = widenOf(aspect);
+    const r = reduced;
+    if (!valid.length) {
+      // Safe wide fallback: static framing on the last valid target (or origin).
+      const tgt = lastValidTarget ?? { x: 0, y: D.targetYDefault, z: 0 };
+      const span = r.easeEnd - r.startT;
+      const p = span > 0 ? smooth01(clamp01((internalT - r.startT) / span)) : 1;
+      const target = lerp3(r.lastOut, tgt, p);
+      r.lastOut = target;
+      return freeze({
+        shotId: r.shotId,
+        phase: SHOT_PHASE.FALLBACK,
+        targetId: null,
+        target,
+        azimuth: wrapAngle(r.azimuth),
+        elevation: clamp(r.elevation, EL_MIN, EL_MAX),
+        distance: clamp(lerp(r.distFrom, D.wideDist, p) * widen, D.distMin, D.finalDistMax),
+      });
+    }
+    // Subject re-resolution (vanish/teleport → bounded re-ease, never a cut).
+    if (!hasId(valid, r.targetId)) {
+      const pickId = selectDeterministic(valid);
+      r.targetId = pickId;
+      r.targetFrom = { ...r.lastOut };
+      r.startT = internalT;
+      const live = posOf(valid, pickId);
+      r.easeDur = Math.max(D.reframeMoveS, live ? (1.5 * Math.hypot(live.x - r.lastOut.x, live.z - r.lastOut.z)) / D.maxTargetSpeed : 0);
+      r.easeEnd = internalT + r.easeDur;
+      r.lastLive = live ? { x: live.x, z: live.z } : null;
+      version += 1;
+    }
+    const live = posOf(valid, r.targetId);
+    if (live) {
+      if (r.lastLive && Math.hypot(live.x - r.lastLive.x, live.z - r.lastLive.z) > D.teleportUnits) {
+        r.targetFrom = { ...r.lastOut };
+        r.startT = internalT;
+        r.easeDur = Math.max(D.reframeMoveS, (1.5 * Math.hypot(live.x - r.lastOut.x, live.z - r.lastOut.z)) / D.maxTargetSpeed);
+        r.easeEnd = internalT + r.easeDur;
+        version += 1;
+      }
+      r.lastLive = { x: live.x, z: live.z };
+    }
+    const span = r.easeEnd - r.startT;
+    const p = span > 0 ? smooth01(clamp01((internalT - r.startT) / span)) : 1;
+    const target = live ? lerp3(r.targetFrom, live, p) : { ...r.targetFrom };
+    r.lastOut = target;
+    return freeze({
+      shotId: r.shotId,
+      phase: SHOT_PHASE.HOLD,
+      targetId: r.targetId,
+      target,
+      azimuth: wrapAngle(r.azimuth), // frozen: no orbit
+      elevation: clamp(r.elevation, EL_MIN, EL_MAX),
+      distance: clamp(lerp(r.distFrom, D.wideDist, p) * widen, D.distMin, D.finalDistMax),
+    });
+  }
+
+  function exitReduced() {
+    const r = reduced;
+    const pose = {
+      azimuth: r.azimuth,
+      elevation: r.elevation,
+      distance: D.wideDist,
+      target: { ...r.lastOut },
+    };
+    reduced = null;
+    startCooldown(pose, SHOT_PHASE.HOLD, r.targetId, "generate", internalT + D.cooldownS);
+  }
+
+  // ---- takeover detection ---------------------------------------------------
+
+  function deviates(cmd, pose) {
+    const dAz = Math.abs(shortestAngleDelta(cmd.azimuth, pose.azimuth));
+    const dEl = Math.abs(cmd.elevation - pose.elevation);
+    const dDist = Math.abs(cmd.distance - pose.distance);
+    const dTarget = Math.hypot(cmd.target.x - pose.target.x, cmd.target.z - pose.target.z);
+    return dAz > D.takeoverAzRad || dEl > D.takeoverElRad || dDist > D.takeoverDistUnits || dTarget > D.takeoverTargetUnits;
+  }
+
+  // ---- main entry point -----------------------------------------------------
+
+  /**
+   * Plan the shot for the frame described by `input`. Pure: same inputs →
+   * same output. The caller owns the clock — elapsed seconds are injected,
+   * never read from a global. `input` carries: `t` (elapsed seconds, deltas
+   * clamped to resumeClampS), `aspect` (viewport width/height), `motion`
+   * (MOTION.FULL or MOTION.REDUCED; `prefersReducedMotion: true` is an
+   * alias), `pose` (current/last commanded pose — feedback or takeover) and
+   * `candidates` (stable candidate list).
+   * @param {{ t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput, candidates?: CandidateInput[] }} [input]
+   * @returns {Shot} Frozen shot descriptor.
+   */
+  function plan(input = {}) {
+    const wallT = finiteOr(Number(input.t), 0);
+    const aspect = clamp(finiteOr(Number(input.aspect), 16 / 9), D.aspectMin, D.aspectMax);
+    const reducedWanted = input.motion === MOTION.REDUCED || input.prefersReducedMotion === true;
+
+    // 1. Clock: elapsed deltas are clamped (hidden-tab gaps never hard-cut).
+    let dt = 0;
+    if (lastWallT !== null) dt = clamp(wallT - lastWallT, 0, D.resumeClampS);
+    lastWallT = wallT;
+    internalT += dt;
+
+    const valid = sanitizeCandidates(input.candidates);
+    const pose = sanitizePose(input.pose);
+
+    // 2. Motion preference transitions.
+    if (reducedWanted && !reduced) enterReduced(valid);
+    else if (!reducedWanted && reduced) exitReduced();
+    motionNow = reducedWanted ? MOTION.REDUCED : MOTION.FULL;
+
+    // 3. Reduced motion: static framing only.
+    if (reduced) return reducedShot(valid, aspect);
+
+    // 4. Ensure a current shot exists.
+    if (!current) {
+      if (valid.length) startEntry(defaultPose(), valid);
+      else startFallback(defaultPose());
+    }
+
+    // 5. Subject integrity: a vanished/teleported subject reframes, never cuts.
+    if (current.kind === "entry") {
+      const e = current.entry;
+      if (!valid.length) {
+        startFallback(currentPose(valid));
+      } else if (!hasId(valid, e.targetId)) {
+        const pick = selectDeterministic(valid);
+        if (pick) startReframe(currentPose(valid), pick, valid);
+        else startFallback(currentPose(valid));
+      } else {
+        const live = posOf(valid, e.targetId);
+        if (lastTracked && lastTracked.id === e.targetId
+          && Math.hypot(live.x - lastTracked.x, live.z - lastTracked.z) > D.teleportUnits) {
+          startReframe(currentPose(valid), e.targetId, valid); // teleported: same subject, new place
+        }
+        lastTracked = { id: e.targetId, x: live.x, z: live.z };
+      }
+    } else if (current.kind === "reframe") {
+      const d = current;
+      if (!valid.length) {
+        startFallback(currentPose(valid));
+      } else if (!hasId(valid, d.targetId)) {
+        const pick = selectDeterministic(valid);
+        if (pick) startReframe(currentPose(valid), pick, valid);
+        else startFallback(currentPose(valid));
+      } else {
+        const live = posOf(valid, d.targetId);
+        if (d.lastLive && Math.hypot(live.x - d.lastLive.x, live.z - d.lastLive.z) > D.teleportUnits) {
+          // Teleport mid-reframe: restart the bounded ease from here.
+          const poseNow = currentPose(valid);
+          d.targetFrom = { ...poseNow.target };
+          d.startT = internalT;
+          d.easeDur = Math.max(D.reframeMoveS, (1.5 * Math.hypot(live.x - poseNow.target.x, live.z - poseNow.target.z)) / D.maxTargetSpeed);
+          d.easeEnd = internalT + d.easeDur;
+          d.holdUntil = internalT + d.easeDur + D.holdEventS;
+          version += 1;
+        }
+        d.lastLive = { x: live.x, z: live.z };
+      }
+    }
+
+    // 6. User takeover (drag/wheel): adopt the input pose verbatim for a beat.
+    if (pose && current) {
+      const cmd = shotOf(current, valid, aspect);
+      if (deviates(cmd, pose)) startAdopt(pose, aspect);
+    }
+
+    // 7. Lifecycle expirations (fixed order; each transition lands in the
+    //    future, so one call never cascades through several descriptors).
+    if (current.kind === "cooldown" && internalT >= current.resumeAt) {
+      resolveCooldown(valid);
+    } else if (current.kind === "reframe" && internalT >= current.holdUntil) {
+      const poseNow = currentPose(valid);
+      if (valid.length) startEntry(poseNow, valid);
+      else startFallback(poseNow);
+    } else if (current.kind === "fallback" && valid.length) {
+      startCooldown(currentPose(valid), SHOT_PHASE.FALLBACK, null, "recover", internalT + D.cooldownS);
+    } else if (current.kind === "entry" && internalT >= current.entry.endT) {
+      // Chain on the logical timeline: the next shot starts exactly where
+      // this one ends, so boundaries are rate-independent.
+      startEntry(goalPose(current.entry, valid), valid, current.entry.endT);
+    }
+
+    // 8. Output.
+    const shot = shotOf(current, valid, aspect);
+    if (shot.targetId !== null) {
+      lastValidTarget = { x: shot.target.x, y: shot.target.y, z: shot.target.z };
+    }
+    return shot;
+  }
+
+  function snapshot() {
+    return freeze({
+      version,
+      internalT,
+      wallT: lastWallT,
+      shotId: current ? current.shotId : null,
+      phase: current ? shotOf(current, sanitizeCandidates([]), 16 / 9).phase : null,
+      motion: motionNow,
+      targetId: current ? current.shotId === null ? null : (current.entry ? current.entry.targetId : current.targetId ?? null) : null,
+      attempts,
+      lastSelectedId,
+      trackedId: lastTracked ? lastTracked.id : null,
+    });
+  }
+
+  return freeze({
+    plan,
+    snapshot,
+  });
+}
