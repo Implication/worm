@@ -2,3 +2,5 @@ node_modules/
 dist/
 # worm#128: visual smoke harness output (contact sheets, manifests) — never commit.
 visual-out/
+# worm#129: perf baseline harness output (manifests, summaries) — never commit.
+perf-out/

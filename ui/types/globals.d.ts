@@ -5,6 +5,9 @@ interface Window {
   webkitAudioContext?: typeof AudioContext;
   __voxelDebug?: () => any;
   __voxelStep?: (n?: number, dt?: number, t0Base?: number | null) => void;
+  // worm#129 (B2): dev-only perf probes (inert unless the harness calls them).
+  __perfStats?: () => any;
+  __sceneCensus?: () => any;
   __cloudDebug?: () => any;
   __forceBolt?: () => void;
   __hurricaneDebug?: () => any;
