@@ -65,8 +65,13 @@ export const MOTION = Object.freeze({
 });
 
 const DEG = Math.PI / 180;
-const EL_MIN = -Math.PI / 2 + 2 * DEG;
-const EL_MAX = Math.PI / 2 - 2 * DEG;
+// Speed-bound keys are divisors in boundedDuration() and the reframe/fallback
+// easings, so a 0 or negative override would yield Infinity/NaN durations.
+// Only true finite numbers are accepted as overrides (Number(null),
+// Number("") and Number(false) are all 0 and would silently fake a zero
+// bound); speed keys are additionally floored to stay positive.
+const SPEED_KEYS = new Set(["maxAzSpeed", "maxElSpeed", "maxDistSpeed", "maxTargetSpeed"]);
+const SPEED_FLOOR = 1e-6;
 
 /**
  * Tunable defaults (issue #121: "Try 12–22 s holds and 3–6 s eased moves as
@@ -189,13 +194,14 @@ function nextShotId(counter) {
  * @param {object} [opts] Finite numeric overrides of SHOT_DEFAULTS (keys
  *   outside SHOT_DEFAULTS are ignored). The seed fixes the private stream;
  *   the same seed replays the identical sequence at any frame rate.
- * @returns {{ plan: (t: number, input?: { aspect?: number, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => object }}
+ * @returns {{ plan: (input?: { t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => object }}
  */
 export function createShotPlanner(opts = {}) {
   const D = { ...SHOT_DEFAULTS };
   for (const key of Object.keys(SHOT_DEFAULTS)) {
-    const v = Number(opts[key]);
-    if (Number.isFinite(v)) D[key] = v;
+    const v = opts[key];
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    D[key] = SPEED_KEYS.has(key) ? Math.max(v, SPEED_FLOOR) : v;
   }
 
   const rng = createRng(D.seed);
@@ -515,6 +521,23 @@ export function createShotPlanner(opts = {}) {
     const c = current;
     if (c.mode === "reanchor" && c.pausedEntry) {
       const e = c.pausedEntry;
+      const live = posOf(valid, e.targetId);
+      // entryPose snaps the target to live for HOLD/FOLLOW, so a residual far
+      // from the adopted (user-panned or drifted) pose would hard-cut. Ease
+      // back via a bounded reframe instead.
+      if ((e.phase === SHOT_PHASE.HOLD || e.phase === SHOT_PHASE.FOLLOW) && live
+        && Math.hypot(live.x - e.from.target.x, live.z - e.from.target.z) > D.takeoverTargetUnits) {
+        startReframe(c.pose, e.targetId, valid);
+        return;
+      }
+      // ARC re-anchors with user-adjusted deltas; without re-bounding durS the
+      // eased motion can exceed the speed caps. Recompute like startEntry does.
+      if (e.phase === SHOT_PHASE.ARC && e.deltas) {
+        e.durS = Math.max(e.durS, boundedDuration(e.deltas, e.from, live));
+        e.deltas.dAz = clampMag(e.deltas.dAz, (D.maxAzSpeed * e.durS) / 1.5);
+        e.deltas.dEl = clampMag(e.deltas.dEl, (D.maxElSpeed * e.durS) / 1.5);
+        e.deltas.dDist = clampMag(e.deltas.dDist, (D.maxDistSpeed * e.durS) / 1.5);
+      }
       e.startT = internalT;
       e.endT = internalT + e.durS;
       current = { kind: "entry", entry: e };
@@ -668,6 +691,7 @@ export function createShotPlanner(opts = {}) {
       startT: internalT,
       easeDur,
       easeEnd: internalT + easeDur,
+      fallback: null, // empty-candidate ease sub-state (anchored in reducedShot)
     };
     version += 1;
   }
@@ -676,11 +700,26 @@ export function createShotPlanner(opts = {}) {
     const widen = widenOf(aspect);
     const r = reduced;
     if (!valid.length) {
-      // Safe wide fallback: static framing on the last valid target (or origin).
-      const tgt = lastValidTarget ?? { x: 0, y: D.targetYDefault, z: 0 };
-      const span = r.easeEnd - r.startT;
-      const p = span > 0 ? smooth01(clamp01((internalT - r.startT) / span)) : 1;
-      const target = lerp3(r.lastOut, tgt, p);
+      // Empty-candidate fallback: a bounded ease with fixed endpoints over an
+      // interval anchored at the transition. The previous per-frame chase of
+      // lastOut was frame-rate dependent (each rate took a different number of
+      // lerp steps) and hard-cut once that stale interval elapsed.
+      if (!r.fallback) {
+        const span = r.easeEnd - r.startT;
+        const pNow = span > 0 ? smooth01(clamp01((internalT - r.startT) / span)) : 1;
+        r.fallback = {
+          targetFrom: { ...r.lastOut },
+          distFrom: lerp(r.distFrom, D.wideDist, pNow),
+          startT: internalT,
+          easeDur: D.reframeMoveS,
+          easeEnd: internalT + D.reframeMoveS,
+          tgt: lastValidTarget ?? { x: 0, y: D.targetYDefault, z: 0 },
+        };
+      }
+      const f = r.fallback;
+      const fspan = f.easeEnd - f.startT;
+      const p = fspan > 0 ? smooth01(clamp01((internalT - f.startT) / fspan)) : 1;
+      const target = lerp3(f.targetFrom, f.tgt, p);
       r.lastOut = target;
       return freeze({
         shotId: r.shotId,
@@ -689,14 +728,31 @@ export function createShotPlanner(opts = {}) {
         target,
         azimuth: wrapAngle(r.azimuth),
         elevation: clamp(r.elevation, EL_MIN, EL_MAX),
-        distance: clamp(lerp(r.distFrom, D.wideDist, p) * widen, D.distMin, D.finalDistMax),
+        distance: clamp(lerp(f.distFrom, D.wideDist, p) * widen, D.distMin, D.finalDistMax),
       });
+    }
+    // Candidates are back: drop the empty-fallback ease and re-anchor the main
+    // ease from where the fallback left off, so the subject eases in without a
+    // snap (and a later re-emptying re-anchors afresh instead of reusing this).
+    if (r.fallback) {
+      const f = r.fallback;
+      const fspan = f.easeEnd - f.startT;
+      const fp = fspan > 0 ? smooth01(clamp01((internalT - f.startT) / fspan)) : 1;
+      r.targetFrom = { ...r.lastOut };
+      r.distFrom = lerp(f.distFrom, D.wideDist, fp);
+      r.startT = internalT;
+      r.easeDur = D.reframeMoveS;
+      r.easeEnd = internalT + D.reframeMoveS;
+      r.fallback = null;
     }
     // Subject re-resolution (vanish/teleport → bounded re-ease, never a cut).
     if (!hasId(valid, r.targetId)) {
+      const curSpan = r.easeEnd - r.startT;
+      const curP = curSpan > 0 ? smooth01(clamp01((internalT - r.startT) / curSpan)) : 1;
       const pickId = selectDeterministic(valid);
       r.targetId = pickId;
       r.targetFrom = { ...r.lastOut };
+      r.distFrom = lerp(r.distFrom, D.wideDist, curP);
       r.startT = internalT;
       const live = posOf(valid, pickId);
       r.easeDur = Math.max(D.reframeMoveS, live ? (1.5 * Math.hypot(live.x - r.lastOut.x, live.z - r.lastOut.z)) / D.maxTargetSpeed : 0);
@@ -707,7 +763,10 @@ export function createShotPlanner(opts = {}) {
     const live = posOf(valid, r.targetId);
     if (live) {
       if (r.lastLive && Math.hypot(live.x - r.lastLive.x, live.z - r.lastLive.z) > D.teleportUnits) {
+        const curSpan = r.easeEnd - r.startT;
+        const curP = curSpan > 0 ? smooth01(clamp01((internalT - r.startT) / curSpan)) : 1;
         r.targetFrom = { ...r.lastOut };
+        r.distFrom = lerp(r.distFrom, D.wideDist, curP);
         r.startT = internalT;
         r.easeDur = Math.max(D.reframeMoveS, (1.5 * Math.hypot(live.x - r.lastOut.x, live.z - r.lastOut.z)) / D.maxTargetSpeed);
         r.easeEnd = internalT + r.easeDur;
@@ -732,10 +791,23 @@ export function createShotPlanner(opts = {}) {
 
   function exitReduced() {
     const r = reduced;
+    // Hand off the distance the reduced frame was actually displaying (main
+    // ease or empty fallback), not a hardcoded wideDist — exiting mid-ease
+    // must not snap the distance.
+    let dist;
+    if (r.fallback) {
+      const fspan = r.fallback.easeEnd - r.fallback.startT;
+      const fp = fspan > 0 ? smooth01(clamp01((internalT - r.fallback.startT) / fspan)) : 1;
+      dist = lerp(r.fallback.distFrom, D.wideDist, fp);
+    } else {
+      const span = r.easeEnd - r.startT;
+      const p = span > 0 ? smooth01(clamp01((internalT - r.startT) / span)) : 1;
+      dist = lerp(r.distFrom, D.wideDist, p);
+    }
     const pose = {
       azimuth: r.azimuth,
       elevation: r.elevation,
-      distance: D.wideDist,
+      distance: dist,
       target: { ...r.lastOut },
     };
     reduced = null;
@@ -766,14 +838,25 @@ export function createShotPlanner(opts = {}) {
    * @returns {Shot} Frozen shot descriptor.
    */
   function plan(input = {}) {
-    const wallT = finiteOr(Number(input.t), 0);
     const aspect = clamp(finiteOr(Number(input.aspect), 16 / 9), D.aspectMin, D.aspectMax);
     const reducedWanted = input.motion === MOTION.REDUCED || input.prefersReducedMotion === true;
 
     // 1. Clock: elapsed deltas are clamped (hidden-tab gaps never hard-cut).
+    //    lastWallT is a monotonic high-water mark of *valid* timestamps only:
+    //    a nonfinite (NaN) or backward t is a true no-op — no delta and no
+    //    mark corruption — so a dropped or out-of-order frame can never make
+    //    the next valid frame leap forward by resumeClampS.
+    const rawT = Number(input.t);
     let dt = 0;
-    if (lastWallT !== null) dt = clamp(wallT - lastWallT, 0, D.resumeClampS);
-    lastWallT = wallT;
+    if (Number.isFinite(rawT)) {
+      if (lastWallT === null) {
+        lastWallT = rawT; // first valid sample anchors the clock; no delta yet
+      } else if (rawT >= lastWallT) {
+        dt = clamp(rawT - lastWallT, 0, D.resumeClampS);
+        lastWallT = rawT;
+      }
+      // rawT < lastWallT: backward timestamp — no-op.
+    }
     internalT += dt;
 
     const valid = sanitizeCandidates(input.candidates);
@@ -865,14 +948,33 @@ export function createShotPlanner(opts = {}) {
   }
 
   function snapshot() {
+    // Resolve the *active* descriptor. While reduced motion is active the
+    // scheduled `current` is stale (or null if reduced started at t=0), so
+    // the frozen reduced frame is the source of truth; otherwise an "entry"
+    // descriptor keeps its identity on the nested entry — reading
+    // current.shotId directly yields undefined there. Phase never depends on
+    // the candidate list, so the empty-candidate shotOf() call is exact.
+    let shotId = null;
+    let phase = null;
+    let targetId = null;
+    if (reduced) {
+      shotId = reduced.shotId;
+      targetId = reduced.targetId;
+      phase = reduced.targetId !== null ? SHOT_PHASE.HOLD : SHOT_PHASE.FALLBACK;
+    } else if (current) {
+      const isEntry = current.kind === "entry";
+      shotId = isEntry ? current.entry.shotId : current.shotId;
+      targetId = isEntry ? current.entry.targetId : (current.targetId ?? null);
+      phase = shotOf(current, sanitizeCandidates([]), 16 / 9).phase;
+    }
     return freeze({
       version,
       internalT,
       wallT: lastWallT,
-      shotId: current ? current.shotId : null,
-      phase: current ? shotOf(current, sanitizeCandidates([]), 16 / 9).phase : null,
+      shotId,
+      phase,
       motion: motionNow,
-      targetId: current ? current.shotId === null ? null : (current.entry ? current.entry.targetId : current.targetId ?? null) : null,
+      targetId,
       attempts,
       lastSelectedId,
       trackedId: lastTracked ? lastTracked.id : null,

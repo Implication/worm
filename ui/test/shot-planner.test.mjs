@@ -778,3 +778,112 @@ test("30/60 Hz parity — reduced motion and motion switches (strict)", () => {
   assert.ok(cmp.maxDist <= EPS_STRICT);
   assert.ok(cmp.maxTarget <= EPS_STRICT);
 });
+
+// ---- 13. #164 review-fix regressions -----------------------------------------
+
+test("nonfinite/backward t never corrupts the clock high-water mark (#164)", () => {
+  // 10 → NaN → 10.016: the NaN frame must not reset the clock mark to 0,
+  // which would make the next valid frame leap by resumeClampS.
+  const p = createShotPlanner({ seed: 121 });
+  p.plan({ t: 10, candidates: STATIC_CANDIDATES, pose: null });
+  const tAfter10 = p.snapshot().internalT;
+  p.plan({ t: NaN, candidates: STATIC_CANDIDATES, pose: null });
+  p.plan({ t: 10.016, candidates: STATIC_CANDIDATES, pose: null });
+  assert.ok(Math.abs(p.snapshot().internalT - (tAfter10 + 0.016)) < 1e-9,
+    `NaN frame corrupted the clock: internalT ${p.snapshot().internalT}`);
+
+  // 10 → 2 → 10.016: the backward frame must not lower the mark to 2.
+  const q = createShotPlanner({ seed: 121 });
+  q.plan({ t: 10, candidates: STATIC_CANDIDATES, pose: null });
+  const qAfter10 = q.snapshot().internalT;
+  q.plan({ t: 2, candidates: STATIC_CANDIDATES, pose: null });
+  q.plan({ t: 10.016, candidates: STATIC_CANDIDATES, pose: null });
+  assert.ok(Math.abs(q.snapshot().internalT - (qAfter10 + 0.016)) < 1e-9,
+    `backward frame corrupted the clock: internalT ${q.snapshot().internalT}`);
+});
+
+test("snapshot reports the emitted shot identity in full and reduced motion (#164)", () => {
+  // Full motion: entry descriptors keep identity on the nested entry — the
+  // old snapshot read current.shotId and returned undefined for every
+  // hold/arc/follow frame.
+  const { samples } = runGrid({ grid: uniformGrid(0, 40, 60), seed: 121 });
+  for (const { t, shot, snap } of samples) {
+    assert.notEqual(snap.shotId, undefined, `snapshot shotId undefined at t=${t}`);
+    assert.equal(snap.shotId, shot.shotId, `snapshot shotId mismatch at t=${t}`);
+    assert.equal(snap.targetId, shot.targetId, `snapshot targetId mismatch at t=${t}`);
+  }
+  // Reduced motion from t=0: the frozen reduced frame is reported (the old
+  // snapshot saw current === null and returned null).
+  const red = runGrid({ grid: uniformGrid(0, 20, 60), seed: 121, scenario: () => ({ motion: MOTION.REDUCED }) });
+  for (const { t, shot, snap } of red.samples) {
+    assert.equal(snap.shotId, shot.shotId, `reduced snapshot shotId mismatch at t=${t}`);
+    assert.equal(snap.targetId, shot.targetId, `reduced snapshot targetId mismatch at t=${t}`);
+  }
+});
+
+test("#164 review-fix: empty-candidate fallback eases in without a hard cut (reduced motion)", () => {
+  // Subjects far from the origin anchor so the fallback target is unambiguous.
+  const far = [
+    { id: "f0", x: 20, z: 10 },
+    { id: "f1", x: -16, z: 14 },
+  ];
+  const T_GONE = 10; // main reduced ease (ends ~4 s) is settled before this
+  const { samples } = runGrid({
+    grid: uniformGrid(0, 20, 30),
+    seed: 121,
+    scenario: (t) => ({ motion: MOTION.REDUCED, candidates: t >= T_GONE ? [] : far }),
+  });
+  let lastNonEmpty = null;
+  let firstEmpty = null;
+  for (const { t, shot } of samples) {
+    if (t < T_GONE) lastNonEmpty = shot;
+    else if (firstEmpty === null) firstEmpty = shot;
+  }
+  assert.ok(lastNonEmpty && firstEmpty, "expected a framed frame and a fallback frame");
+  assert.equal(firstEmpty.phase, SHOT_PHASE.FALLBACK, "empty candidates must engage the fallback");
+  // Fixed-endpoint ease anchored at the transition: the first fallback frame
+  // stays within one sample of target motion of the last framed pose. The old
+  // per-frame chase snapped the settled subject to the origin anchor the moment
+  // the main ease window elapsed (a ~20-unit cut here).
+  const bound = (1.5 * D.maxTargetSpeed) / 30;
+  const step = Math.max(
+    Math.abs(firstEmpty.target.x - lastNonEmpty.target.x),
+    Math.abs(firstEmpty.target.y - lastNonEmpty.target.y),
+    Math.abs(firstEmpty.target.z - lastNonEmpty.target.z),
+  );
+  assert.ok(step <= bound, `hard cut on empty-candidate transition: step ${step} > ${bound}`);
+  for (const { shot } of samples) {
+    for (const v of [shot.target.x, shot.target.y, shot.target.z, shot.distance]) {
+      assert.ok(Number.isFinite(v), `non-finite fallback value: ${v}`);
+    }
+  }
+});
+
+test("#164 review-fix: bad opts overrides never yield NaN/Infinity poses", () => {
+  // Number(null)/Number("")/Number(false) coerce to 0; a 0 speed divisor made
+  // boundedDuration return Infinity and clampMag(v, 0*Infinity) poison deltas
+  // to NaN. Non-numerics/non-finites must be rejected; speed keys floored.
+  const cases = [
+    ["maxAzSpeed: 0", { maxAzSpeed: 0 }],
+    ["maxElSpeed: 0", { maxElSpeed: 0 }],
+    ["maxDistSpeed: 0", { maxDistSpeed: 0 }],
+    ["maxTargetSpeed: 0", { maxTargetSpeed: 0 }],
+    ["maxAzSpeed: null", { maxAzSpeed: null }],
+    ["maxTargetSpeed: ''", { maxTargetSpeed: "" }],
+    ["maxDistSpeed: false", { maxDistSpeed: false }],
+    ["maxAzSpeed: NaN", { maxAzSpeed: NaN }],
+    ["holdEventS: Infinity", { holdEventS: Infinity }],
+  ];
+  for (const [label, bad] of cases) {
+    const { samples } = runGrid({
+      grid: uniformGrid(0, 120, 30),
+      seed: 121,
+      opts: bad,
+      scenario: () => ({ motion: MOTION.FULL }),
+    });
+    for (const { t, shot } of samples) {
+      const vals = [shot.azimuth, shot.elevation, shot.distance, shot.target.x, shot.target.y, shot.target.z];
+      assert.ok(vals.every((v) => Number.isFinite(v)), `non-finite pose at t=${t} for ${label}: [${vals}]`);
+    }
+  }
+});
