@@ -20,6 +20,7 @@ import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './san
 import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
 import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
+import { createWeatherCoatDriver } from './weather-coats.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep, runClassicPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
@@ -118,6 +119,11 @@ const game = {
   // deterministic: world state = f(seed, themeSpec, ledger). Sandbox terrain
   // reads (sandbox.js) + the renderer resolve it per cell.
   ledger: createWorldLedger(),
+  // Weather lane driver (worm#107): sustained weather writes bounded COAT
+  // marks (and rare storm DAMAGE) into the ledger above; CLEAR weather decays
+  // them back to clean ground. Initialized right after the object (it needs
+  // the ledger reference); see the init line below.
+  weatherCoats: /** @type {any} */ (null),
   // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
   // (bounded), baked into the HIGH_SCORE event when a new best run ends.
   trail: /** @type {{x:number, y:number}[]} */ ([]),
@@ -154,6 +160,12 @@ const game = {
   _replayCfg: "",
   _runConfig: /** @type {any} */ (null),
 };
+
+// Weather lane driver (worm#107): built once against the persistent ledger —
+// it owns only derived state (slot tracker + damage cooldowns); every mark is
+// a normal ledger mutation. Sandbox-only in practice: the ledger targets
+// streamed architecture slots (same gate as the death mutations below).
+game.weatherCoats = createWeatherCoatDriver({ ledger: game.ledger });
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
 const ctx = canvas.getContext("2d");
@@ -945,6 +957,23 @@ function stepGame() {
   // (theme/weather/speed) never reset the run.
   const config = simConfig();
   if (simConfigKey(config) !== game._replayCfg) { resetGame(); return; }
+
+  // Weather-driven surface persistence (worm#107): sustained weather writes
+  // bounded COAT marks (puddles, snow, petals, ash, scorch) — and rare peak
+  // storm DAMAGE — to the World Mutation Ledger around the live focus; CLEAR
+  // weather decays coatings back to clean ground. Theme-weather resolution
+  // happens inside the driver (weatherSupport / weatherHint). Sandbox-only,
+  // like the death mutations: the ledger targets streamed architecture slots.
+  if (game.sandbox && game.weatherCoats) {
+    game.weatherCoats.step({
+      seed: game.seed,
+      themeId: game.env.theme,
+      weather: game.env.weather,
+      arch: game.arch,
+      focus: game.worm[0] || null,
+      strata: sandboxSkin(game.env.theme).groundY || null,
+    });
+  }
 
   let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
