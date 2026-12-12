@@ -887,3 +887,136 @@ test("#164 review-fix: bad opts overrides never yield NaN/Infinity poses", () =>
     }
   }
 });
+
+test("#122 review-fix: live entry eases from the fed-back pose to the wide establishing distance (no false takeover, no cut)", () => {
+  // Blocker 2: entering Observe from the live follow pose must pull back to
+  // the wide establishing distance with a bounded ease — not adopt the viewer
+  // as having taken over (a pause at the old framing) and not snap the target
+  // to the chosen subject on the first frame.
+  const p = createShotPlanner({ seed: D.seed });
+  // The renderer's default follow framing: ~38 deg elevation, 23 units on the
+  // worm head (the review's measured entry pose).
+  let pose = { azimuth: 0.66, elevation: 0.66, distance: 23, target: { x: 3, y: 0.4, z: -2 } };
+  let prev = null;
+  const tBound = (1.5 * D.maxTargetSpeed) / 60;
+  const dBound = (1.5 * D.maxDistSpeed) / 60;
+  for (let k = 0; k <= 10 * 60; k++) {
+    const t = k / 60;
+    const shot = p.plan({ t, aspect: 16 / 9, motion: MOTION.FULL, pose, candidates: STATIC_CANDIDATES });
+    assert.ok(shot.targetId !== null, `no subject tracked at t=${t} — false takeover on live entry`);
+    if (prev) {
+      const step = Math.hypot(shot.target.x - prev.target.x, shot.target.z - prev.target.z);
+      assert.ok(step <= tBound, `target cut at t=${t}: step ${step} > ${tBound}`);
+      assert.ok(Math.abs(shot.distance - prev.distance) <= dBound, `distance cut at t=${t}`);
+    }
+    if (k === 0) {
+      assert.equal(shot.phase, SHOT_PHASE.HOLD, "the opening shot is a hold");
+      assert.ok(Math.abs(shot.distance - 23) < 0.01, `first frame must hold the viewer's distance, got ${shot.distance}`);
+      assert.ok(Math.hypot(shot.target.x - 3, shot.target.z + 2) < 0.01, "first frame must hold the viewer's target");
+    }
+    if (k === 10 * 60) {
+      // The opening hold outlives 10 s (12–22 s), so the pullback has fully
+      // eased: the opening shot is actually wide, not the viewer's distance.
+      assert.equal(shot.phase, SHOT_PHASE.HOLD);
+      assert.ok(Math.abs(shot.distance - D.wideDist) < 0.01, `opening shot must ease to wide, got ${shot.distance} vs ${D.wideDist}`);
+    }
+    prev = poseOf(shot);
+    pose = prev;
+  }
+});
+
+test("#122 review-fix: sub-threshold death reframe eases from the camera's framing, never the snapped subject", () => {
+  // Blocker 3: a respawn under the teleport threshold must reacquire with a
+  // bounded ease that STARTS from the fed-back camera pose. A reframe seeded
+  // from the subject's live position would begin at the respawn point and cut
+  // (or trip takeover adoption) on the first frame.
+  const p = createShotPlanner({ seed: D.seed });
+  let worm = { x: 3, z: -2 };
+  let pose = null;
+  let prev = null;
+  let secondOrigin = null;
+  let firstDone = false;
+  let secondDone = false;
+  const tBound = (1.5 * D.maxTargetSpeed) / 60;
+  for (let k = 0; k <= 12 * 60; k++) {
+    const t = k / 60;
+    if (!firstDone && t >= 3) {
+      // Sub-threshold respawn: 5.83 units, below the 12-unit teleport guard —
+      // the integrity check would read this as ordinary motion.
+      worm = { x: 8, z: 1 };
+      p.reframe("worm");
+      firstDone = true;
+    }
+    if (firstDone && !secondDone && t >= 8) {
+      // Second respawn while the camera tracks the worm: the ease must start
+      // from the camera's framing, not from the snapped live position.
+      secondOrigin = pose;
+      worm = { x: 13, z: 5 }; // 6.4 units — still under the teleport guard
+      p.reframe("worm");
+      secondDone = true;
+    }
+    const shot = p.plan({
+      t, aspect: 16 / 9, motion: MOTION.FULL, pose,
+      candidates: [
+        { id: "worm", x: worm.x, y: 0.4, z: worm.z },
+        { id: "wide", x: 13, y: 0.4, z: -12 },
+      ],
+    });
+    assert.ok(shot.targetId !== null, `no subject tracked at t=${t}`);
+    if (prev) {
+      const step = Math.hypot(shot.target.x - prev.target.x, shot.target.z - prev.target.z);
+      assert.ok(step <= tBound, `target cut at t=${t}: step ${step} > ${tBound}`);
+    }
+    if (secondDone && t <= 8.2) {
+      const jump = Math.hypot(shot.target.x - secondOrigin.target.x, shot.target.z - secondOrigin.target.z);
+      assert.ok(jump <= tBound, `reframe origin snapped to the subject at t=${t}: jump ${jump}`);
+    }
+    prev = poseOf(shot);
+    pose = prev;
+  }
+  assert.equal(p.snapshot().targetId, "worm", "the reframe converges on the respawned worm");
+});
+
+test("#122 review-fix: portrait entry holds the wide cap without a false takeover (out-of-range feed)", () => {
+  // Blockers 1+2 on a phone viewport (390x844, aspect ~0.46): the follow cam
+  // stores logical distance (default 23) and the renderer widens it for the
+  // viewport, so the viewer's actual framing (~72 display) can sit beyond the
+  // planner's finalDistMax cap. The renderer converts to display space at
+  // entry; the planner's reachable range tops out at the cap, so the out-of-
+  // range pose must read as in-range — otherwise the first frame trips the
+  // takeover check, stalls the opening hold in a cooldown, and the shot never
+  // settles at the 60-unit cap the review measured.
+  const p = createShotPlanner({ seed: D.seed });
+  const aspect = 390 / 844;
+  const widen = Math.max(1, D.aspectWidenRef / aspect);
+  // What the fixed renderer feeds at entry: the follow cam's logical 23
+  // converted to display space (23 * 1.45/aspect), target on the worm head.
+  const fed = 23 * Math.max(1, 1.45 / aspect);
+  let pose = { azimuth: 0.66, elevation: 0.66, distance: fed, target: { x: 3, y: 0.4, z: -2 } };
+  let prev = null;
+  const tBound = (1.5 * D.maxTargetSpeed) / 60;
+  const dBound = ((1.5 * D.maxDistSpeed) / 60) * widen; // display-space bound
+  for (let k = 0; k <= Math.round(11.5 * 60); k++) {
+    const t = k / 60;
+    const shot = p.plan({ t, aspect, motion: MOTION.FULL, pose, candidates: STATIC_CANDIDATES });
+    assert.ok(shot.targetId !== null, `no subject tracked at t=${t} — false takeover on portrait entry`);
+    if (prev) {
+      const step = Math.hypot(shot.target.x - prev.target.x, shot.target.z - prev.target.z);
+      assert.ok(step <= tBound, `target cut at t=${t}: step ${step} > ${tBound}`);
+      assert.ok(Math.abs(shot.distance - prev.distance) <= dBound, `distance cut at t=${t}`);
+    }
+    if (k === 0) {
+      assert.equal(shot.phase, SHOT_PHASE.HOLD);
+      // Beyond the cap: the opening hold sits AT the cap (the logical ease
+      // 18.8→32 is invisible in display space — every step clamps to 60).
+      assert.ok(Math.abs(shot.distance - Math.min(fed, D.finalDistMax)) < 0.01,
+        `first frame must hold the capped display distance, got ${shot.distance}`);
+    }
+    if (k === Math.round(11.5 * 60)) {
+      assert.equal(shot.phase, SHOT_PHASE.HOLD);
+      assert.ok(Math.abs(shot.distance - D.finalDistMax) < 0.01, `portrait opening shot must sit at the ${D.finalDistMax} cap, got ${shot.distance}`);
+    }
+    prev = poseOf(shot);
+    pose = prev;
+  }
+});
