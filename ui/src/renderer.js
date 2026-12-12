@@ -4,6 +4,7 @@ import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEA
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
 import { overlayOf, OV } from './chronicle.js';
+import { COAT_CODE } from './world-ledger.js';
 import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -217,7 +218,7 @@ import { createPostFx } from './postfx.js';
       const matSand = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness:0.05 });
       const matSandGlow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const matWindow = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-      const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.24, depthWrite: false, roughness: 0.5, metalness: 0.05 });
+      const matTowerCut = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.13, depthWrite: false, roughness: 0.25, metalness: 0.3 });
       const matCap = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
       const matPlume = new THREE.MeshBasicMaterial({ color: 0x94a3b8, fog: false, transparent: true, opacity: 0.14, depthWrite: false });
       const sandGround = new THREE.InstancedMesh(box, matSand, SAND_N);
@@ -500,15 +501,15 @@ import { createPostFx } from './postfx.js';
         new THREE.Color("#191310"),   // scorch: charred dark
       ];
       const resTintGain = [0, 0.62, 0.85, 0.9, 0.6, 0.88, 0.75];
-      // World Mutation Ledger (worm#106) COAT surface tints — theme-agnostic
-      // surface states, indexed by COAT_CODE (slot 0 = none, never tinted):
+      // World Mutation Ledger (worm#106/107) COAT surface tints — high-contrast
+      // theme-agnostic surface colors indexed by COAT_CODE (slot 0 = none):
       // water / snow / petals / ash / scorch.
       const coatTints = [null,
-        new THREE.Color("#1e3a5f"),   // water: dark reflective pool
-        new THREE.Color("#e8f2fc"),   // snow: fresh white drift
-        new THREE.Color("#f9a8d4"),   // petals: pink drift
-        new THREE.Color("#6b7280"),   // ash: grey dusting
-        new THREE.Color("#27272a"),   // scorch: charred dark
+        new THREE.Color("#2b6cb0"),   // water: reflective wet puddle blue
+        new THREE.Color("#f0f7ff"),   // snow: fresh white drift
+        new THREE.Color("#f9a8d4"),   // petals: sakura pink carpet
+        new THREE.Color("#94a3b8"),   // ash: pale volcanic ash dusting
+        new THREE.Color("#7c2d12"),   // scorch: charred ember crust
       ];
       // Ambient-cue edge state (issue #62): district-ring membership with a
       // hysteresis band. Reset when sandbox mode flips so re-entry never
@@ -629,7 +630,7 @@ import { createPostFx } from './postfx.js';
         sandCapC.set("#dbeafe").lerp(sandCA.set(cpal.grid), 0.22);   // rooftop snow
         // Holographic cutaway tint follows the theme's phase treatment.
         matTowerCut.emissive.set(skin.phase.color);
-        matTowerCut.emissiveIntensity = 0.3;
+        matTowerCut.emissiveIntensity = 0.16;
         let gi = 0;
         let wati = 0;   // worm#55: water slab instances (koi pond basins)
         for (let y = y0; y < y0 + SAND_WIN; y++) {
@@ -678,7 +679,7 @@ import { createPostFx } from './postfx.js';
             const coatCode = sandCoatBuf[gi];
             if (coatCode) {
               const ct = coatTints[coatCode];
-              if (ct) tmpColor.lerp(ct, 0.22 + 0.4 * (sandCoatAmtBuf[gi] / 255));
+              if (ct) tmpColor.lerp(ct, 0.34 + 0.52 * (sandCoatAmtBuf[gi] / 255));
             }
             if (volcanoKitOn) {
               if (band === BAND.WATER) tmpColor.setHex(0x163847);
@@ -1511,39 +1512,38 @@ import { createPostFx } from './postfx.js';
         for (let i = 0; i < worm.length; i++) {
           const s = worm[i];
           if (s.x < x0 - 2 || s.x > x0 + SAND_WIN + 1 || s.y < y0 - 2 || s.y > y0 + SAND_WIN + 1) continue;
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
+          const pad = i === 0 ? 1 : 0;
+          for (let dy = -pad; dy <= pad; dy++) {
+            for (let dx = -pad; dx <= pad; dx++) {
               const t = structCellMap.get((s.x + dx - x0 + 8) * 256 + (s.y + dy - y0 + 8));
               if (t !== undefined && structSlots[t].tall) structCutMark[t] = 1;
             }
           }
         }
         // Camera-to-worm occlusion cutaway: test sightlines from camera to
-        // head + lead body points (worm[0], worm[2], worm[5]).
+        // head + lead body point (worm[0], worm[3]) against actual building bounds.
         const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
         const wLen = worm.length;
         const s0 = worm[0];
-        const s1 = wLen > 2 ? worm[2] : null;
-        const s2 = wLen > 5 ? worm[5] : null;
+        const s1 = wLen > 3 ? worm[3] : null;
         const dx0 = (s0.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (s0.y - cz) - oz;
         const dx1 = s1 ? (s1.x - cx) - ox : 0, dy1 = s1 ? 0.45 - oy : 0, dz1 = s1 ? (s1.y - cz) - oz : 0;
-        const dx2 = s2 ? (s2.x - cx) - ox : 0, dy2 = s2 ? 0.45 - oy : 0, dz2 = s2 ? (s2.y - cz) - oz : 0;
         for (let t = 0; t < structSlotCount; t++) {
           if (structCutMark[t]) continue;
           const st = structSlots[t];
           if (!st.tall) continue;
-          const minX = st.ax - 0.75 - cx, maxX = st.ax + st.fw - 0.25 - cx;
-          const minZ = st.ay - 0.75 - cz, maxZ = st.ay + st.fh - 0.25 - cz;
+          const minX = st.ax - 0.35 - cx, maxX = st.ax + st.fw - 0.65 - cx;
+          const minZ = st.ay - 0.35 - cz, maxZ = st.ay + st.fh - 0.65 - cz;
           const minY = st.gy, maxY = st.gy + st.height;
           if (rayHitsBox(ox, oy, oz, dx0, dy0, dz0, minX, minY, minZ, maxX, maxY, maxZ) ||
-              (s1 && rayHitsBox(ox, oy, oz, dx1, dy1, dz1, minX, minY, minZ, maxX, maxY, maxZ)) ||
-              (s2 && rayHitsBox(ox, oy, oz, dx2, dy2, dz2, minX, minY, minZ, maxX, maxY, maxZ))) {
+              (s1 && rayHitsBox(ox, oy, oz, dx1, dy1, dz1, minX, minY, minZ, maxX, maxY, maxZ))) {
             structCutMark[t] = 1;
           }
         }
       }
 
-      function writeTowerKits() {
+      let sandShakeActive = false;
+      function writeTowerKits(ts = 0) {
         const volcanoKitOn = hasIslandKit();
         if (volcanoKitOn) volcanoKit.buildings(structSlots, structSlotCount, structCutMark, game.seed);
         const skin = sandboxSkin(game.env.theme);
@@ -1551,6 +1551,11 @@ import { createPostFx } from './postfx.js';
         const wCap = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         const capCover = tune && tune.snowCover != null ? tune.snowCover : (wCap.snowCover || 0);
         const capHex = wCap.capColor || null;
+        // Sandbox storm/hurricane building interaction: taller towers shudder
+        // and lean in HURRICANE / STORM gusts, derived from immutable rest
+        // coords so switching weather away snaps every tower back to exact rest.
+        const stormShake = game.env.weather === "HURRICANE" ? 1.0 : game.env.weather === "STORM" ? 0.35 : 0;
+        const tSec = ts * 0.001;
         let bi = 0, ci = 0, pi = 0, si = 0, wi = 0;
         for (let t = 0; t < towerCount; t++) {
           const tw = towerSlots[t];
@@ -1645,12 +1650,26 @@ import { createPostFx } from './postfx.js';
           const nT = Math.max(1, s.tiers | 0);
           const segH = s.height / nT;
           const yaw = s.facade === "spire" ? Math.PI / 4 : 0;
+          // Per-building storm/hurricane shudder + wind lean (upper tiers sway
+          // more than the base; zero when stormShake === 0 or cut away).
+          let shX = 0, shZ = 0, leanX = 0, leanZ = 0;
+          if (stormShake > 0 && !isCut) {
+            const ph = ((s.ax * 73 + s.ay * 151) & 1023) * 0.00614;
+            const gust = 0.55 + 0.45 * Math.sin(tSec * 2.1 + ph);
+            const hf = Math.min(2.2, 0.65 + s.height * 0.11);
+            const amp = stormShake * gust * hf;
+            shX = Math.sin(tSec * 29 + ph * 3.1) * 0.055 * amp;
+            shZ = Math.cos(tSec * 23 + ph * 2.7) * 0.045 * amp;
+            leanX = Math.sin(tSec * 4.5 + ph) * 0.028 * amp;
+            leanZ = Math.cos(tSec * 3.8 + ph * 1.4) * 0.022 * amp;
+          }
           let topY = s.gy;
           for (let k = 0; k < nT; k++) {
             const h = Math.max(0.18, segH * (0.5 + 0.5 * s.taper));
             const setback = 1 - k * 0.16;   // upper tiers step in — tiered silhouette
-            dummy.position.set(ccx - cx, topY + h / 2 - 0.02, ccz - cz);
-            dummy.rotation.set(0, yaw, 0);
+            const tierFrac = (k + 0.5) / nT;
+            dummy.position.set(ccx - cx + shX * tierFrac, topY + h / 2 - 0.02, ccz - cz + shZ * tierFrac);
+            dummy.rotation.set(leanZ * tierFrac, yaw, leanX * tierFrac);
             dummy.scale.set(Math.max(0.1, s.fw * setback * (0.62 + 0.38 * s.taper)), h, Math.max(0.1, s.fh * setback * (0.62 + 0.38 * s.taper)));
             dummy.updateMatrix();
             tmpColor.copy(sandStructBody).multiplyScalar((0.72 + 0.2 * k) * lit * dmg);
@@ -1675,7 +1694,7 @@ import { createPostFx } from './postfx.js';
               const tW = Math.max(0.1, s.fw * setback * (0.62 + 0.38 * s.taper));
               const tD = Math.max(0.1, s.fh * setback * (0.62 + 0.38 * s.taper));
               if (pi < SAND_TOWER_MAX) {
-                dummy.position.set(ccx - cx, topY + h + 0.025, ccz - cz);
+                dummy.position.set(ccx - cx + shX * tierFrac, topY + h + 0.025, ccz - cz + shZ * tierFrac);
                 dummy.rotation.set(0, 0, 0);
                 dummy.scale.set(tW * 1.30, 0.09, tD * 1.30);
                 dummy.updateMatrix();
@@ -1686,7 +1705,7 @@ import { createPostFx } from './postfx.js';
                 pi++;
               }
               if (si < SAND_STRIP_MAX) {
-                dummy.position.set(ccx - cx, topY + h - 0.02, ccz - cz);
+                dummy.position.set(ccx - cx + shX * tierFrac, topY + h - 0.02, ccz - cz + shZ * tierFrac);
                 dummy.rotation.set(0, 0, 0);
                 dummy.scale.set(tW * 1.44, 0.05, tD * 1.44);
                 dummy.updateMatrix();
@@ -1698,20 +1717,27 @@ import { createPostFx } from './postfx.js';
             }
             topY += h;
           }
-          // Weather rooftop blanket on generated Sandbox towers (SNOW/SNOWSTORM
-          // white drifts, PETALS sakura pink blanket, EMBERFALL smoldering ash).
-          if (!isCut && capCover > 0.02 && pi < SAND_TOWER_MAX) {
+          // Weather + World Mutation Ledger rooftop blanket on generated Sandbox
+          // towers: reads BOTH WEATHER_REGISTRY snowCover and the ledger's
+          // persistent COAT (water/snow/petals/ash/scorch), so sustained weather
+          // visibly coats roofs and CLEAR visibly recedes them.
+          const slotCoat = !isCut && game.ledger ? game.ledger.coatAt(game.seed, game.arch, s.ax, s.ay) : null;
+          const coatDepth = slotCoat ? slotCoat.depth : 0;
+          const effectiveCover = Math.max(capCover, coatDepth);
+          if (!isCut && effectiveCover > 0.04 && pi < SAND_TOWER_MAX) {
             const topSetback = 1 - (nT - 1) * 0.16;
-            const capH = 0.06 + capCover * 0.09;
-            dummy.position.set(ccx - cx, topY + capH * 0.5 - 0.01, ccz - cz);
-            dummy.rotation.set(0, yaw, 0);
+            const capH = 0.06 + effectiveCover * 0.12;
+            dummy.position.set(ccx - cx + shX, topY + capH * 0.5 - 0.01, ccz - cz + shZ);
+            dummy.rotation.set(leanZ, yaw, leanX);
             dummy.scale.set(
               Math.max(0.12, s.fw * topSetback * (0.62 + 0.38 * s.taper) * 0.96),
               capH,
               Math.max(0.12, s.fh * topSetback * (0.62 + 0.38 * s.taper) * 0.96));
             dummy.updateMatrix();
             sandCaps.setMatrixAt(pi, dummy.matrix);
-            if (capHex) tmpColor.set(capHex);
+            const coatTint = slotCoat && coatDepth >= capCover ? coatTints[COAT_CODE[slotCoat.surface]] : null;
+            if (coatTint) tmpColor.copy(coatTint);
+            else if (capHex) tmpColor.set(capHex);
             else tmpColor.set("#eef6ff");
             if (s.taper < 1) { tmpColor.multiplyScalar(0.4 + 0.6 * s.taper); tmpColor.lerp(matHorizon.color, 1 - s.taper); }
             sandCaps.setColorAt(pi, tmpColor);
@@ -2292,13 +2318,17 @@ import { createPostFx } from './postfx.js';
         if (sandGardenGlow.instanceColor) sandGardenGlow.instanceColor.needsUpdate = true;
       }
 
-      function updateTowerCutaway() {
+      function updateTowerCutaway(ts = 0) {
         if (!game.sandbox || (towerCount === 0 && structSlotCount === 0)) return;
         computeTowerCutMarks();
         computeStructCutMarks();
-        let changed = false;
-        for (let t = 0; t < towerCount; t++) {
-          if (cutMark[t] !== prevCutMark[t]) { changed = true; break; }
+        const shaking = game.env.weather === "HURRICANE" || game.env.weather === "STORM";
+        let changed = shaking || sandShakeActive;
+        sandShakeActive = shaking;
+        if (!changed) {
+          for (let t = 0; t < towerCount; t++) {
+            if (cutMark[t] !== prevCutMark[t]) { changed = true; break; }
+          }
         }
         if (!changed) {
           for (let t = 0; t < structSlotCount; t++) {
@@ -2308,7 +2338,7 @@ import { createPostFx } from './postfx.js';
         if (!changed) return;
         prevCutMark.set(cutMark);
         prevStructCutMark.set(structCutMark);
-        writeTowerKits();
+        writeTowerKits(ts);
       }
 
       // Steam plumes over street vents near the camera focus — pooled voxel
@@ -4219,7 +4249,7 @@ import { createPostFx } from './postfx.js';
           // decks, vents, pockets), and the tall-structure cutaway + steam
           // plume pools animate over it every frame.
           decorGroup.visible = false;
-          updateTowerCutaway();
+          updateTowerCutaway(ts);
           updateSandPlumes(ts);
           updateSandTrains(ts);
           updateSandTraffic(ts);

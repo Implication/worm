@@ -83,16 +83,16 @@ export const ARCH_REGISTRY = {
     slot: 4,
     salt: 0x1f2e3d4c,
     landmarkPct: 3,
-    structurePct: 65,
+    structurePct: 42,
     basePct: 2,
     structures: [
-      bp("tier-tower", [[2, 2], [2, 3], [3, 2], [3, 3]], 4.0, 9.5, [2, 4], ["strips", "grid"], 5),
-      bp("slab-tower", [[2, 2], [3, 3]], 3.0, 6.5, [2, 3], ["grid"], 3),
-      bp("needle", [[2, 2]], 6.5, 13.5, [4, 6], ["strips"], 2),
-      bp("low-rise", [[2, 2], [3, 2]], 1.4, 2.8, [1, 2], ["grid", "plain"], 4),
+      bp("tier-tower", [[2, 2], [2, 3], [3, 2]], 3.6, 8.2, [2, 4], ["strips", "grid"], 5),
+      bp("slab-tower", [[2, 2], [3, 2]], 2.6, 5.6, [2, 3], ["grid"], 3),
+      bp("needle", [[2, 2]], 5.8, 11.5, [4, 5], ["strips"], 2),
+      bp("low-rise", [[2, 2], [3, 2]], 1.4, 2.6, [1, 2], ["grid", "plain"], 4),
     ],
     landmarks: [
-      bp("data-spire", [[2, 2]], 11.0, 16.0, [4, 5], ["spire"], 1, true),
+      bp("data-spire", [[2, 2]], 9.5, 14.0, [4, 5], ["spire"], 1, true),
     ],
     // Downtown retention set (worm#83): main's hand-built arena skyline
     // (decor/cyber.js tower list) ported to authored placements — fixed
@@ -124,7 +124,7 @@ export const ARCH_REGISTRY = {
       cables: true,
       districts: true,
     },
-    props: { salt: 0x5f3a7c11, pct: 12, mix: [[1, 5], [2, 8], [3, 12]], heightScale: 1.1 },
+    props: { salt: 0x5f3a7c11, pct: 8, mix: [[1, 3], [2, 5], [3, 8]], heightScale: 1.0 },
   },
   // ARCADE — the override contrast: few, wide, SHORT chunky megablocks with a
   // wide totem landmark and slab-heavy props. Same seed as CYBER ⇒ a visibly

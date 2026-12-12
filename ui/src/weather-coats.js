@@ -39,15 +39,15 @@ import { resolveThemeWeather } from "./data.js";
 //   peak        storm-damage eligible (gated: HURRICANE always, STORM only
 //               once sustained >= STORM_PEAK_TICKS)
 export const WEATHER_COAT_PLANS = Object.freeze({
-  RAIN:      Object.freeze({ surface: "water",  rate: 0.05, flood: true }),
-  STORM:     Object.freeze({ surface: "water",  rate: 0.09, flood: true, peak: true }),
-  HURRICANE: Object.freeze({ surface: "water",  rate: 0.12, flood: true, peak: true }),
-  WETFOG:    Object.freeze({ surface: "water",  rate: 0.03, flood: false }),
-  SNOW:      Object.freeze({ surface: "snow",   rate: 0.06, flood: false }),
-  SNOWSTORM: Object.freeze({ surface: "snow",   rate: 0.11, flood: false }),
-  PETALS:    Object.freeze({ surface: "petals", rate: 0.07, flood: false }),
-  ASHFALL:   Object.freeze({ surface: "ash",    rate: 0.07, flood: false }),
-  LAVARAIN:  Object.freeze({ surface: "scorch", rate: 0.08, flood: false }),
+  RAIN:      Object.freeze({ surface: "water",  rate: 0.08, flood: true }),
+  STORM:     Object.freeze({ surface: "water",  rate: 0.14, flood: true, peak: true }),
+  HURRICANE: Object.freeze({ surface: "water",  rate: 0.18, flood: true, peak: true }),
+  WETFOG:    Object.freeze({ surface: "water",  rate: 0.05, flood: false }),
+  SNOW:      Object.freeze({ surface: "snow",   rate: 0.10, flood: false }),
+  SNOWSTORM: Object.freeze({ surface: "snow",   rate: 0.16, flood: false }),
+  PETALS:    Object.freeze({ surface: "petals", rate: 0.10, flood: false }),
+  ASHFALL:   Object.freeze({ surface: "ash",    rate: 0.10, flood: false }),
+  LAVARAIN:  Object.freeze({ surface: "scorch", rate: 0.12, flood: false }),
 });
 
 // Per-surface hash salts: different weathers coat slightly different slot
@@ -60,15 +60,15 @@ const SURFACE_SALT = Object.freeze({
 // Tuning bounds (all pure integers / plain fractions — no wall clock).
 export const COAT_SUSTAIN_TICKS = 2;    // consecutive ticks before a coat starts
 export const COAT_MIN_STEP = 0.08;      // write quantization step (depth units)
-export const COAT_TAKEOVER_RATE = 0.04; // new-surface starting depth over a foreign coat
-export const COAT_CLEAR_DECAY = 0.05;   // depth lost per CLEAR tick (residual-quantized)
-export const COAT_RADIUS_SLOTS = 3;     // candidate window: ±R slots around the focus slot
-export const COAT_DENSITY_PPM = 400;    // part-per-thousand of window slots that receive coats
+export const COAT_TAKEOVER_RATE = 0.06; // new-surface starting depth over a foreign coat
+export const COAT_CLEAR_DECAY = 0.07;   // depth lost per CLEAR tick (residual-quantized)
+export const COAT_RADIUS_SLOTS = 4;     // candidate window: ±R slots around the focus slot
+export const COAT_DENSITY_PPM = 550;    // part-per-thousand of window slots that receive coats
 export const COAT_FLOOD_BONUS = 1.6;    // WATER-band rate multiplier under flood plans
-export const COAT_FLOOD_DAMP = 0.5;     // dry-cell rate multiplier under flood plans
-export const STORM_PEAK_TICKS = 45;     // sustained ticks before STORM counts as "peak"
-export const STORM_DAMAGE_CHANCE = Object.freeze({ hurricane: 0.002, storm: 0.0008 });
-export const STORM_DAMAGE_COOLDOWN = 150; // ticks between DAMAGE on the same slot
+export const COAT_FLOOD_DAMP = 0.65;    // dry-cell rate multiplier under flood plans
+export const STORM_PEAK_TICKS = 25;     // sustained ticks before STORM counts as "peak"
+export const STORM_DAMAGE_CHANCE = Object.freeze({ hurricane: 0.0055, storm: 0.0022 });
+export const STORM_DAMAGE_COOLDOWN = 90;  // ticks between DAMAGE on the same slot
 const STORM_SALT = 0x5ea5d017;
 export const MAX_COAT_APPENDS = 12;     // accumulation write budget per step
 export const MAX_DECAY_APPENDS = 12;    // decay write budget per step
