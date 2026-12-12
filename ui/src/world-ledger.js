@@ -12,7 +12,8 @@
 //   COLLAPSE   flatten a damaged structure back to empty ground
 //   REPAIR     restore a damaged structure to its pristine state
 //   COAT       apply a surface state (water / snow / petals / ash / scorch)
-//              to a slot region — independent of whatever the slot holds
+//              to a slot region — independent of whatever the slot holds.
+//              A depth-0 write is the removal marker (worm#107 weather decay).
 //
 // DETERMINISM CONTRACT (same shape as chronicle.js): world state is a pure
 // function of (seed, themeSpec, ledger). No Math.random, no Date.now inside
@@ -211,7 +212,8 @@ export function normalizeStoredMutation(raw) {
  *   COLLAPSE   the slot's structure is removed entirely (damaged or not;
  *              COAT states survive a collapse — ground is still ground).
  *   REPAIR     restore the pristine tiers/height, damaged = false.
- *   COAT       last write wins on the slot's surface state.
+ *   COAT       last write wins on the slot's surface state; a depth-0 write
+ *              is the removal marker (worm#107 decay) and clears the coat.
  *
  * Authored downtown cores are NOT slot-resolvable (architecture.js placements
  * win before the slot scan), so the fold never touches them by construction.
@@ -287,7 +289,11 @@ export function resolveSlotState(seed, arch, sx, sy, entries) {
     } else if (e.kind === "COAT") {
       const surface = e.data && typeof e.data.surface === "string" ? e.data.surface : null;
       if (!COAT_SURFACES.includes(surface)) continue;
-      coat = { surface, depth: clampUnit(e.data.depth === undefined ? 0.5 : e.data.depth) };
+      const depth = clampUnit(e.data.depth === undefined ? 0.5 : e.data.depth);
+      // worm#107: a depth-0 write is the removal marker — the weather decay
+      // lane clears a slot's surface by folding it back to no-coat. The log
+      // stays append-only; the tombstone simply wins as the last write.
+      coat = depth > 0 ? { surface, depth } : null;
     }
   }
 
