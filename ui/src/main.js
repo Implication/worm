@@ -309,6 +309,9 @@ function applyWorld(patch, showFeedback = true) {
   if (patch.theme && prevTheme !== game.env.theme) {
     refreshArch();
     if (game.sandbox) serverWorldSync.syncNow();
+    // worm#120: drop a live feed focus synchronously on the hop; the
+    // renderer's render() check stays as a same-frame fallback.
+    if (voxel3D && voxel3D.onThemeHop) voxel3D.onThemeHop();
   }
   if (prevObs !== game.env.obstacles) spawnRocks();
   syncFoodCount();
@@ -1072,6 +1075,11 @@ window.__voxelDebug = () => ({
   shake: voxel3D ? voxel3D.shake : 0,
   freeCam: voxel3D ? voxel3D.freeCam : null,
   camDist: voxel3D ? +voxel3D.camDist.toFixed(2) : null,
+  // worm#120: read-only camera ownership + pose probes (frozen snapshots);
+  // cameraOwnerState carries prevOwner / lastEvent.reason / focus / version.
+  cameraOwner: voxel3D ? voxel3D.cameraOwner : null,
+  cameraPose: voxel3D ? voxel3D.cameraPose : null,
+  cameraOwnerState: voxel3D ? voxel3D.cameraOwnerState : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
