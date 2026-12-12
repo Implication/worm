@@ -21,6 +21,7 @@ import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
 import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
 import { createWeatherCoatDriver } from './weather-coats.js';
+import { createWorldDirector } from './world-director.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep, runClassicPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
@@ -146,6 +147,13 @@ const game = {
   ecoEnabled: loadEcoPref(),
   dreamsEnabled: loadDreamsPref(),
   speciesOverride: loadSpeciesPref(),
+  // World Director (worm#108): the autonomous world-evolution clock — built
+  // below against the persistent ledger + chronicle (same pattern as
+  // weatherCoats). directorEnabled is the toggle; directorSpeed is the
+  // fast-forward multiplier on the director's tick clock (dtTicks per step).
+  director: /** @type {ReturnType<typeof createWorldDirector> | null} */ (null),
+  directorEnabled: true,
+  directorSpeed: 1,
   // ---- worm#68: rewindable world chronicle ------------------------------
   // Per-run replay log (headings + beats). Distinct from game.chron above:
   // this is the tick-indexed input record the Timeline Scrubber rewinds.
@@ -166,6 +174,13 @@ const game = {
 // a normal ledger mutation. Sandbox-only in practice: the ledger targets
 // streamed architecture slots (same gate as the death mutations below).
 game.weatherCoats = createWeatherCoatDriver({ ledger: game.ledger });
+
+// World Director (worm#108): the autonomous evolution clock — constructs,
+// repairs, weather fronts, district maturation, with no player-death trigger.
+// Same lane discipline as the coats: every world change is a ledger mutation
+// or a weather front, never raw voxels. The module resyncs on world reseed;
+// game.js owns the weather seam (applyDirectorFront / resolveDirectorFront).
+game.director = createWorldDirector({ ledger: game.ledger, chron: game.chron });
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
 const ctx = canvas.getContext("2d");
@@ -544,6 +559,88 @@ function forceDream(id) {
   const r = sched.force(performance.now(), id);
   if (r.ok) applyDream(r.fired, performance.now(), true);
   return r;
+}
+
+// ---- World Director proposal & weather seam (worm#108) ---------------------
+// A WEATHER_FRONT morphs env.weather — the renderer re-applies weather per
+// frame, so particles/fog/lighting follow automatically; only the HUD pill +
+// toast need syncing here. Spatial proposals (CONSTRUCT/REPAIR/MATURATION)
+// announce themselves with a toast and a 3D particle/ripple burst right at the
+// affected slot so the player actually sees the world evolve.
+function applyDirectorProposal(p) {
+  if (!p) return;
+  if (p.lane === "WEATHER_FRONT") {
+    game.env.weather = p.weather;
+    const pill = document.getElementById("pill-weather");
+    if (pill) pill.textContent = p.weather;
+    showToast(`World Director — ${String(p.weather).toLowerCase()} front rolls in`);
+    return;
+  }
+  const S = (game.arch && game.arch.slot) || 4;
+  const cx = Number.isFinite(p.sx) ? p.sx * S + (S >> 1) : 0;
+  const cy = Number.isFinite(p.sy) ? p.sy * S + (S >> 1) : 0;
+  if (p.lane === "CONSTRUCT" || p.lane === "MATURATION") {
+    const label = p.bp || "structure";
+    showToast(p.lane === "MATURATION"
+      ? `World Director — district matured (${label} @ ${cx},${cy})`
+      : `World Director — built ${label} @ ${cx},${cy}`);
+    if (rendererMode === "3d" && voxel3D && voxel3D.burst) {
+      voxel3D.burst(cx, cy, "#22d3ee", 22, 1.45);
+    }
+  } else if (p.lane === "REPAIR") {
+    showToast(`World Director — repaired structure @ ${cx},${cy}`);
+    if (rendererMode === "3d" && voxel3D && voxel3D.burst) {
+      voxel3D.burst(cx, cy, "#4ade80", 18, 1.25);
+    }
+  }
+}
+function resolveDirectorFront(r) {
+  if (!r || r.lane !== "WEATHER_FRONT") return;
+  if (game.env.weather !== r.weather) return; // superseded — never clobber
+  game.env.weather = r.baseline;
+  const pill = document.getElementById("pill-weather");
+  if (pill) pill.textContent = r.baseline;
+  showToast(`World Director — ${String(r.weather).toLowerCase()} front passes`);
+}
+
+// Probe/demo lane (main.js __directorForce + Living tab Force button): queue
+// one director proposal and step the clock once synchronously.
+function forceDirector(lane) {
+  const dir = game.director;
+  if (!dir) return { ok: false, reason: "no world director" };
+  const r = dir.force(lane);
+  if (!r.ok) return r;
+  const out = dir.step({
+    seed: game.seed,
+    themeId: game.env.theme,
+    weather: game.env.weather,
+    arch: game.arch,
+    focus: game.worm[0] || null,
+    dtTicks: 0,
+    nowMs: Date.now(),
+  });
+  if (out.fired) applyDirectorProposal(out.fired);
+  if (out.resolved) resolveDirectorFront(out.resolved);
+  return { ok: true, queued: true, lane: r.lane, fired: out.fired, resolved: out.resolved, skipped: out.skipped };
+}
+
+// Debug lane (main.js __directorReset): a fresh clock for the same world.
+// An active front on the old clock would strand its weather — restore the
+// baseline through the same match guard the clock uses.
+function resetDirector() {
+  const old = game.director;
+  game.director = createWorldDirector({ ledger: game.ledger, chron: game.chron });
+  const f = old ? old.snapshot().activeFront : null;
+  if (f) resolveDirectorFront({ lane: "WEATHER_FRONT", weather: f.weather, baseline: f.baseline });
+  return game.director.snapshot();
+}
+
+// Toggle lane (main.js __directorToggle): session-level on/off for the
+// autonomous clock (the step gate above; no persisted preference — the
+// default is ON, like eco/dreams).
+function setDirectorEnabled(on) {
+  game.directorEnabled = !!on;
+  return { enabled: game.directorEnabled };
 }
 
 // ---- Independent controls: species, dreams, sandbox NPC ecosystem ----------
@@ -975,6 +1072,27 @@ function stepGame() {
     });
   }
 
+  // World Director (worm#108): the autonomous evolution clock ticks with the
+  // world — constructs, repairs, weather fronts, district maturation — with
+  // no death trigger and no player input. Sandbox-only, like the lanes above.
+  // The module owns determinism (seeded stream + tick clock, dtTicks scaled
+  // by directorSpeed); game.js owns the weather seam: a fired front morphs
+  // env.weather (the renderer re-applies weather per frame), an expired one
+  // restores its baseline through the match guard below.
+  if (game.sandbox && game.director && game.directorEnabled) {
+    const dirRes = game.director.step({
+      seed: game.seed,
+      themeId: game.env.theme,
+      weather: game.env.weather,
+      arch: game.arch,
+      focus: game.worm[0] || null,
+      dtTicks: game.directorSpeed,
+      nowMs: Date.now(),
+    });
+    if (dirRes.fired) applyDirectorProposal(dirRes.fired);
+    if (dirRes.resolved) resolveDirectorFront(dirRes.resolved);
+  }
+
   let sensors = null; // kept for the stuck-guard corpus (worm#45)
   if (game.aiMode) {
     /** @type {number[]} */
@@ -1400,6 +1518,9 @@ newWorldSchedule();
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
   refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval,
+  // worm#108: World Director control seams (main.js debug hooks + headless
+  // probes): force one proposal, reset the clock, toggle the lane.
+  forceDirector, resetDirector, setDirectorEnabled,
   // worm#64: sim primitives + the v2 sensor vector, exported for the
   // headless harvest/benchmark harness (train/harvest_corpus.mjs) and the
   // parity tests (ui/test/autopilot.test.mjs). Pure state reads — no side

@@ -43,6 +43,14 @@ interface Window {
   __dreamClear?: () => any;
   __dreamsToggle?: (on: boolean) => any;
   __dreamsReset?: () => any;
+  // World Director (worm#108): autonomous evolution clock — schedule state +
+  // district report, forced proposal lane, session toggle, speed multiplier,
+  // fresh-clock reset.
+  __director?: () => any;
+  __directorForce?: (lane?: string) => any;
+  __directorToggle?: (on?: boolean) => any;
+  __directorSpeed?: (mult: number) => any;
+  __directorReset?: () => any;
   __speciesSet?: (id: string | null) => any;
   __speciesCycle?: (dir?: number) => any;
   __speciesState?: () => any;

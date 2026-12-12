@@ -4,7 +4,7 @@ import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTR
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, forceDirector, resetDirector, setDirectorEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
@@ -798,11 +798,68 @@ function syncNpcControls() {
   if (ecoBtn) ecoBtn.textContent = `Ecosystem: ${game.ecoEnabled ? "On" : "Off"}`;
   updateEcoStats();
 }
+function syncDirectorControls() {
+  const toggleBtn = document.getElementById("btn-director-toggle");
+  const forceBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-director-force"));
+  const statusEl = document.getElementById("director-status");
+  const speedGroup = document.getElementById("director-speed");
+  if (toggleBtn) toggleBtn.textContent = `Director: ${game.directorEnabled ? "On" : "Off"}`;
+  if (forceBtn) forceBtn.disabled = !game.sandbox;
+  if (speedGroup) {
+    speedGroup.querySelectorAll("[data-dir-speed]").forEach((/** @type {HTMLElement} */ b) => {
+      b.classList.toggle("wc-on", Number(b.dataset.dirSpeed) === game.directorSpeed);
+    });
+  }
+  if (!statusEl) return;
+  if (!game.sandbox) {
+    statusEl.textContent = "director: sandbox-only — enable Sandbox to run";
+  } else if (!game.directorEnabled) {
+    statusEl.textContent = "director: off";
+  } else if (game.director) {
+    const snap = game.director.snapshot();
+    const tickMs = game.env.speed === "TURBO" ? 55 : game.env.speed === "SLOW" ? 150 : 95;
+    const effSpeed = Math.max(0.1, game.directorSpeed || 1);
+    const nextSec = Math.max(0, Math.round((snap.nextInTicks / effSpeed) * tickMs / 1000));
+    const frontTxt = snap.activeFront ? ` · front: ${snap.activeFront.weather}` : "";
+    statusEl.textContent = `director: next ~${nextSec}s (${game.directorSpeed}x) · ${snap.count} fired${frontTxt}`;
+  }
+}
 function syncEcoControls() {
+  syncDirectorControls();
   syncSpeciesControls();
   syncDreamControls();
   syncNpcControls();
 }
+document.getElementById("btn-director-toggle")?.addEventListener("click", () => {
+  const r = setDirectorEnabled(!game.directorEnabled);
+  showToast(r.enabled ? "World Director on — autonomous world evolution active" : "World Director paused");
+  sfx.play("ui");
+  syncDirectorControls();
+});
+document.getElementById("btn-director-force")?.addEventListener("click", () => {
+  if (!game.sandbox) {
+    showToast("Enable Sandbox mode for World Director events");
+    return;
+  }
+  const r = forceDirector();
+  if (!r.ok && "reason" in r && r.reason) showToast(`World Director — ${r.reason}`);
+  else if ("skipped" in r && r.skipped) showToast(`World Director — skipped (${r.skipped})`);
+  sfx.play("ui");
+  updateChroniclePanel();
+  syncDirectorControls();
+});
+document.getElementById("director-speed")?.addEventListener("click", (ev) => {
+  const target = ev.target;
+  const btn = target instanceof Element ? target.closest("[data-dir-speed]") : null;
+  if (!(btn instanceof HTMLElement)) return;
+  const n = Number(btn.dataset.dirSpeed);
+  if (Number.isFinite(n) && n > 0) {
+    game.directorSpeed = n;
+    showToast(`World Director speed: ${n}x`);
+    sfx.play("ui");
+    syncDirectorControls();
+  }
+});
 document.getElementById("btn-species").addEventListener("click", () => {
   const r = cycleSpecies(1);
   if (r.ok) showToast(`${r.label} (${r.pilotBrain}) — ${r.blurb}`);
@@ -1061,6 +1118,25 @@ window.__dreamForce = (id) => { const r = forceDream(id); syncEcoControls(); ret
 window.__dreamClear = () => { const r = clearDream(); syncEcoControls(); return r; };
 window.__dreamsToggle = (on) => { const r = setDreamsEnabled(on); syncEcoControls(); return r; };
 window.__dreamsReset = () => { const r = resetDreams(); syncEcoControls(); return r; };
+
+// World Director hooks (worm#108): inspect + drive the autonomous evolution
+// clock. __director(): schedule state + district report + active front (the
+// determinism/debug seam). __directorForce(lane): queue one proposal and step
+// once so headless drivers see the result synchronously (named lane, or omit
+// for a weighted draw). __directorToggle(): session on/off. __directorSpeed(m):
+// fast-forward multiplier on the tick clock. __directorReset(): fresh clock
+// (an active front restores its baseline through the match guard).
+window.__director = () => (game.director
+  ? { enabled: game.directorEnabled, speed: game.directorSpeed, ...game.director.snapshot() }
+  : null);
+window.__directorForce = (lane) => forceDirector(lane);
+window.__directorToggle = (on) => setDirectorEnabled(on === undefined ? !game.directorEnabled : on);
+window.__directorSpeed = (mult) => {
+  const n = Number(mult);
+  game.directorSpeed = Number.isFinite(n) ? Math.min(16, Math.max(0, n)) : 1;
+  return { speed: game.directorSpeed };
+};
+window.__directorReset = () => resetDirector();
 
 // Species / brain hooks (decoupled from dreams and NPC ecosystem).
 window.__speciesSet = (id) => { const r = setSpecies(id); syncEcoControls(); return r; };

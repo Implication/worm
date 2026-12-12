@@ -127,6 +127,7 @@
     .w-feed-text { color: var(--w-text); font-size: 10.5px; font-family: 'JetBrains Mono', monospace; overflow-wrap: anywhere; }
     .w-feed-row[data-tone="warn"] .w-feed-glyph { color: #f59e0b; }
     .w-feed-row[data-tone="ok"] .w-feed-glyph { color: #4ade80; }
+    .w-feed-row[data-tone="director"] .w-feed-glyph { color: #a78bfa; }
     .w-feed-row[data-tone="gitops"] .w-feed-glyph,
     .w-feed-row[data-tone="dim"] .w-feed-glyph { color: var(--w-dim); }
     .w-feed-empty { color: var(--w-dim); font-size: 10.5px; font-family: 'JetBrains Mono', monospace; }
@@ -599,10 +600,26 @@
           </div>
         </div>
 
-        <!-- TAB 3: Living World (Dreams, Sandbox NPCs, World History & Timeline) -->
+        <!-- TAB 3: Living World (Director, Dreams, Sandbox NPCs, World History & Timeline) -->
         <div role="tabpanel" id="panel-living" aria-labelledby="tab-living" hidden>
           <div class="dock-panel-inner space-y-4">
             <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">World Director</span>
+                <div id="director-speed" class="inline-flex items-center gap-1" role="group" aria-label="World Director clock speed">
+                  <button type="button" data-dir-speed="1" class="wc-btn wc-on" title="Normal world-evolution speed">1x</button>
+                  <button type="button" data-dir-speed="4" class="wc-btn" title="4x faster world evolution">4x</button>
+                  <button type="button" data-dir-speed="8" class="wc-btn" title="8x faster world evolution">8x</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-director-toggle" type="button" class="w-btn" title="Enable or pause autonomous world evolution (Sandbox)">Director: On</button>
+                <button id="btn-director-force" type="button" class="w-btn" title="Trigger a world evolution event right now (build, repair, or weather front)">Force Event</button>
+              </div>
+              <div id="director-status" class="text-[11px] tx-dim font-mono">director: —</div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
               <div class="w-label">Dreams</div>
               <div class="grid grid-cols-2 gap-1.5">
                 <button id="btn-dreams-toggle" type="button" class="w-btn" title="Enable or disable automatic and manual dream sweeps">Dreams: On</button>

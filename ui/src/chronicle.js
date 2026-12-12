@@ -38,13 +38,15 @@
 // ---------------------------------------------------------------------------
 
 /** Typed milestone kinds. Adding a kind = adding it here + a footprint rule
- *  (a kind MAY omit the footprint rule — GitOps feed kinds are read-only). */
-const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT"];
+ *  (a kind MAY omit the footprint rule — the GitOps and World Director feed
+ *  kinds are read-only and stamp no terrain). */
+const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE"];
 
 // Stable numeric salts per kind (mixing material for geometry hashes).
 const KIND_SALT = {
   HIGH_SCORE: 0x485343, CRASH_SITE: 0x435253, STUCK_ESCAPE: 0x535445,
   MERGED_PR: 0x4d5052, LLM_SURGE: 0x4c4c4d, GITOPS_COMMIT: 0x47434d,
+  WORLD_BUILD: 0x574244, WORLD_REPAIR: 0x575250, WORLD_FRONT: 0x574652, WORLD_MATURE: 0x574d54,
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
@@ -150,6 +152,22 @@ function sanitizeData(kind, data) {
         author: str(d.author, 40),
         branch: str(d.branch, 80),
       };
+    case "WORLD_BUILD":
+    case "WORLD_MATURE":
+      // World Director feed rows (worm#108): the mutation itself lives in the
+      // World Mutation Ledger — this payload is display-only lore.
+      return {
+        bp: str(d.bp, 40),
+        district: str(d.district, 16),
+      };
+    case "WORLD_REPAIR":
+      return {
+        district: str(d.district, 16),
+      };
+    case "WORLD_FRONT":
+      return {
+        weather: str(d.weather, 24),
+      };
     default:
       return null;
   }
@@ -244,8 +262,9 @@ function* footprint(ev) {
       break;
     }
     default:
-      // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE:
-      // log + lore / read-only feed only (worm#106 / worm#109) — no terrain.
+      // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE /
+      // WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE: log + lore /
+      // read-only feed only (worm#106 / worm#109 / worm#108) — no terrain.
       break;
   }
 }
@@ -301,6 +320,14 @@ function loreFor(ev) {
       return `${d.tier || "surge"} LLM surge — ${d.workers} workers in flight`;
     case "GITOPS_COMMIT":
       return `commit ${String(d.sha || "").slice(0, 7)} on ${d.branch || "HEAD"} — ${d.message}`.slice(0, 200);
+    case "WORLD_BUILD":
+      return `new construction — ${d.bp || "a structure"} rises in district ${d.district}`.slice(0, 200);
+    case "WORLD_MATURE":
+      return `district maturing — ${d.bp || "a structure"} fills out district ${d.district}`.slice(0, 200);
+    case "WORLD_REPAIR":
+      return `repair — a damaged structure in district ${d.district} is restored`.slice(0, 200);
+    case "WORLD_FRONT":
+      return `weather front — ${d.weather} rolls over the district`.slice(0, 200);
     default:
       return "";
   }

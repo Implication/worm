@@ -9,7 +9,7 @@ import {
 } from "../src/world-feed.js";
 import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
 
-const TONES = ["accent", "warn", "ok", "gitops", "dim"];
+const TONES = ["accent", "warn", "ok", "gitops", "dim", "director"];
 
 /** Minimal event factory mirroring the ChronicleEvent shape (t = ms epoch). */
 function ev(kind, x, y, data = {}, opts = {}) {
@@ -20,6 +20,8 @@ function ev(kind, x, y, data = {}, opts = {}) {
 test("FEED_META covers every chronicle kind with a resolvable tone", () => {
   const kinds = [
     "CRASH_SITE", "HIGH_SCORE", "STUCK_ESCAPE", "LLM_SURGE", "MERGED_PR", "GITOPS_COMMIT",
+    // World Director (worm#108): autonomous evolution rows.
+    "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE",
   ];
   for (const k of kinds) {
     const m = FEED_META[k];
