@@ -866,7 +866,12 @@ export function createShotPlanner(opts = {}) {
   function deviates(cmd, pose) {
     const dAz = Math.abs(shortestAngleDelta(cmd.azimuth, pose.azimuth));
     const dEl = Math.abs(cmd.elevation - pose.elevation);
-    const dDist = Math.abs(cmd.distance - pose.distance);
+    // worm#122: the planner's reachable range is [distMin, finalDistMax] in
+    // display space. A pose beyond the cap (a phone viewer entering from the
+    // follow cam's widened distance) is out of range, not a deviation — the
+    // commanded output already sits at the furthest the planner can reach.
+    const poseDist = clamp(pose.distance, D.distMin, D.finalDistMax);
+    const dDist = Math.abs(cmd.distance - poseDist);
     const dTarget = Math.hypot(cmd.target.x - pose.target.x, cmd.target.z - pose.target.z);
     return dAz > D.takeoverAzRad || dEl > D.takeoverElRad || dDist > D.takeoverDistUnits || dTarget > D.takeoverTargetUnits;
   }
@@ -879,8 +884,10 @@ export function createShotPlanner(opts = {}) {
    * never read from a global. `input` carries: `t` (elapsed seconds, deltas
    * clamped to resumeClampS), `aspect` (viewport width/height), `motion`
    * (MOTION.FULL or MOTION.REDUCED; `prefersReducedMotion: true` is an
-   * alias), `pose` (current/last commanded pose — feedback or takeover) and
-   * `candidates` (stable candidate list).
+   * alias), `pose` (current/last commanded pose in display space — feedback
+   * or takeover; distances outside the planner's [distMin, finalDistMax]
+   * range read as in-range, not as a grab), `candidates` (stable candidate
+   * list).
    * @param {{ t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput, candidates?: CandidateInput[] }} [input]
    * @returns {Shot} Frozen shot descriptor.
    */

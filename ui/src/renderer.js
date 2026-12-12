@@ -5054,6 +5054,8 @@ import { MOTION } from './shot-planner.js';
         // expires or is cancelled.
         if (observeSession.active && camOwnerNow === CAMERA_OWNER.FREE) {
           observeSession.exit(performance.now());
+          // worm#122: display-space cam.dist must not leak into Free Cam.
+          restorePreObservePose();
         }
         if (camOwnerNow === CAMERA_OWNER.FOCUS) {
           const ff = camOwner.focus;
@@ -5151,6 +5153,14 @@ import { MOTION } from './shot-planner.js';
       // worm#122: the viewer's camera pose before Observe, restored on exit so
       // leaving the cinematic hands back the previous zoom/framing.
       let preObservePose = null;
+      function restorePreObservePose() {
+        if (!preObservePose) return;
+        cam.az = preObservePose.az;
+        cam.el = preObservePose.el;
+        cam.dist = preObservePose.dist;
+        cam.target.set(preObservePose.target.x, preObservePose.target.y, preObservePose.target.z);
+        preObservePose = null;
+      }
       applyWorldLook();
       return {
         ready: true, renderer, scene, camera,
@@ -5163,7 +5173,15 @@ import { MOTION } from './shot-planner.js';
         // — taking Free Cam while Observe runs ends the cinematic session
         // (the ownership machine retires the flag; the session follows).
         toggleFreeCam() {
-          if (observeSession.active) observeSession.exit(performance.now());
+          if (observeSession.active) {
+            // worm#122: Free Cam taking over ends the cinematic — retire the
+            // owner, end the session and hand the framing back first: cam.dist
+            // is display-space under Observe, logical for every other owner.
+            const now = performance.now();
+            camOwner.setObserve(false, now);
+            observeSession.exit(now);
+            restorePreObservePose();
+          }
           camOwner.setFree(!camOwner.free, performance.now());
           return camOwner.free;
         },
@@ -5186,18 +5204,20 @@ import { MOTION } from './shot-planner.js';
             };
             observeSession.enter(now);
             camOwner.setObserve(true, now);
+            // worm#122: the planner's pose contract is display space (its
+            // shots are viewport-widened and capped at finalDistMax) while
+            // every other owner keeps cam.dist as logical. Convert once at
+            // entry so the first feedback frame round-trips — a logical feed
+            // clamps through the widen and reads as a takeover on narrow
+            // viewports. applyCameraPose skips its widen under Observe, so
+            // the rendered framing is unchanged by this conversion.
+            cam.dist *= Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
           } else {
             camOwner.setObserve(false, now);
             observeSession.exit(now);
             // worm#122: hand the previous framing back (the planner may have
             // pulled out to its wide cap); head-follow re-aims the target.
-            if (preObservePose) {
-              cam.az = preObservePose.az;
-              cam.el = preObservePose.el;
-              cam.dist = preObservePose.dist;
-              cam.target.set(preObservePose.target.x, preObservePose.target.y, preObservePose.target.z);
-              preObservePose = null;
-            }
+            restorePreObservePose();
           }
           return observeSession.active;
         },
