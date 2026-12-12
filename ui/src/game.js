@@ -16,6 +16,7 @@
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin } from './data.js';
+import { storageKey } from './preview-base.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
@@ -685,27 +686,27 @@ function setDirectorEnabled(on) {
 // (default ON for eco/dreams), feature-detected + quota-guarded.
 
 function loadEcoPref() {
-  try { return localStorage.getItem(ECO_PREF_KEY) !== "0"; } catch { return true; }
+  try { return localStorage.getItem(storageKey(ECO_PREF_KEY)) !== "0"; } catch { return true; }
 }
 function saveEcoPref(on) {
-  try { localStorage.setItem(ECO_PREF_KEY, on ? "1" : "0"); } catch { /* private mode / quota */ }
+  try { localStorage.setItem(storageKey(ECO_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
 }
 function loadDreamsPref() {
-  try { return localStorage.getItem(DREAMS_PREF_KEY) !== "0"; } catch { return true; }
+  try { return localStorage.getItem(storageKey(DREAMS_PREF_KEY)) !== "0"; } catch { return true; }
 }
 function saveDreamsPref(on) {
-  try { localStorage.setItem(DREAMS_PREF_KEY, on ? "1" : "0"); } catch { /* private mode / quota */ }
+  try { localStorage.setItem(storageKey(DREAMS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
 }
 function loadSpeciesPref() {
   try {
-    const id = localStorage.getItem(SPECIES_PREF_KEY);
+    const id = localStorage.getItem(storageKey(SPECIES_PREF_KEY));
     return id && SPECIES_BY_ID[id] ? id : null;
   } catch { return null; }
 }
 function saveSpeciesPref(id) {
   try {
-    if (id) localStorage.setItem(SPECIES_PREF_KEY, id);
-    else localStorage.removeItem(SPECIES_PREF_KEY);
+    if (id) localStorage.setItem(storageKey(SPECIES_PREF_KEY), id);
+    else localStorage.removeItem(storageKey(SPECIES_PREF_KEY));
   } catch { /* private mode / quota */ }
 }
 

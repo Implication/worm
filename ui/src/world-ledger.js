@@ -32,6 +32,7 @@
 // layer is feature-detected and quota-guarded exactly like chronicle.js.
 
 import { hashCell } from "./chronicle.js";
+import { storageKey } from "./preview-base.js";
 import {
   constructPlan,
   defaultArchitecture,
@@ -447,7 +448,7 @@ export function createWorldLedger(opts = {}) {
   (function restore() {
     if (!storage) return;
     try {
-      const raw = storage.getItem(LEDGER_KEY);
+      const raw = storage.getItem(storageKey(LEDGER_KEY));
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return;
@@ -473,7 +474,7 @@ export function createWorldLedger(opts = {}) {
   function persist() {
     if (!storage) return;
     try {
-      storage.setItem(LEDGER_KEY, JSON.stringify(entries));
+      storage.setItem(storageKey(LEDGER_KEY), JSON.stringify(entries));
     } catch (e) {
       // quota exceeded: drop the oldest half and retry once; a still-failing
       // write leaves the session log authoritative (chronicle.js pattern)
@@ -485,7 +486,7 @@ export function createWorldLedger(opts = {}) {
           if (!bySlot.has(key)) bySlot.set(key, []);
           bySlot.get(key).push(m);
         }
-        storage.setItem(LEDGER_KEY, JSON.stringify(entries));
+        storage.setItem(storageKey(LEDGER_KEY), JSON.stringify(entries));
       } catch (e2) {
         // still failing: session-only from here on
       }

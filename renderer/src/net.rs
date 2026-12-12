@@ -56,7 +56,7 @@ pub async fn post_step(sensors: [f32; 8]) -> Result<StepResponse, String> {
     }
     body.push_str("]}");
 
-    let text = post_json("/api/step", &body).await?;
+    let text = post_json("./api/step", &body).await?;
     let v = parse_json(&text).map_err(|e| format!("bad /api/step JSON: {e}"))?;
     let action = v
         .get("action")
@@ -88,7 +88,7 @@ pub async fn post_step(sensors: [f32; 8]) -> Result<StepResponse, String> {
 /// POST /api/director with free text; returns the world patch.
 pub async fn post_director(text: &str) -> Result<DirectorPatch, String> {
     let body = format!("{{\"text\":\"{}\"}}", json_escape(text));
-    let out = post_json("/api/director", &body).await?;
+    let out = post_json("./api/director", &body).await?;
     let v = parse_json(&out).map_err(|e| format!("bad /api/director JSON: {e}"))?;
     Ok(DirectorPatch {
         speed: opt_str(&v, "speed"),

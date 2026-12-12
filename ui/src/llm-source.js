@@ -12,6 +12,7 @@
 
 import { game } from './game.js';
 import { makeEvent } from './chronicle.js';
+import { apiPath } from './preview-base.js';
 
 const POLL_MS = 3500;
 const STATUS_URL = '/llm-status';
@@ -162,7 +163,7 @@ export function onSnapshot(snap) {
 
 async function pollOnce() {
   try {
-    const res = await fetch(`${STATUS_URL}?engine=${engine}`, { cache: 'no-store' });
+    const res = await fetch(apiPath(`${STATUS_URL}?engine=${engine}`), { cache: 'no-store' });
     onSnapshot(await res.json());
   } catch (e) {
     onSnapshot({ ok: false, error: String((e && e.message) || e) });

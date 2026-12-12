@@ -57,7 +57,7 @@
 
       <div class="flex items-center gap-2">
         <span id="engine-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">booting wasm…</span>
-        <a href="/legacy" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">legacy v1 · 2D client</a>
+        <a href="./legacy" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">legacy v1 · 2D client</a>
       </div>
     </div>
   </header>
@@ -268,7 +268,7 @@
        the same /renderer/ path and instantiates it; #[wasm_bindgen(start)]
        then boots the app (GPU init → frame loop). -->
   <script type="module">
-    import init from '/renderer/worm_renderer.js';
+    import init from './renderer/worm_renderer.js';
     init().catch((err) => {
       const el = document.getElementById('fatal-error');
       if (el) {

@@ -11,6 +11,7 @@ import { makeMutation } from './world-ledger.js';
 import { buildFeedEntries } from './world-feed.js';
 import { GITOPS_BRANCH } from './chronicle-gitops.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
+import { storageKey } from './preview-base.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { residentSummary } from './residents.js';
 import { createServerWorldSync } from './server-world.js';
@@ -119,7 +120,7 @@ function setCollapsed(key, collapsed) {
   const apply = collapseState[key];
   if (!apply) return;
   apply(collapsed);
-  try { localStorage.setItem("worm-collapsed-" + key, collapsed ? "1" : "0"); } catch (e) {}
+  try { localStorage.setItem(storageKey("worm-collapsed-" + key), collapsed ? "1" : "0"); } catch (e) {}
   sfx.play("ui");
 }
 function initCollapsibles() {
@@ -138,7 +139,7 @@ function initCollapsibles() {
     if (btn) btn.addEventListener("click", () => setCollapsed(key, true));
     chip.addEventListener("click", () => setCollapsed(key, false));
     let stored = null;
-    try { stored = localStorage.getItem("worm-collapsed-" + key); } catch (e) {}
+    try { stored = localStorage.getItem(storageKey("worm-collapsed-" + key)); } catch (e) {}
     collapseState[key](stored === "1");
   });
 }
@@ -161,7 +162,7 @@ function initDockTabs() {
       toggleBtn.textContent = collapsed ? "Menu ◂" : "Menu ▸";
       toggleBtn.title = collapsed ? "Open side menu" : "Hide side menu for full-screen view";
     }
-    try { localStorage.setItem("worm-dock-collapsed", collapsed ? "1" : "0"); } catch (e) {}
+    try { localStorage.setItem(storageKey("worm-dock-collapsed"), collapsed ? "1" : "0"); } catch (e) {}
     if (!silent) sfx.play("ui");
     requestAnimationFrame(() => resizeCanvas());
   };
@@ -178,7 +179,7 @@ function initDockTabs() {
         if (focusTab) tab.focus();
       }
     }
-    try { localStorage.setItem("worm-dock-tab", tabId); } catch (e) {}
+    try { localStorage.setItem(storageKey("worm-dock-tab"), tabId); } catch (e) {}
     if (dock.classList.contains("dock-collapsed")) setDockCollapsed(false, true);
     if (!silent) sfx.play("ui");
   };
@@ -228,9 +229,9 @@ function initDockTabs() {
   // Default collapsed on narrow mobile viewports so the worm fills the screen on first load
   let savedCollapsed = window.innerWidth < 960;
   try {
-    const t = localStorage.getItem("worm-dock-tab");
+    const t = localStorage.getItem(storageKey("worm-dock-tab"));
     if (t && tabs.some((x) => x.dataset.dockTab === t)) savedTab = t;
-    const c = localStorage.getItem("worm-dock-collapsed");
+    const c = localStorage.getItem(storageKey("worm-dock-collapsed"));
     if (c === "1") savedCollapsed = true;
     else if (c === "0") savedCollapsed = false;
   } catch (e) {}
@@ -255,7 +256,7 @@ function initSectionCollapsibles() {
     };
     if (btn) btn.addEventListener("click", () => setCollapsed(key, !el.classList.contains("w-sec-collapsed")));
     let stored = null;
-    try { stored = localStorage.getItem("worm-collapsed-" + key); } catch (e) {}
+    try { stored = localStorage.getItem(storageKey("worm-collapsed-" + key)); } catch (e) {}
     collapseState[key](stored === "1");
   });
 }
@@ -508,7 +509,7 @@ document.getElementById("btn-freecam").addEventListener("click", () => {
 // Cloud-bank toggle (CYBER-only rig; the renderer gates the theme regardless).
 // Persisted under the same key the renderer reads at init.
 function cloudsPref() {
-  try { return localStorage.getItem("worm-clouds") !== "0"; } catch (e) { return true; }
+  try { return localStorage.getItem(storageKey("worm-clouds")) !== "0"; } catch (e) { return true; }
 }
 function syncCloudsBtn() {
   const b = document.getElementById("btn-clouds");
@@ -542,7 +543,7 @@ if (btnCutaway) {
 document.getElementById("btn-clouds").addEventListener("click", () => {
   sfx.play("ui");
   const on = !cloudsPref();
-  try { localStorage.setItem("worm-clouds", on ? "1" : "0"); } catch (e) { /* private mode */ }
+  try { localStorage.setItem(storageKey("worm-clouds"), on ? "1" : "0"); } catch (e) { /* private mode */ }
   if (voxel3D) voxel3D.setClouds(on);
   syncCloudsBtn();
 });
@@ -562,7 +563,7 @@ document.getElementById("btn-chronicle").addEventListener("click", () => {
   sfx.play("ui");
   const on = !game.chron.isEnabled();
   game.chron.setEnabled(on);
-  try { localStorage.setItem(CHRONICLE_PREF_KEY, on ? "1" : "0"); } catch (e) { /* private mode */ }
+  try { localStorage.setItem(storageKey(CHRONICLE_PREF_KEY), on ? "1" : "0"); } catch (e) { /* private mode */ }
   syncChronicleBtn();
   updateChroniclePanel();
   showToast(on ? "World Scribe on — history layers back in" : "World Scribe off — base world");
