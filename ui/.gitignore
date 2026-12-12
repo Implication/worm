@@ -1,2 +1,4 @@
 node_modules/
 dist/
+# worm#128: visual smoke harness output (contact sheets, manifests) — never commit.
+visual-out/
