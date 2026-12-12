@@ -23,6 +23,7 @@
 // never a push: the server stays headless and stateless between requests.
 
 import { makeEvent } from "./chronicle.js";
+import { apiPath } from "./preview-base.js";
 
 /** Sync cadence while the sandbox is on (ms). */
 export const SERVER_WORLD_SYNC_MS = 60_000;
@@ -212,7 +213,7 @@ export function createServerWorldSync(opts = {}) {
     try {
       const qs = forceJournal ? `seed=${seed}&journal=1` : `seed=${seed}`;
       const resp = await fetchFn(
-        `/api/world/${encodeURIComponent(theme)}?${qs}`,
+        apiPath(`/api/world/${encodeURIComponent(theme)}?${qs}`),
         { headers: { accept: "application/json" } },
       );
       if (!resp || !resp.ok) throw new Error(`HTTP ${resp ? resp.status : "?"}`);

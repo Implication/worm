@@ -33,6 +33,8 @@
 // quota-guarded, the stuck-guard pattern), no three.js, no event bus. Unit
 // tests: ui/test/chronicle.test.mjs.
 
+import { storageKey } from "./preview-base.js";
+
 // ---------------------------------------------------------------------------
 // Event vocabulary
 // ---------------------------------------------------------------------------
@@ -80,7 +82,7 @@ const CHRONICLE_PREF_KEY = "***";
 // degrades to ON. main.js persists flips under the same key.
 function loadPref() {
   try {
-    return typeof localStorage !== "undefined" ? localStorage.getItem(CHRONICLE_PREF_KEY) !== "0" : true;
+    return typeof localStorage !== "undefined" ? localStorage.getItem(storageKey(CHRONICLE_PREF_KEY)) !== "0" : true;
   } catch (e) { return true; }
 }
 
@@ -489,7 +491,7 @@ function createChronicle(opts = {}) {
   function load() {
     if (!storage) return;
     try {
-      const raw = storage.getItem(CHRONICLE_KEY);
+      const raw = storage.getItem(storageKey(CHRONICLE_KEY));
       if (!raw) return;
       const arr = JSON.parse(raw);
       if (!Array.isArray(arr)) return;
@@ -503,7 +505,7 @@ function createChronicle(opts = {}) {
 
   function save() {
     if (!storage) return;
-    try { storage.setItem(CHRONICLE_KEY, JSON.stringify(local)); } catch (e) { /* quota / private mode — in-memory only */ }
+    try { storage.setItem(storageKey(CHRONICLE_KEY), JSON.stringify(local)); } catch (e) { /* quota / private mode — in-memory only */ }
   }
 
   function allEvents() {

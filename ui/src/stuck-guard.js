@@ -30,6 +30,7 @@
 // quota-guarded), no Math.random — headless repro via __stepWorm(n) stays
 // deterministic. Unit tests: ui/test/stuck-guard.test.mjs.
 import { DIRS } from "./data.js";
+import { storageKey } from "./preview-base.js";
 
 /** @typedef {{ x: number, y: number }} Pt */
 /** @typedef {(head: Pt, dir: number, steps: number) => boolean} BlockedFn */
@@ -149,7 +150,7 @@ function loadCorpus() {
   corpusStore.loaded = true;
   try {
     if (typeof localStorage !== "undefined") {
-      const raw = localStorage.getItem(CORPUS_KEY);
+      const raw = localStorage.getItem(storageKey(CORPUS_KEY));
       if (raw) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr)) corpusStore.episodes = arr.slice(-CORPUS_CAP);
@@ -161,7 +162,7 @@ function loadCorpus() {
 function saveCorpus() {
   try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem(CORPUS_KEY, JSON.stringify(corpusStore.episodes));
+      localStorage.setItem(storageKey(CORPUS_KEY), JSON.stringify(corpusStore.episodes));
     }
   } catch (e) { /* quota / private mode — in-memory only */ }
 }

@@ -2,6 +2,7 @@
 import { THEME_REGISTRY, WEATHER_REGISTRY } from './data.js';
 import { SYNTH_PROFILES, EAT_RECIPE } from './audio-profiles.js';
 import { game } from './game.js';
+import { storageKey } from './preview-base.js';
 
 let audioCtx = null;
 let sfxEnabled = true;
@@ -257,7 +258,7 @@ const sfx = {
   loadMix() {
     if (typeof localStorage === "undefined") return;
     try {
-      const raw = localStorage.getItem(MIX_KEY);
+      const raw = localStorage.getItem(storageKey(MIX_KEY));
       if (!raw) return;
       const m = JSON.parse(raw);
       this.masterVol = clampVol(m.master);
@@ -269,7 +270,7 @@ const sfx = {
     try {
       const m = { master: this.masterVol };
       for (const k of MIX_SOURCES) m[k] = this.sourceVol[k];
-      localStorage.setItem(MIX_KEY, JSON.stringify(m));
+      localStorage.setItem(storageKey(MIX_KEY), JSON.stringify(m));
     } catch (e) { /* storage blocked/full -> in-memory only */ }
   },
   volOf(name) {

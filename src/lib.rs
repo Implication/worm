@@ -345,7 +345,7 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 <li><code>curl -X POST HOST/api/prompt -d '{"text":"matrix hacker terminal with food frenzy"}'</code> then <code>curl HOST/api/prompt</code></li>
 <li>Headless living worlds (worm#65): <code>curl HOST/api/world/CYBER</code> &middot; <code>curl 'HOST/api/world/CYBER/stream?wait_ms=1000'</code> &middot; <code>curl HOST/api/world/CYBER?seed=42</code></li>
 </ul>
-<p><a href="/">back to the game</a></p>
+<p><a href="./">back to the game</a></p>
 "#;
 
 /// First numeric value on a `name value` metrics line. The name must be
@@ -828,7 +828,7 @@ fn parse_sensors(v: &serde_json::Value) -> anyhow::Result<[f32; 12]> {
 }
 
 fn with_banner(page: &str) -> String {
-    let banner = r#"<div style="position:fixed;bottom:8px;right:8px;background:#0f172a;color:#22d3ee;border:1px solid #22d3ee;border-radius:8px;padding:4px 10px;font:12px ui-monospace,monospace;z-index:99"><a style="color:#4ade80" href="/api">server brains API</a></div>"#;
+    let banner = r#"<div style="position:fixed;bottom:8px;right:8px;background:#0f172a;color:#22d3ee;border:1px solid #22d3ee;border-radius:8px;padding:4px 10px;font:12px ui-monospace,monospace;z-index:99"><a style="color:#4ade80" href="./api">server brains API</a></div>"#;
     page.replacen("</body>", &format!("{}</body>", banner), 1)
 }
 

@@ -28,6 +28,8 @@ Only queue an approved individual issue with `ready`, no hold and zero open bloc
 
 ## Decisions to preserve
 
+- **PR previews** share `https://worm-preview.alligator-darter.ts.net/pr/<N>/` after the platform cutover. Use relative assets, `apiPath()` for root API paths and `storageKey()` for browser state. Check the directory at `/` for readiness; a build comment alone does not prove deployment.
+
 - The product is `/`: `ui/index.html` and `ui/src/` (JS, Three.js). Spin/WASI serves it; `/rust` is a reference, not a migration target. See [UI guide](ui/AGENTS.md) and [server guide](src/AGENTS.md).
 - Trace camera behavior through `ui/src/main.js`, `spectator.js` and `renderer.js` in that directory. Inspect `feedFocus`, `cam.free` and the final `camera.lookAt` before adding another pose writer. Prefer one control per function.
 - CYBER, GARDEN and VOLCANO set the art standard. Keep the shared core intact, use theme-specific decor and rigs, and verify weather across the visible world. Preserve seeded replay, JS/Rust terrain parity and approved audio. No theme retirement or audio tuning without Dusk's approval.

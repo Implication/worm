@@ -1,6 +1,6 @@
 # Build and publish an ephemeral PR preview image for every open PR so
 # Argo CD's worm-preview ApplicationSet in local-platform-control spins up a
-# live Tailscale preview at https://worm-pr-<N>.alligator-darter.ts.net/.
+# preview at https://worm-preview.alligator-darter.ts.net/pr/<N>/.
 #
 # The worm image is a scratch container holding spin.toml + the compiled
 # wasm32-wasip2 module, run by the wasmtime-spin-v2 runtime class. Preview
@@ -106,9 +106,11 @@ jobs:
           HEAD_SHA: ${{ steps.pr.outputs.sha }}
         run: |
           set -euo pipefail
-          URL="https://worm-pr-${PR_NUM}.alligator-darter.ts.net/"
+          HUB="https://worm-preview.alligator-darter.ts.net/"
+          URL="${HUB}pr/${PR_NUM}/"
           BODY="<!-- worm-preview-comment -->
-          ### Live Worm PR Preview
+          ### Worm PR Preview
+          - [Check deployment status](${HUB})
           - **Preview URL (Tailscale):** ${URL}
           - **Image:** \`ghcr.io/implication/worm-lab-spin:pr-${PR_NUM}-${HEAD_SHA}\`
 

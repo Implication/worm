@@ -60,7 +60,7 @@ cargo rt
 ```text
 PR opened/updated -> preview-worm-image.yaml pushes pr-<N>-<headSha>
                   -> Argo CD worm-preview ApplicationSet (local-platform-control)
-                  -> https://worm-pr-<N>.alligator-darter.ts.net/ (auto-pruned on close)
+                  -> https://worm-preview.alligator-darter.ts.net/pr/<N>/ (auto-pruned on close)
 
 Merge to main     -> build.yaml builds wasm + pushes ghcr.io/implication/worm-lab-spin
                   -> commits pinned sha256 digest to deploy/deployment.yaml

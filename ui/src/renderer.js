@@ -3,6 +3,7 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
+import { storageKey } from './preview-base.js';
 import { overlayOf, OV } from './chronicle.js';
 import { COAT_CODE } from './world-ledger.js';
 import { game, resetGame, resizeCanvas } from './game.js';
@@ -3944,7 +3945,7 @@ import { createPostFx } from './postfx.js';
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
-      try { skyClouds.setCloudsEnabled(localStorage.getItem("worm-clouds") !== "0"); } catch (e) { /* private mode */ }
+      try { skyClouds.setCloudsEnabled(localStorage.getItem(storageKey("worm-clouds")) !== "0"); } catch (e) { /* private mode */ }
 
       function releaseIslandBatches() {
         if (builtDecor !== "VOLCANO") return;
