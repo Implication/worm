@@ -4,7 +4,7 @@ import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTR
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, forceDirector, resetDirector, setDirectorEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
@@ -1061,6 +1061,25 @@ window.__dreamForce = (id) => { const r = forceDream(id); syncEcoControls(); ret
 window.__dreamClear = () => { const r = clearDream(); syncEcoControls(); return r; };
 window.__dreamsToggle = (on) => { const r = setDreamsEnabled(on); syncEcoControls(); return r; };
 window.__dreamsReset = () => { const r = resetDreams(); syncEcoControls(); return r; };
+
+// World Director hooks (worm#108): inspect + drive the autonomous evolution
+// clock. __director(): schedule state + district report + active front (the
+// determinism/debug seam). __directorForce(lane): queue one proposal and step
+// once so headless drivers see the result synchronously (named lane, or omit
+// for a weighted draw). __directorToggle(): session on/off. __directorSpeed(m):
+// fast-forward multiplier on the tick clock. __directorReset(): fresh clock
+// (an active front restores its baseline through the match guard).
+window.__director = () => (game.director
+  ? { enabled: game.directorEnabled, speed: game.directorSpeed, ...game.director.snapshot() }
+  : null);
+window.__directorForce = (lane) => forceDirector(lane);
+window.__directorToggle = (on) => setDirectorEnabled(on === undefined ? !game.directorEnabled : on);
+window.__directorSpeed = (mult) => {
+  const n = Number(mult);
+  game.directorSpeed = Number.isFinite(n) ? Math.min(16, Math.max(0, n)) : 1;
+  return { speed: game.directorSpeed };
+};
+window.__directorReset = () => resetDirector();
 
 // Species / brain hooks (decoupled from dreams and NPC ecosystem).
 window.__speciesSet = (id) => { const r = setSpecies(id); syncEcoControls(); return r; };

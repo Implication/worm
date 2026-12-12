@@ -282,6 +282,12 @@ test("footprints: only HIGH_SCORE stamps terrain — destructive kinds are log+l
     ["GITOPS_COMMIT", 36, 12, { sha: "abc123def456", message: "m", author: "a", branch: "main" }],
     ["STUCK_ESCAPE", -30, -30, { ticks: 120, trigger: "displacement", resolution: "escaped" }],
     ["LLM_SURGE", 18, 27, { tier: "overload", workers: 9, severity: "critical", intensity: 1 }],
+    // World Director (worm#108): autonomous evolution feed rows — the world
+    // change lives in the ledger/weather, the chronicle row is lore only.
+    ["WORLD_BUILD", 37, 12, { bp: "tier-tower", district: "4,3" }],
+    ["WORLD_REPAIR", 38, 12, { district: "4,3" }],
+    ["WORLD_FRONT", 39, 12, { weather: "RAIN" }],
+    ["WORLD_MATURE", 40, 12, { bp: "data-spire", district: "5,3" }],
   ]) {
     const chron = createChronicle({ storage: memStorage() });
     const added = chron.append(ev(kind, x, y, data));

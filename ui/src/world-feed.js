@@ -16,11 +16,12 @@
 // chronicle ⇒ same epoch ⇒ same day numbers on every client — the feed is
 // display-only, so this never touches the (seed, chronicle) ⇒ world contract.
 //
-// Extension point (worm#108 World Director): when autonomous director events
-// (construct / repair / weather fronts / district maturation) land as new
-// chronicle kinds, add a FEED_META row — they render with no other change.
-// Unknown kinds fall back to a generic entry (kind name as label) instead of
-// disappearing from history.
+// Extension point (worm#108 World Director): LANDED — the autonomous director
+// emits WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE chronicle
+// kinds (world-director.js); their FEED_META rows above render them as
+// spatial director-tone entries with no other change. Unknown kinds still
+// fall back to a generic entry (kind name as label) instead of disappearing
+// from history.
 
 import { loreFor } from "./chronicle.js";
 
@@ -49,6 +50,14 @@ export const FEED_META = {
   LLM_SURGE: { label: "LLM Surge", glyph: "▲", tone: "warn" },
   MERGED_PR: { label: "Merged PR", glyph: "▮", tone: "gitops", readOnly: true },
   GITOPS_COMMIT: { label: "Branch Commit", glyph: "▪", tone: "gitops", readOnly: true },
+  // World Director (worm#108): autonomous evolution rows. The world presence
+  // lives in the World Mutation Ledger (build/repair marks) or the weather
+  // system (fronts) — the feed row is the readable record, and stays SPATIAL
+  // like play events so a click focuses the camera on what the world did.
+  WORLD_BUILD: { label: "New Build", glyph: "▦", tone: "director" },
+  WORLD_REPAIR: { label: "Repair", glyph: "✚", tone: "director" },
+  WORLD_FRONT: { label: "Weather Front", glyph: "≋", tone: "director" },
+  WORLD_MATURE: { label: "District Growth", glyph: "✦", tone: "director" },
 };
 
 const FALLBACK_META = { label: "", glyph: "•", tone: "dim" };
