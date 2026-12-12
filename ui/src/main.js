@@ -26,7 +26,13 @@ import { createSpectator, mountSpectatorUI } from './spectator.js';
 // Polls /api/world/:theme while the sandbox is on and hydrates the Living
 // World (ledger + feed); fail-open — no server leaves client-only evolution
 // untouched. Started in boot(); probes: window.__serverWorld/__serverWorldSync.
-const serverWorldSync = createServerWorldSync({ game });
+const serverWorldSync = createServerWorldSync({
+  game,
+  onSync: () => {
+    updateJournalCard();
+    updateChroniclePanel();
+  },
+});
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -299,7 +305,10 @@ function applyWorld(patch, showFeedback = true) {
   // Per-world architecture (worm#83): a theme change re-resolves the
   // generator's spec (theme default + per-world override); the renderer
   // rebuilds the streamed window when the spec object identity changes.
-  if (patch.theme && prevTheme !== game.env.theme) refreshArch();
+  if (patch.theme && prevTheme !== game.env.theme) {
+    refreshArch();
+    if (game.sandbox) serverWorldSync.syncNow();
+  }
   if (prevObs !== game.env.obstacles) spawnRocks();
   syncFoodCount();
   syncWorldUI();
@@ -608,6 +617,79 @@ function updateSandboxStats() {
 let feedRenderedRev = -1;
 /** @type {Record<string, any>[]} */
 let feedEntries = [];
+function updateJournalCard(writing = false) {
+  const authorEl = document.getElementById("journal-author");
+  const textEl = document.getElementById("journal-text");
+  const srcEl = document.getElementById("journal-source");
+  if (!authorEl || !textEl || !srcEl) return;
+  if (writing) {
+    srcEl.textContent = "writing…";
+    return;
+  }
+  const jEntries = serverWorldSync.state.living?.journal?.entries;
+  let latest = Array.isArray(jEntries) && jEntries.length ? jEntries[jEntries.length - 1] : null;
+  if (!latest && game.chron) {
+    const evs = game.chron.events();
+    for (let i = evs.length - 1; i >= 0; i--) {
+      if (evs[i] && evs[i].kind === "WORLD_JOURNAL") {
+        const d = /** @type {Record<string, any>} */ (evs[i].data || {});
+        latest = { author: d.resident || "Resident", archetype: d.archetype || "", text: d.text || "", source: d.source || "" };
+        break;
+      }
+    }
+  }
+  if (!latest) {
+    authorEl.textContent = "No entry yet";
+    textEl.textContent = serverWorldSync.state.error
+      ? `Server sync unavailable (${serverWorldSync.state.error}).`
+      : game.sandbox
+        ? "Waiting for world material — or click Write Entry now."
+        : "Enter Sandbox or click Write Entry to summon today's resident devlog.";
+    srcEl.textContent = serverWorldSync.state.ok ? "ready" : "—";
+    return;
+  }
+  const arch = latest.archetype ? ` · ${latest.archetype}` : "";
+  authorEl.textContent = `📖 ${latest.author || "Resident"}${arch}`;
+  textEl.textContent = latest.text || "";
+  const badge = latest.source === "llm" ? "LLM" : latest.source === "template" ? "TEMPLATE" : "CACHED";
+  srcEl.textContent = latest.day ? `${badge} · day ${latest.day}` : badge;
+}
+
+const btnJournalWrite = document.getElementById("btn-journal-write");
+if (btnJournalWrite) {
+  btnJournalWrite.addEventListener("click", async () => {
+    sfx.play("ui");
+    /** @type {HTMLButtonElement} */ (btnJournalWrite).disabled = true;
+    updateJournalCard(true);
+    try {
+      const st = await serverWorldSync.requestJournal();
+      updateJournalCard(false);
+      if (st.ok && st.living?.journal?.entries?.length) {
+        const last = st.living.journal.entries[st.living.journal.entries.length - 1];
+        showToast(`World Journal (${last.source || "ok"}) — ${last.author}`);
+      } else {
+        showToast(st.error ? `Journal sync failed: ${st.error}` : "No journal entry returned");
+      }
+    } finally {
+      /** @type {HTMLButtonElement} */ (btnJournalWrite).disabled = false;
+    }
+  });
+}
+
+const btnJournalSync = document.getElementById("btn-journal-sync");
+if (btnJournalSync) {
+  btnJournalSync.addEventListener("click", async () => {
+    sfx.play("ui");
+    if (!game.sandbox) {
+      showToast("Sync Now runs in Sandbox — use Write Entry for an instant journal");
+      return;
+    }
+    const st = await serverWorldSync.syncNow();
+    updateJournalCard(false);
+    showToast(st.ok ? `Synced ${st.theme} (ledger +${st.appliedLedger}, feed +${st.appliedFeed})` : `Sync failed: ${st.error || "offline"}`);
+  });
+}
+
 function updateChroniclePanel() {
   const el = document.getElementById("chronicle-stats");
   const feedEl = document.getElementById("world-feed");
@@ -619,6 +701,7 @@ function updateChroniclePanel() {
   feedRenderedRev = rev;
   feedEntries = buildFeedEntries(game.chron.events());
   renderWorldFeed(feedEl);
+  updateJournalCard(false);
 }
 function renderWorldFeed(feedEl) {
   feedEl.textContent = "";

@@ -16,6 +16,7 @@ mod autopilot_selftest;
 mod brains;
 mod weights;
 mod weights_director;
+mod world_journal;
 mod world_sim;
 
 use world_sim::World;
@@ -52,6 +53,30 @@ const UI_BUNDLE: &str = include_str!("../ui/dist/bundle.js");
 /// model drives the worm; "all" (the default) sums in-flight workers.
 const HALOGEN_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8731/metrics";
 const VLLM_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8100/metrics";
+/// worm#112 NPC World Journal upstream: the local inference endpoint already
+/// allowlisted in spin.toml (OpenAI-compatible chat completions). Verified
+/// live 2026-12-12: ~2 s for a 200-token entry with thinking disabled.
+const JOURNAL_LLM_URL: &str = "http://framework.alligator-darter.ts.net:8731/v1/chat/completions";
+/// Model id served on :8731 — documents intent (the endpoint is a
+/// llama.cpp-style server that answers regardless of the id sent).
+const JOURNAL_LLM_MODEL: &str = "halogen-qwen3.8-flash-next";
+
+/// In-flight journal generations keyed "{theme}/{seed}" — a call-level bound
+/// on duplicate LLM work when two snapshot polls for the same world race the
+/// same day. The state-level guard is World::push_journal_entry's day
+/// re-check; this only avoids burning a second inference call.
+static JOURNAL_INFLIGHT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+/// Claim the journal-generation slot for a world key; false when one is
+/// already in flight (the losing request just serves the cached state).
+fn journal_slot_claim(key: &str) -> bool {
+    JOURNAL_INFLIGHT.lock().unwrap().insert(key.to_string())
+}
+
+fn journal_slot_release(key: &str) {
+    JOURNAL_INFLIGHT.lock().unwrap().remove(key);
+}
 /// Director head names + value strings — the /api/director and /api/meta wire
 /// contract; must match the renderer's world_axis! enums exactly.
 const HEADS: [(&str, &[&str]); 9] = [
@@ -459,6 +484,66 @@ async fn save_world(key: &str, checkpoint: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// worm#112: generate one NPC World Journal entry — the local inference
+/// endpoint when it answers, the deterministic template otherwise (the
+/// fallback is an acceptance contract for an offline upstream, never an
+/// error path). Prompt assembly + template logic live in world_journal.rs;
+/// this is the async fetch half.
+async fn generate_journal_entry(
+    facts: &world_journal::JournalFacts,
+    day: u64,
+    wall_now_ms: u64,
+) -> world_journal::JournalEntry {
+    let payload = serde_json::json!({
+        "model": JOURNAL_LLM_MODEL,
+        "messages": [
+            { "role": "system", "content": world_journal::SYSTEM_PROMPT },
+            { "role": "user", "content": world_journal::build_prompt(facts) },
+        ],
+        "max_tokens": world_journal::LLM_MAX_TOKENS,
+        "temperature": world_journal::LLM_TEMPERATURE,
+        "stream": false,
+        // The endpoint reasons by default (reasoning_effort xhigh); a
+        // journal entry needs speed, not deliberation.
+        "chat_template_kwargs": { "enable_thinking": false },
+    });
+    let text = match journal_llm_completion(&payload.to_string()).await {
+        Some(content) => world_journal::sanitize_text(&content),
+        None => None,
+    };
+    let (text, source) = match text {
+        Some(t) => (t, "llm"),
+        None => (world_journal::template_entry(facts), "template"),
+    };
+    world_journal::JournalEntry {
+        day,
+        wall_ms: wall_now_ms,
+        author: facts.author_name.clone(),
+        archetype: facts.author_archetype.clone(),
+        text,
+        source: source.to_string(),
+    }
+}
+
+/// One chat-completions call: `Some(assistant content)` on HTTP 200 with a
+/// parseable `choices[0].message.content`; `None` on any failure (offline,
+/// non-200, malformed body — the caller falls back to the template).
+/// Content-Type is required by the endpoint (verified: 400 without it),
+/// which spin_sdk::http::post cannot set — hence the explicit builder.
+async fn journal_llm_completion(payload: &str) -> Option<String> {
+    let request = http::Request::post(JOURNAL_LLM_URL)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(Full::new(bytes::Bytes::copy_from_slice(payload.as_bytes())))
+        .ok()?;
+    let response = spin_sdk::http::send(request).await.ok()?;
+    if response.status() != http::StatusCode::OK {
+        return None;
+    }
+    let collected = response.into_body().collect().await.ok()?;
+    let body: serde_json::Value = serde_json::from_slice(&collected.to_bytes()).ok()?;
+    body["choices"][0]["message"]["content"].as_str().map(String::from)
+}
+
 /// GET /api/world/:theme — live snapshot of a headless world.
 /// GET /api/world/:theme/stream — spectator feed (?since=<tick>&wait_ms=0..3000).
 ///
@@ -502,6 +587,8 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
     } else {
         0
     };
+    let force_journal = !stream
+        && matches!(query_param(query, "journal"), Some("1" | "true" | "now"));
     let key = format!("{theme}/{seed}");
     let now_ms = monotonic_now_ms();
     let mut persistence = "ok".to_string();
@@ -538,6 +625,26 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
                 World::new(theme, seed, now_ms, wall_now)
             }
         };
+        // worm#112 journal: first-touch generation rides the transient path
+        // too (the world is request-local; no registry lock involved).
+        let plan = if stream {
+            None
+        } else if force_journal {
+            world.journal_plan_forced(wall_now)
+        } else {
+            world.journal_plan(wall_now)
+        };
+        if let Some((day, facts)) = plan {
+            if journal_slot_claim(&key) {
+                let entry = generate_journal_entry(&facts, day, wall_now).await;
+                if force_journal {
+                    world.push_journal_entry_forced(entry);
+                } else {
+                    world.push_journal_entry(entry);
+                }
+                journal_slot_release(&key);
+            }
+        }
         let advanced = recovered_ticks;
         let body = if stream {
             world.stream_view(since, advanced, 0, &persistence)
@@ -582,20 +689,63 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
         }
     }
 
-    // Advance + build + serialize the checkpoint in one tight, await-free
-    // lock scope. The wall anchor is refreshed here so the next request —
-    // possibly on a different instance — measures its downtime correctly.
+    // Advance first (tight, await-free lock scope) so lazy catch-up produces
+    // ledger material BEFORE checking whether a journal entry is due.
+    let mut plan: Option<(u64, world_journal::JournalFacts)> = None;
+    {
+        let mut reg = WORLDS.lock().unwrap();
+        let w = reg.get_mut(&key).expect("registered worlds are never evicted");
+        advanced_total += w.advance_to(monotonic_now_ms());
+        w.wall_ms = wall_now_ms();
+        if !stream {
+            plan = if force_journal {
+                w.journal_plan_forced(w.wall_ms)
+            } else {
+                w.journal_plan(w.wall_ms)
+            };
+        }
+    }
+
+    // worm#112 NPC World Journal: snapshot route only, at most once per
+    // world day (or on explicit `?journal=1`). The bounded inference call
+    // runs outside every lock; the entry is pushed under the snapshot lock
+    // below so this response already carries its feed row.
+    let mut journal_entry: Option<world_journal::JournalEntry> = None;
+    if let Some((day, facts)) = plan {
+        if journal_slot_claim(&key) {
+            journal_entry = Some(generate_journal_entry(&facts, day, wall_now_ms()).await);
+            journal_slot_release(&key);
+        }
+    }
+
+    // Push any new journal entry + build + serialize the checkpoint in one
+    // tight, await-free lock scope. The wall anchor is refreshed here so the
+    // next request — possibly on a different instance — measures downtime
+    // correctly.
     let (body, checkpoint) = {
         let mut reg = WORLDS.lock().unwrap();
         let w = reg.get_mut(&key).expect("registered worlds are never evicted");
         advanced_total += w.advance_to(monotonic_now_ms());
         w.wall_ms = wall_now_ms();
+        // worm#112: push the day's journal entry when still new (another
+        // request/instance may have checkpointed it while the LLM call ran),
+        // or always when explicitly requested via `?journal=1`.
+        let mut journal_pushed = false;
+        if let Some(entry) = journal_entry.take() {
+            if force_journal {
+                w.push_journal_entry_forced(entry);
+                journal_pushed = true;
+            } else if w.living.journal.last_day < entry.day {
+                w.push_journal_entry(entry);
+                journal_pushed = true;
+            }
+        }
         let body = if stream {
             w.stream_view(since, advanced_total, waited_ms, &persistence)
         } else {
             w.snapshot(advanced_total, &persistence)
         };
-        let checkpoint = if advanced_total > 0 { Some(w.to_checkpoint()?) } else { None };
+        let checkpoint = if advanced_total > 0 || journal_pushed { Some(w.to_checkpoint()?) } else { None };
         (body, checkpoint)
     };
     // Persist outside the lock. A failed save degrades this world to

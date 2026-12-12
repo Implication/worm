@@ -62,6 +62,11 @@ export const FEED_META = {
   // x,y anchor is the resident's position, so clicking focuses the camera on
   // where the milestone happened. Log/lore only: never map geometry.
   RESIDENT_MILESTONE: { label: "Resident", glyph: "✦", tone: "ok" },
+  // NPC World Journal (worm#112): the once-daily entry a resident wrote about
+  // the world (server-generated via the local LLM endpoint, KV-cached). The
+  // x,y anchor is the author's position — spatial like the milestones, so a
+  // click focuses the camera on who wrote it. Log/lore only: no geometry.
+  WORLD_JOURNAL: { label: "World Journal", glyph: "📖", tone: "journal" },
 };
 
 const FALLBACK_META = { label: "", glyph: "•", tone: "dim" };

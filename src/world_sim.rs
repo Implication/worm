@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::brains;
+use crate::{brains, world_journal};
 
 /// Checkpoint schema version. Bump on any incompatible state-shape change;
 /// `World::from_checkpoint` rejects others so a stale blob degrades to a
@@ -576,6 +576,9 @@ pub struct FeedRow {
     pub milestone: Option<String>,
     #[serde(default)]
     pub detail: Option<String>,
+    /// Journal entry provenance ("llm" | "template") for WORLD_JOURNAL rows.
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// An active weather front (client director front).
@@ -664,6 +667,12 @@ pub struct LivingWorld {
     pub feed_seq: u64,
     pub coat_cd: u64,
     pub damage_cd: u64,
+    /// NPC World Journal cache (worm#112): the once-per-world-day entry ring
+    /// + cooldown bookkeeping. Additive serde(default) field — pre-#112 v2
+    /// checkpoints parse with a default journal, so no CHECKPOINT_VERSION
+    /// bump is needed.
+    #[serde(default)]
+    pub journal: world_journal::JournalState,
 }
 
 impl LivingWorld {
@@ -693,6 +702,7 @@ impl LivingWorld {
             feed_seq: 0,
             coat_cd: 0,
             damage_cd: 0,
+            journal: Default::default(),
         }
     }
 }
@@ -1400,6 +1410,7 @@ impl World {
             archetype: None,
             milestone: None,
             detail: None,
+            source: None,
         }
     }
 
@@ -1413,6 +1424,160 @@ impl World {
         if self.living.feed.len() > LIVING_FEED_CAP {
             let excess = self.living.feed.len() - LIVING_FEED_CAP;
             self.living.feed.drain(0..excess);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // NPC World Journal (worm#112) — once per world day, server-cached
+    // -------------------------------------------------------------------------
+
+    /// Journal generation plan: `Some((day, facts))` when a new entry is due
+    /// (new world day + cooldown elapsed + the world has material), `None`
+    /// otherwise. The facts are owned copies — safe to carry across the
+    /// lock-free inference await in lib.rs.
+    pub fn journal_plan(&self, wall_now_ms: u64) -> Option<(u64, world_journal::JournalFacts)> {
+        if self.living.residents.is_empty() {
+            return None;
+        }
+        let day = wall_now_ms / world_journal::WORLD_DAY_MS;
+        let has_material = !self.living.ledger.is_empty();
+        if !world_journal::is_due(
+            &self.living.journal,
+            day,
+            wall_now_ms,
+            has_material,
+            world_journal::JOURNAL_COOLDOWN_MS,
+        ) {
+            return None;
+        }
+        let author = &self.living.residents[world_journal::author_index(
+            day,
+            self.living.residents.len(),
+        )];
+        Some((day, self.journal_facts(day, author)))
+    }
+
+    /// On-demand journal plan (explicit user click via `?journal=1`): bypasses
+    /// the once-per-day and ledger-material gates so a player can trigger or
+    /// refresh an entry immediately, rotating through the resident cast.
+    pub fn journal_plan_forced(&self, wall_now_ms: u64) -> Option<(u64, world_journal::JournalFacts)> {
+        if self.living.residents.is_empty() {
+            return None;
+        }
+        let day = wall_now_ms / world_journal::WORLD_DAY_MS;
+        let step = if self.living.journal.last_day == day {
+            day.wrapping_add(self.living.journal.entries.len() as u64)
+        } else {
+            day
+        };
+        let author = &self.living.residents[world_journal::author_index(
+            step,
+            self.living.residents.len(),
+        )];
+        Some((day, self.journal_facts(day, author)))
+    }
+
+    /// Bounded prompt material: recent ledger events + resident states +
+    /// world-wide mark aggregates + the active weather front.
+    fn journal_facts(&self, day: u64, author: &Resident) -> world_journal::JournalFacts {
+        let weather = self
+            .living
+            .director
+            .front
+            .as_ref()
+            .map(|f| f.weather.clone())
+            .unwrap_or_else(|| "CLEAR".to_string());
+        let (mut built, mut damaged, mut coated) = (0u32, 0u32, 0u32);
+        for m in self.living.marks.values() {
+            built += m.built as u32;
+            damaged += m.damaged as u32;
+            coated += m.coat.is_some() as u32;
+        }
+        let events = self
+            .living
+            .ledger
+            .iter()
+            .rev()
+            .take(world_journal::PROMPT_EVENT_CAP)
+            .rev()
+            .map(|e| world_journal::JournalEvent {
+                kind: e.kind.clone(),
+                sx: e.sx,
+                sy: e.sy,
+                surface: e.surface.clone(),
+            })
+            .collect();
+        let residents = self
+            .living
+            .residents
+            .iter()
+            .map(|r| world_journal::JournalResident {
+                name: r.name.clone(),
+                archetype: r.archetype.clone(),
+                mood: r.mood.clone(),
+                state: r.state.clone(),
+                visited: r.visited,
+            })
+            .collect();
+        world_journal::JournalFacts {
+            theme: self.theme.clone(),
+            seed: self.seed,
+            day,
+            tick: self.tick,
+            weather,
+            author_name: author.name.clone(),
+            author_archetype: author.archetype.clone(),
+            built,
+            damaged,
+            coated,
+            events,
+            residents,
+        }
+    }
+
+    /// Commit a generated entry: a WORLD_JOURNAL feed row (author name +
+    /// archetype + the entry text, re-wired as `text` by feed_row_wire) and
+    /// the bounded ring + cooldown bookkeeping. Re-checks the day so two
+    /// instances racing the same world day cannot regress the cache.
+    pub fn push_journal_entry(&mut self, entry: world_journal::JournalEntry) {
+        if self.living.journal.last_day >= entry.day {
+            return; // already written today
+        }
+        self.commit_journal_entry(entry);
+    }
+
+    /// Commit an explicit on-demand journal entry (user clicked Write Entry):
+    /// appends even if today already has an entry, while never regressing
+    /// `last_day`.
+    pub fn push_journal_entry_forced(&mut self, entry: world_journal::JournalEntry) {
+        self.commit_journal_entry(entry);
+    }
+
+    fn commit_journal_entry(&mut self, entry: world_journal::JournalEntry) {
+        let author_pos = self
+            .living
+            .residents
+            .iter()
+            .find(|r| r.name == entry.author)
+            .map(|r| (r.x, r.y))
+            .unwrap_or_else(|| self.living_focus());
+        let mut row = self.feed_row("WORLD_JOURNAL", author_pos.0, author_pos.1);
+        row.wall_ms = entry.wall_ms;
+        row.resident = Some(entry.author.clone());
+        row.archetype = Some(entry.archetype.clone());
+        row.detail = Some(entry.text.clone());
+        row.source = Some(entry.source.clone());
+        self.push_feed(row);
+        self.living.journal.entries.push(entry);
+        if self.living.journal.entries.len() > world_journal::JOURNAL_CAP {
+            let excess = self.living.journal.entries.len() - world_journal::JOURNAL_CAP;
+            self.living.journal.entries.drain(0..excess);
+        }
+        if let Some(newest) = self.living.journal.entries.last() {
+            if newest.day > self.living.journal.last_day {
+                self.living.journal.last_day = newest.day;
+            }
+            self.living.journal.last_wall_ms = newest.wall_ms;
         }
     }
 
@@ -2295,6 +2460,14 @@ impl World {
                 "milestone": r.milestone.clone().unwrap_or_default(),
                 "detail": r.detail.clone().unwrap_or_default(),
             }),
+            // worm#112 NPC World Journal: the entry text rides `detail`
+            // server-side and is re-wired as `text` for the client feed.
+            "WORLD_JOURNAL" => json!({
+                "resident": r.resident.clone().unwrap_or_default(),
+                "archetype": r.archetype.clone().unwrap_or_default(),
+                "text": r.detail.clone().unwrap_or_default(),
+                "source": r.source.clone().unwrap_or_default(),
+            }),
             _ => json!({}),
         };
         json!({
@@ -2369,6 +2542,20 @@ impl World {
             "feed": self.living.feed.iter().map(|r| self.feed_row_wire(r)).collect::<Vec<_>>(),
             "director": self.director_wire(),
             "residents": self.residents_wire(),
+            // worm#112: the cached journal ring (debug + client display);
+            // the live entry also rides the feed as a WORLD_JOURNAL row.
+            "journal": {
+                "last_day": self.living.journal.last_day,
+                "cooldown_ms": world_journal::JOURNAL_COOLDOWN_MS,
+                "entries": self.living.journal.entries.iter().map(|e| json!({
+                    "day": e.day,
+                    "wall_ms": e.wall_ms,
+                    "author": e.author,
+                    "archetype": e.archetype,
+                    "text": e.text,
+                    "source": e.source,
+                })).collect::<Vec<_>>(),
+            },
         })
     }
 
@@ -2947,5 +3134,132 @@ mod tests {
             assert_eq!(fa, fb);
             assert!((0.0..1.0).contains(&fa), "next_f64 out of range: {fa}");
         }
+    }
+
+    // ---- NPC World Journal (worm#112) --------------------------------------
+
+    /// AC1/AC2 (server half): the plan gates on material + world day, the
+    /// committed entry rides the feed + snapshot, and the ring is bounded.
+    #[test]
+    fn journal_plan_gates_on_material_and_world_day() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        let day = 20_000u64;
+        let now = world_journal::WORLD_DAY_MS * day + 5_000;
+        // Fresh world: no mutations yet ⇒ nothing to summarize.
+        assert!(w.journal_plan(now).is_none());
+        for t in 1..=4_000u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        assert!(!w.living.ledger.is_empty());
+        let (plan_day, facts) = w.journal_plan(now).expect("due once material exists");
+        assert_eq!(plan_day, day);
+        assert_eq!(
+            facts.author_name,
+            w.living.residents[world_journal::author_index(day, w.living.residents.len())].name
+        );
+        assert!(!facts.events.is_empty(), "facts carry the ledger");
+        // Commit, then the same day is done and the next day is due again.
+        let text = world_journal::template_entry(&facts);
+        w.push_journal_entry(world_journal::JournalEntry {
+            day: plan_day,
+            wall_ms: now,
+            author: facts.author_name.clone(),
+            archetype: facts.author_archetype.clone(),
+            text,
+            source: "template".to_string(),
+        });
+        assert!(w.journal_plan(now).is_none(), "same day: already written");
+        assert!(w.journal_plan(world_journal::WORLD_DAY_MS * (day + 1)).is_some(), "next day: due");
+    }
+
+    #[test]
+    fn journal_entry_rides_feed_snapshot_and_checkpoint() {
+        let mut w = World::new("GARDEN", 99, 0, 1_000);
+        for t in 1..=2_000u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let (day, facts) = w.journal_plan(world_journal::WORLD_DAY_MS * 20_001 + 7).unwrap();
+        let text = world_journal::template_entry(&facts);
+        w.push_journal_entry(world_journal::JournalEntry {
+            day,
+            wall_ms: world_journal::WORLD_DAY_MS * 20_001 + 7,
+            author: facts.author_name.clone(),
+            archetype: facts.author_archetype.clone(),
+            text: text.clone(),
+            source: "template".to_string(),
+        });
+        // Feed row: author name/archetype + the entry text.
+        let row = w.living.feed.iter().rev().find(|r| r.kind == "WORLD_JOURNAL").expect("journal feed row");
+        assert_eq!(row.resident.as_deref(), Some(facts.author_name.as_str()));
+        assert_eq!(row.archetype.as_deref(), Some(facts.author_archetype.as_str()));
+        assert_eq!(row.detail.as_deref(), Some(text.as_str()));
+        // Snapshot: living.journal ring + the wire row carries `text`.
+        let snap = w.snapshot(0, "ok");
+        let entries = snap["living"]["journal"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["text"].as_str(), Some(text.as_str()));
+        assert_eq!(entries[0]["source"].as_str(), Some("template"));
+        assert_eq!(snap["living"]["journal"]["last_day"], serde_json::json!(day));
+        let wire_row = snap["living"]["feed"].as_array().unwrap().iter()
+            .find(|r| r["kind"] == "WORLD_JOURNAL").expect("wire row");
+        assert_eq!(wire_row["data"]["text"].as_str(), Some(text.as_str()));
+        assert_eq!(wire_row["data"]["resident"].as_str(), Some(facts.author_name.as_str()));
+        // Checkpoint round-trip keeps the journal cache.
+        let cp = w.to_checkpoint().unwrap();
+        let b = World::from_checkpoint(&cp).unwrap();
+        assert_eq!(b.living.journal.entries.len(), 1);
+        assert_eq!(b.living.journal.last_day, day);
+        assert_eq!(b.living.journal.entries[0].text, text);
+    }
+
+    #[test]
+    fn journal_ring_is_bounded_and_never_regresses() {
+        let mut w = World::new("CYBER", 7, 0, 1_000);
+        for t in 1..=500u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let (_, facts) = w.journal_plan(world_journal::WORLD_DAY_MS * 20_000).unwrap();
+        for i in 0..(world_journal::JOURNAL_CAP + 3) {
+            let day = 20_000 + i as u64;
+            w.push_journal_entry(world_journal::JournalEntry {
+                day,
+                wall_ms: world_journal::WORLD_DAY_MS * day,
+                author: facts.author_name.clone(),
+                archetype: facts.author_archetype.clone(),
+                text: format!("entry {i}"),
+                source: "template".to_string(),
+            });
+        }
+        assert_eq!(w.living.journal.entries.len(), world_journal::JOURNAL_CAP);
+        assert_eq!(w.living.journal.entries.last().unwrap().text, format!("entry {}", world_journal::JOURNAL_CAP + 2));
+        assert_eq!(w.living.journal.last_day, 20_000 + world_journal::JOURNAL_CAP as u64 + 2);
+        // A stale (already-written) day is a no-op — the cache never regresses.
+        let before = w.living.journal.clone();
+        w.push_journal_entry(world_journal::JournalEntry {
+            day: 20_001,
+            wall_ms: 0,
+            author: facts.author_name.clone(),
+            archetype: facts.author_archetype.clone(),
+            text: "stale".to_string(),
+            source: "template".to_string(),
+        });
+        assert_eq!(w.living.journal.last_day, before.last_day);
+        assert_eq!(w.living.journal.entries.len(), world_journal::JOURNAL_CAP);
+    }
+
+    /// worm#112 adds LivingWorld.journal as an additive serde(default) field:
+    /// no CHECKPOINT_VERSION bump — live v2 blobs keep parsing (and old
+    /// binaries ignore the new field: no deny_unknown_fields anywhere).
+    #[test]
+    fn pre_112_v2_checkpoint_without_journal_parses() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=500u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let mut blob: serde_json::Value = serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+        blob["living"].as_object_mut().unwrap().remove("journal");
+        let parsed = World::from_checkpoint(&blob.to_string()).expect("pre-#112 v2 blob parses");
+        assert_eq!(parsed.living.journal.entries.len(), 0);
+        assert_eq!(parsed.living.journal.last_day, 0);
     }
 }

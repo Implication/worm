@@ -40,7 +40,7 @@
 /** Typed milestone kinds. Adding a kind = adding it here + a footprint rule
  *  (a kind MAY omit the footprint rule — GitOps, World Director, and Resident
  *  feed kinds are read-only and stamp no terrain). */
-const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE"];
+const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE", "WORLD_JOURNAL"];
 
 // Stable numeric salts per kind (mixing material for geometry hashes).
 const KIND_SALT = {
@@ -48,6 +48,7 @@ const KIND_SALT = {
   MERGED_PR: 0x4d5052, LLM_SURGE: 0x4c4c4d, GITOPS_COMMIT: 0x47434d,
   WORLD_BUILD: 0x574244, WORLD_REPAIR: 0x575250, WORLD_FRONT: 0x574652, WORLD_MATURE: 0x574d54,
   RESIDENT_MILESTONE: 0x524553, // "RES"
+  WORLD_JOURNAL: 0x574a4c, // "WJL"
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
@@ -179,6 +180,16 @@ function sanitizeData(kind, data) {
         milestone: str(d.milestone, 24),
         detail: str(d.detail, 120),
       };
+    case "WORLD_JOURNAL":
+      // NPC World Journal (worm#112): the once-daily entry a resident wrote
+      // about the world (server-generated, KV-cached). Log + feed only — the
+      // x,y anchor is the author's position (camera focus), nothing else.
+      return {
+        resident: str(d.resident, 40),
+        archetype: str(d.archetype, 16),
+        text: str(d.text, 240),
+        source: str(d.source, 8),
+      };
     default:
       return null;
   }
@@ -275,7 +286,8 @@ function* footprint(ev) {
     default:
       // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE /
       // WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE /
-      // RESIDENT_MILESTONE: log + lore / read-only feed only — no terrain.
+      // RESIDENT_MILESTONE / WORLD_JOURNAL: log + lore / read-only feed only
+      // — no terrain.
       break;
   }
 }
@@ -341,6 +353,8 @@ function loreFor(ev) {
       return `weather front — ${d.weather} rolls over the district`.slice(0, 200);
     case "RESIDENT_MILESTONE":
       return `${d.resident || "a resident"} — ${d.detail || "lives on"}`.slice(0, 200);
+    case "WORLD_JOURNAL":
+      return `${d.resident || "a resident"} writes: ${d.text || "the day passes"}`.slice(0, 300);
     default:
       return "";
   }
