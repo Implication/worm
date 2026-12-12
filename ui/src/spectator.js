@@ -1,4 +1,4 @@
-// Spectator free-roam + cross-world hopping (worm#68).
+// Spectator free-roam + cross-world hopping (worm#68) + Observe (worm#122).
 //
 // The issue's second work item: "Freely hop between evolving worlds (CYBER,
 // GARDEN, VOLCANO, HALLOWEEN) in spectator Free Cam without interrupting the
@@ -6,13 +6,22 @@
 // hop only swaps the world's presentation (theme), which applyWorld already
 // applies live, so the worm never pauses to change worlds.
 //
-// Free Cam itself already exists in the renderer (voxel3D.toggleFreeCam); this
-// module adds the spectator affordance: a toggle that detaches the camera and a
-// world-hopper across the four named worlds, plus cycle-to-next for keyboard /
-// gamepad roaming.
+// Since worm#122 the spectator's camera mode is Observe: one entry/exit in
+// this control group runs the seeded cinematic shot sequence (wide hold →
+// lateral arc → follow) through the renderer's camera-ownership machine —
+// not a second Free Cam. The camera action itself is wired by the app
+// (onToggle → voxel3D.setObserve), so this module stays pure: the controller
+// only owns the active flag, the world roster and the hops. External state
+// changes (Escape, Free Cam taking over, 2D fallback) reconcile through
+// setActive(), which never fires hooks — the viewer's own toggle stays the
+// only path that reports.
 //
-// The controller (createSpectator) is pure — no DOM — so ui/test/spectator.test.
-// mjs exercises it against a fake game. mountSpectatorUI is the DOM layer.
+// The controller (createSpectator) is pure — no DOM — so ui/test/spectator.
+// test.mjs exercises it against a fake game. mountSpectatorUI is the DOM
+// layer: it builds the world-hopper buttons from the roster, keeps their
+// active state in sync with the live theme, reconciles the Observe flag with
+// the renderer, and gates the toggle with clear feedback where Observe is
+// unsupported (2D fallback).
 
 /** The four evolving worlds the spectator can hop between (issue-named). */
 export const SPECTATOR_WORLDS = ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"];
@@ -22,7 +31,6 @@ export const SPECTATOR_WORLDS = ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"];
  * @param {{
  *   onHop?: (theme: string) => void,
  *   onToggle?: (active: boolean) => void,
- *   enableFreeCam?: () => void,
  * }} [hooks]
  */
 export function createSpectator(game, hooks = {}) {
@@ -33,11 +41,26 @@ export function createSpectator(game, hooks = {}) {
     worlds: () => SPECTATOR_WORLDS.slice(),
     current: () => game.env.theme,
 
-    /** Toggle spectator mode; entering it detaches the camera (Free Cam on). */
+    /**
+     * Toggle spectator Observe. The camera action (entering/leaving the
+     * cinematic session) is the app's onToggle hook — the controller never
+     * touches the camera or the AI/pilot state directly.
+     */
     toggle() {
       active = !active;
-      if (active && hooks.enableFreeCam) hooks.enableFreeCam();
       if (hooks.onToggle) hooks.onToggle(active);
+      return active;
+    },
+
+    /**
+     * Reconcile the flag with an external source of truth (the renderer's
+     * Observe state) without firing hooks: Escape exits, Free Cam taking
+     * over, and the 2D fallback all end Observe outside the button path.
+     * @param {boolean} next
+     * @returns {boolean} the resulting active state
+     */
+    setActive(next) {
+      active = !!next;
       return active;
     },
 
@@ -63,13 +86,21 @@ export function createSpectator(game, hooks = {}) {
 
 /**
  * Wire the spectator controller to the HUD. Builds the world-hopper buttons
- * from the roster and keeps their active state in sync with the live theme.
+ * from the roster, keeps their active state in sync with the live theme, and
+ * reconciles the Observe toggle with the renderer's state.
  * Returns { refresh, dispose }.
  * @param {ReturnType<typeof createSpectator>} spectator
  * @param {any} game
  * @param {Document} [root]
+ * @param {{
+ *   readObserve?: () => boolean,
+ *   observeSupported?: () => boolean,
+ * }} [opts] readObserve: the renderer's authoritative Observe state (the
+ * toggle reconciles to it every refresh); observeSupported: false marks the
+ * toggle unsupported (2D fallback) — dimmed, aria-disabled, and the app's
+ * onToggle hook reports why.
  */
-export function mountSpectatorUI(spectator, game, root = document) {
+export function mountSpectatorUI(spectator, game, root = document, opts = {}) {
   const host = root.getElementById("spectator-worlds");
   const toggleBtn = root.getElementById("btn-spectator");
 
@@ -98,20 +129,33 @@ export function mountSpectatorUI(spectator, game, root = document) {
       const on = b.dataset.world === cur;
       b.classList.toggle("wc-on", on);
     }
+    // Reconcile with the renderer before painting: Escape, Free Cam taking
+    // over and the 2D fallback all end Observe outside the button path.
+    if (opts.readObserve) spectator.setActive(opts.readObserve());
+    const supported = opts.observeSupported ? !!opts.observeSupported() : true;
     if (toggleBtn) {
-      toggleBtn.textContent = spectator.active ? "Spectate: On" : "Spectate: Off";
+      toggleBtn.textContent = spectator.active ? "Observe: On" : "Observe: Off";
       toggleBtn.className = spectator.active ? "w-btn w-btn-primary" : "w-btn";
+      toggleBtn.setAttribute("aria-disabled", supported ? "false" : "true");
+      toggleBtn.title = supported
+        ? "Cinematic Observe — seeded wide/arc/follow shots; drag or scroll to take over, Esc to exit"
+        : "Observe needs the 3D voxel renderer — unavailable in 2D";
+      toggleBtn.classList.toggle("opacity-50", !supported);
+      toggleBtn.classList.toggle("cursor-not-allowed", !supported);
     }
   }
 
   if (toggleBtn) {
+    // Clicks always reach the controller; the app's onToggle hook owns the
+    // 2D rejection (revert + toast) so the feedback lives in one place.
     toggleBtn.addEventListener("click", () => {
       spectator.toggle();
       refresh();
     });
   }
 
-  // Theme can also change from the world controls / voice — keep the hopper lit.
+  // Theme can also change from the world controls / voice — keep the hopper
+  // lit, and keep the Observe flag reconciled with the renderer.
   const timer = setInterval(refresh, 400);
   refresh();
 

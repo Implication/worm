@@ -6,26 +6,37 @@
 //   focus  — a timed Living World Feed focus owns the target until its TTL
 //            expires or user input cancels it; automatic framing is suspended.
 //   free   — Free Cam / spectator: the user owns the pose; no automatic writes.
+//   observe — the worm#122 cinematic Observe session: a seeded shot planner
+//            commands the pose through the renderer's single pose application
+//            (the session itself is DOM-free and lives in observe.js). User
+//            drag/wheel/touch still yield immediately — the planner adopts a
+//            deviating input pose verbatim (takeover), so Observe never
+//            fights the player.
 //
 // User drag/zoom/reset wins immediately over a live focus. A theme hop drops
-// any live focus so a stale target is never restored after the hop. Every
-// transition records { owner, prevOwner, reason, t } so probes (and the #121
-// shot planner) can see who handed off to whom and why.
+// any live focus so a stale target is never restored after the hop. Free Cam
+// and Observe are mutually exclusive camera states: turning one on retires
+// the other, while a live feed focus outranks both until it expires or is
+// cancelled — afterwards the retired-by-focus owner resumes. Every transition
+// records { owner, prevOwner, reason, t } so probes (and the #121 shot
+// planner) can see who handed off to whom and why.
 //
 // Pure module: no DOM, no timers, no clock reads — callers inject `now` (the
 // renderer passes its high-resolution frame timestamp; tests pass synthetic
 // time), which keeps replay deterministic.
 
-/** The three camera owners; exactly one owns any frame. */
+/** The four camera owners; exactly one owns any frame. */
 export const CAMERA_OWNER = Object.freeze({
   FOLLOW: "follow",
   FOCUS: "focus",
   FREE: "free",
+  OBSERVE: "observe",
 });
 
 /**
  * Transition reasons. The cancel-shaped values say why a focus lost
- * ownership; FEED_FOCUS says why focus took it.
+ * ownership; FEED_FOCUS says why focus took it. OBSERVE covers both
+ * directions of the Observe toggle (like FREE_CAM for Free Cam).
  */
 export const CAMERA_REASON = Object.freeze({
   FEED_FOCUS: "feed-focus",   // timed feed focus took ownership
@@ -33,6 +44,7 @@ export const CAMERA_REASON = Object.freeze({
   USER_ZOOM: "user-zoom",       // wheel zoom
   RESET: "reset",               // dblclick view reset
   FREE_CAM: "free-cam",         // Free Cam toggled on/off
+  OBSERVE: "observe",           // Observe session entered/exited (worm#122)
   THEME_HOP: "theme-hop",       // world hop dropped a stale focus
   EXPIRED: "expired",           // feed-focus TTL reached
 });
@@ -63,6 +75,7 @@ export const CAMERA_REASON = Object.freeze({
  *   owner: string,
  *   prevOwner: string|null,
  *   free: boolean,
+ *   observe: boolean,
  *   focus: CameraFocus|null,
  *   lastEvent: CameraTransitionEvent|null,
  *   version: number,
@@ -70,6 +83,7 @@ export const CAMERA_REASON = Object.freeze({
  *   userInput: (reason: string, now: number) => boolean,
  *   focusCell: (x: number, z: number, ms: number, now: number) => boolean,
  *   setFree: (on: boolean, now: number) => string,
+ *   setObserve: (on: boolean, now: number) => string,
  *   themeHop: (now: number) => boolean,
  *   frame: (now: number) => string,
  *   snapshot: () => Object,
@@ -79,9 +93,20 @@ export function createCameraOwner() {
   /** @type {string} */ let owner = CAMERA_OWNER.FOLLOW;
   /** @type {string|null} */ let prevOwner = null;
   /** @type {boolean} */ let free = false;
+  /** @type {boolean} */ let observe = false; // worm#122: cinematic session owns the pose
   /** @type {CameraFocus|null} */ let focus = null;
   /** @type {CameraTransitionEvent|null} */ let lastEvent = null;
   /** @type {number} */ let version = 0;
+
+  /**
+   * Owner implied by the mode flags once a focus slot is gone: Observe and
+   * Free Cam are mutually exclusive (the setters retire the other flag), so
+   * observe wins the check and free falls back to head-follow.
+   * @returns {string}
+   */
+  function modeOwner() {
+    return observe ? CAMERA_OWNER.OBSERVE : free ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW;
+  }
 
   /**
    * Record one ownership transition.
@@ -97,7 +122,7 @@ export function createCameraOwner() {
   }
 
   /**
-   * Drop the focus slot and recompute the owner from the free-cam flag.
+   * Drop the focus slot and recompute the owner from the mode flags.
    * @param {string} reason
    * @param {number} now
    * @returns {boolean} true when a focus slot was dropped
@@ -105,7 +130,7 @@ export function createCameraOwner() {
   function dropFocus(reason, now) {
     if (!focus) return false;
     focus = null;
-    record(free ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW, reason, now);
+    record(modeOwner(), reason, now);
     return true;
   }
 
@@ -119,7 +144,7 @@ export function createCameraOwner() {
   function expireIfDead(now) {
     if (focus && now >= focus.until) {
       focus = null;
-      record(free ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW, CAMERA_REASON.EXPIRED, now);
+      record(modeOwner(), CAMERA_REASON.EXPIRED, now);
     }
   }
 
@@ -127,6 +152,7 @@ export function createCameraOwner() {
     get owner() { return owner; },
     get prevOwner() { return prevOwner; },
     get free() { return free; },
+    get observe() { return observe; },
     /** Read-only copy of the focus slot (null when none is set). */
     get focus() { return focus ? Object.freeze({ x: focus.x, z: focus.z, until: focus.until }) : null; },
     /** Most recent transition (null before the first one). */
@@ -149,7 +175,8 @@ export function createCameraOwner() {
     /**
      * Timed feed focus: suspends automatic framing until `ms` elapses unless
      * cancelled. Replaces any previous focus (single slot). Callers must pass
-     * finite coordinates.
+     * finite coordinates. A live focus outranks both Free Cam and Observe;
+     * when it expires or is cancelled the mode flags decide who resumes.
      * @param {number} x
      * @param {number} z
      * @param {number} ms focus duration (clamped at zero; non-finite collapses
@@ -165,20 +192,45 @@ export function createCameraOwner() {
     },
 
     /**
-     * Free Cam toggle. Entering cancels any focus (free cam owns the pose);
-     * leaving reattaches head-follow. A same-value toggle is a no-op unless a
-     * live feed focus is set — then it re-asserts this ownership and cancels
-     * the focus, so re-toggling Free Cam always wins over a transient focus.
+     * Free Cam toggle. Entering cancels any focus (free cam owns the pose)
+     * and retires a live Observe session — the user asked for manual control
+     * (worm#122 mutual exclusion). Leaving reattaches head-follow. A
+     * same-value toggle is a no-op unless a live feed focus is set — then it
+     * re-asserts this ownership and cancels the focus, so re-toggling Free
+     * Cam always wins over a transient focus.
      * @param {boolean} on
      * @param {number} now
      * @returns {string} the resulting owner
      */
     setFree(on, now) {
       const next = !!on;
-      if (next === free && !focus) return owner;
+      if (next === free && !focus && !(next && observe)) return owner;
+      if (next) observe = false; // Free Cam wins over Observe; the session follows via the renderer
       free = next;
       focus = null;
       record(next ? CAMERA_OWNER.FREE : CAMERA_OWNER.FOLLOW, CAMERA_REASON.FREE_CAM, now);
+      return owner;
+    },
+
+    /**
+     * Observe toggle (worm#122). Entering clears Free Cam and any transient
+     * feed focus and hands the pose to the cinematic session; leaving
+     * reattaches head-follow. Turning Observe off while it is already off is
+     * a silent no-op — it never touches a live feed focus. Re-asserting a
+     * live Observe over a transient focus reclaims ownership, mirroring the
+     * Free Cam rule.
+     * @param {boolean} on
+     * @param {number} now
+     * @returns {string} the resulting owner
+     */
+    setObserve(on, now) {
+      const next = !!on;
+      if (!next && !observe) return owner;
+      if (next && observe && !focus) return owner;
+      observe = next;
+      if (next) free = false; // one camera state at a time
+      focus = null;
+      record(next ? CAMERA_OWNER.OBSERVE : CAMERA_OWNER.FOLLOW, CAMERA_REASON.OBSERVE, now);
       return owner;
     },
 
@@ -208,6 +260,7 @@ export function createCameraOwner() {
         owner,
         prevOwner,
         free,
+        observe,
         focus: focus ? Object.freeze({ x: focus.x, z: focus.z, until: focus.until }) : null,
         lastEvent,
         version,

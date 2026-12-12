@@ -20,9 +20,9 @@ const T0 = 1000; // synthetic clock origin
 test("owner and reason vocabularies are frozen and complete", () => {
   assert.ok(Object.isFrozen(CAMERA_OWNER));
   assert.ok(Object.isFrozen(CAMERA_REASON));
-  assert.deepEqual(Object.values(CAMERA_OWNER).sort(), ["focus", "follow", "free"]);
+  assert.deepEqual(Object.values(CAMERA_OWNER).sort(), ["focus", "follow", "free", "observe"]);
   assert.deepEqual(Object.values(CAMERA_REASON).sort(), [
-    "expired", "feed-focus", "free-cam", "reset", "theme-hop", "user-pointer", "user-zoom",
+    "expired", "feed-focus", "free-cam", "observe", "reset", "theme-hop", "user-pointer", "user-zoom",
   ]);
 });
 
@@ -31,6 +31,7 @@ test("initial state is head-follow with no focus and no events", () => {
   assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
   assert.equal(c.prevOwner, null);
   assert.equal(c.free, false);
+  assert.equal(c.observe, false);
   assert.equal(c.focus, null);
   assert.equal(c.lastEvent, null);
   assert.equal(c.version, 0);
@@ -170,6 +171,134 @@ test("re-asserting Free Cam while a feed focus is live cancels the focus and rec
   assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
   assert.equal(c.lastEvent.reason, CAMERA_REASON.FREE_CAM);
   assert.equal(c.frame(T0 + 3), CAMERA_OWNER.FREE);
+});
+
+// ---- Observe (worm#122): the fourth owner, mutually exclusive with Free Cam
+
+test("observe enter/exit: hand-off from follow, reason recorded, exit reattaches follow", () => {
+  const c = createCameraOwner();
+  assert.equal(c.setObserve(true, T0), CAMERA_OWNER.OBSERVE);
+  assert.equal(c.observe, true);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOLLOW);
+  assert.deepEqual(c.lastEvent, { owner: "observe", prevOwner: "follow", reason: "observe", t: T0 });
+  assert.equal(c.version, 1);
+  assert.equal(c.frame(T0 + 1), CAMERA_OWNER.OBSERVE, "observe owns the frame");
+  assert.equal(c.setObserve(false, T0 + 2), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.observe, false);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.OBSERVE);
+  assert.equal(c.frame(T0 + 3), CAMERA_OWNER.FOLLOW);
+});
+
+test("observe enter clears Free Cam; Free Cam enter clears Observe — one camera state at a time", () => {
+  const c = createCameraOwner();
+  c.setFree(true, T0);
+  assert.equal(c.owner, CAMERA_OWNER.FREE);
+  assert.equal(c.setObserve(true, T0 + 1), CAMERA_OWNER.OBSERVE);
+  assert.equal(c.free, false, "entering Observe retires Free Cam");
+  assert.equal(c.observe, true);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FREE);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.OBSERVE);
+  // and the other direction: taking Free Cam during Observe wins (user asked
+  // for manual control), reason free-cam — the session follows via the renderer
+  assert.equal(c.setFree(true, T0 + 2), CAMERA_OWNER.FREE);
+  assert.equal(c.observe, false, "Free Cam retires Observe");
+  assert.equal(c.free, true);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.FREE_CAM);
+  assert.equal(c.frame(T0 + 3), CAMERA_OWNER.FREE);
+});
+
+test("a live feed focus outranks observe; expiry or cancel returns to observe, not follow", () => {
+  const c = createCameraOwner();
+  c.setObserve(true, T0);
+  c.focusCell(9, 9, 1000, T0 + 1);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.observe, true, "observe stays armed under a transient focus");
+  assert.equal(c.frame(T0 + 2), CAMERA_OWNER.FOCUS, "live focus owns the frame even in observe");
+  // user input cancels the focus → the cinematic resumes
+  assert.equal(c.userInput(CAMERA_REASON.USER_POINTER, T0 + 3), true);
+  assert.equal(c.owner, CAMERA_OWNER.OBSERVE, "cancel under observe returns to observe");
+  assert.equal(c.focus, null);
+  assert.equal(c.frame(T0 + 4), CAMERA_OWNER.OBSERVE);
+  // TTL expiry takes the same path
+  c.focusCell(1, 1, 100, T0 + 5);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.frame(T0 + 200), CAMERA_OWNER.OBSERVE, "expiry under observe returns to observe");
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
+});
+
+test("observe enter cancels a live feed focus (single camera state)", () => {
+  const c = createCameraOwner();
+  c.focusCell(3, 3, 5000, T0);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.setObserve(true, T0 + 1), CAMERA_OWNER.OBSERVE);
+  assert.equal(c.focus, null, "entering Observe cancels any feed focus");
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.OBSERVE);
+});
+
+test("observe off while already off is a silent no-op — it never touches a live focus", () => {
+  const c = createCameraOwner();
+  assert.equal(c.setObserve(false, T0), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.version, 0);
+  c.focusCell(2, 2, 5000, T0 + 1);
+  assert.equal(c.setObserve(false, T0 + 2), CAMERA_OWNER.FOCUS, "focus untouched by an off-while-off call");
+  assert.deepEqual(c.focus, { x: 2, z: 2, until: T0 + 5001 });
+  const v = c.version;
+  assert.equal(c.setObserve(false, T0 + 3), CAMERA_OWNER.FOCUS);
+  assert.equal(c.version, v, "no phantom transition");
+});
+
+test("re-asserting Observe over a live feed focus reclaims ownership (mirrors Free Cam)", () => {
+  const c = createCameraOwner();
+  c.setObserve(true, T0);
+  c.focusCell(5, 5, 5000, T0 + 1);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.observe, true);
+  assert.equal(c.setObserve(true, T0 + 2), CAMERA_OWNER.OBSERVE);
+  assert.equal(c.focus, null, "re-toggling Observe wins over a transient focus");
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.OBSERVE);
+  assert.equal(c.frame(T0 + 3), CAMERA_OWNER.OBSERVE);
+});
+
+test("theme hop under observe drops a stale focus and the cinematic resumes", () => {
+  const c = createCameraOwner();
+  c.setObserve(true, T0);
+  c.focusCell(12, -8, 60000, T0 + 1);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.themeHop(T0 + 2), true);
+  assert.equal(c.owner, CAMERA_OWNER.OBSERVE, "the hop drops the focus; observe resumes");
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.THEME_HOP);
+  assert.equal(c.focus, null);
+  // a hop without a live focus is a silent no-op — observe keeps owning
+  const v = c.version;
+  assert.equal(c.themeHop(T0 + 3), false);
+  assert.equal(c.version, v);
+  assert.equal(c.owner, CAMERA_OWNER.OBSERVE);
+});
+
+test("user input without a focus under observe is a silent no-op — observe keeps owning", () => {
+  const c = createCameraOwner();
+  c.setObserve(true, T0);
+  const v = c.version;
+  assert.equal(c.userInput(CAMERA_REASON.USER_POINTER, T0 + 1), false);
+  assert.equal(c.version, v, "no focus to cancel — no transition recorded");
+  assert.equal(c.owner, CAMERA_OWNER.OBSERVE);
+  assert.equal(c.frame(T0 + 2), CAMERA_OWNER.OBSERVE);
+});
+
+test("snapshot exposes the observe flag alongside owner/free/focus", () => {
+  const c = createCameraOwner();
+  c.setObserve(true, T0);
+  const snap = c.snapshot();
+  assert.equal(snap.owner, "observe");
+  assert.equal(snap.observe, true);
+  assert.equal(snap.free, false);
+  assert.ok(Object.isFrozen(snap));
+  c.setFree(true, T0 + 1);
+  const snap2 = c.snapshot();
+  assert.equal(snap2.observe, false);
+  assert.equal(snap2.free, true);
 });
 
 test("feed focus outranks free cam while live; cancelling it returns to free, not follow", () => {

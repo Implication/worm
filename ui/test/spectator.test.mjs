@@ -1,10 +1,13 @@
-// Spectator controller tests (worm#68).
+// Spectator controller tests (worm#68 / worm#122).
 //
-// Work item 2: "Freely hop between evolving worlds (CYBER, GARDEN, VOLCANO,
-// HALLOWEEN) in spectator Free Cam without interrupting the living simulation."
-// These tests pin the world roster, the Free-Cam-on-enter behavior, and the
-// hop/cycle logic. The hop is a presentation swap (onHop -> applyWorld in the
-// app), so the living simulation is never paused to change worlds.
+// Work item 2 (worm#68): "Freely hop between evolving worlds (CYBER, GARDEN,
+// VOLCANO, HALLOWEEN) in spectator Free Cam without interrupting the living
+// simulation." Work item 1 (worm#122): one Observe entry/exit in the existing
+// spectator control group — the camera action lives in the app's onToggle
+// hook (renderer wiring), so the controller stays pure: it owns the active
+// flag, the roster and the hops, and reconciles external state via setActive
+// without firing hooks. The hop is a presentation swap (onHop -> applyWorld
+// in the app), so the living simulation is never paused to change worlds.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSpectator, SPECTATOR_WORLDS } from "../src/spectator.js";
@@ -13,22 +16,39 @@ test("the spectator roster is exactly the four issue-named worlds", () => {
   assert.deepEqual(SPECTATOR_WORLDS, ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"]);
 });
 
-test("toggle activates spectator and enables Free Cam on enter (once)", () => {
+test("toggle reports Observe enter/exit through onToggle and never touches the camera itself", () => {
   const game = { env: { theme: "CYBER" } };
-  let freeCamCalls = 0;
   const events = [];
   const s = createSpectator(game, {
-    enableFreeCam: () => { freeCamCalls++; },
     onToggle: (a) => events.push(a),
   });
   assert.equal(s.active, false);
   assert.equal(s.toggle(), true);
   assert.equal(s.active, true);
-  assert.equal(freeCamCalls, 1, "entering spectator detaches the camera");
-  assert.deepEqual(events, [true]);
+  assert.deepEqual(events, [true], "entering reports once");
   assert.equal(s.toggle(), false);
-  assert.equal(freeCamCalls, 1, "leaving does not re-toggle the camera");
-  assert.deepEqual(events, [true, false]);
+  assert.equal(s.active, false);
+  assert.deepEqual(events, [true, false], "leaving reports once");
+  // The controller has no camera hook at all: the app wires the Observe
+  // session (voxel3D.setObserve) in its onToggle implementation.
+  assert.equal("enableFreeCam" in s, false);
+});
+
+test("setActive reconciles with the renderer without firing hooks", () => {
+  const game = { env: { theme: "CYBER" } };
+  const events = [];
+  const s = createSpectator(game, { onToggle: (a) => events.push(a) });
+  // Escape / Free Cam takeover / 2D fallback all end Observe outside the
+  // button path — reconciliation must be silent.
+  assert.equal(s.setActive(true), true);
+  assert.equal(s.active, true);
+  assert.deepEqual(events, [], "reconciliation never reports");
+  assert.equal(s.setActive(false), false);
+  assert.equal(s.active, false);
+  assert.deepEqual(events, []);
+  // and the flag still works as a plain toggle afterwards
+  assert.equal(s.toggle(), true);
+  assert.deepEqual(events, [true]);
 });
 
 test("hop switches world via onHop; rejects themes outside the roster", () => {

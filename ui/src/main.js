@@ -503,10 +503,22 @@ function syncFreeCamBtn() {
   b.textContent = on ? "Free Cam: On" : "Free Cam: Off";
   b.className = on ? "w-btn w-btn-primary" : "w-btn";
 }
+// worm#122: Free Cam entering ends an active Observe session outside the
+// button path — reconcile the spectator controller immediately so the next
+// Observe click is never consumed by a stale flag (setObserve's want===active
+// guard would swallow it and the toast would lie). The 400 ms poll inside
+// mountSpectatorUI stays as the backstop for every other external change.
+function reconcileSpectator() {
+  if (spectatorCtl && voxel3D) {
+    spectatorCtl.setActive(!!voxel3D.observe);
+    if (spectatorUI) spectatorUI.refresh();
+  }
+}
 document.getElementById("btn-freecam").addEventListener("click", () => {
   sfx.play("ui");
   if (voxel3D) voxel3D.toggleFreeCam();
   syncFreeCamBtn();
+  reconcileSpectator();
 });
 
 // Cloud-bank toggle (CYBER-only rig; the renderer gates the theme regardless).
@@ -1037,8 +1049,16 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
+  // worm#122: Escape deliberately exits Observe (the viewer asked to stop
+  // watching). It routes through the controller's own toggle so the exit is
+  // reported like any other exit (toast, button state). Free Cam keeps its
+  // own toggle ("c") — Escape never touches it.
+  if (e.key === "Escape" && spectatorCtl && spectatorCtl.active) {
+    spectatorCtl.toggle();
+    return;
+  }
   if ((e.key === "c" || e.key === "C") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-    if (voxel3D) { voxel3D.toggleFreeCam(); syncFreeCamBtn(); }
+    if (voxel3D) { voxel3D.toggleFreeCam(); syncFreeCamBtn(); reconcileSpectator(); }
     return;
   }
   const map = { ArrowRight: 0, d: 0, D: 0, ArrowDown: 1, s: 1, S: 1, ArrowLeft: 2, a: 2, A: 2, ArrowUp: 3, w: 3, W: 3 };
@@ -1080,6 +1100,9 @@ window.__voxelDebug = () => ({
   cameraOwner: voxel3D ? voxel3D.cameraOwner : null,
   cameraPose: voxel3D ? voxel3D.cameraPose : null,
   cameraOwnerState: voxel3D ? voxel3D.cameraOwnerState : null,
+  // worm#122: read-only Observe probe — active/owner/lastEvent/events trace +
+  // planner state (shotId/phase/targetId/motion/internalT) + live pose.
+  observe: voxel3D && voxel3D.observeDebug ? voxel3D.observeDebug() : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
@@ -1333,16 +1356,24 @@ window.__ecoState = () => ({
 // species/brains, home slots, routine states, moods, milestone counters.
 window.__residents = () => residentSummary(game.residents);
 
-// ---- Timeline Scrubber + Free-Cam spectator (worm#68) ---------------------
+// ---- Timeline Scrubber + Observe spectator (worm#68 / worm#122) -----------
 // The scrubber rewinds this run's replay log — a deterministic re-simulation
 // from the seed + recorded headings, so every Tick N reproduces exactly. The
 // spectator hops between evolving worlds (CYBER / GARDEN / VOLCANO /
-// HALLOWEEN) in Free Cam WITHOUT pausing the living simulation: a hop swaps
+// HALLOWEEN) WITHOUT pausing the living simulation: a hop swaps
 // theme/chrome only (presentation), so the run and its replay log keep stepping
-// uninterrupted. This is worm#68's per-run replay + hop UI; World Scribe's
-// persistent chronicle panel (updateChroniclePanel) is a separate system.
+// uninterrupted. Since worm#122 the spectator's camera mode is Observe: one
+// entry/exit in this control group runs the seeded cinematic shot sequence
+// (wide hold → lateral arc → follow) through the renderer's camera-ownership
+// machine; user drag/wheel/touch take over immediately, and Free Cam remains
+// a separate manual control. This is worm#68's per-run replay + hop UI; World
+// Scribe's persistent chronicle panel (updateChroniclePanel) is a separate
+// system.
 let scrubberUI = null;
 let spectatorUI = null;
+// worm#122: set by mountTimelineUI; the Escape handler exits Observe through
+// the controller's own toggle (the only path that reports to the viewer).
+let spectatorCtl = null;
 function mountTimelineUI() {
   const scrubber = createScrubber(game, {
     // Snap the 3D camera/segments so a scrub jump doesn't lerp across worlds.
@@ -1354,10 +1385,48 @@ function mountTimelineUI() {
     // simConfigKey in game.js), so the run keeps stepping and replay
     // determinism is untouched — the spectator never interrupts the sim.
     onHop: (theme) => { applyWorld({ theme }); if (spectatorUI) spectatorUI.refresh(); },
-    enableFreeCam: () => { if (voxel3D && !voxel3D.freeCam) { voxel3D.toggleFreeCam(); syncFreeCamBtn(); } },
-    onToggle: (active) => { sfx.play("ui"); showToast(active ? "Spectator mode — Free Cam on, hop worlds below" : "Spectator off — camera reattached"); },
+    // worm#122: the spectator's camera mode is Observe — one entry/exit in
+    // this control group runs the seeded cinematic shot sequence through the
+    // renderer's camera-ownership machine. Free Cam stays a separate manual
+    // control (btn-freecam / "c"); entering Observe clears it, and the AI/pilot
+    // state is never touched — observing is not a control mode.
+    onToggle: (active) => {
+      sfx.play("ui");
+      if (active && !(rendererMode === "3d" && voxel3D)) {
+        // 2D fallback has no cinematic camera: revert and explain (the button
+        // is dimmed for the same reason).
+        spectator.setActive(false);
+        if (spectatorUI) spectatorUI.refresh();
+        showToast("Observe needs the 3D voxel renderer — unavailable in 2D");
+        return;
+      }
+      const before = voxel3D ? voxel3D.observe : false;
+      if (voxel3D) voxel3D.setObserve(active);
+      const after = voxel3D ? voxel3D.observe : false;
+      syncFreeCamBtn(); // Observe entry clears Free Cam — keep both buttons honest
+      // The Escape path reaches onToggle without the button's own click
+      // refresh — repaint the Observe button now so every toggle path reports
+      // state immediately (the 400 ms poll stays as the reconciliation
+      // backstop for external changes).
+      if (spectatorUI) spectatorUI.refresh();
+      // Report real transitions only: a click consumed by a session state
+      // that already changed (external exit reconciled a tick late) must not
+      // toast — the viewer hears about what actually happened to the camera.
+      if (after !== before) {
+        showToast(active
+          ? "Observe on — seeded wide/arc/follow shots; drag or scroll to take over, Esc to exit"
+          : "Observe off — camera reattached to the worm");
+      }
+    },
   });
-  spectatorUI = mountSpectatorUI(spectator, game);
+  spectatorCtl = spectator;
+  spectatorUI = mountSpectatorUI(spectator, game, document, {
+    // Reconcile the button with the renderer's authoritative Observe state:
+    // Escape, Free Cam taking over and the 2D fallback all end Observe
+    // outside the button path.
+    readObserve: () => !!(rendererMode === "3d" && voxel3D && voxel3D.observe),
+    observeSupported: () => rendererMode === "3d" && !!voxel3D,
+  });
   // Expose for the headless e2e harness + debug hooks.
   window.__scrubber = scrubber;
   window.__spectator = spectator;

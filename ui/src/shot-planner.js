@@ -50,6 +50,7 @@ import { createRng } from "./rng.js";
  * @typedef {{ id: string, x: number, y?: number, z: number }} CandidateInput
  * @typedef {{ azimuth: number, elevation: number, distance: number, target: { x: number, y?: number, z: number } }} PoseInput
  * @typedef {{ shotId: string, phase: ShotPhase, targetId: string | null, target: { x: number, y: number, z: number }, azimuth: number, elevation: number, distance: number }} Shot
+ * @typedef {{ version: number, internalT: number, wallT: number, shotId: string | null, phase: ShotPhase | null, motion: string, targetId: string | null, attempts: number, lastSelectedId: string | null, trackedId: string | null }} PlannerSnapshot
  */
 
 export const SHOT_PHASE = Object.freeze({
@@ -194,7 +195,7 @@ function nextShotId(counter) {
  * @param {object} [opts] Finite numeric overrides of SHOT_DEFAULTS (keys
  *   outside SHOT_DEFAULTS are ignored). The seed fixes the private stream;
  *   the same seed replays the identical sequence at any frame rate.
- * @returns {{ plan: (input?: { t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => object }}
+ * @returns {{ plan: (input?: { t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => PlannerSnapshot }}
  */
 export function createShotPlanner(opts = {}) {
   const D = { ...SHOT_DEFAULTS };

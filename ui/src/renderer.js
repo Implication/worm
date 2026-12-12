@@ -21,6 +21,8 @@ import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
+import { createObserveSession, OBSERVE_EVENT } from './observe.js';
+import { MOTION } from './shot-planner.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -3614,19 +3616,57 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         dist: 23, target: new THREE.Vector3(0, 0.4, 0), shake: 0, headYaw: Math.PI / 2,
       };
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
+      // User orbit elevation band (rad). One source of truth: the pointer
+      // handler clamps into it and the Observe shot planner is constructed
+      // bounded by it, so no commanded pose — manual or cinematic — can dip
+      // below the sightline floor (sandbox terrain tops out at ~0.3 units,
+      // and at el >= 0.32 the camera sits >= sin(0.32)*distMin ~ 2.8 units
+      // above its target).
+      const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
       // Camera ownership (worm#120): one owner per frame, tracked by the
       // DOM-free transition machine in camera-owner.js. Owners: head-follow
       // (automatic framing), a timed Living World Feed focus (worm#109 — the
       // view pans to the clicked event cell and suspends automatic framing
-      // until the TTL expires or input cancels it), and Free Cam (the user
-      // owns the pose while the worm plays on). User drag/zoom/reset wins
-      // immediately; a theme hop drops any live focus so a stale target is
-      // never restored. Every transition records { owner, prevOwner, reason }
-      // for the read-only probes.
+      // until the TTL expires or input cancels it), Free Cam (the user owns
+      // the pose while the worm plays on), and Observe (worm#122 — the seeded
+      // cinematic shot sequence owns the pose through the same single pose
+      // application). User drag/zoom/reset wins immediately; a theme hop drops
+      // any live focus so a stale target is never restored. Every transition
+      // records { owner, prevOwner, reason } for the read-only probes.
       const camOwner = createCameraOwner();
       let lastCamTheme = game.env.theme;
       const focusActive = () => camOwner.focusActive(performance.now());
+
+      // Observe session (worm#122): one fresh seeded shot-planner session per
+      // watch (ui/src/observe.js + ui/src/shot-planner.js). The planner's
+      // elevation is bounded to the user orbit band at construction — a
+      // commanded pose can never leave it, so the camera pose read back as
+      // takeover feedback always matches the commanded pose exactly (a
+      // post-hoc clamp would desynchronise the two and fake a takeover).
+      const observeSession = createObserveSession({ elMin: CAM_EL_MIN, elMax: CAM_EL_MAX });
+      const reducedMql = typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+      // Observe candidates (worm#122): the worm head plus one LOCAL wide
+      // anchor, re-collected from live render state every frame — the
+      // cinematic reads the simulation, never writes it, and a rebuilt
+      // streamed window can never leave a stale target behind. The sandbox
+      // anchor is head-relative, so it sits inside the streamed window
+      // (±SAND_HALF around the camera focus) by construction: wide shots
+      // never frame unloaded chunks. The arena anchor is the board centre,
+      // always loaded.
+      function observeCandidates() {
+        const out = [];
+        const head = segPos[0];
+        if (head) out.push({ id: "worm", x: head.x, y: 0.4, z: head.z });
+        if (game.sandbox) {
+          if (head) out.push({ id: "wide", x: head.x + 10, y: 0.4, z: head.z - 10 });
+        } else {
+          out.push({ id: "center", x: 0, y: 0.4, z: 0 });
+        }
+        return out;
+      }
 
       // Pointer state: one pointer orbits (right-button or shift-drag pans),
       // two pointers pinch-zoom. Pan deltas queue up and are applied in the
@@ -3684,7 +3724,7 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         if (panMode) { panDX += dx; panDY += dy; }
         else {
           cam.az -= dx * 0.006;
-          cam.el = Math.max(0.32, Math.min(1.25, cam.el + dy * 0.004));
+          cam.el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, cam.el + dy * 0.004));
         }
       });
       const endPointer = (e) => {
@@ -4101,6 +4141,10 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         weatherFx.debrisBurst(seg.x - cx, seg.y - cz, pal.body, 8);
         cam.shake = 0.9;
         deadUntil = performance.now() + 1100;
+        // worm#122: trace the death for the observe probe; reacquisition is
+        // the shot planner's bounded-reframe contract (the respawned head is
+        // a teleport away, so the next plan reframes to it without a cut).
+        observeSession.onWorldEvent(OBSERVE_EVENT.DEATH, performance.now());
       }
 
       function chew() {
@@ -4256,6 +4300,9 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
           // A hop drops any live feed focus — the focused cell belonged to
           // the previous world's framing and is never restored (worm#120).
           camOwner.themeHop(performance.now());
+          // worm#122: trace the world change (the cinematic continues — a
+          // hop swaps presentation, not the observed subject).
+          observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
         }
         if (game.env.weather !== appliedWeather) applyWeatherLook();
         // Sandbox mode: flip arena<->sandbox visibility on toggle, stream the
@@ -4985,13 +5032,23 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         if (!game.sandbox) skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
 
-        // Camera (worm#120): the ownership machine decides who writes the
+        // Camera (worm#120/#122): the ownership machine decides who writes the
         // target this frame — a live feed focus (worm#109), worm head-follow,
-        // or nobody (Free Cam detaches the camera from the worm while it
-        // plays). frame() also expires a dead focus, so a stale target is
-        // never restored. The follow target stays clamped near the board so
-        // edge cells never pan the view into empty space.
+        // the seeded Observe session (worm#122), or nobody (Free Cam detaches
+        // the camera from the worm while it plays). frame() also expires a
+        // dead focus, so a stale target is never restored. The follow target
+        // stays clamped near the board so edge cells never pan the view into
+        // empty space.
         const camOwnerNow = camOwner.frame(performance.now());
+        // worm#122 reconciliation: Free Cam taking over ends the Observe
+        // session even when the toggle came from outside the renderer's own
+        // path (the ownership machine's mutual exclusion keeps the flags
+        // honest; the session follows). A live feed focus does NOT end the
+        // session — the cinematic stays armed and resumes when the focus
+        // expires or is cancelled.
+        if (observeSession.active && camOwnerNow === CAMERA_OWNER.FREE) {
+          observeSession.exit(performance.now());
+        }
         if (camOwnerNow === CAMERA_OWNER.FOCUS) {
           const ff = camOwner.focus;
           const fx = ff.x, fz = ff.z;
@@ -5018,6 +5075,27 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
               Math.max(-clampZ, Math.min(clampZ, segPos[0].z)));
           }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 3.2));
+        } else if (camOwnerNow === CAMERA_OWNER.OBSERVE) {
+          // Observe (worm#122): the seeded shot planner commands this frame's
+          // pose through the same single pose application. Shots are
+          // continuous by construction (bounded speeds, eased moves, takeover
+          // adoption, bounded reframes), so az/el/dist/target are written
+          // verbatim — no lerp between command and camera, which keeps the
+          // planner's takeover feedback exact. The session is pure; candidates
+          // come from live render state and the simulation is never touched.
+          const shot = observeSession.frame({
+            t: ts / 1000,
+            aspect: camera.aspect,
+            motion: reducedMql && reducedMql.matches ? MOTION.REDUCED : MOTION.FULL,
+            pose: { azimuth: cam.az, elevation: cam.el, distance: cam.dist, target: cam.target },
+            candidates: observeCandidates(),
+          });
+          if (shot) {
+            cam.az = shot.azimuth;
+            cam.el = shot.elevation;   // planner-bounded to [CAM_EL_MIN, CAM_EL_MAX]
+            cam.dist = shot.distance;  // planner-bounded to [distMin, finalDistMax]
+            cam.target.set(shot.target.x, shot.target.y, shot.target.z);
+          }
         }
         // Free-roam pan: shift the target along the camera's screen plane.
         if (panDX || panDY) {
@@ -5070,7 +5148,55 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         get fps() { return fps; },
         get shake() { return cam.shake; },
         get freeCam() { return camOwner.free; },
-        toggleFreeCam() { camOwner.setFree(!camOwner.free, performance.now()); return camOwner.free; },
+        // worm#122: Free Cam and Observe are mutually exclusive camera states
+        // — taking Free Cam while Observe runs ends the cinematic session
+        // (the ownership machine retires the flag; the session follows).
+        toggleFreeCam() {
+          if (observeSession.active) observeSession.exit(performance.now());
+          camOwner.setFree(!camOwner.free, performance.now());
+          return camOwner.free;
+        },
+        // Observe (worm#122): enter/exit the seeded cinematic shot session.
+        // Entering clears Free Cam and any transient feed focus (one camera
+        // state at a time); leaving reattaches head-follow. Returns the
+        // resulting state. The session never touches simulation state — the
+        // planner commands camera poses from per-frame candidates collected
+        // out of live render state, and user input adopts verbatim through
+        // the planner's takeover contract.
+        setObserve(on) {
+          const want = !!on;
+          if (want === observeSession.active) return observeSession.active;
+          const now = performance.now();
+          if (want) {
+            observeSession.enter(now);
+            camOwner.setObserve(true, now);
+          } else {
+            camOwner.setObserve(false, now);
+            observeSession.exit(now);
+          }
+          return observeSession.active;
+        },
+        get observe() { return observeSession.active; },
+        // worm#122 probe: session + planner + live pose for the visual-smoke
+        // harness and dev tools. Frozen plain data; null-safe when inactive.
+        observeDebug() {
+          const snap = observeSession.snapshot();
+          return {
+            active: snap.active,
+            owner: camOwner.owner,
+            lastEvent: snap.lastEvent,
+            events: snap.events,
+            shotId: snap.planner ? snap.planner.shotId : null,
+            phase: snap.planner ? snap.planner.phase : null,
+            targetId: snap.planner ? snap.planner.targetId : null,
+            motion: snap.planner ? snap.planner.motion : null,
+            internalT: snap.planner ? snap.planner.internalT : null,
+            pose: {
+              az: cam.az, el: cam.el, dist: cam.dist,
+              target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+            },
+          };
+        },
         // worm#120: synchronous theme-hop hook. applyWorld() calls this the
         // moment the theme changes so a live feed focus drops immediately —
         // not deferred to the next render frame, and never missed by a
@@ -5080,6 +5206,8 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
         onThemeHop() {
           lastCamTheme = game.env.theme;
           camOwner.themeHop(performance.now());
+          // worm#122: trace the world change for the observe probe.
+          observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
         },
         // Living World Feed (worm#109): click-to-focus camera jump — pans the
         // view to a world cell for ~`ms` milliseconds, then head-follow
