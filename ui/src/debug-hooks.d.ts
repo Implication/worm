@@ -31,6 +31,11 @@ interface Window {
   __chronicleClear?: () => number;
   __chronicleAdd?: (kind: string, x: number, y: number, data?: Record<string, any>) => any;
   __chronicleWorld?: (x: number, y: number) => any;
+  // World Mutation Ledger (worm#106): slot-based world evolution hooks —
+  // stats + recent mutations, full clear, typed-mutation injection.
+  __ledger?: () => any;
+  __ledgerClear?: () => number;
+  __ledgerAdd?: (kind: string, sx: number, sy: number, data?: Record<string, any>) => any;
   // Decoupled species/brain, dreams, and sandbox NPC ecosystem hooks.
   __ecosystem?: () => any;
   __dreamState?: () => any;

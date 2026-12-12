@@ -7,6 +7,7 @@ import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
+import { makeMutation } from './world-ledger.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { SPECIES_BY_ID, SPECIES_IDS } from './species.js';
@@ -550,8 +551,11 @@ document.getElementById("btn-chronicle").addEventListener("click", () => {
 document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
   sfx.play("ui");
   const n = game.chron.clear();
+  const m = game.ledger ? game.ledger.clear() : 0;
   updateChroniclePanel();
-  showToast(n ? `Chronicle reset — ${n} play event${n === 1 ? "" : "s"} cleared (PR monuments kept)` : "Chronicle already clear — PR monuments kept");
+  showToast((n || m)
+    ? `History reset — ${n} chronicle event${n === 1 ? "" : "s"} & ${m} world mutation${m === 1 ? "" : "s"} cleared`
+    : "History already clear");
 });
 syncChronicleBtn();
 
@@ -894,6 +898,8 @@ window.__stuckCorpusClear = () => { clearCorpus(); };
 // mutated reads for a cell — the acceptance-criterion probe (same seed +
 // same chronicle ⇒ same world); __chronicleAdd() injects a milestone event
 // for headless drivers (same class as the __fireEvent debug hook).
+// worm#106: world reads are ledger-aware — __chronicleWorld() also reports the
+// World Mutation Ledger slot state at the cell.
 window.__chronicle = () => {
   const s = game.chron.stats();
   return {
@@ -910,9 +916,30 @@ window.__chronicleAdd = (kind, x, y, data) => {
 };
 window.__chronicleWorld = (x, y) => ({
   base: cellAt(game.seed, x, y, null, game.env.obstacles, game.arch),
-  mutated: cellAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch),
+  mutated: cellAt(game.seed, x, y, game.chron, game.env.obstacles, game.arch, game.ledger),
   overlay: overlayOf(game.chron, x, y, SAFE_RADIUS),
+  ledger: game.ledger.slotState(game.seed, game.arch, Math.floor(x / game.arch.slot), Math.floor(y / game.arch.slot)),
 });
+
+// World Mutation Ledger hooks (worm#106): slot-based world evolution replacing
+// the retired destructive voxel overlays. __ledger() = stats + recent
+// mutations; __ledgerClear() drops the whole ledger (fresh world state);
+// __ledgerAdd() appends a typed mutation for headless drivers. World state is
+// a pure function of (seed, themeSpec, ledger) — same inputs ⇒ same world.
+window.__ledger = () => {
+  const s = game.ledger.stats();
+  return {
+    ...s,
+    recent: game.ledger.list().slice(-8),
+  };
+};
+window.__ledgerClear = () => game.ledger.clear();
+window.__ledgerAdd = (kind, sx, sy, data) => {
+  const m = makeMutation(kind, sx, sy, data || {});
+  if (!m) return { appended: false, reason: "invalid mutation" };
+  const stored = game.ledger.append(m);
+  return stored ? { appended: true, id: stored.id, rev: game.ledger.rev() } : { appended: false, reason: "rejected" };
+};
 
 // Ecosystem & dream hooks (worm#67): headless verification + demo lane.
 // __ecosystem(): sandbox NPC population + per-species telemetry (the #9 A/B

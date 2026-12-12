@@ -127,15 +127,15 @@ test("store survives storage failures (quota/private mode)", () => {
 test("master toggle gates appends + overlay reads and bumps rev", () => {
   const chron = createChronicle({
     storage: memStorage(),
-    seedEvents: [ev("MERGED_PR", 30, 30, { pr: 1, title: "t", author: "a", mergedAt: 1, lore: "L" })],
+    seedEvents: [ev("HIGH_SCORE", 30, 30, { score: 5, trail: [{ x: 30, y: 30 }, { x: 31, y: 30 }] })],
   });
   assert.equal(chron.isEnabled(), true);
-  chron.append(ev("CRASH_SITE", 20, 20, { intensity: 0.5 }));
-  assert.ok(chron.overlayOf(20, 20), "ruin visible while ON");
+  chron.append(ev("HIGH_SCORE", 20, 20, { score: 10, trail: [{ x: 20, y: 20 }, { x: 21, y: 20 }] }));
+  assert.ok(chron.overlayOf(20, 20), "boulevard visible while ON");
   const revOn = chron.rev();
   assert.equal(chron.setEnabled(false), false);
   assert.ok(chron.rev() > revOn, "rev bumped — chunk caches invalidate");
-  assert.equal(chron.append(ev("CRASH_SITE", 21, 21, { intensity: 0.5 })), null);
+  assert.equal(chron.append(ev("HIGH_SCORE", 21, 21, { score: 1, trail: [{ x: 21, y: 21 }] })), null);
   assert.equal(chron.stats().local, 1, "stored events survive, nothing new records");
   assert.equal(chron.overlayOf(20, 20), null, "overlay reads gated while OFF");
   assert.equal(chron.setEnabled(true), true);
@@ -146,14 +146,14 @@ test("master toggle gates appends + overlay reads and bumps rev", () => {
 test("created-disabled chronicle records nothing and reads no overlays", () => {
   const chron = createChronicle({
     storage: memStorage(),
-    seedEvents: [ev("MERGED_PR", 30, 30, { pr: 2, title: "t", author: "a", mergedAt: 1, lore: "L" })],
+    seedEvents: [ev("HIGH_SCORE", 30, 30, { score: 5, trail: [{ x: 30, y: 30 }, { x: 31, y: 30 }] })],
     enabled: false,
   });
-  assert.equal(chron.append(ev("CRASH_SITE", 20, 20, { intensity: 0.5 })), null);
+  assert.equal(chron.append(ev("HIGH_SCORE", 20, 20, { score: 1, trail: [{ x: 20, y: 20 }] })), null);
   assert.equal(chron.stats().local, 0);
   assert.equal(chron.overlayOf(30, 30), null, "even the GitOps seed is gated while OFF");
   assert.equal(chron.setEnabled(true), true);
-  assert.ok(chron.overlayOf(30, 30), "seed obelisk visible after re-enable");
+  assert.ok(chron.overlayOf(30, 30), "seed boulevard visible after re-enable");
 });
 
 // ---------------------------------------------------------------------------
@@ -180,13 +180,20 @@ test("overlay index is deterministic and order-independent", () => {
     assert.equal(w.flags, v.flags);
     assert.equal(w.gh, v.gh);
   }
-  // Contested cell: the crash at (20,20) r=3 covers the boulevard anchor —
-  // RUIN (rank 4) must beat BOULEVARD (rank 3) in EITHER log order.
-  const crash = ev("CRASH_SITE", 20, 20, { intensity: 0.9 });
-  const Blvd = ev("HIGH_SCORE", 20, 20, { score: 1, trail: [{ x: 20, y: 20 }] });
-  for (const order of [[crash, Blvd], [Blvd, crash]]) {
+  // Contested cell: two boulevard trails both cover (20,20) — the total
+  // order (rank desc, geometry hash desc, event id asc) must pick the SAME
+  // winner in EITHER log order. (worm#106: boulevards are the only terrain
+  // stampers left; the old RUIN-beats-BOULEVARD contest retired with them.)
+  const bA = ev("HIGH_SCORE", 20, 20, { score: 1, trail: [{ x: 20, y: 20 }] });
+  const bB = ev("HIGH_SCORE", 20, 20, { score: 2, trail: [{ x: 20, y: 20 }, { x: 21, y: 20 }] }, { id: "blvd-b" });
+  let winner = null;
+  for (const order of [[bA, bB], [bB, bA]]) {
     const idx = buildOverlayIndex(order, SAFE_RADIUS);
-    assert.equal(idx.get("20:20").code, OV.RUIN);
+    const w = idx.get("20:20");
+    assert.ok(w, "contested cell present in either order");
+    assert.equal(w.code, OV.BOULEVARD);
+    if (winner) assert.deepEqual({ gh: w.gh, tint: w.tint, flags: w.flags }, winner, "same winner either order");
+    else winner = { gh: w.gh, tint: w.tint, flags: w.flags };
   }
 });
 
@@ -222,7 +229,7 @@ test("spawn safe zone stays pristine", () => {
   assert.equal(cellSolid(7, 2, -2, chron), false);
 });
 
-test("footprints map each kind to its overlay structure", () => {
+test("footprints: only HIGH_SCORE stamps terrain — destructive kinds are log+lore only (worm#106)", () => {
   const seed = 4242;
   // One chronicle per kind — footprints cannot interfere across events.
   const findCell = (wantSolid) => {
@@ -237,19 +244,8 @@ test("footprints map each kind to its overlay structure", () => {
   const openCell = findCell(false), solidCell = findCell(true);
   assert.ok(openCell && solidCell, "base world has both open and solid cells");
 
-  // CRASH_SITE on base-open ground → RUIN turns the cell solid.
-  {
-    const chron = createChronicle({ storage: memStorage() });
-    chron.append(ev("CRASH_SITE", openCell.x, openCell.y, { intensity: 0.5, score: 30, length: 5 }));
-    assert.equal(cellAt(seed, openCell.x, openCell.y, chron).solid, true);
-    assert.equal(cellSolid(seed, openCell.x, openCell.y, chron), true);
-    assert.equal(cellBlocked(seed, openCell.x, openCell.y, chron), true); // food avoids ruins
-    assert.equal(propAt(seed, openCell.x, openCell.y, chron).kind, 0);    // no base decor under ruins
-    assert.equal(overlayOf(chron, openCell.x, openCell.y, SAFE_RADIUS).code, OV.RUIN);
-    assert.equal(OV_NAME[OV.RUIN], "ruin");
-  }
-
-  // HIGH_SCORE boulevard on base-solid ground → cell opens up.
+  // HIGH_SCORE boulevard on base-solid ground → cell opens up (the only
+  // terrain stamping left: authored path, not debris).
   {
     const chron = createChronicle({ storage: memStorage() });
     chron.append(ev("HIGH_SCORE", solidCell.x, solidCell.y, { score: 90, trail: [solidCell] }));
@@ -258,42 +254,32 @@ test("footprints map each kind to its overlay structure", () => {
     assert.equal(overlayOf(chron, solidCell.x, solidCell.y, SAFE_RADIUS).code, OV.BOULEVARD);
   }
 
-  // MERGED_PR → obelisk (solid) + adjacent lore billboard.
-  {
+  // The retired kinds leave terrain AND the overlay index untouched: death no
+  // longer dumps voxel piles (CRASH_SITE), PR merges no longer raise
+  // monuments (MERGED_PR), escapes leave no patches (STUCK_ESCAPE), surges
+  // raise no beacons (LLM_SURGE). The events still record for lore/scrubber.
+  for (const [kind, x, y, data] of [
+    ["CRASH_SITE", openCell.x, openCell.y, { intensity: 1, score: 999, length: 99 }],
+    ["MERGED_PR", 35, 12, { pr: 7, title: "t", author: "a", mergedAt: 1, lore: "PR #7 — t (a)" }],
+    ["STUCK_ESCAPE", -30, -30, { ticks: 120, trigger: "displacement", resolution: "escaped" }],
+    ["LLM_SURGE", 18, 27, { tier: "overload", workers: 9, severity: "critical", intensity: 1 }],
+  ]) {
     const chron = createChronicle({ storage: memStorage() });
-    chron.append(ev("MERGED_PR", 35, 12, { pr: 7, title: "t", author: "a", mergedAt: 1, lore: "PR #7 — t (a)" }));
-    assert.equal(cellSolid(seed, 35, 12, chron), true);
-    assert.equal(overlayOf(chron, 35, 12, SAFE_RADIUS).code, OV.OBELISK);
-    let boards = 0;
-    for (const [k, v] of chron.overlayIndex(SAFE_RADIUS)) {
-      if (v.code !== OV.BILLBOARD) continue;
-      const [bx, by] = k.split(":").map(Number);
-      if (Math.max(Math.abs(bx - 35), Math.abs(by - 12)) === 1) {
-        boards++;
-        assert.match(v.lore, /PR #7/); // billboard carries the lore
+    const added = chron.append(ev(kind, x, y, data));
+    assert.ok(added, `${kind} still records (lore/scrubber/HUD keep working)`);
+    assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0,
+      `${kind} must not stamp any overlay cell`);
+    assert.equal(overlayOf(chron, x, y, SAFE_RADIUS), null, `${kind} leaves no overlay`);
+    // Terrain reads identical to the base world in a window around the anchor.
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dy = -3; dy <= 3; dy++) {
+        assert.equal(cellAt(seed, x + dx, y + dy, chron).solid, cellAt(seed, x + dx, y + dy).solid,
+          `${kind} changed terrain at ${x + dx},${y + dy}`);
+        assert.equal(cellBlocked(seed, x + dx, y + dy, chron), cellBlocked(seed, x + dx, y + dy),
+          `${kind} changed blocked at ${x + dx},${y + dy}`);
       }
     }
-    assert.equal(boards, 1, "exactly one billboard beside the monument");
-  }
-
-  // STUCK_ESCAPE → reclaim patch field around the breakout cell.
-  {
-    const escEv = ev("STUCK_ESCAPE", -30, -30, { ticks: 120, trigger: "displacement", resolution: "escaped" });
-    const ridx = buildOverlayIndex([escEv], SAFE_RADIUS);
-    assert.ok(ridx.size >= 9, "reclaim covers at least a 3x3 field");
-    for (const v of ridx.values()) assert.equal(v.code, OV.RECLAIM);
-    const chron = createChronicle({ storage: memStorage() });
-    chron.append(escEv);
-    assert.equal(overlayOf(chron, -30, -30, SAFE_RADIUS).code, OV.RECLAIM);
-  }
-
-  // LLM_SURGE → beacon pillar; solidity unchanged (light, not matter).
-  {
-    const chron = createChronicle({ storage: memStorage() });
-    const baseSolid = cellAt(seed, 18, 27).solid;
-    chron.append(ev("LLM_SURGE", 18, 27, { tier: "busy", workers: 3, severity: "warn", intensity: 0.65 }));
-    assert.equal(overlayOf(chron, 18, 27, SAFE_RADIUS).code, OV.BEACON);
-    assert.equal(cellAt(seed, 18, 27, chron).solid, baseSolid);
+    assert.ok(loreFor(added).length > 0, `${kind} keeps its lore`);
   }
 });
 
@@ -343,7 +329,7 @@ test("same seed + same chronicle ⇒ same world (two independent stores)", () =>
 // Chunk stream: overlay payloads + invalidation + eviction determinism
 // ---------------------------------------------------------------------------
 
-test("chunk stream layers overlays and invalidates on append", () => {
+test("chunk stream layers boulevard overlays and invalidates on append", () => {
   const seed = 42;
   const chron = createChronicle({ storage: memStorage() });
   const stream = createChunkStream(seed, 2, chron);
@@ -353,29 +339,23 @@ test("chunk stream layers overlays and invalidates on append", () => {
   const solidBefore = Array.from(before.solid);
   assert.ok(before.overlay.every((v) => v === 0), "no overlays before any event");
 
-  // Crash at (2,2) intensity 0.5 → r=2 field covers chunk (0,0) cells 0..4².
-  // Cells inside the spawn safe zone (max(|x|,|y|) ≤ 3) stay pristine.
-  chron.append(ev("CRASH_SITE", 2, 2, { intensity: 0.5 }));
+  // Boulevard trail (4,4)→(5,4): chunk (0,0) covers world cells 0..7, and
+  // both trail cells sit outside the spawn safe zone (max(|x|,|y|) ≤ 3).
+  // worm#106: HIGH_SCORE is the only kind that still stamps terrain.
+  chron.append(ev("HIGH_SCORE", 4, 4, { score: 60, trail: [{ x: 4, y: 4 }, { x: 5, y: 4 }] }));
   stream.ensure(0, 0); // same focus — invalidation must still re-decode
   const after = stream.chunksInRect(-4, -4, 8, 8).find((c) => c.cx === 0 && c.cy === 0);
   assert.ok(after);
   const idx = (lx, ly) => ly * CHUNK + lx;
-  let flipped = 0;
-  for (let ly = 0; ly <= 4; ly++) {
-    for (let lx = 0; lx <= 4; lx++) {
-      const i = idx(lx, ly);
-      if (Math.max(lx, ly) <= SAFE_RADIUS) {
-        assert.equal(after.overlay[i], 0, `zone cell ${lx},${ly} pristine`);
-        continue;
-      }
-      assert.equal(after.overlay[i], OV.RUIN, `ruin at ${lx},${ly}`);
-      assert.equal(after.solid[i], 1);
-      if (!solidBefore[i]) flipped++;
-    }
-  }
-  assert.ok(flipped > 0, "at least one base-open cell turned solid");
+  assert.equal(after.overlay[idx(4, 4)], OV.BOULEVARD, "boulevard at 4,4");
+  assert.equal(after.overlay[idx(5, 4)], OV.BOULEVARD, "boulevard at 5,4");
+  assert.equal(after.overlay[idx(2, 2)], 0, "safe-zone cell pristine");
+  assert.equal(after.overlay[idx(6, 6)], 0, "off-trail cell untouched");
   // Sensor path agrees with the chunk payload.
-  assert.equal(cellSolid(seed, 4, 0, chron), true);
+  assert.equal(cellSolid(seed, 4, 4, chron), cellAt(seed, 4, 4, chron).solid);
+  assert.equal(cellBlocked(seed, 4, 4, chron), false, "boulevards read clear (food can spawn)");
+  assert.ok(solidBefore.every((v, i) => v === after.solid[i] || after.overlay[i] === OV.BOULEVARD),
+    "solidity only changes under boulevard cells");
 });
 
 test("chunk stream regenerates identically after eviction (with chronicle)", () => {
@@ -503,8 +483,11 @@ test("committed seed merges into a store as gitops layer", () => {
   assert.equal(s.local, 0);
   // Re-appending the same PR ids (CI re-bake / webhook double-fire) is a no-op.
   assert.equal(chron.append(GITOPS_CHRONICLE[0]), null);
-  // The obelisk + billboard structures exist for the first monument.
+  // worm#106: MERGED_PR monuments no longer stamp terrain — the seed events
+  // stay in the log for lore/scrubber, and the overlay index stays empty
+  // (boulevards are the only stamping kind, and the seed has none).
   const first = GITOPS_CHRONICLE[0];
-  assert.equal(overlayOf(chron, first.x, first.y, SAFE_RADIUS).code, OV.OBELISK);
-  assert.equal(cellSolid(1337, first.x, first.y, chron), true);
+  assert.equal(overlayOf(chron, first.x, first.y, SAFE_RADIUS), null);
+  assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0);
+  assert.match(loreFor(first), /PR #/);
 });
