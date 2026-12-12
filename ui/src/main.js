@@ -1116,6 +1116,58 @@ window.__voxelDebug = () => ({
   score: game.score,
 });
 
+// worm#129 (B2): dev-only perf probes for the headless perf baseline harness
+// (scripts/perf-baseline.mjs). Both are inert observation seams — ordinary
+// views never call them, so there is no always-on profiling overhead; the
+// only cost is whatever the harness's own in-page sampler pays while it runs.
+// __perfStats is a flat renderer.info snapshot (property reads only; null
+// until the 3D renderer exists). __sceneCensus is a one-shot scene traverse
+// for the theme-switch leak bands (same-theme revisit object counts).
+window.__perfStats = () => {
+  const r = voxel3D && voxel3D.renderer;
+  if (!r) return null;
+  const info = r.info;
+  return {
+    calls: info.render.calls,
+    triangles: info.render.triangles,
+    points: info.render.points,
+    lines: info.render.lines,
+    geometries: info.memory.geometries,
+    textures: info.memory.textures,
+    programs: info.programs ? info.programs.length : -1,
+  };
+};
+window.__sceneCensus = () => {
+  if (!(voxel3D && voxel3D.scene)) return null;
+  const c = { objects: 0, meshes: 0, instanced: 0, points: 0, lines: 0, sprites: 0, visible: 0, instances: 0 };
+  voxel3D.scene.traverse((o) => {
+    c.objects++;
+    let vis = true;
+    for (let p = o; p; p = p.parent) { if (!p.visible) { vis = false; break; } }
+    if (vis) c.visible++;
+    if (o.isInstancedMesh) { c.instanced++; c.instances += o.count; }
+    else if (o.isMesh) c.meshes++;
+    else if (o.isPoints) c.points++;
+    else if (o.isLine || o.isLineSegments) c.lines++;
+    else if (o.isSprite) c.sprites++;
+  });
+  return c;
+};
+// The fixed-step perf lanes pin the sim to the seeded core; the dream
+// scheduler (#67) is seeded but wall-clock driven — for seed 1337 its first
+// sweep lands ~106.7 s after page load, right at the edge of a fixed-step
+// trial's wall window — so whether it fires depends on machine load, and
+// applyDream then mutates sim state at a load-dependent tick. Quiesce it in
+// the fixed-step lanes so the roam determinism contract asserts what the lane
+// actually pins; the real-rAF lane keeps the live scheduler (its whole point
+// is wall-clock-paced variance). game.js null-guards the scheduler
+// everywhere it is read, so dropping it here is the supported off switch.
+window.__perfQuiesceDreams = () => {
+  if (!game.dreamScheduler) return { quiesced: false, had: false };
+  game.dreamScheduler = null;
+  return { quiesced: true, had: true };
+};
+
 // Synchronous frame pump for headless probes: rAF never fires under
 // --dump-dom virtual time, so drivers call this to advance the renderer
 // deterministically between assertions (render only — no game stepping).

@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run build && npm test",
     "test": "node --test test/*.test.mjs",
-    "smoke:visual": "node scripts/visual-smoke.mjs"
+    "smoke:visual": "node scripts/visual-smoke.mjs",
+    "perf:baseline": "node scripts/perf-baseline.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.0",
