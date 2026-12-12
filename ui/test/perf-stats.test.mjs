@@ -168,10 +168,20 @@ test("checkLeakGrowth: shrinkage beyond bound also fails", () => {
   assert.match(r.violations.join("; "), /objects grew -100/);
 });
 
-test("checkLeakGrowth: unavailable keys are reported null, not zero", () => {
+test("checkLeakGrowth: unavailable required keys fail, never pass as zero", () => {
   const r = checkLeakGrowth({ objects: 10 }, {}, { objects: 4, textures: 2 }, "cycle");
   assert.equal(r.growth.textures, null);
-  assert.equal(r.ok, true); // unavailable ≠ violation
+  assert.equal(r.ok, false);
+  assert.match(r.violations.join("; "), /objects.*unavailable/);
+  assert.match(r.violations.join("; "), /textures.*unavailable/);
+});
+
+test("checkLeakGrowth: null probes and non-finite counters fail closed", () => {
+  for (const value of [undefined, null, NaN, Infinity, -Infinity]) {
+    const r = checkLeakGrowth({ objects: 10 }, { objects: value }, { objects: 4 }, "cycle");
+    assert.equal(r.ok, false, `must reject ${value}`);
+  }
+  assert.equal(checkLeakGrowth(null, null, { objects: 4 }, "cycle").ok, false);
 });
 
 // ---- chunk-stream bounds -----------------------------------------------------

@@ -134,8 +134,8 @@ export function checkFrameBudget(p95, ceiling, label) {
 /**
  * Theme-switch leak check: structural growth between same-theme samples.
  * `first`/`last` are census/info snapshots ({objects, meshes, geometries,
- * textures, ...}); `bounds` maps key → max allowed |growth|. Any key missing
- * from a snapshot is skipped (reported unavailable, never guessed). Growth
+ * textures, ...}); `bounds` maps required key → max allowed |growth|. Missing
+ * or non-finite counters fail closed (reported unavailable, never guessed). Growth
  * beyond bound in EITHER direction fails — a same-theme revisit that loses
  * objects is as anomalous as one that retains them.
  */
@@ -145,8 +145,9 @@ export function checkLeakGrowth(first, last, bounds, label) {
   for (const [key, bound] of Object.entries(bounds || {})) {
     const a = first ? first[key] : null;
     const b = last ? last[key] : null;
-    if (typeof a !== "number" || typeof b !== "number") {
-      growth[key] = null; // unavailable — honest, not zero
+    if (!Number.isFinite(a) || !Number.isFinite(b)) {
+      growth[key] = null;
+      violations.push(`${key} unavailable or non-finite across same-theme revisit`);
       continue;
     }
     const g = b - a;

@@ -42,11 +42,9 @@
 //                             both directions) in one arena session; same-
 //                             theme revisits must restore the structural
 //                             census/info within the leak bounds
-//   loop-parity           ×1  full recorder vs counter-only wrapper vs bare
-//                             product (its own fps EMA): proves the recorder
-//                             costs no frames — first-vs-final loop rate and
-//                             noise range are the "no permanent profiling
-//                             overhead" evidence
+//   loop-parity           ×1  full recorder vs counter-only wrapper vs
+//                             unwrapped product + lightweight frame observer;
+//                             all rates use counts / measured wall time
 //
 // Limit model (issue #129 scope 3):
 //   - Three trials per scenario → median-of-medians + worst p95, and a
@@ -86,8 +84,8 @@
 //                  timing (measured cross-trial divergence on main@bee50f7,
 //                  GARDEN/VOLCANO roams) instead of the pinned lane. The
 //                  real-rAF lane keeps the scheduler live.
-//   H7 parity      recorder vs counter-only frame counts within 20%
-// Warnings (relative bands, loop half-drift, bare-fps agreement): recorded,
+//   H7 parity      recorder vs counter-only measured rates within 20%
+// Warnings (relative bands, loop half-drift, unwrapped-rate agreement): recorded,
 // printed, never fatal — they are the limits being established.
 //
 // Failure-proof knobs (each MUST make the run exit non-zero — the harness
@@ -119,7 +117,7 @@ import { fileURLToPath } from "node:url";
 import {
   median as medianOf,
   summarizeFrameMs, checkFrameBudget, checkLeakGrowth,
-  checkChunkBounds, checkTrialEquality, checkLoopParity, checkCountParity,
+  checkChunkBounds, checkTrialEquality, checkLoopParity,
   aggregateScenario, formatSummaryMd,
 } from "./perf-stats.mjs";
 
@@ -200,10 +198,10 @@ const CHUNK_MAX_LOADED = 169;
 // harness failure.
 const CHURN_REDECODED_PER_TICK_WARN = 5;
 
-// Loop-parity tolerances (warnings vs hard, see checkCountParity usage).
-const PARITY_COUNT_MAX_REL_DIFF = 0.20;   // hard: recorder must not cost frames
-const PARITY_HALF_DRIFT_MAX = 0.20;       // warning: rate stability in-session
-const PARITY_BARE_FPS_MAX_REL_DIFF = 0.25; // warning: EMA lag + run noise
+// Loop-parity tolerances (all controls use measured wall-clock rates).
+const PARITY_RATE_MAX_REL_DIFF = 0.20;
+const PARITY_HALF_DRIFT_MAX = 0.20;
+const PARITY_UNWRAPPED_MAX_REL_DIFF = 0.25; // warning: observer overhead + run noise
 
 // Console-error allowlist (identical rationale to B1's visual-smoke.mjs).
 const CONSOLE_ALLOWLIST = [
@@ -401,7 +399,7 @@ function gitCommit() {
 // Seeded Math.random + optional rAF stub (fixed lane) and/or the rAF recorder
 // (real lane). Same stream/algorithm as B1 so both harnesses agree on what
 // "seeded" means.
-function makeInitScript({ rafStub, rafRecorder }) {
+function makeInitScript({ rafStub, rafRecorder, rafObserver = false }) {
   const parts = [`(() => {`];
   parts.push(`{
     const SEED = ${RANDOM_SEED} >>> 0;
@@ -469,6 +467,23 @@ function makeInitScript({ rafStub, rafRecorder }) {
       };
       window.__wormPerfRafStop = () => { S.mode = "off"; S.endedAt = performance.now(); };
     })();`);
+  }
+  if (rafObserver) {
+    parts.push(`{
+      // Unwrapped-product control: one lightweight observer, no callback wrapper.
+      const raf = window.requestAnimationFrame.bind(window);
+      const caf = window.cancelAnimationFrame.bind(window);
+      const S = window.__wormPerfBare = { frames: 0, startedAt: null, endedAt: null, rafId: null };
+      window.__wormPerfBareStart = () => {
+        S.frames = 0; S.startedAt = performance.now(); S.endedAt = null;
+        const count = () => { S.frames++; S.rafId = raf(count); };
+        S.rafId = raf(count);
+      };
+      window.__wormPerfBareStop = () => {
+        caf(S.rafId);
+        S.endedAt = performance.now();
+      };
+    }`);
   }
   parts.push(`})();`);
   return parts.join("\n");
@@ -698,9 +713,16 @@ async function runFixedTrial(browser, spec, opts, trial, gpuOut) {
       // bounded (explicit timeouts on every waitForFunction).
       entry.sampled = await page.evaluate(
         ([o]) => {
-          const out = { renderMs: [], simMs: [], chunkSamples: [], delaySpins: 0, frames: 0 };
+          const out = { renderMs: [], simMs: [], chunkSamples: [], chunkStart: null, chunkFinal: null, chunkPeakLoaded: null, invalidChunks: false, delaySpins: 0, frames: 0 };
           const dt = o.dt, t0 = o.t0;
+          const chunkSnapshot = (i) => {
+            const ch = window.__sandboxState()?.sandbox?.chunks;
+            if (!ch || !Number.isFinite(ch.loaded)) { out.invalidChunks = true; return null; }
+            out.chunkPeakLoaded = Math.max(out.chunkPeakLoaded ?? 0, ch.loaded);
+            return { i, loaded: ch.loaded, generated: ch.generated, evicted: ch.evicted, redecoded: ch.redecoded };
+          };
           for (let i = 0; i < o.warmup; i++) window.__voxelStep(1, dt, t0 + i * 16.7);
+          out.chunkStart = chunkSnapshot(-1);
           for (let i = 0; i < o.ticks; i++) {
             const t = t0 + (o.warmup + i) * 16.7;
             const s0 = performance.now();
@@ -718,11 +740,13 @@ async function runFixedTrial(browser, spec, opts, trial, gpuOut) {
             out.simMs.push(s1 - s0);
             out.renderMs.push(s2 - s1);
             out.frames++;
-            if (i % o.chunkEvery === 0) {
-              const sb = window.__sandboxState();
-              const ch = sb && sb.sandbox && sb.sandbox.chunks;
-              if (ch) out.chunkSamples.push({ i, loaded: ch.loaded, generated: ch.generated, evicted: ch.evicted, redecoded: ch.redecoded });
+            // Read every tick outside the timed brackets; retain only periodic
+            // snapshots plus the final tick, but enforce the whole-run peak.
+            const chunk = chunkSnapshot(i);
+            if (i % o.chunkEvery === 0 || i === o.ticks - 1) {
+              if (chunk) out.chunkSamples.push(chunk);
             }
+            out.chunkFinal = chunk;
           }
           return out;
         },
@@ -767,10 +791,7 @@ async function runRafTrial(browser, spec, opts, trial, gpuOut) {
     await bootPage(page, opts.baseUrl);
     await applyCaseSetup(page, spec);
     if (!gpuOut.value) gpuOut.value = await probeGpu(page);
-    const boot = await page.evaluate(() => ({ dbg: window.__voxelDebug(), sandbox: window.__sandboxState() }));
-    if (boot.dbg.mode !== "3d" || boot.dbg.ready !== true) {
-      entry.failures.push(`renderer contract: mode=${boot.dbg.mode} ready=${boot.dbg.ready} (expected 3D WebGL)`);
-    }
+    entry.failures.push(...checkRendererProbe(await probeScene(page)));
     page.setDefaultTimeout(entry.windowMs + 60_000);
     // The measurement window IS wall-clock by design (this is the real-rAF
     // lane); everything before it is resource/transition waits, never sleeps.
@@ -852,6 +873,7 @@ async function runCycleTrial(browser, opts, trial, gpuOut, threeSource) {
         { dt: RENDER_DT, t0: RENDER_CLOCK_T0, warmup: CYCLE_WARMUP, frames: CYCLE_SAMPLES, stepPerFrame: false, chunkEvery: 0, delayMs: opts.perturbDelayMs }
       );
       const probe = await probeScene(page);
+      entry.failures.push(...checkRendererProbe(probe).map((f) => `phase ${p}: ${f}`));
       entry.phases.push({
         index: p, theme: ph.theme, weather, switchMs,
         renderMs: sampled.renderMs,
@@ -876,10 +898,10 @@ async function runCycleTrial(browser, opts, trial, gpuOut, threeSource) {
  * Loop-parity scenario: three contexts over the same pinned window —
  *   full    recorder with timestamps/work/info (the measuring instrument)
  *   counter counter-only wrapper (the control: same wrap, no measurement work)
- *   bare    NO wrapper at all — the product's own fps EMA is the rate oracle
- * Parity of full vs counter frame counts is the hard "recorder costs no
- * frames" contract; half-drift and bare-fps agreement are the reported
- * first-vs-final loop-rate and noise-range evidence.
+ *   bare    unwrapped product with a separate count-only rAF observer
+ * All three rates use frame counts / actual elapsed wall time. Full-vs-counter
+ * rate parity is hard; half-drift and unwrapped-rate agreement are warnings.
+ * The observer is minimal instrumentation, not a zero-overhead oracle.
  */
 async function runLoopParity(browser, opts, gpuOut) {
   const entry = {
@@ -895,7 +917,8 @@ async function runLoopParity(browser, opts, gpuOut) {
     await context.route("**/api/world/**", (route) => route.abort());
     await context.addInitScript(makeInitScript({
       rafStub: false,
-      rafRecorder: mode !== "bare", // bare = zero instrumentation
+      rafRecorder: mode !== "bare",
+      rafObserver: mode === "bare",
     }));
     const page = await context.newPage();
     newErrorListeners(page, run);
@@ -903,18 +926,21 @@ async function runLoopParity(browser, opts, gpuOut) {
       await bootPage(page, opts.baseUrl);
       await applyCaseSetup(page, spec);
       if (!gpuOut.value) gpuOut.value = await probeGpu(page);
-      if (mode === "full") {
-        await page.evaluate(() => window.__wormPerfRafStart("full", 0));
-      } else if (mode === "counter") {
-        await page.evaluate(() => window.__wormPerfRafStart("counter", 0));
+      run.failures.push(...checkRendererProbe(await probeScene(page)));
+      if (mode === "bare") {
+        await page.evaluate(() => window.__wormPerfBareStart());
+      } else {
+        await page.evaluate((m) => window.__wormPerfRafStart(m, 0), mode);
       }
       page.setDefaultTimeout(entry.windowMs + 60_000);
       await page.waitForTimeout(entry.windowMs);
       if (mode === "bare") {
-        // No recorder: read the product's own smoothed fps (its EMA of 1/dt).
-        const fps = await page.evaluate(() => window.__voxelDebug().fps);
-        run.bareFps = fps;
-        run.rate = fps; // frames/second estimate from the product itself
+        const bare = await page.evaluate(() => {
+          window.__wormPerfBareStop();
+          const S = window.__wormPerfBare;
+          return { frames: S.frames, startedAt: S.startedAt, endedAt: S.endedAt };
+        });
+        Object.assign(run, bare);
       } else {
         const raf = await page.evaluate(() => {
           window.__wormPerfRafStop();
@@ -922,8 +948,8 @@ async function runLoopParity(browser, opts, gpuOut) {
           return { frames: S.frames, ts: S.ts, workMs: S.workMs, startedAt: S.startedAt, endedAt: S.endedAt };
         });
         run.frames = raf.frames;
-        const span = raf.ts.length > 1 ? (raf.ts[raf.ts.length - 1] - raf.ts[0]) / 1000 : 0;
-        run.rate = span > 0 ? raf.frames / span : null;
+        run.startedAt = raf.startedAt;
+        run.endedAt = raf.endedAt;
         if (mode === "full") {
           run.workMsSummary = summarizeFrameMs(raf.workMs);
           // First-vs-final loop rate: split the recorded window at its time
@@ -940,6 +966,13 @@ async function runLoopParity(browser, opts, gpuOut) {
           }
         }
       }
+      run.durationMs = run.endedAt - run.startedAt;
+      run.rate = run.durationMs > 0 ? run.frames * 1000 / run.durationMs : null;
+      if (!Number.isFinite(run.rate) || run.frames < 10) {
+        run.failures.push(`loop parity: insufficient ${mode} frames or invalid measurement window`);
+      }
+      run.probe = await probeScene(page);
+      run.failures.push(...checkRendererProbe(run.probe));
     } catch (e) {
       run.failures.push(`harness error: ${e.message}`);
       run.errors.push(String((e && e.stack) || e));
@@ -961,18 +994,22 @@ function collectEntryFailures(entry) {
   return [];
 }
 
-function checkFixedEntry(entry, warnings) {
-  const failures = collectEntryFailures(entry);
-  const probe = entry.probe;
-  // H1 renderer contract: real 3D WebGL, not the 2D fallback, in every scenario.
-  if (!probe) {
-    failures.push("renderer contract: scene probe unavailable");
-  } else {
-    if (probe.mode !== "3d" || probe.ready !== true) {
-      failures.push(`renderer contract: mode=${probe.mode} ready=${probe.ready} (expected 3D WebGL)`);
-    }
-    if (!probe.census) failures.push("renderer contract: __sceneCensus unavailable (no 3D scene)");
+function checkRendererProbe(probe) {
+  const failures = [];
+  if (!probe || probe.mode !== "3d" || probe.ready !== true) {
+    failures.push(`renderer contract: mode=${probe?.mode} ready=${probe?.ready} (expected 3D WebGL)`);
   }
+  const counters = { ...probe?.census, geometries: probe?.info?.geometries, textures: probe?.info?.textures };
+  for (const key of Object.keys(LEAK_BOUNDS)) {
+    if (!Number.isFinite(counters[key]) || counters[key] < 0) {
+      failures.push(`renderer contract: required ${key} count unavailable or invalid`);
+    }
+  }
+  return failures;
+}
+
+function checkFixedEntry(entry, warnings) {
+  const failures = [...collectEntryFailures(entry), ...checkRendererProbe(entry.probe)];
   // H3 ceilings (fixed-step render lane).
   if (entry.frameMsSummary) {
     const ceil = checkFrameBudget(entry.frameMsSummary.p95, FIXED_RENDER_P95_CEILING_MS, "fixed-render-p95");
@@ -993,20 +1030,19 @@ function checkFixedEntry(entry, warnings) {
       const sim = checkFrameBudget(entry.simMsSummary.p95, ROAM_SIM_P95_CEILING_MS, "roam-sim-p95");
       if (!sim.ok) failures.push(`sim ceiling: ${sim.reason}`);
     }
-    const lastChunk = entry.sampled.chunkSamples.length ? entry.sampled.chunkSamples[entry.sampled.chunkSamples.length - 1] : null;
-    // Hard bound: memory boundedness (broken eviction → loaded grows past the
-    // mechanical radius-5 bound as the worm roams). Eviction/churn counters
-    // are collected metrics + warnings: evicted can legitimately be 0 when
-    // the focus chunk never moves or cache invalidation preempts the ring.
-    const churn = checkChunkBounds(lastChunk, { maxLoaded: CHUNK_MAX_LOADED, requireEviction: false });
+    const sampled = entry.sampled;
+    const lastChunk = sampled?.chunkFinal;
+    const peak = sampled?.invalidChunks ? null : sampled?.chunkPeakLoaded;
+    const churn = checkChunkBounds(lastChunk ? { ...lastChunk, loaded: peak } : null, { maxLoaded: CHUNK_MAX_LOADED, requireEviction: false });
     if (!churn.ok) failures.push(...churn.violations.map((v) => `chunk bound: ${v}`));
     if (lastChunk && typeof lastChunk.evicted === "number" && lastChunk.evicted === 0) {
       warnings.push(`${entry.name}: roam never evicted a chunk (focus frozen or invalidation thrash — see re-decode rate)`);
     }
-    if (lastChunk && entry.sampled.frames > 0 && typeof lastChunk.redecoded === "number") {
-      const perTick = lastChunk.redecoded / entry.sampled.frames;
+    if (lastChunk && sampled.frames > 0 && Number.isFinite(lastChunk.redecoded) && Number.isFinite(sampled.chunkStart?.redecoded)) {
+      const redecoded = lastChunk.redecoded - sampled.chunkStart.redecoded;
+      const perTick = redecoded / sampled.frames;
       if (perTick > CHURN_REDECODED_PER_TICK_WARN) {
-        warnings.push(`${entry.name}: chunk cache invalidation thrash — ${lastChunk.redecoded} re-decodes over ${entry.sampled.frames} ticks (${perTick.toFixed(1)}/tick > ${CHURN_REDECODED_PER_TICK_WARN})`);
+        warnings.push(`${entry.name}: chunk cache invalidation thrash — ${redecoded} re-decodes over ${sampled.frames} ticks (${perTick.toFixed(1)}/tick > ${CHURN_REDECODED_PER_TICK_WARN})`);
       }
     }
   }
@@ -1014,7 +1050,7 @@ function checkFixedEntry(entry, warnings) {
 }
 
 function checkRafEntry(entry, warnings) {
-  const failures = collectEntryFailures(entry);
+  const failures = [...collectEntryFailures(entry), ...checkRendererProbe(entry.probe)];
   if (!entry.raf || entry.raf.frames < 10) {
     failures.push(`real-rAF lane: only ${entry.raf ? entry.raf.frames : 0} frames recorded in ${entry.windowMs} ms window`);
     return failures;
@@ -1120,8 +1156,7 @@ async function main() {
       // H6 determinism (roam only): sim counters identical across trials.
       if (spec.kind === "roam") {
         const counters = trials.map((tr) => {
-          const cs = tr.sampled.chunkSamples;
-          const last = cs.length ? cs[cs.length - 1] : null;
+          const last = tr.sampled?.chunkFinal;
           return last ? { generated: last.generated, evicted: last.evicted, loaded: last.loaded, head: tr.probe && tr.probe.head, score: tr.probe && tr.probe.score } : null;
         });
         const det = checkTrialEquality(counters, "roam-determinism");
@@ -1215,25 +1250,21 @@ async function main() {
     await runScenario("loop-parity", async () => {
       const entry = await runLoopParity(browser, opts, gpuOut);
       const { full, counter, bare } = entry.runs;
-      // H7 parity: recorder must not cost frames (hard).
-      if (full.frames != null && counter.frames != null) {
-        const parity = checkCountParity(full.frames, counter.frames, PARITY_COUNT_MAX_REL_DIFF, "recorder-vs-counter");
-        entry.parity = parity;
-        if (!parity.ok) entry.failures.push(`loop parity: ${parity.reason} (full=${full.frames} counter=${counter.frames})`);
-      } else {
-        entry.failures.push("loop parity: missing recorder runs");
-      }
+      // H7 compares throughput over the actual wall-clock windows.
+      const parity = checkLoopParity(counter.rate, full.rate, PARITY_RATE_MAX_REL_DIFF, "recorder-vs-counter");
+      entry.parity = parity;
+      if (!parity.ok) entry.failures.push(`loop parity: ${parity.reason} (full=${full.rate} counter=${counter.rate})`);
       // First-vs-final loop rate (warning band evidence).
       if (full.rateFirstHalf != null && full.rateLastHalf != null) {
         const drift = checkLoopParity(full.rateFirstHalf, full.rateLastHalf, PARITY_HALF_DRIFT_MAX, "half-drift");
         entry.halfDrift = drift;
         if (!drift.ok) warnings.push(`loop-parity: ${drift.reason}`);
       }
-      // Bare product fps agreement (warning — EMA lag + run noise).
+      // Unwrapped product vs recorder: comparable unclamped wall-clock rates.
       if (bare.rate != null && full.rate != null) {
-        const agree = checkLoopParity(bare.rate, full.rate, PARITY_BARE_FPS_MAX_REL_DIFF, "bare-vs-full");
+        const agree = checkLoopParity(bare.rate, full.rate, PARITY_UNWRAPPED_MAX_REL_DIFF, "bare-vs-full");
         entry.bareAgreement = agree;
-        if (!agree.ok) warnings.push(`loop-parity: bare fps ${bare.rate} vs full rate ${full.rate}: ${agree.reason}`);
+        if (!agree.ok) warnings.push(`loop-parity: unwrapped rate ${bare.rate} vs full rate ${full.rate}: ${agree.reason}`);
       }
       for (const run of Object.values(entry.runs)) {
         entry.failures.push(...run.failures);
@@ -1267,7 +1298,7 @@ async function main() {
     // Loop parity is a RATE contract, not a frame-ms contract — its row
     // carries the loop-rate evidence instead (honest: no ms numbers invented).
     rates: r.kind === "parity" ? {
-      fullRate: r.runs.full.rate, counterRate: r.runs.counter.rate, bareFps: r.runs.bare.rate,
+      fullRate: r.runs.full.rate, counterRate: r.runs.counter.rate, bareRate: r.runs.bare.rate,
       rateFirstHalf: r.runs.full.rateFirstHalf, rateLastHalf: r.runs.full.rateLastHalf,
       parity: r.parity || null, halfDrift: r.halfDrift || null, bareAgreement: r.bareAgreement || null,
     } : undefined,
@@ -1369,11 +1400,15 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  if (e instanceof SetupError || e instanceof UsageError) {
-    console.error(`setup error: ${e.message}`);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    if (e instanceof SetupError || e instanceof UsageError) {
+      console.error(`setup error: ${e.message}`);
+      process.exit(2);
+    }
+    console.error(e);
     process.exit(2);
-  }
-  console.error(e);
-  process.exit(2);
-});
+  });
+}
+
+export { makeInitScript, runFixedTrial, runCycleTrial, runLoopParity, checkFixedEntry };
