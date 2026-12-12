@@ -13,6 +13,7 @@ import { GITOPS_BRANCH } from './chronicle-gitops.js';
 import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { residentSummary } from './residents.js';
+import { createServerWorldSync } from './server-world.js';
 import { SPECIES_BY_ID, SPECIES_IDS } from './species.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initTuner } from './tuner.js';
@@ -20,6 +21,12 @@ import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
 import { createSpectator, mountSpectatorUI } from './spectator.js';
+
+// Server World bridge (worm#111): one sync driver for the page lifetime.
+// Polls /api/world/:theme while the sandbox is on and hydrates the Living
+// World (ledger + feed); fail-open — no server leaves client-only evolution
+// untouched. Started in boot(); probes: window.__serverWorld/__serverWorldSync.
+const serverWorldSync = createServerWorldSync({ game });
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -730,6 +737,9 @@ function applySandbox(on, seed) {
   sfx.play("ui");
   showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
   if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: res.on ? "on" : "off", seed: res.seed } });
+  // Server World bridge (worm#111): hydrate the Living World from the
+  // headless server world the moment the sandbox turns on (fail-open).
+  if (res.on) serverWorldSync.syncNow();
   return res;
 }
 document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
@@ -1396,4 +1406,9 @@ window.onload = async () => {
   await applyEnvironmentPrompt(false);
   if (game.rafId) cancelAnimationFrame(game.rafId);
   game.rafId = requestAnimationFrame(gameLoop);
+  // Server World bridge (worm#111): start the Living World sync poll (one
+  // GET/min while the sandbox is on; immediate hydrate on open) + probes.
+  serverWorldSync.start();
+  window.__serverWorld = () => ({ ...serverWorldSync.state, appliedIds: serverWorldSync.appliedIds.size });
+  window.__serverWorldSync = () => serverWorldSync.syncNow();
 };

@@ -59,6 +59,10 @@ interface Window {
   __ecoState?: () => any;
   // Named NPC Residents (worm#110): cast snapshot probe.
   __residents?: () => any;
+  // Server World bridge (worm#111): Living World sync state probe + forced
+  // sync (returns the sync promise).
+  __serverWorld?: () => any;
+  __serverWorldSync?: () => any;
   // worm#68: Timeline Scrubber + spectator free-roam. These are objects with
   // methods (seek/enter/exit/replay; hop/toggle/state) for the headless e2e.
   __scrubber?: any;
