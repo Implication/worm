@@ -302,3 +302,44 @@ test("createServerWorldSync stays idle when the sandbox is off (offline fallback
 test("SERVER_WORLD_SYNC_MS is a bounded positive cadence", () => {
   assert.ok(Number.isInteger(SERVER_WORLD_SYNC_MS) && SERVER_WORLD_SYNC_MS > 0);
 });
+
+test("requestJournal sends ?journal=1, works outside sandbox, and exposes state.living.journal", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage(), capacity: 64 });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  const journalEntry = {
+    day: 20800,
+    wall_ms: 1797000000000,
+    author: "Vex of the Short Cut",
+    archetype: "VILLAIN",
+    text: "Static tasted sharp over sector four.",
+    source: "llm",
+  };
+  const living = {
+    ...livingBlockFixture([], [serverFeedRow({
+      id: "sw-CYBER-fe-10-1",
+      kind: "WORLD_JOURNAL",
+      x: 8,
+      y: 8,
+      data: { resident: journalEntry.author, archetype: journalEntry.archetype, text: journalEntry.text, source: "llm" },
+    })]),
+    journal: { last_day: 20800, cooldown_ms: 0, entries: [journalEntry] },
+  };
+  let seenUrl = null;
+  let notified = 0;
+  const sync = createServerWorldSync({
+    game,
+    onSync: () => { notified++; },
+    fetchImpl: async (url) => {
+      seenUrl = url;
+      return { ok: true, status: 200, json: async () => ({ theme: "CYBER", seed: SEED, living }) };
+    },
+  });
+  await sync.requestJournal();
+  assert.equal(seenUrl, `/api/world/CYBER?seed=${SEED}&journal=1`);
+  assert.equal(sync.state.ok, true);
+  assert.equal(notified, 1);
+  assert.equal(sync.state.living.journal.entries.length, 1);
+  assert.equal(sync.state.living.journal.entries[0].source, "llm");
+  assert.equal(chron.events().filter((e) => e.kind === "WORLD_JOURNAL").length, 1);
+});

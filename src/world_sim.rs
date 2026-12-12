@@ -576,6 +576,9 @@ pub struct FeedRow {
     pub milestone: Option<String>,
     #[serde(default)]
     pub detail: Option<String>,
+    /// Journal entry provenance ("llm" | "template") for WORLD_JOURNAL rows.
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// An active weather front (client director front).
@@ -1407,6 +1410,7 @@ impl World {
             archetype: None,
             milestone: None,
             detail: None,
+            source: None,
         }
     }
 
@@ -1448,6 +1452,26 @@ impl World {
         }
         let author = &self.living.residents[world_journal::author_index(
             day,
+            self.living.residents.len(),
+        )];
+        Some((day, self.journal_facts(day, author)))
+    }
+
+    /// On-demand journal plan (explicit user click via `?journal=1`): bypasses
+    /// the once-per-day and ledger-material gates so a player can trigger or
+    /// refresh an entry immediately, rotating through the resident cast.
+    pub fn journal_plan_forced(&self, wall_now_ms: u64) -> Option<(u64, world_journal::JournalFacts)> {
+        if self.living.residents.is_empty() {
+            return None;
+        }
+        let day = wall_now_ms / world_journal::WORLD_DAY_MS;
+        let step = if self.living.journal.last_day == day {
+            day.wrapping_add(self.living.journal.entries.len() as u64)
+        } else {
+            day
+        };
+        let author = &self.living.residents[world_journal::author_index(
+            step,
             self.living.residents.len(),
         )];
         Some((day, self.journal_facts(day, author)))
@@ -1519,6 +1543,17 @@ impl World {
         if self.living.journal.last_day >= entry.day {
             return; // already written today
         }
+        self.commit_journal_entry(entry);
+    }
+
+    /// Commit an explicit on-demand journal entry (user clicked Write Entry):
+    /// appends even if today already has an entry, while never regressing
+    /// `last_day`.
+    pub fn push_journal_entry_forced(&mut self, entry: world_journal::JournalEntry) {
+        self.commit_journal_entry(entry);
+    }
+
+    fn commit_journal_entry(&mut self, entry: world_journal::JournalEntry) {
         let author_pos = self
             .living
             .residents
@@ -1527,9 +1562,11 @@ impl World {
             .map(|r| (r.x, r.y))
             .unwrap_or_else(|| self.living_focus());
         let mut row = self.feed_row("WORLD_JOURNAL", author_pos.0, author_pos.1);
+        row.wall_ms = entry.wall_ms;
         row.resident = Some(entry.author.clone());
         row.archetype = Some(entry.archetype.clone());
         row.detail = Some(entry.text.clone());
+        row.source = Some(entry.source.clone());
         self.push_feed(row);
         self.living.journal.entries.push(entry);
         if self.living.journal.entries.len() > world_journal::JOURNAL_CAP {
@@ -1537,7 +1574,9 @@ impl World {
             self.living.journal.entries.drain(0..excess);
         }
         if let Some(newest) = self.living.journal.entries.last() {
-            self.living.journal.last_day = newest.day;
+            if newest.day > self.living.journal.last_day {
+                self.living.journal.last_day = newest.day;
+            }
             self.living.journal.last_wall_ms = newest.wall_ms;
         }
     }
@@ -2427,6 +2466,7 @@ impl World {
                 "resident": r.resident.clone().unwrap_or_default(),
                 "archetype": r.archetype.clone().unwrap_or_default(),
                 "text": r.detail.clone().unwrap_or_default(),
+                "source": r.source.clone().unwrap_or_default(),
             }),
             _ => json!({}),
         };

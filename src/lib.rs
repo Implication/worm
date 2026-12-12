@@ -587,6 +587,8 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
     } else {
         0
     };
+    let force_journal = !stream
+        && matches!(query_param(query, "journal"), Some("1" | "true" | "now"));
     let key = format!("{theme}/{seed}");
     let now_ms = monotonic_now_ms();
     let mut persistence = "ok".to_string();
@@ -625,12 +627,23 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
         };
         // worm#112 journal: first-touch generation rides the transient path
         // too (the world is request-local; no registry lock involved).
-        if !stream && world.journal_plan(wall_now).is_some() && journal_slot_claim(&key) {
-            if let Some((day, facts)) = world.journal_plan(wall_now) {
+        let plan = if stream {
+            None
+        } else if force_journal {
+            world.journal_plan_forced(wall_now)
+        } else {
+            world.journal_plan(wall_now)
+        };
+        if let Some((day, facts)) = plan {
+            if journal_slot_claim(&key) {
                 let entry = generate_journal_entry(&facts, day, wall_now).await;
-                world.push_journal_entry(entry);
+                if force_journal {
+                    world.push_journal_entry_forced(entry);
+                } else {
+                    world.push_journal_entry(entry);
+                }
+                journal_slot_release(&key);
             }
-            journal_slot_release(&key);
         }
         let advanced = recovered_ticks;
         let body = if stream {
@@ -676,38 +689,53 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
         }
     }
 
+    // Advance first (tight, await-free lock scope) so lazy catch-up produces
+    // ledger material BEFORE checking whether a journal entry is due.
+    let mut plan: Option<(u64, world_journal::JournalFacts)> = None;
+    {
+        let mut reg = WORLDS.lock().unwrap();
+        let w = reg.get_mut(&key).expect("registered worlds are never evicted");
+        advanced_total += w.advance_to(monotonic_now_ms());
+        w.wall_ms = wall_now_ms();
+        if !stream {
+            plan = if force_journal {
+                w.journal_plan_forced(w.wall_ms)
+            } else {
+                w.journal_plan(w.wall_ms)
+            };
+        }
+    }
+
     // worm#112 NPC World Journal: snapshot route only, at most once per
-    // world day. Due-check + prompt material under a short read lock; the
-    // (bounded) inference call runs outside every lock; the entry is pushed
-    // inside the advance lock below so this response already carries its
-    // feed row. Stream spectators never trigger generation.
+    // world day (or on explicit `?journal=1`). The bounded inference call
+    // runs outside every lock; the entry is pushed under the snapshot lock
+    // below so this response already carries its feed row.
     let mut journal_entry: Option<world_journal::JournalEntry> = None;
-    if !stream {
-        let plan = {
-            let reg = WORLDS.lock().unwrap();
-            reg.get(&key).and_then(|w| w.journal_plan(wall_now_ms()))
-        };
-        if plan.is_some() && journal_slot_claim(&key) {
-            if let Some((day, facts)) = plan {
-                journal_entry = Some(generate_journal_entry(&facts, day, wall_now_ms()).await);
-            }
+    if let Some((day, facts)) = plan {
+        if journal_slot_claim(&key) {
+            journal_entry = Some(generate_journal_entry(&facts, day, wall_now_ms()).await);
             journal_slot_release(&key);
         }
     }
 
-    // Advance + build + serialize the checkpoint in one tight, await-free
-    // lock scope. The wall anchor is refreshed here so the next request —
-    // possibly on a different instance — measures its downtime correctly.
+    // Push any new journal entry + build + serialize the checkpoint in one
+    // tight, await-free lock scope. The wall anchor is refreshed here so the
+    // next request — possibly on a different instance — measures downtime
+    // correctly.
     let (body, checkpoint) = {
         let mut reg = WORLDS.lock().unwrap();
         let w = reg.get_mut(&key).expect("registered worlds are never evicted");
         advanced_total += w.advance_to(monotonic_now_ms());
         w.wall_ms = wall_now_ms();
         // worm#112: push the day's journal entry when still new (another
-        // request/instance may have checkpointed it while the LLM call ran).
+        // request/instance may have checkpointed it while the LLM call ran),
+        // or always when explicitly requested via `?journal=1`.
         let mut journal_pushed = false;
         if let Some(entry) = journal_entry.take() {
-            if w.living.journal.last_day < entry.day {
+            if force_journal {
+                w.push_journal_entry_forced(entry);
+                journal_pushed = true;
+            } else if w.living.journal.last_day < entry.day {
                 w.push_journal_entry(entry);
                 journal_pushed = true;
             }

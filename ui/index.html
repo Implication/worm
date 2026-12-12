@@ -641,6 +641,21 @@
 
             <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
               <div class="flex items-center justify-between gap-2">
+                <span class="w-label">NPC World Journal</span>
+                <span id="journal-source" class="text-[10px] tx-dim font-mono">—</span>
+              </div>
+              <div id="journal-card" class="rounded-lg p-2.5 space-y-1" style="background:var(--w-inset);border:1px solid var(--w-border)">
+                <div id="journal-author" class="text-[11px] font-semibold" style="color:#38bdf8">No entry yet</div>
+                <div id="journal-text" class="text-[11.5px] leading-snug tx-dim">Enter Sandbox or click Write Entry to summon today's resident devlog.</div>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-journal-write" type="button" class="w-btn" title="Generate a fresh in-character NPC journal entry from the server right now">Write Entry</button>
+                <button id="btn-journal-sync" type="button" class="w-btn" title="Sync the latest Living World state and cached journal from the server">Sync Now</button>
+              </div>
+            </div>
+
+            <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
+              <div class="flex items-center justify-between gap-2">
                 <span class="w-label">Living World Feed</span>
                 <span id="world-feed-branch" class="text-[10px] tx-dim font-mono"></span>
               </div>

@@ -26,6 +26,8 @@ import { makeEvent } from "./chronicle.js";
 
 /** Sync cadence while the sandbox is on (ms). */
 export const SERVER_WORLD_SYNC_MS = 60_000;
+/** Fast follow-up delay (ms) when a fresh world has no journal entry yet. */
+export const JOURNAL_WARMUP_SYNC_MS = 12_000;
 
 /**
  * Validate a world snapshot's Living World block.
@@ -144,24 +146,37 @@ export function hydrateFeed(living, chron, seed) {
 }
 
 /**
+ * @typedef {{ok: boolean, syncs: number, lastSyncMs: number, appliedLedger: number,
+ *   appliedFeed: number, skippedLedger: number, skippedFeed: number,
+ *   error: string|null, theme: string|null, seed: number|null,
+ *   living: {director: any, residents: any, ledgerTotal: number, journal: any}|null}} ServerWorldSyncState
+ */
+
+/**
  * The sync driver: one poll per `intervalMs` while the sandbox is on.
  * Exposed as a factory (not a singleton) so tests can drive it with a fake
  * fetch and a fake game.
  *
- * @param {{game?: any, fetchImpl?: typeof fetch, intervalMs?: number}} [opts]
- * @returns {{syncNow: () => Promise<object>, start: () => object,
- *   stop: () => object, state: object, appliedIds: Set<string>}}
+ * @param {{game?: any, fetchImpl?: typeof fetch, intervalMs?: number,
+ *   warmupMs?: number, onSync?: (state: ServerWorldSyncState) => void}} [opts]
+ * @returns {{syncNow: (syncOpts?: {forceJournal?: boolean}) => Promise<ServerWorldSyncState>,
+ *   requestJournal: () => Promise<ServerWorldSyncState>, start: () => ServerWorldSyncState,
+ *   stop: () => ServerWorldSyncState, state: ServerWorldSyncState, appliedIds: Set<string>}}
  */
 export function createServerWorldSync(opts = {}) {
   const game = opts.game || null;
   const fetchFn = opts.fetchImpl || (typeof fetch === "function" ? fetch : null);
+  const onSync = typeof opts.onSync === "function" ? opts.onSync : null;
   const intervalMs = Number.isFinite(+opts.intervalMs)
     ? Math.max(1_000, Math.round(+opts.intervalMs))
     : SERVER_WORLD_SYNC_MS;
+  const warmupMs = Number.isFinite(+opts.warmupMs)
+    ? Math.max(250, Math.round(+opts.warmupMs))
+    : JOURNAL_WARMUP_SYNC_MS;
   /** @type {{ok: boolean, syncs: number, lastSyncMs: number, appliedLedger: number,
    *  appliedFeed: number, skippedLedger: number, skippedFeed: number,
    *  error: string|null, theme: string|null, seed: number|null,
-   *  living: object|null}} */
+   *  living: {director: any, residents: any, ledgerTotal: number, journal: any}|null}} */
   const state = {
     ok: false,
     syncs: 0,
@@ -176,20 +191,28 @@ export function createServerWorldSync(opts = {}) {
     living: null,
   };
   const appliedIds = new Set();
+  const warmedKeys = new Set();
   let timer = null;
+  let warmupTimer = null;
   let inFlight = false;
 
-  async function syncNow() {
-    // Offline / client-only fallback: no game, sandbox off, or no fetch ⇒ idle.
-    if (!game || !game.sandbox || !fetchFn) return state;
+  /**
+   * @param {{forceJournal?: boolean}} [syncOpts]
+   */
+  async function syncNow(syncOpts = {}) {
+    const forceJournal = Boolean(syncOpts && syncOpts.forceJournal);
+    // Offline / client-only fallback: no game, no fetch, or sandbox off
+    // (explicit on-demand journal requests are allowed in any mode).
+    if (!game || (!game.sandbox && !forceJournal) || !fetchFn) return state;
     const theme = game.env && typeof game.env.theme === "string" ? game.env.theme : null;
     const seed = Number.isFinite(+game.seed) ? Math.floor(+game.seed) : 0;
     if (!theme) return state;
     if (inFlight) return state;
     inFlight = true;
     try {
+      const qs = forceJournal ? `seed=${seed}&journal=1` : `seed=${seed}`;
       const resp = await fetchFn(
-        `/api/world/${encodeURIComponent(theme)}?seed=${seed}`,
+        `/api/world/${encodeURIComponent(theme)}?${qs}`,
         { headers: { accept: "application/json" } },
       );
       if (!resp || !resp.ok) throw new Error(`HTTP ${resp ? resp.status : "?"}`);
@@ -216,7 +239,30 @@ export function createServerWorldSync(opts = {}) {
         director: living.director || null,
         residents: living.residents || null,
         ledgerTotal: living.ledger ? living.ledger.total : 0,
+        journal: living.journal || null,
       };
+      // Fresh server worlds start with an empty ledger until a few seconds of
+      // lazy ticks elapse; schedule one fast follow-up poll so today's journal
+      // lands in ~12s instead of waiting a full 60s interval.
+      const key = `${theme}/${seed}`;
+      const journalEntries = living.journal && Array.isArray(living.journal.entries)
+        ? living.journal.entries
+        : null;
+      if (
+        timer &&
+        !forceJournal &&
+        journalEntries &&
+        journalEntries.length === 0 &&
+        !warmedKeys.has(key) &&
+        typeof setTimeout === "function"
+      ) {
+        warmedKeys.add(key);
+        if (warmupTimer) clearTimeout(warmupTimer);
+        warmupTimer = setTimeout(() => {
+          warmupTimer = null;
+          syncNow();
+        }, warmupMs);
+      }
     } catch (err) {
       // Fail-open: no server / bad response ⇒ client-only evolution continues.
       state.ok = false;
@@ -224,7 +270,14 @@ export function createServerWorldSync(opts = {}) {
     } finally {
       inFlight = false;
     }
+    if (onSync) {
+      try { onSync(state); } catch { /* HUD callback must never break sync */ }
+    }
     return state;
+  }
+
+  function requestJournal() {
+    return syncNow({ forceJournal: true });
   }
 
   function start() {
@@ -241,8 +294,12 @@ export function createServerWorldSync(opts = {}) {
       clearInterval(timer);
       timer = null;
     }
+    if (warmupTimer) {
+      clearTimeout(warmupTimer);
+      warmupTimer = null;
+    }
     return state;
   }
 
-  return { syncNow, start, stop, state, appliedIds };
+  return { syncNow, requestJournal, start, stop, state, appliedIds };
 }
