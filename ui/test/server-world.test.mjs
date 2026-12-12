@@ -179,6 +179,35 @@ test("hydrateFeed skips unknown kinds and malformed rows", () => {
   assert.equal(chron.events().length, 0);
 });
 
+test("hydrateFeed carries World Journal rows into the chronicle (worm#112)", () => {
+  const chron = createChronicle({ storage: memStorage(), capacity: 64 });
+  const living = livingBlockFixture([], [serverFeedRow({
+    id: "sw-CYBER-fe-300-9",
+    kind: "WORLD_JOURNAL",
+    x: 24,
+    y: 16,
+    data: {
+      resident: "Vex of the Short Cut",
+      archetype: "VILLAIN",
+      text: "The rain slicks my construct; Meridian idles like a statue.",
+      source: "llm",
+    },
+  })]);
+  const r = hydrateFeed(living, chron, SEED);
+  assert.equal(r.applied, 1);
+  assert.equal(r.skipped, 0);
+  const evs = chron.events().filter((e) => e.id === "sw-CYBER-fe-300-9");
+  assert.equal(evs.length, 1);
+  assert.equal(evs[0].kind, "WORLD_JOURNAL");
+  assert.equal(evs[0].data.resident, "Vex of the Short Cut");
+  assert.equal(evs[0].data.text, "The rain slicks my construct; Meridian idles like a statue.");
+  assert.equal(evs[0].data.source, "llm");
+  // Idempotent on re-sync (chronicle dedups by id).
+  const again = hydrateFeed(living, chron, SEED);
+  assert.equal(again.applied, 0);
+  assert.equal(chron.events().filter((e) => e.id === "sw-CYBER-fe-300-9").length, 1);
+});
+
 test("createServerWorldSync hydrates ledger + feed end to end", async () => {
   const ledger = createWorldLedger({ storage: memStorage() });
   const chron = createChronicle({ storage: memStorage(), capacity: 64 });

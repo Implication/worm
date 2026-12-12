@@ -62,6 +62,33 @@ test("makeEvent sanitizes payloads per kind", () => {
   assert.deepEqual(bad.data.trail, [{ x: 2, y: 3 }]); // junk cells dropped
 });
 
+test("makeEvent sanitizes the World Journal payload (worm#112)", () => {
+  const j = makeEvent("WORLD_JOURNAL", 12, -3, {
+    resident: "Vex of the Short Cut",
+    archetype: "VILLAIN",
+    text: "The rain slicks my construct; Meridian idles like a statue.",
+    source: "llm",
+    extra: "dropped",
+  });
+  assert.ok(j);
+  assert.equal(j.kind, "WORLD_JOURNAL");
+  assert.equal(j.data.resident, "Vex of the Short Cut");
+  assert.equal(j.data.archetype, "VILLAIN");
+  assert.equal(j.data.text, "The rain slicks my construct; Meridian idles like a statue.");
+  assert.equal(j.data.source, "llm");
+  assert.equal(j.data.extra, undefined); // unknown payload keys dropped
+  // Oversized text is capped; missing fields degrade to empty strings.
+  const capped = makeEvent("WORLD_JOURNAL", 0, 0, { text: "x".repeat(400) });
+  assert.equal(capped.data.text.length, 240);
+  const bare = makeEvent("WORLD_JOURNAL", 0, 0, {});
+  assert.equal(bare.data.resident, "");
+  assert.equal(bare.data.text, "");
+  // Lore names the author and carries the entry.
+  const lore = loreFor(j);
+  assert.ok(lore.includes("Vex of the Short Cut"));
+  assert.ok(lore.includes("rain slicks"));
+});
+
 test("committed GitOps seed is valid read-only HEAD-branch history", () => {
   assert.ok(Array.isArray(GITOPS_CHRONICLE) && GITOPS_CHRONICLE.length > 0, "seed baked");
   const ids = new Set();

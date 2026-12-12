@@ -10,7 +10,7 @@ import {
 import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
 import { CHRONICLE_KINDS } from "../src/chronicle.js";
 
-const TONES = ["accent", "warn", "ok", "gitops", "dim", "director"];
+const TONES = ["accent", "warn", "ok", "gitops", "dim", "director", "journal"];
 
 /** Minimal event factory mirroring the ChronicleEvent shape (t = ms epoch). */
 function ev(kind, x, y, data = {}, opts = {}) {
@@ -94,6 +94,29 @@ test("spatial events carry coordinates; read-only GitOps entries never do", () =
   // GitOps rows still carry lore text for the feed body.
   assert.match(pr.text, /PR #9/);
   assert.match(commit.text, /commit abc123/);
+});
+
+test("World Journal rows render as spatial journal-tone feed entries (worm#112)", () => {
+  const entries = buildFeedEntries([
+    ev("WORLD_JOURNAL", 24, 16, {
+      resident: "Marrow",
+      archetype: "VILLAIN",
+      text: "I counted the ruins twice. They counted me.",
+      source: "llm",
+    }, { t: 1_797_000_500_000 }),
+  ]);
+  assert.equal(entries.length, 1);
+  const e = entries[0];
+  assert.equal(e.label, "World Journal");
+  assert.equal(e.tone, "journal");
+  assert.ok(e.text.includes("Marrow"), "lore names the author");
+  assert.ok(e.text.includes("counted the ruins"), "lore carries the entry");
+  // Spatial like the resident milestones: the anchor is the author's slot,
+  // so a click focuses the camera on who wrote it.
+  assert.equal(e.spatial, true);
+  assert.equal(e.readOnly, false);
+  assert.equal(e.x, 24);
+  assert.equal(e.y, 16);
 });
 
 test("buildFeedEntries drops malformed input and tolerates empty logs", () => {

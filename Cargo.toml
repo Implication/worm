@@ -13,5 +13,11 @@ spin-sdk = "8.0.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 http-body-util = "0.1"
+# worm#112: explicit request builder for the journal LLM call (Content-Type
+# header — spin_sdk::http::post cannot set one). Same crates spin-sdk uses
+# internally (its `hyperium` dep is `package = "http"`; bodies are `bytes`),
+# so all types unify with the SDK's.
+http = "1"
+bytes = "1"
 
 [workspace]
