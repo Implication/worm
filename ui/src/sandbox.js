@@ -140,7 +140,7 @@ export function archStructureAt(seed, x, y, obstacles, arch, ledger) {
   // pagoda landmark and the torii/lantern/tree kit always place. Isolation
   // contract: fires only when the resolved spec carries the garden layer
   // (garden.style === "zen"), so CYBER/MATRIX/ARCTIC keep street-yielding.
-  if (a.garden && a.garden.style === "zen") return st;
+  if (a.volcano?.style === "archipelago" || a.garden?.style === "zen") return st;
   for (let fx = st.ax; fx < st.ax + st.fw; fx++) {
     for (let fy = st.ay; fy < st.ay + st.fh; fy++) {
       if (districtOf(seed, fx, fy, obstacles) !== DIST.NONE) return null;
@@ -208,7 +208,7 @@ export function cellSolid(seed, x, y, chron, obstacles, arch, ledger) {
 //   WATER   — a koi-pond cell (the theme's `water` height; the renderer lays
 //             a dark water slab + koi on it, rain ripples it)
 //   TERRACE — a raised moss/earth bed (the theme's `terrace` height)
-export const BAND = { BASE: 0, WATER: 1, TERRACE: 2 };
+export const BAND = { BASE: 0, WATER: 1, TERRACE: 2, MAGMA: 3 };
 
 // Deterministic 2D smooth value noise in [0, 1] on an integer lattice of step
 // `scale`. Pure, allocation-free, seed-sensitive — turns per-cell strata bands
@@ -253,6 +253,14 @@ export function bandAt(seed, x, y, strata) {
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return BAND.BASE;
   const waterPct = strata.waterPct ?? 0;
   const terracePct = strata.terracePct ?? 0;
+  if (strata.style === "archipelago") {
+    // A long swell breaks into smaller coves; a separate contour cuts through dry land.
+    const coast = smoothLatticeNoise(seed ^ 0x131d503, x, y, 10) * 72 +
+      smoothLatticeNoise(seed ^ 0x15ca1d, x, y, 4) * 28;
+    if (coast < waterPct) return BAND.WATER;
+    if (Math.abs(smoothLatticeNoise(seed ^ 0xc41d, x, y, 7) - 0.5) < 0.021) return BAND.MAGMA;
+    return coast >= 100 - terracePct ? BAND.TERRACE : BAND.BASE;
+  }
   const e = gardenElevation01(seed, x, y) * 100;
   if (e < waterPct) return BAND.WATER;
   if (e >= 100 - terracePct) return BAND.TERRACE;
@@ -274,6 +282,7 @@ export function groundYAt(seed, x, y, strata) {
   if (!strata) return 0;
   const base = strata.base ?? 0;
   const band = bandAt(seed, x, y, strata);
+  if (band === BAND.MAGMA) return strata.magma ?? base;
   if (band === BAND.WATER) return strata.water ?? base;
   if (band === BAND.TERRACE) return strata.terrace ?? base;
   return base;
@@ -286,11 +295,23 @@ export function groundYAt(seed, x, y, strata) {
 // Presentation-only like groundYAt — collision never reads it.
 export function bridgeAt(seed, x, y, strata) {
   if (!strata || (strata.waterPct ?? 0) <= 0) return false;
+  if (strata.style === "archipelago") return islandCrossing(seed, x, y, strata) !== 0;
   if (bandAt(seed, x, y, strata) !== BAND.WATER) return false;
   const bankX = bandAt(seed, x - 1, y, strata) !== BAND.WATER || bandAt(seed, x + 1, y, strata) !== BAND.WATER;
   const bankY = bandAt(seed, x, y - 1, strata) !== BAND.WATER || bandAt(seed, x, y + 1, strata) !== BAND.WATER;
   if (!bankX && !bankY) return false;
   return (hashCell(seed ^ 0x5a17e9b3, x, y) % 100) < 12;
+}
+
+/** Signed axis (1 = east, -1 = south) for a short bank-to-bank crossing. */
+export function islandCrossing(seed, x, y, strata) {
+  if (strata?.style !== "archipelago" || Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS + 2 ||
+      hashCell(seed ^ 0x63b89, x, y) % 9 !== 0) return 0;
+  const b = bandAt(seed, x, y, strata);
+  if (b !== BAND.MAGMA && b !== BAND.WATER) return 0;
+  if (groundYAt(seed,x-2,y,strata) >= 0 && groundYAt(seed,x+2,y,strata) >= 0) return 1;
+  if (groundYAt(seed,x,y-2,strata) >= 0 && groundYAt(seed,x,y+2,strata) >= 0) return -1;
+  return 0;
 }
 
 // Decor prop for one open cell. kind: 0 none, 1 neon pylon (glow),
@@ -380,7 +401,7 @@ export function structureAt(seed, x, y, chron, obstacles, arch, ledger) {
   // Returning NONE here also keeps cellBlocked honest (no invisible blockers
   // and no phantom phasing glitches on empty garden cells). Same isolation
   // contract as archStructureAt: only the garden-style spec opts out.
-  if (arch && arch.garden && arch.garden.style === "zen") return ST.NONE;
+  if (arch?.volcano?.style === "archipelago" || arch?.garden?.style === "zen") return ST.NONE;
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return ST.NONE;
   if (chron && overlayOf(chron, x, y, SAFE_RADIUS)) return ST.NONE;
   if (cellSolid(seed, x, y, chron, obstacles, arch, ledger)) return ST.NONE;
