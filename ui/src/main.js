@@ -1153,6 +1153,20 @@ window.__sceneCensus = () => {
   });
   return c;
 };
+// The fixed-step perf lanes pin the sim to the seeded core; the dream
+// scheduler (#67) is seeded but wall-clock driven — for seed 1337 its first
+// sweep lands ~106.7 s after page load, right at the edge of a fixed-step
+// trial's wall window — so whether it fires depends on machine load, and
+// applyDream then mutates sim state at a load-dependent tick. Quiesce it in
+// the fixed-step lanes so the roam determinism contract asserts what the lane
+// actually pins; the real-rAF lane keeps the live scheduler (its whole point
+// is wall-clock-paced variance). game.js null-guards the scheduler
+// everywhere it is read, so dropping it here is the supported off switch.
+window.__perfQuiesceDreams = () => {
+  if (!game.dreamScheduler) return { quiesced: false, had: false };
+  game.dreamScheduler = null;
+  return { quiesced: true, had: true };
+};
 
 // Synchronous frame pump for headless probes: rAF never fires under
 // --dump-dom virtual time, so drivers call this to advance the renderer

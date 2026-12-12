@@ -8,6 +8,7 @@ interface Window {
   // worm#129 (B2): dev-only perf probes (inert unless the harness calls them).
   __perfStats?: () => any;
   __sceneCensus?: () => any;
+  __perfQuiesceDreams?: () => { quiesced: boolean; had: boolean };
   __cloudDebug?: () => any;
   __forceBolt?: () => void;
   __hurricaneDebug?: () => any;

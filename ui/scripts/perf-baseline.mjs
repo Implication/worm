@@ -77,7 +77,15 @@
 //                  re-decode thrash rate are WARNINGS (measured findings —
 //                  GARDEN+RAIN invalidation thrash, frozen-focus roams),
 //                  never hard failures
-//   H6 determinism fixed-step roam counters identical across trials
+//   H6 determinism fixed-step roam counters identical across trials.
+//                  Fixed-step lanes quiesce the wall-clock dream scheduler
+//                  (#67) via dev-only __perfQuiesceDreams: for seed 1337
+//                  its first sweep lands ~106.7 s wall after page load —
+//                  right at the fixed-step trial-window edge — so without
+//                  the quiesce H6 measured machine-load-dependent dream
+//                  timing (measured cross-trial divergence on main@bee50f7,
+//                  GARDEN/VOLCANO roams) instead of the pinned lane. The
+//                  real-rAF lane keeps the scheduler live.
 //   H7 parity      recorder vs counter-only frame counts within 20%
 // Warnings (relative bands, loop half-drift, bare-fps agreement): recorded,
 // printed, never fatal — they are the limits being established.
@@ -672,6 +680,12 @@ async function runFixedTrial(browser, spec, opts, trial, gpuOut) {
   try {
     await bootPage(page, opts.baseUrl);
     await applyCaseSetup(page, spec);
+    // Fixed-step lanes pin the sim to the seeded core: quiesce the
+    // wall-clock dream scheduler (#67) so the roam determinism contract
+    // asserts what this lane pins, not machine-load-dependent dream
+    // timing (measured: seed 1337 first sweep ~106.7 s wall after page
+    // load — right at the trial-window edge; see main.js hook comment).
+    entry.dreamsQuiesced = await page.evaluate(() => window.__perfQuiesceDreams());
     if (!gpuOut.value) gpuOut.value = await probeGpu(page);
     await page.evaluate(SAMPLER_SRC);
     const stepPerFrame = spec.kind === "roam";
@@ -809,6 +823,10 @@ async function runCycleTrial(browser, opts, trial, gpuOut, threeSource) {
     const st = await page.evaluate(() => window.__sandboxState());
     if (st.on) await page.click("#btn-sandbox"); // leak lane is arena-only
     await settleUi(page);
+    // Same fixed-step quiesce as runFixedTrial: the cycle lane samples
+    // with rAF stubbed, so the wall-clock dream scheduler must not leak
+    // load-dependent morphs into the phase medians.
+    entry.dreamsQuiesced = await page.evaluate(() => window.__perfQuiesceDreams());
     if (!gpuOut.value) gpuOut.value = await probeGpu(page);
     await page.evaluate(SAMPLER_SRC);
     if (opts.perturbRetainedPool) {
@@ -1304,6 +1322,11 @@ async function main() {
       rafWindowMs: opts.rafWindowMs || RAF_WINDOW_MS,
       parityWindowMs: PARITY_WINDOW_MS,
       rafStubbedPerLane: { fixed: true, raf: false },
+      dreamsQuiescedPerLane: {
+        fixedStep: true,
+        realRaf: false,
+        note: "fixed-step lanes (fixed views, roam, theme cycle) drop the wall-clock dream scheduler via dev-only __perfQuiesceDreams; real-rAF and parity lanes keep it live",
+      },
       serverWorldBlocked: true,
     },
     gpuEvidence,
