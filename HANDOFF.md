@@ -1,0 +1,40 @@
+# Worm Lab — start here
+
+**Viewing comes first.** Dusk wants a living voxel world worth leaving on a display. The first milestone is a quiet, uninterrupted cinematic sequence that gives control back immediately. Manual play is secondary. This page is a handoff, not permission to start the backlog.
+
+## Resume one task
+
+1. Read [AGENTS.md](AGENTS.md) and the scoped instructions for the files you will touch. Check the branch before editing; other agents use separate worktrees.
+2. Refresh the facts below. GitHub owns assignments, blockers and PR state; `origin/main` tells you what actually landed. If offline, say what you could not verify.
+3. Read the assigned issue and its linked PRs. Resume existing work rather than opening a duplicate. If asked only for status, stop after reporting the next decision.
+
+```sh
+git status -sb && git worktree list
+git fetch origin main && git log -5 --oneline origin/main
+gh pr list -R Implication/worm
+gh issue list -R Implication/worm --label ready
+# Replace 120 with the assigned issue; inspect blockers as well as labels.
+gh issue view 120 -R Implication/worm --comments
+gh api repos/Implication/worm/issues/120 --jq .issue_dependencies_summary
+```
+
+Only queue an approved individual issue with `ready`, no hold and zero open blockers. Never queue an epic or change labels just to get moving. Keep the two shared Qwen slots in mind; avoid concurrent edits to the same camera code.
+
+## Where to pick up
+
+- **Camera** · [Cinematic epic](https://github.com/Implication/worm/issues/119). Free Cam, worm follow and timed feed focus already exist. Start with [#120: one camera owner](https://github.com/Implication/worm/issues/120), then #121 shot planning → #122 Observe → #123 idle HUD and touch wake. Show Dusk a continuous clip in portrait and landscape **before** expanding signature shots. The camera observes; it must not change simulation state to create a scene.
+- **Visual checks** · [#128: reproducible Chromium captures](https://github.com/Implication/worm/issues/128) can run alongside camera ownership. Compare the same seed, pose, weather and viewport. Capture Arena and streamed Sandbox; check a theme round trip. Performance baselines and CI follow in [#127](https://github.com/Implication/worm/issues/127).
+- **Living world** · The event feed, slot-based mutation ledger and persistent weather coatings are already on main (PRs #114, #115, #117). Check [World Director #108](https://github.com/Implication/worm/issues/108) and [residents #110](https://github.com/Implication/worm/issues/110) before touching their APIs. Server persistence #111 and journal #112 are separate from camera work.
+
+## Decisions to preserve
+
+- The product is `/`: `ui/index.html` and `ui/src/` (JS, Three.js). Spin/WASI serves it; `/rust` is a reference, not a migration target. See [UI guide](ui/AGENTS.md) and [server guide](src/AGENTS.md).
+- Trace camera behavior through `ui/src/main.js`, `spectator.js` and `renderer.js` in that directory. Inspect `feedFocus`, `cam.free` and the final `camera.lookAt` before adding another pose writer. Prefer one control per function.
+- CYBER, GARDEN and VOLCANO set the art standard. Keep the shared core intact, use theme-specific decor and rigs, and verify weather across the visible world. Preserve seeded replay, JS/Rust terrain parity and approved audio. No theme retirement or audio tuning without Dusk's approval.
+- [Later work](https://github.com/Implication/worm/issues/118): Pixel Tablet and Divoom feasibility (#131; confirm the Divoom model), Christmas-led seasonal Holiday, Arctic and a Dusk-first graveyard (#134; art review #135), district and resident history (#143), Studio and sharing (#147). Manual controls are reported broken, not diagnosed (#152; reproduce in #153). None blocks the first screening.
+
+## Verify and hand off
+
+From the repo root on Linux x86_64, run `npm --prefix ui ci` in a new worktree, then the [build and test sequence](AGENTS.md#build-and-test). Spin embeds the bundle at compile time: rebuild before restarting `spin up`. Check the actual client, not just a successful build. Put screenshots, commands and results on the issue or PR.
+
+**Before leaving:** update the affected paragraph in this file in the same PR. Replace stale guidance; don't append a session diary. Record what changed, the evidence link or check, any unresolved decision and the next safe step. For unfinished work, leave the branch, commit, failing check and reproduction on the issue or PR so another model can resume without chat history. Never describe an open PR as shipped. Dusk reviews and merges.

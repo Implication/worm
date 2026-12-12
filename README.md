@@ -1,5 +1,7 @@
 # worm
 
+**Picking up work?** Read [HANDOFF.md](HANDOFF.md) for the current goal, next steps and decisions to preserve.
+
 WASI Worm Lab: a dual-MLP micro-game (autopilot + environment director) compiled to
 `wasm32-wasip2` and served by [Spin](https://spinframework.dev) on Kubernetes via
 the `containerd-shim-spin` runtime class.

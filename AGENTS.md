@@ -1,5 +1,9 @@
 # AGENTS.md — WASI Worm Lab (`Implication/worm`)
 
+## Project handoff
+
+Read [HANDOFF.md](HANDOFF.md) before starting. In the same PR, update it whenever behavior, priorities, architecture, verification, blockers or the next step change. Edit the affected section in place and preserve other agents' updates. If nothing changes for the next contributor, explain why in the PR instead of adding a no-op entry. Leave unfinished work and reproduction details on the linked issue or PR.
+
 WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2` and served as a [Spin](https://spinframework.dev) HTTP component on Kubernetes via SpinKube (`containerd-shim-spin`).
 
 Use this file as the top-level map. Scoped `AGENTS.md` files live inside each major subsystem for deeper detail.
@@ -28,14 +32,14 @@ Only stable directories and entrypoints are listed here (avoid relying on volati
 # 1. UI typecheck, esbuild bundle, and unit tests
 npm --prefix ui run check
 
-# 2. Root Spin crate tests (headless world sim, terrain hash parity, MLP contracts)
-cargo test
+# 2. Native tests on Linux x86_64 (.cargo/config.toml defaults builds to WASI)
+cargo t
 
 # 3. Compile the WASI Spin component
 cargo build --target wasm32-wasip2 --release
 
 # 4. Standalone Rust/wgpu browser renderer tests (when touching renderer/)
-cd renderer && cargo test
+cargo rt
 ```
 
 ## Cross-cutting invariants
@@ -93,6 +97,6 @@ Canonical platform documentation (Astro/Starlight) covering cluster architecture
 
 1. **Branch → PR → human merge.** Never push directly to `main`.
 2. **Start from a fresh `main`:** `git fetch origin && git checkout main && git merge --ff-only origin/main` before creating a feature branch.
-3. **Verify before pushing:** Run `npm --prefix ui run check`, `cargo test`, and `cargo check --target wasm32-wasip2` (plus `cd renderer && cargo test` if touching `renderer/`).
+3. **Verify before pushing:** Follow [Build and test](#build-and-test) and run `cargo check --target wasm32-wasip2`.
 4. **Never commit `ui/dist/` or secrets.**
 5. **Keep working trees clean:** Commit or discard all changes when finishing a task.
