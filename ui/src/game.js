@@ -32,6 +32,7 @@ import { rendererMode, voxel3D } from './renderer.js';
 import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
 import { createDreamScheduler } from './dreams.js';
 import { createEcosystem, stepEcosystem } from './ecosystem.js';
+import { createResidents, stepResidents, residentArrivals } from './residents.js';
 import { showToast } from './toast.js';
 // worm#68: the deterministic world sim + the per-run replay log.
 import * as sim from './sim.js';
@@ -140,6 +141,14 @@ const game = {
   // - dreamScheduler / dream / dreamsEnabled: world-level dream sweeps.
   species: "FORAGER",
   eco: /** @type {ReturnType<typeof createEcosystem> | null} */ (null),
+  // Named NPC Residents (worm#110): a small cast of persistent, NAMED central
+  // NPCs (HERO / VILLAIN / KEEPER + the universal ANOMALY easter-egg class)
+  // that coexist with the eco worms and live out visible routines. Same
+  // sandbox NPC lane as eco (sandbox && ecoEnabled); cast is deterministic
+  // per (seed, theme), created by spawnSandboxNpcs(), stepped beside
+  // stepEcosystem in stepGame. Milestones ride the chronicle as
+  // RESIDENT_MILESTONE events → the Living World Feed (#109).
+  residents: /** @type {ReturnType<typeof createResidents> | null} */ (null),
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
   dream: /** @type {{ id: string, def: Record<string, any>, startedAt: number, endsAt: number, weather: string, fruit: Record<string, any> } | null} */ (null),
   speciesEaten: 0, // player meals under the active species — #9 A/B telemetry
@@ -452,11 +461,39 @@ function resetGame() {
 // and the dream timeline outlive a single run, so a sweep in flight resolves
 // cleanly instead of being orphaned by a respawn.
 
+// (Re)create the sandbox NPC lane: the generic eco worms AND the named
+// Resident cast (worm#110). Both share one gate (sandbox && ecoEnabled) —
+// residents coexist alongside the ecosystem worms, never replace them.
+// Returns the arrival milestones of the fresh Resident cast (empty when the
+// lane is off); the caller appends them ONCE per world creation, so theme
+// re-skins (which re-cast inside stepResidents) never spam the feed.
+function spawnSandboxNpcs() {
+  const live = game.sandbox && game.ecoEnabled;
+  const focus = game.worm[0] || { x: 0, y: 0 };
+  game.eco = live ? createEcosystem({ seed: game.seed, focus }) : null;
+  game.residents = live
+    ? createResidents({ seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger })
+    : null;
+  return game.residents ? residentArrivals(game.residents) : [];
+}
+
+/** Append resident milestones to the chronicle (RESIDENT_MILESTONE: log/lore
+ *  only — never map geometry, worm#106/#109/#110 philosophy). The x,y anchor
+ *  makes the feed row a clickable camera focus (#109). */
+function appendResidentMilestones(milestones) {
+  for (const m of milestones || []) {
+    game.chron.append(makeEvent("RESIDENT_MILESTONE", m.x, m.y, {
+      resident: m.name,
+      archetype: m.archetype,
+      milestone: m.milestone,
+      detail: m.detail,
+    }, { seed: game.sandbox ? game.seed : null }));
+  }
+}
+
 function newWorldSchedule() {
   applySpecies();
-  game.eco = (game.sandbox && game.ecoEnabled)
-    ? createEcosystem({ seed: game.seed, focus: game.worm[0] || { x: 0, y: 0 } })
-    : null;
+  appendResidentMilestones(spawnSandboxNpcs());
   // Arena worlds have no seed of their own — a fixed seed keeps the default
   // mode's timeline reproducible for probes.
   game.dreamScheduler = game.dreamsEnabled
@@ -679,20 +716,14 @@ function applySpecies() {
   game.species = game.speciesOverride || residentSpeciesFor(game.sandbox, game.seed);
 }
 
-/** Toggle the sandbox NPC worm population (persisted). Leaves the main worm's
- *  species/brain and the dream timeline untouched. */
+/** Toggle the sandbox NPC worm population + named Residents (persisted).
+ *  Leaves the main worm's species/brain and the dream timeline untouched. */
 function setEcoEnabled(on) {
   const next = !!on;
   if (game.ecoEnabled === next) return { on: next };
   game.ecoEnabled = next;
   saveEcoPref(next);
-  if (next) {
-    game.eco = game.sandbox
-      ? createEcosystem({ seed: game.seed, focus: game.worm[0] || { x: 0, y: 0 } })
-      : null;
-  } else {
-    game.eco = null;
-  }
+  appendResidentMilestones(spawnSandboxNpcs());
   return { on: next };
 }
 
@@ -743,12 +774,11 @@ function cycleSpecies(dir = 1) {
   return setSpecies(next);
 }
 
-/** Reset sandbox NPC ecosystem state: respawn NPCs and zero player meal
- *  counter. Leaves the user's species pick and any active dream untouched. */
+/** Reset sandbox NPC ecosystem + Resident cast state: respawn NPCs, re-cast
+ *  the residents (fresh arrival milestones) and zero the player meal counter.
+ *  Leaves the user's species pick and any active dream untouched. */
 function resetEco() {
-  game.eco = (game.sandbox && game.ecoEnabled)
-    ? createEcosystem({ seed: game.seed, focus: game.worm[0] || { x: 0, y: 0 } })
-    : null;
+  appendResidentMilestones(spawnSandboxNpcs());
   game.speciesEaten = 0;
   return { on: game.ecoEnabled, species: game.species, npcs: game.eco ? game.eco.worms.length : 0 };
 }
@@ -1331,6 +1361,22 @@ function stepGame() {
       onEat: (worm, idx) => { game.foods.splice(idx, 1); syncFoodCount(); },
       nowMs: performance.now(),
     });
+  }
+
+  // Named NPC Residents (worm#110, sandbox only): the named cast lives out
+  // its routines beside the eco worms — sheltering from storms, investigating
+  // new construction, pilgrimage to landmarks. Not fruit-gated: residents are
+  // home-anchored witnesses, not competitors. Milestones land in the chronicle
+  // as RESIDENT_MILESTONE events → the Living World Feed (#109) renders them
+  // with click-to-focus; log/lore only, residents never reshape terrain.
+  if (game.sandbox && game.residents) {
+    appendResidentMilestones(stepResidents(game.residents, {
+      seed: game.seed,
+      themeId: game.env.theme,
+      weather: game.env.weather,
+      arch: game.arch,
+      ledger: game.ledger,
+    }));
   }
 }
 
