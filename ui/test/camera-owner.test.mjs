@@ -1,0 +1,237 @@
+// Camera-ownership transition tests (worm#120).
+//
+// Work item 2: "Extract a DOM-free transition function with explicit owner,
+// previous owner and cancellation reason. User drag/zoom/reset wins
+// immediately; explicit feed focus suspends automatic framing until expiry
+// unless cancelled. Never restore a stale target after a hop."
+// Work item 3: read-only owner/pose probes, one final pose application, no
+// pilot-state change.
+//
+// The module under test is pure: callers inject the clock, so every scenario
+// below runs on synthetic time and replays deterministically.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from "../src/camera-owner.js";
+
+const T0 = 1000; // synthetic clock origin
+
+test("owner and reason vocabularies are frozen and complete", () => {
+  assert.ok(Object.isFrozen(CAMERA_OWNER));
+  assert.ok(Object.isFrozen(CAMERA_REASON));
+  assert.deepEqual(Object.values(CAMERA_OWNER).sort(), ["focus", "follow", "free"]);
+  assert.deepEqual(Object.values(CAMERA_REASON).sort(), [
+    "expired", "feed-focus", "free-cam", "reset", "theme-hop", "user-pointer", "user-zoom",
+  ]);
+});
+
+test("initial state is head-follow with no focus and no events", () => {
+  const c = createCameraOwner();
+  assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+  assert.equal(c.prevOwner, null);
+  assert.equal(c.free, false);
+  assert.equal(c.focus, null);
+  assert.equal(c.lastEvent, null);
+  assert.equal(c.version, 0);
+  assert.equal(c.focusActive(T0), false);
+});
+
+test("follow → focus → expiry: focus suspends auto-framing until TTL, then follow resumes and the stale target is dropped", () => {
+  const c = createCameraOwner();
+  assert.equal(c.focusCell(10, -4, 500, T0), true);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOLLOW);
+  assert.deepEqual(c.lastEvent, { owner: "focus", prevOwner: "follow", reason: "feed-focus", t: T0 });
+  assert.equal(c.version, 1);
+  assert.deepEqual(c.focus, { x: 10, z: -4, until: T0 + 500 });
+  assert.equal(c.focusActive(T0 + 499), true);
+  assert.equal(c.focusActive(T0 + 500), false);
+  // inside the TTL the focus owns the frame (auto-framing suspended)
+  assert.equal(c.frame(T0 + 400), CAMERA_OWNER.FOCUS);
+  // expiry: exactly one transition, reason "expired", slot cleared
+  assert.equal(c.frame(T0 + 500), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
+  assert.equal(c.lastEvent.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.focus, null, "stale focus is never kept around to be restored");
+  const v = c.version;
+  // later frames never resurrect the dead focus and record nothing
+  assert.equal(c.frame(T0 + 5000), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.version, v);
+});
+
+test("focus → drag → expiry: user drag wins immediately; the later expiry is silent", () => {
+  const c = createCameraOwner();
+  c.focusCell(3, 3, 5000, T0);
+  assert.equal(c.userInput(CAMERA_REASON.USER_POINTER, T0 + 10), true);
+  assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.USER_POINTER);
+  assert.equal(c.focus, null);
+  const v = c.version;
+  // past the original TTL: no expiry event fires for an already-cancelled focus
+  assert.equal(c.frame(T0 + 9000), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.version, v);
+});
+
+test("wheel zoom and dblclick reset also win immediately over a live focus", () => {
+  for (const reason of [CAMERA_REASON.USER_ZOOM, CAMERA_REASON.RESET]) {
+    const c = createCameraOwner();
+    c.focusCell(0, 0, 5000, T0);
+    assert.equal(c.userInput(reason, T0 + 5), true, reason);
+    assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+    assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+    assert.equal(c.lastEvent.reason, reason);
+    assert.equal(c.focus, null);
+    // and the cancelled focus never comes back on a later frame
+    assert.equal(c.frame(T0 + 9000), CAMERA_OWNER.FOLLOW);
+  }
+});
+
+test("user input without a live focus is a silent no-op", () => {
+  const c = createCameraOwner();
+  assert.equal(c.userInput(CAMERA_REASON.USER_POINTER, T0), false);
+  assert.equal(c.version, 0);
+  assert.equal(c.lastEvent, null);
+  assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+});
+
+test("repeated focusCell replaces the slot — single focus, one owner at a time", () => {
+  const c = createCameraOwner();
+  c.focusCell(1, 1, 100, T0);
+  c.focusCell(2, 2, 200, T0 + 50);
+  assert.deepEqual(c.focus, { x: 2, z: 2, until: T0 + 250 });
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.FEED_FOCUS);
+  assert.equal(c.lastEvent.prevOwner, CAMERA_OWNER.FOCUS);
+});
+
+test("zero-ms focus self-expires on the next frame without resurrecting", () => {
+  const c = createCameraOwner();
+  c.focusCell(5, 5, 0, T0);
+  assert.equal(c.focusActive(T0), false);
+  assert.equal(c.frame(T0), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.focus, null);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.EXPIRED);
+});
+
+test("free-cam toggles: enter detaches (cancels focus), exit reattaches follow; same-value toggle is a no-op", () => {
+  const c = createCameraOwner();
+  c.focusCell(7, 7, 5000, T0);
+  assert.equal(c.setFree(true, T0 + 1), CAMERA_OWNER.FREE);
+  assert.equal(c.free, true);
+  assert.equal(c.focus, null, "entering free cam cancels any feed focus");
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.FREE_CAM);
+  assert.equal(c.frame(T0 + 2), CAMERA_OWNER.FREE, "free cam suspends automatic framing");
+  const v = c.version;
+  assert.equal(c.setFree(true, T0 + 3), CAMERA_OWNER.FREE);
+  assert.equal(c.version, v, "same-value toggle records nothing");
+  assert.equal(c.setFree(false, T0 + 4), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.free, false);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.FREE_CAM);
+  assert.equal(c.frame(T0 + 5), CAMERA_OWNER.FOLLOW);
+});
+
+test("feed focus outranks free cam while live; cancelling it returns to free, not follow", () => {
+  const c = createCameraOwner();
+  c.setFree(true, T0);
+  assert.equal(c.frame(T0), CAMERA_OWNER.FREE);
+  c.focusCell(9, 9, 1000, T0 + 1);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.frame(T0 + 2), CAMERA_OWNER.FOCUS, "live focus owns the frame even in free cam");
+  assert.equal(c.userInput(CAMERA_REASON.USER_POINTER, T0 + 3), true);
+  assert.equal(c.owner, CAMERA_OWNER.FREE, "cancel under free cam returns to free");
+  assert.equal(c.focus, null);
+  assert.equal(c.frame(T0 + 4), CAMERA_OWNER.FREE);
+});
+
+test("theme hop drops a live focus with reason theme-hop and never restores it", () => {
+  const c = createCameraOwner();
+  c.focusCell(12, -8, 60000, T0);
+  assert.equal(c.themeHop(T0 + 1), true);
+  assert.equal(c.owner, CAMERA_OWNER.FOLLOW);
+  assert.equal(c.prevOwner, CAMERA_OWNER.FOCUS);
+  assert.equal(c.lastEvent.reason, CAMERA_REASON.THEME_HOP);
+  assert.equal(c.focus, null);
+  // long past the original TTL: the stale target never comes back
+  assert.equal(c.frame(T0 + 120000), CAMERA_OWNER.FOLLOW);
+  assert.equal(c.focus, null);
+});
+
+test("theme hop without a live focus is a silent no-op; hop under free cam keeps free", () => {
+  const c = createCameraOwner();
+  assert.equal(c.themeHop(T0), false);
+  assert.equal(c.version, 0);
+  c.setFree(true, T0 + 1);
+  assert.equal(c.themeHop(T0 + 2), false);
+  assert.equal(c.owner, CAMERA_OWNER.FREE);
+  assert.equal(c.version, 1);
+});
+
+test("every recorded transition carries owner, prevOwner, reason and timestamp", () => {
+  const c = createCameraOwner();
+  const seen = [];
+  const step = (fn) => { fn(); seen.push(c.lastEvent); };
+  step(() => c.focusCell(1, 1, 100, T0));
+  step(() => c.userInput(CAMERA_REASON.RESET, T0 + 1));
+  step(() => c.focusCell(2, 2, 100, T0 + 2));
+  step(() => c.themeHop(T0 + 3));
+  step(() => c.setFree(true, T0 + 4));
+  for (const ev of seen) {
+    assert.ok(ev, "a transition was recorded");
+    assert.equal(typeof ev.owner, "string");
+    assert.ok(ev.prevOwner === null || typeof ev.prevOwner === "string");
+    assert.equal(typeof ev.reason, "string");
+    assert.equal(typeof ev.t, "number");
+  }
+});
+
+test("owner/pose probes are read-only: frozen snapshots, mutation cannot corrupt state", () => {
+  const c = createCameraOwner();
+  c.focusCell(4, 4, 1000, T0);
+  const snap = c.snapshot();
+  assert.ok(Object.isFrozen(snap));
+  assert.ok(Object.isFrozen(snap.focus));
+  assert.ok(Object.isFrozen(snap.lastEvent));
+  assert.throws(() => { snap.owner = "hacked"; }, TypeError);
+  assert.throws(() => { snap.focus.x = 999; }, TypeError);
+  assert.equal(c.owner, CAMERA_OWNER.FOCUS, "internal state untouched by probe mutation");
+  assert.equal(c.focus.x, 4);
+  // repeated reads do not advance the transition counter
+  const v = c.version;
+  c.snapshot(); c.snapshot();
+  assert.equal(c.version, v);
+});
+
+test("replay determinism: the same input script yields identical event logs", () => {
+  const script = [
+    (c) => c.focusCell(1, 2, 1000, 100),
+    (c) => c.frame(200),
+    (c) => c.userInput(CAMERA_REASON.USER_ZOOM, 300),
+    (c) => c.focusCell(5, 6, 500, 400),
+    (c) => c.themeHop(500),
+    (c) => c.setFree(true, 600),
+    (c) => c.focusCell(7, 8, 900, 700),
+    (c) => c.setFree(false, 800),
+    (c) => c.frame(2000),
+  ];
+  const run = () => {
+    const c = createCameraOwner();
+    const events = [];
+    for (const step of script) { step(c); events.push(c.lastEvent); }
+    return { events, owner: c.owner, version: c.version, free: c.free };
+  };
+  assert.deepEqual(run(), run());
+});
+
+test("the module is DOM-free: no DOM, timer or clock references in source", () => {
+  const src = readFileSync(fileURLToPath(new URL("../src/camera-owner.js", import.meta.url)), "utf8");
+  for (const token of [
+    "document", "window", "performance", "requestAnimationFrame",
+    "setInterval", "setTimeout", "addEventListener",
+  ]) {
+    assert.equal(src.includes(token), false, `source must not reference ${token}`);
+  }
+});
