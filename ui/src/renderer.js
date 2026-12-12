@@ -20,6 +20,7 @@ import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
 import { createPostFx } from './postfx.js';
+import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -3611,16 +3612,21 @@ import { createPostFx } from './postfx.js';
       const cam = {
         az: THREE.MathUtils.degToRad(38), el: THREE.MathUtils.degToRad(41),
         dist: 23, target: new THREE.Vector3(0, 0.4, 0), shake: 0, headYaw: Math.PI / 2,
-        free: false, // free-roam: camera detaches from the worm while it plays
       };
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
 
-      // Living World Feed focus (worm#109): clicking a spatial feed entry
-      // briefly owns the camera target — the view pans to the event cell and
-      // decays back to head-follow when the TTL expires or the user grabs
-      // the camera (pointer/wheel input cancels the focus).
-      let feedFocus = null; // { x, z, until } in world cells
-      const focusActive = () => !!(feedFocus && performance.now() < feedFocus.until);
+      // Camera ownership (worm#120): one owner per frame, tracked by the
+      // DOM-free transition machine in camera-owner.js. Owners: head-follow
+      // (automatic framing), a timed Living World Feed focus (worm#109 — the
+      // view pans to the clicked event cell and suspends automatic framing
+      // until the TTL expires or input cancels it), and Free Cam (the user
+      // owns the pose while the worm plays on). User drag/zoom/reset wins
+      // immediately; a theme hop drops any live focus so a stale target is
+      // never restored. Every transition records { owner, prevOwner, reason }
+      // for the read-only probes.
+      const camOwner = createCameraOwner();
+      let lastCamTheme = game.env.theme;
+      const focusActive = () => camOwner.focusActive(performance.now());
 
       // Pointer state: one pointer orbits (right-button or shift-drag pans),
       // two pointers pinch-zoom. Pan deltas queue up and are applied in the
@@ -3633,8 +3639,9 @@ import { createPostFx } from './postfx.js';
         if (focusActive()) {
           // Feed-focus tether: clamp around the focused cell so a distant
           // event stays reachable instead of being yanked back to the head.
-          cam.target.x = Math.max(feedFocus.x - 40, Math.min(feedFocus.x + 40, cam.target.x));
-          cam.target.z = Math.max(feedFocus.z - 40, Math.min(feedFocus.z + 40, cam.target.z));
+          const ff = camOwner.focus;
+          cam.target.x = Math.max(ff.x - 40, Math.min(ff.x + 40, cam.target.x));
+          cam.target.z = Math.max(ff.z - 40, Math.min(ff.z + 40, cam.target.z));
         } else if (game.sandbox && segPos[0]) {
           // Infinite world: free-pan stays tethered near the roaming head.
           const lx = 40;
@@ -3649,7 +3656,7 @@ import { createPostFx } from './postfx.js';
       };
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       canvas.addEventListener("pointerdown", (e) => {
-        feedFocus = null; // user grabbed the camera — feed focus yields (worm#109)
+        camOwner.userInput(CAMERA_REASON.USER_POINTER, performance.now()); // user grabbed the camera — feed focus yields (worm#109/#120)
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         canvas.style.cursor = "grabbing";
         if (pointers.size === 2) {
@@ -3689,13 +3696,31 @@ import { createPostFx } from './postfx.js';
       canvas.addEventListener("pointercancel", endPointer);
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
-        feedFocus = null; // zoom is user input — end any feed focus (worm#109)
+        camOwner.userInput(CAMERA_REASON.USER_ZOOM, performance.now()); // zoom is user input — end any feed focus (worm#109/#120)
         cam.dist = Math.max(9, Math.min(60, cam.dist * Math.exp(e.deltaY * 0.0012)));
       }, { passive: false });
       canvas.addEventListener("dblclick", () => {
-        feedFocus = null;
+        camOwner.userInput(CAMERA_REASON.RESET, performance.now()); // reset is user input — end any feed focus (worm#120)
         cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
       });
+
+      // Single final pose application (worm#120): follow/focus lerps, the pan
+      // queue, orbit and zoom all mutate `cam` state during the frame, and
+      // this is the only place camera position/lookAt are written — one pose
+      // per frame, including death shake and the narrow-viewport perspective
+      // widening.
+      function applyCameraPose(dt) {
+        cam.shake *= Math.exp(-dt * 5.0);
+        const shX = (Math.random() - 0.5) * cam.shake * 0.9;
+        const shY = (Math.random() - 0.5) * cam.shake * 0.6;
+        const shZ = (Math.random() - 0.5) * cam.shake * 0.9;
+        const dist = cam.dist * Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
+        camera.position.set(
+          cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + shX,
+          cam.target.y + Math.sin(cam.el) * dist + shY,
+          cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + shZ);
+        camera.lookAt(cam.target.x + shX * 0.5, cam.target.y + shY * 0.5, cam.target.z + shZ * 0.5);
+      }
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
       const occ = new Uint8Array(GROUND_N);
@@ -4226,6 +4251,12 @@ import { createPostFx } from './postfx.js';
       function render(ts, dt) {
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
+        if (game.env.theme !== lastCamTheme) {
+          lastCamTheme = game.env.theme;
+          // A hop drops any live feed focus — the focused cell belonged to
+          // the previous world's framing and is never restored (worm#120).
+          camOwner.themeHop(performance.now());
+        }
         if (game.env.weather !== appliedWeather) applyWeatherLook();
         // Sandbox mode: flip arena<->sandbox visibility on toggle, stream the
         // chunk window around the CAMERA focus (issue #57), and re-home the
@@ -4954,14 +4985,16 @@ import { createPostFx } from './postfx.js';
         if (!game.sandbox) skyClouds.update(dt, ts, weatherFlash);
         hurricane.update(dt, ts, weatherFlash);
 
-        // Camera: smooth follow on the head + decaying death shake. The follow
-        // target is clamped near the board so edge cells never pan the view
-        // into empty space; distance widens on narrow viewports to keep the
-        // whole diorama framed. Free-roam detaches the camera from the worm.
-        // A Living World Feed focus (worm#109) owns the view while active:
-        // the target pans to the clicked event cell instead of the head.
-        if (focusActive()) {
-          const fx = feedFocus.x, fz = feedFocus.z;
+        // Camera (worm#120): the ownership machine decides who writes the
+        // target this frame — a live feed focus (worm#109), worm head-follow,
+        // or nobody (Free Cam detaches the camera from the worm while it
+        // plays). frame() also expires a dead focus, so a stale target is
+        // never restored. The follow target stays clamped near the board so
+        // edge cells never pan the view into empty space.
+        const camOwnerNow = camOwner.frame(performance.now());
+        if (camOwnerNow === CAMERA_OWNER.FOCUS) {
+          const ff = camOwner.focus;
+          const fx = ff.x, fz = ff.z;
           if (sandOn) {
             // Infinite world: the focused cell is always reachable.
             tmpVec.set(fx, 0.4, fz);
@@ -4973,7 +5006,7 @@ import { createPostFx } from './postfx.js';
               Math.max(-clampZ, Math.min(clampZ, fz)));
           }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 4.2));
-        } else if (n > 0 && segPos[0] && !cam.free) {
+        } else if (camOwnerNow === CAMERA_OWNER.FOLLOW && n > 0 && segPos[0]) {
           if (sandOn) {
             // Infinite world: follow the head anywhere — no board clamp.
             tmpVec.set(segPos[0].x, 0.4, segPos[0].z);
@@ -4996,16 +5029,9 @@ import { createPostFx } from './postfx.js';
           clampTarget();
           panDX = 0; panDY = 0;
         }
-        cam.shake *= Math.exp(-dt * 5.0);
-        const shX = (Math.random() - 0.5) * cam.shake * 0.9;
-        const shY = (Math.random() - 0.5) * cam.shake * 0.6;
-        const shZ = (Math.random() - 0.5) * cam.shake * 0.9;
-        const dist = cam.dist * Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
-        camera.position.set(
-          cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + shX,
-          cam.target.y + Math.sin(cam.el) * dist + shY,
-          cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + shZ);
-        camera.lookAt(cam.target.x + shX * 0.5, cam.target.y + shY * 0.5, cam.target.z + shZ * 0.5);
+        // One final pose application per frame (worm#120): shake decay,
+        // perspective widening, position and lookAt all live in there.
+        applyCameraPose(dt);
 
         // Post-processing (worm#60): weather/mood grading sync + composed
         // render. Bypasses to a plain renderer.render under software GL /
@@ -5043,8 +5069,8 @@ import { createPostFx } from './postfx.js';
         snapSegments: () => { segPos.length = 0; },
         get fps() { return fps; },
         get shake() { return cam.shake; },
-        get freeCam() { return cam.free; },
-        toggleFreeCam() { cam.free = !cam.free; feedFocus = null; return cam.free; },
+        get freeCam() { return camOwner.free; },
+        toggleFreeCam() { camOwner.setFree(!camOwner.free, performance.now()); return camOwner.free; },
         // Living World Feed (worm#109): click-to-focus camera jump — pans the
         // view to a world cell for ~`ms` milliseconds, then head-follow
         // resumes. User pointer/wheel input cancels the focus early. Returns
@@ -5053,10 +5079,21 @@ import { createPostFx } from './postfx.js';
         focusCell(x, y, ms = 6000) {
           const fx = +x, fz = +y;
           if (!Number.isFinite(fx) || !Number.isFinite(fz)) return false;
-          feedFocus = { x: fx - cx, z: fz - cz, until: performance.now() + Math.max(0, Math.floor(+ms) || 0) };
+          camOwner.focusCell(fx - cx, fz - cz, Math.max(0, Math.floor(+ms) || 0), performance.now());
           return true;
         },
         get feedFocusActive() { return focusActive(); },
+        // worm#120 read-only probes: the single owner of this frame plus a
+        // frozen pose snapshot. Reads never mutate camera or pilot state.
+        get cameraOwner() { return camOwner.owner; },
+        get cameraPose() {
+          return Object.freeze({
+            owner: camOwner.owner,
+            free: camOwner.free,
+            target: Object.freeze({ x: cam.target.x, y: cam.target.y, z: cam.target.z }),
+            az: cam.az, el: cam.el, dist: cam.dist,
+          });
+        },
         get camDist() { return cam.dist; },
         setClouds(on) { skyClouds.setCloudsEnabled(on); return skyClouds.cloudsEnabled; },
         get cloudsOn() { return skyClouds.group.visible || skyClouds.gardenCloudGroup.visible; },

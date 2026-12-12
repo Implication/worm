@@ -1072,6 +1072,9 @@ window.__voxelDebug = () => ({
   shake: voxel3D ? voxel3D.shake : 0,
   freeCam: voxel3D ? voxel3D.freeCam : null,
   camDist: voxel3D ? +voxel3D.camDist.toFixed(2) : null,
+  // worm#120: read-only camera ownership + pose probes (frozen snapshots).
+  cameraOwner: voxel3D ? voxel3D.cameraOwner : null,
+  cameraPose: voxel3D ? voxel3D.cameraPose : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
