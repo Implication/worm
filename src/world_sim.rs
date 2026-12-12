@@ -4,9 +4,10 @@
 //! traffic** (`delta_ticks = clamp((now - last_tick) / TICK_MS, 0, cap)`) so
 //! idle pods burn zero CPU yet a world that nobody watched for an hour wakes
 //! up exactly where a 24/7 loop would have left it. The whole state — worms,
-//! food, district maturity, monuments and a bounded chronicle — serializes to
-//! one JSON checkpoint per world, persisted to the Spin default key-value
-//! store so history survives Argo pod rolls.
+//! food, district maturity, monuments, a bounded chronicle and the Living
+//! World bridge (worm#111: mutation ledger, director clock, resident cast,
+//! Living World feed) — serializes to one JSON checkpoint per world, persisted
+//! to the Spin default key-value store so history survives Argo pod rolls.
 //!
 //! Everything in here is pure `std` (no WASI imports): the terrain hash is a
 //! 1:1 port of `ui/src/sandbox.js` pinned by `ui/test/hash-parity.json`
@@ -24,7 +25,11 @@ use crate::brains;
 /// Checkpoint schema version. Bump on any incompatible state-shape change;
 /// `World::from_checkpoint` rejects others so a stale blob degrades to a
 /// fresh world instead of a parse panic.
-pub const CHECKPOINT_VERSION: u8 = 1;
+///
+/// v2 (worm#111): added the Living World bridge block (`living` — mutation
+/// ledger, director clock, resident cast, feed, derived slot marks). v1 blobs
+/// are rejected and the route recreates a fresh world (graceful reset).
+pub const CHECKPOINT_VERSION: u8 = 2;
 
 // ---------------------------------------------------------------------------
 // Terrain — exact parity with ui/src/sandbox.js (pinned by hash-parity.json)
@@ -423,6 +428,363 @@ fn pick_escape_dir(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) ->
 }
 
 // ---------------------------------------------------------------------------
+// Living World bridge (worm#111)
+// ---------------------------------------------------------------------------
+//
+// Server-side counterpart of the client's Living World systems: the slot-based
+// World Mutation Ledger (ui/src/world-ledger.js), the autonomous World Director
+// clock (ui/src/world-director.js) and the Named NPC Residents
+// (ui/src/residents.js). The client owns the RENDERING of these systems
+// (voxel structures, weather coats, resident sprites); the server owns the
+// HEADLESS WORLD STATE so a world keeps evolving between browser visits and
+// survives Spin pod restarts:
+//
+//   * every director proposal / coat / storm-damage / death mutation appends a
+//     ledger entry (bounded at LEDGER_CAP — the same cap the client store
+//     enforces, so hydration never exceeds what the client can hold),
+//   * director rows + resident milestones append Living World Feed rows
+//     (bounded at LIVING_FEED_CAP — the client's FEED_CAP),
+//   * the director clock advances with world ticks, so `World::step()`
+//     catch-up (lazy on HTTP traffic, capped at MAX_CATCHUP_TICKS) evolves
+//     the Living World exactly like the ecosystem lane.
+//
+// Slot geometry matches the client: a slot is 8×8 cells (the default
+// architecture's slot size), a district is 8×8 slots. The server's director
+// draws are its own deterministic stream — no cross-side parity claim: the
+// client re-derives its own cast/director locally and de-duplicates hydrated
+// entries by id on arrival (ui/src/server-world.js).
+
+/// Ledger store cap — mirrors the client's LEDGER_CAP.
+pub const LEDGER_CAP: usize = 512;
+/// Living World Feed cap — mirrors the client's FEED_CAP.
+pub const LIVING_FEED_CAP: usize = 160;
+/// Director proposal history cap (client `HISTORY_CAP`).
+const DIRECTOR_HISTORY_CAP: usize = 8;
+/// First proposal delay (director-clock ticks) — client FIRST_DELAY_*.
+const FIRST_DELAY_MIN_TICKS: u64 = 70;
+const FIRST_DELAY_MAX_TICKS: u64 = 160;
+/// Gap between proposals — client GAP_MIN/GAP_MAX.
+const GAP_MIN_TICKS: u64 = 140;
+const GAP_MAX_TICKS: u64 = 340;
+/// Retry delay after a lane found nothing actionable (client SKIP_RETRY).
+const SKIP_RETRY_TICKS: u64 = 60;
+/// Weather-front duration range — client FRONT_MIN/FRONT_MAX.
+const FRONT_MIN_TICKS: u64 = 220;
+const FRONT_MAX_TICKS: u64 = 480;
+/// Cells per ledger slot / slots per district (default architecture: slot 8).
+const SLOT_CELLS: i32 = 8;
+const DISTRICT_SPAN: i32 = 8;
+/// Per-district caps — client MAX_DISTRICT_BUILT/DAMAGED/COATED.
+const MAX_DISTRICT_BUILT: u32 = 8;
+const MAX_DISTRICT_DAMAGED: u32 = 6;
+const MAX_DISTRICT_COATED: u32 = 12;
+/// Director build window: ±4 slots around the focus slot (client RADIUS).
+const DIRECTOR_RADIUS_SLOTS: i32 = 4;
+/// Maturation ring: ±8 slots around the focus district (client RING_SLOTS).
+const MATURATION_RING_SLOTS: i32 = 8;
+/// Districts inspected per maturation proposal (client MATURATION_SCAN_CAP).
+const MATURATION_SCAN_CAP: usize = 4;
+/// Construction-candidate density: part-per-thousand of window slots
+/// (client BUILD_CANDIDATE_PPM).
+const BUILD_CANDIDATE_PPM: u32 = 260;
+/// Coat-lane cadence while a front is active (ticks).
+const COAT_EVERY_TICKS: u64 = 30;
+/// Peak-damage cadence during peak fronts (ticks).
+const PEAK_DAMAGE_EVERY_TICKS: u64 = 150;
+/// Resident wander radius around home (Chebyshev cells).
+const HOME_RADIUS: i32 = 26;
+/// Resident visit check cadence + cooldown (world ticks ≈ 2 s / 3 min at the
+/// 19 Hz server cadence — the client's millisecond clocks scale to ticks).
+const VISIT_CHECK_EVERY: i64 = 40;
+const VISIT_COOLDOWN_TICKS: i64 = 3600;
+/// Investigated-entry id cap per resident (server-side simplification of the
+/// client's 32-entry list — enough to stop re-investigating hot spots).
+const INVESTIGATED_CAP: usize = 8;
+/// Salt for the Living World RNG stream (independent of the food RNG).
+const LIVING_SALT: i32 = 0x51d5eed1;
+/// Build/mature candidate salts — mirror the client's DIRECTOR_BUILD_SALT /
+/// DIRECTOR_MATURE_SALT so candidate density feels the same on both sides.
+const BUILD_SALT: i32 = 0x2f6a91c3;
+const MATURE_SALT: i32 = 0x71a35c09;
+/// Front weather pool — the subset of client weathers the coat plans cover.
+const FRONT_WEATHER: [&str; 8] = [
+    "RAIN", "SNOW", "STORM", "HURRICANE", "PETALS", "ASHFALL", "WETFOG", "LAVARAIN",
+];
+
+/// One ledger entry. The client's wire shape is `{v, id, kind, sx, sy, t,
+/// seed, data, seq}`; the checkpoint stores the flat fields and the snapshot
+/// re-materializes the wire shape for hydration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    pub id: String,
+    /// CONSTRUCT | DAMAGE | COLLAPSE | REPAIR | COAT (client MUTATION_KINDS).
+    pub kind: String,
+    pub sx: i32,
+    pub sy: i32,
+    /// Director-clock tick at append (client `t` — metadata only).
+    pub t: u64,
+    /// Store-assigned sequence (residents' seenSeq high-water rides on it).
+    pub seq: u64,
+    /// CONSTRUCT blueprint id (None ⇒ the client resolves one deterministically).
+    #[serde(default)]
+    pub bp: Option<String>,
+    /// DAMAGE amount (1; 0 for other kinds).
+    #[serde(default)]
+    pub amount: u8,
+    /// COAT surface: water | snow | petals | ash | scorch (client COAT_SURFACES).
+    #[serde(default)]
+    pub surface: Option<String>,
+    /// COAT depth 0..=1 (0 = removal tombstone).
+    #[serde(default)]
+    pub depth: f64,
+}
+
+/// Derived per-slot mark — the fold the client's `slotState()` performs, kept
+/// incrementally server-side so director targeting never re-folds the log.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SlotMark {
+    pub built: bool,
+    pub damaged: bool,
+    #[serde(default)]
+    pub coat: Option<String>,
+}
+
+/// One Living World Feed row (becomes a client chronicle event on hydration).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeedRow {
+    pub id: String,
+    /// World tick at append.
+    pub tick: u64,
+    pub kind: String,
+    pub x: i32,
+    pub y: i32,
+    /// Wall-clock ms at append — display metadata for the client's feed stamp
+    /// (never geometry; excluded from same-seed checkpoint equality like
+    /// `wall_ms`).
+    pub wall_ms: u64,
+    #[serde(default)]
+    pub bp: Option<String>,
+    #[serde(default)]
+    pub district: Option<String>,
+    #[serde(default)]
+    pub weather: Option<String>,
+    #[serde(default)]
+    pub resident: Option<String>,
+    #[serde(default)]
+    pub archetype: Option<String>,
+    #[serde(default)]
+    pub milestone: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// An active weather front (client director front).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Front {
+    pub weather: String,
+    pub baseline: String,
+    pub starts_at: u64,
+    pub ends_at: u64,
+}
+
+/// One director proposal (history ring).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Proposal {
+    pub lane: String,
+    pub t: u64,
+    #[serde(default)]
+    pub sx: Option<i32>,
+    #[serde(default)]
+    pub sy: Option<i32>,
+    #[serde(default)]
+    pub bp: Option<String>,
+    #[serde(default)]
+    pub weather: Option<String>,
+    #[serde(default)]
+    pub district: Option<String>,
+}
+
+/// Autonomous director clock + lane state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectorState {
+    pub clock: u64,
+    pub next_at: u64,
+    pub count: u64,
+    pub skipped: u64,
+    #[serde(default)]
+    pub front: Option<Front>,
+    pub history: Vec<Proposal>,
+}
+
+/// A Named NPC Resident (server witness cast — the client re-casts its own
+/// themed roster locally; see `cast_residents`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Resident {
+    pub id: u8,
+    pub name: String,
+    /// HERO | VILLAIN | KEEPER | ANOMALY.
+    pub archetype: String,
+    pub x: i32,
+    pub y: i32,
+    pub home_x: i32,
+    pub home_y: i32,
+    /// Heading 0=N 1=E 2=S 3=W (client DIRS).
+    pub dir_idx: u8,
+    /// IDLE | WANDER | SHELTER | INVESTIGATE | VISIT.
+    pub state: String,
+    /// CALM | CURIOUS | DELIGHTED | ALARMED.
+    pub mood: String,
+    pub visited: u64,
+    pub sheltered: bool,
+    pub last_visit_tick: i64,
+    #[serde(default)]
+    pub target: Option<(i32, i32)>,
+    #[serde(default)]
+    pub target_kind: Option<String>,
+    #[serde(default)]
+    pub target_entry_id: Option<String>,
+    #[serde(default)]
+    pub investigated: Vec<String>,
+}
+
+/// The full Living World state (checkpointed + served).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LivingWorld {
+    pub ledger: Vec<LedgerEntry>,
+    pub feed: Vec<FeedRow>,
+    pub director: DirectorState,
+    pub residents: Vec<Resident>,
+    /// Derived slot marks keyed "sx,sy" (BTreeMap ⇒ deterministic order).
+    pub marks: BTreeMap<String, SlotMark>,
+    /// Living World RNG stream (director draws, coats, wander).
+    pub rng: Rng,
+    /// Highest ledger seq residents have reacted to (client seenSeq).
+    pub seen_seq: u64,
+    pub next_entry_seq: u64,
+    pub feed_seq: u64,
+    pub coat_cd: u64,
+    pub damage_cd: u64,
+}
+
+impl LivingWorld {
+    /// Fresh Living World state for a new world: deterministic cast + first
+    /// proposal delay drawn from the Living World RNG stream.
+    pub fn new(seed: i32, theme: &str, focus: (i32, i32)) -> Self {
+        let mut rng = Rng::new(seed ^ LIVING_SALT);
+        let first = (FIRST_DELAY_MIN_TICKS as f64
+            + rng.next_f64() * (FIRST_DELAY_MAX_TICKS - FIRST_DELAY_MIN_TICKS) as f64)
+            .round() as u64;
+        Self {
+            ledger: Vec::new(),
+            feed: Vec::new(),
+            director: DirectorState {
+                clock: 0,
+                next_at: first,
+                count: 0,
+                skipped: 0,
+                front: None,
+                history: Vec::new(),
+            },
+            residents: cast_residents(seed, theme, focus),
+            marks: BTreeMap::new(),
+            rng,
+            seen_seq: 0,
+            next_entry_seq: 0,
+            feed_seq: 0,
+            coat_cd: 0,
+            damage_cd: 0,
+        }
+    }
+}
+
+/// Server witness-cast archetypes (client ARCHETYPE_IDS order).
+const CAST_ARCHETYPES: [&str; 4] = ["HERO", "VILLAIN", "KEEPER", "ANOMALY"];
+/// Name pools mirroring the client's default registry pools. The client
+/// re-casts per-theme rosters locally (THEME_CASTS); the headless server keeps
+/// the default pools — the cast is a witness, not a rendering input.
+const CAST_NAME_POOLS: [&[&str]; 4] = [
+    &["Captain Meridian", "The Warden", "Solene the Steadfast", "Bram Token"],
+    &["The Ash Broker", "Vex of the Short Cut", "Marrow", "The Quiet Tenant"],
+    &["The Lantern Tender", "Keeper of the Moss", "Old Basalt", "The Gatekeeper"],
+    &["The Uninvited Guest", "The Tourist", "Someone's Lost Mittens", "The Doubt"],
+];
+/// Per-archetype investigation radius (cells) — client ARCHETYPE_REGISTRY.
+const CAST_INVESTIGATE_RADIUS: [i32; 4] = [16, 20, 12, 28];
+/// Per-archetype visit radius (cells).
+const CAST_VISIT_RADIUS: [i32; 4] = [32, 20, 44, 64];
+/// Per-archetype sheltering (the ANOMALY delights in storms instead).
+const CAST_SHELTERS: [bool; 4] = [true, true, true, false];
+
+fn archetype_index(archetype: &str) -> usize {
+    CAST_ARCHETYPES
+        .iter()
+        .position(|a| *a == archetype)
+        .unwrap_or(0)
+}
+
+/// FNV-1a(theme) — mirrors `default_seed` in lib.rs (kept local so world_sim
+/// stays pure std).
+fn theme_salt(theme: &str) -> i32 {
+    let mut h: u32 = 2166136261;
+    for b in theme.as_bytes() {
+        h = (h ^ (*b as u32)).wrapping_mul(16777619);
+    }
+    h as i32
+}
+
+/// Deterministic 4-resident cast for (seed, theme): HERO/VILLAIN/KEEPER + the
+/// universal ANOMALY, homed on a seeded ring around the focus (the client's
+/// ringSpot construction).
+fn cast_residents(seed: i32, theme: &str, focus: (i32, i32)) -> Vec<Resident> {
+    let mut rng = Rng::new(seed ^ theme_salt(theme));
+    let mut out = Vec::with_capacity(4);
+    for (i, archetype) in CAST_ARCHETYPES.iter().enumerate() {
+        let angle = rng.next_f64() * 2.0 * std::f64::consts::PI;
+        let radius = 5.0 + rng.next_f64() * 11.0;
+        let hx = (focus.0 as f64 + angle.cos() * radius).round() as i32;
+        let hy = (focus.1 as f64 + angle.sin() * radius).round() as i32;
+        let name = CAST_NAME_POOLS[i][(rng.next_f64() * 4.0) as usize & 3].to_string();
+        out.push(Resident {
+            id: i as u8,
+            name,
+            archetype: (*archetype).to_string(),
+            x: hx,
+            y: hy,
+            home_x: hx,
+            home_y: hy,
+            dir_idx: (rng.next_f64() * 4.0) as u8 & 3,
+            state: "IDLE".to_string(),
+            mood: "CALM".to_string(),
+            visited: 0,
+            sheltered: false,
+            last_visit_tick: -1_000_000_000,
+            target: None,
+            target_kind: None,
+            target_entry_id: None,
+            investigated: Vec::new(),
+        });
+    }
+    out
+}
+
+/// Weather → COAT surface (mirrors WEATHER_COAT_PLANS in weather-coats.js).
+fn coat_surface(weather: &str) -> Option<&'static str> {
+    Some(match weather {
+        "RAIN" | "STORM" | "HURRICANE" | "WETFOG" => "water",
+        "SNOW" | "SNOWSTORM" => "snow",
+        "PETALS" => "petals",
+        "ASHFALL" => "ash",
+        "LAVARAIN" | "EMBERFALL" => "scorch",
+        _ => return None,
+    })
+}
+
+/// Peak fronts chip structures (client plan.peak: STORM/HURRICANE).
+fn is_peak_weather(weather: &str) -> bool {
+    weather == "STORM" || weather == "HURRICANE"
+}
+
+// ---------------------------------------------------------------------------
 // World state
 // ---------------------------------------------------------------------------
 
@@ -493,6 +855,10 @@ pub struct World {
     pub rng: Rng,
     pub next_worm_id: u64,
     pub totals: Totals,
+    /// Living World bridge state (worm#111): mutation ledger, director clock,
+    /// resident cast, feed and derived slot marks. Checkpointed — this is what
+    /// bumped `CHECKPOINT_VERSION` to 2.
+    pub living: LivingWorld,
     /// Monotonic anchor for lazy ticks — runtime only, re-anchored on load
     /// (the monotonic epoch is not stable across processes).
     #[serde(skip)]
@@ -523,6 +889,10 @@ impl World {
             rng: Rng::new(seed),
             next_worm_id: 1,
             totals: Totals::default(),
+            // Placeholder — replaced right below once the worms (and thus the
+            // focus anchor) exist. `LivingWorld::new` is pure, so the literal
+            // still type-checks; the assignment is the real initialization.
+            living: LivingWorld::new(seed, theme, (0, 0)),
             last_tick_ms: now_ms,
             wall_ms,
             last_seen_ms: now_ms,
@@ -535,6 +905,21 @@ impl World {
             let head = ((k as i32) * 10 - 10, 0);
             let worm = w.spawn_worm(head);
             w.worms.push(worm);
+        }
+        // Living World cast (worm#111): homed around the first worm's head —
+        // the same anchor the client uses (focus = head). Replaces the
+        // placeholder cast above with the real one.
+        let focus = w
+            .worms
+            .first()
+            .and_then(|worm| worm.body.first())
+            .map(|h| (h.0, h.1))
+            .unwrap_or((0, 0));
+        w.living = LivingWorld::new(seed, theme, focus);
+        // Arrival milestones: the client logs the same ARRIVED milestone when
+        // it spawns its cast (feed rows, once per world creation).
+        for r in w.living.residents.clone() {
+            w.resident_milestone(&r, "ARRIVED", "takes up residence in the district");
         }
         w.sync_food();
         w
@@ -649,13 +1034,18 @@ impl World {
     /// One simulation tick — the headless mirror of `stepGame` in
     /// ui/src/game.js (sans LLM chaos and rendering): re-home food, then per
     /// worm: sensors → brains → turn → stuck guard → move (phase-through) →
-    /// eat/grow → district tally.
+    /// eat/grow → district tally, then the Living World lanes (worm#111):
+    /// director clock + weather lanes + resident routines.
     pub fn step(&mut self) {
         self.tick += 1;
         self.rehome_food();
         for i in 0..self.worms.len() {
             self.step_worm(i);
         }
+        // Living World evolution rides the same tick — lazy catch-up included
+        // (the director clock and residents advance with world time).
+        self.step_living_director();
+        self.step_resident_routines();
     }
 
     fn step_worm(&mut self, i: usize) {
@@ -714,6 +1104,37 @@ impl World {
                 format!("worm #{id} died at ({},{}) — {meals} meals, {ticks} ticks", head.0, head.1),
             );
             self.totals.deaths += 1;
+            // Death mutation (worm#111, client rule from game.js): a crash
+            // chips the nearest built slot instead of stamping voxels —
+            // COLLAPSE when the slot was already damaged (or the crash is
+            // epic), DAMAGE otherwise. The client's intensity rides the crash
+            // payload; the headless proxy is the worm's meal count (an "epic"
+            // worm leaves a bigger ruin field), radius 1..3 cells like
+            // `crashRadius`.
+            let intensity = ((meals as f64) / 40.0).clamp(0.0, 1.0);
+            let radius = 1 + (intensity * 2.0).round() as i32;
+            if let Some(slot) = self.nearest_built_slot(head.0, head.1, radius.max(1)) {
+                let damaged = self
+                    .living
+                    .marks
+                    .get(&Self::mark_key(slot.0, slot.1))
+                    .map(|m| m.damaged)
+                    .unwrap_or(false);
+                let kind = if damaged || intensity >= 0.75 {
+                    "COLLAPSE"
+                } else {
+                    "DAMAGE"
+                };
+                self.living_append(
+                    kind,
+                    slot.0,
+                    slot.1,
+                    None,
+                    if kind == "DAMAGE" { 1 } else { 0 },
+                    None,
+                    0.0,
+                );
+            }
             let fresh = self.spawn_worm((0, 0));
             self.worms[i] = fresh;
             return;
@@ -938,6 +1359,1019 @@ impl World {
         // Fully blocked district (astronomically rare): no monument this time.
     }
 
+    // -------------------------------------------------------------------------
+    // Living World methods (worm#111)
+    // -------------------------------------------------------------------------
+
+    fn living_focus(&self) -> (i32, i32) {
+        self.worms
+            .first()
+            .and_then(|w| w.body.first())
+            .map(|h| (h.0, h.1))
+            .unwrap_or((0, 0))
+    }
+
+    /// "sx,sy" mark key (same addressing the client ledger uses).
+    fn mark_key(sx: i32, sy: i32) -> String {
+        format!("{sx},{sy}")
+    }
+
+    /// District key of a slot: the fixed 8×8-slot block it belongs to.
+    fn district_key(sx: i32, sy: i32) -> String {
+        format!(
+            "{},{}",
+            sx.div_euclid(DISTRICT_SPAN),
+            sy.div_euclid(DISTRICT_SPAN)
+        )
+    }
+
+    fn feed_row(&self, kind: &str, x: i32, y: i32) -> FeedRow {
+        FeedRow {
+            id: String::new(),
+            tick: self.tick,
+            kind: kind.to_string(),
+            x,
+            y,
+            wall_ms: self.wall_ms,
+            bp: None,
+            district: None,
+            weather: None,
+            resident: None,
+            archetype: None,
+            milestone: None,
+            detail: None,
+        }
+    }
+
+    /// Stamp a feed row id + append, enforcing LIVING_FEED_CAP (oldest evicted
+    /// — the client's feed does the same).
+    fn push_feed(&mut self, mut row: FeedRow) {
+        let seq = self.living.feed_seq;
+        self.living.feed_seq += 1;
+        row.id = format!("sw-{}-fe-{}-{}", self.theme, self.living.director.clock, seq);
+        self.living.feed.push(row);
+        if self.living.feed.len() > LIVING_FEED_CAP {
+            let excess = self.living.feed.len() - LIVING_FEED_CAP;
+            self.living.feed.drain(0..excess);
+        }
+    }
+
+    fn trim_history(&mut self) {
+        if self.living.director.history.len() > DIRECTOR_HISTORY_CAP {
+            let excess = self.living.director.history.len() - DIRECTOR_HISTORY_CAP;
+            self.living.director.history.drain(0..excess);
+        }
+    }
+
+    fn resident_milestone(&mut self, r: &Resident, milestone: &str, detail: &str) {
+        let mut row = self.feed_row("RESIDENT_MILESTONE", r.x, r.y);
+        row.resident = Some(r.name.clone());
+        row.archetype = Some(r.archetype.clone());
+        row.milestone = Some(milestone.to_string());
+        row.detail = Some(detail.to_string());
+        self.push_feed(row);
+    }
+
+    /// Append a ledger entry: stamp id/seq, cap the log at LEDGER_CAP and
+    /// maintain the derived slot marks. Eviction re-folds the remaining log —
+    /// the client's contract: evicted entries degrade resolution toward the
+    /// procedural world.
+    fn living_append(
+        &mut self,
+        kind: &str,
+        sx: i32,
+        sy: i32,
+        bp: Option<String>,
+        amount: u8,
+        surface: Option<String>,
+        depth: f64,
+    ) {
+        let seq = self.living.next_entry_seq;
+        self.living.next_entry_seq += 1;
+        self.living.ledger.push(LedgerEntry {
+            id: format!(
+                "sw-{}-{}-{}x{}-{}",
+                self.theme,
+                self.living.director.clock,
+                sx,
+                sy,
+                seq
+            ),
+            kind: kind.to_string(),
+            sx,
+            sy,
+            t: self.living.director.clock,
+            seq,
+            bp,
+            amount,
+            surface: surface.clone(),
+            depth,
+        });
+        if self.living.ledger.len() > LEDGER_CAP {
+            let excess = self.living.ledger.len() - LEDGER_CAP;
+            self.living.ledger.drain(0..excess);
+            self.rebuild_marks();
+        } else {
+            self.apply_mark(kind, sx, sy, surface, depth);
+        }
+    }
+
+    /// Incremental mark update for one appended entry (the client's fold,
+    /// slot-local: CONSTRUCT builds, DAMAGE chips, COLLAPSE clears the
+    /// structure but keeps coats, REPAIR un-chips, COAT writes/removes a
+    /// surface).
+    fn apply_mark(&mut self, kind: &str, sx: i32, sy: i32, surface: Option<String>, depth: f64) {
+        let key = Self::mark_key(sx, sy);
+        let existing = self.living.marks.get(&key).cloned();
+        match kind {
+            "CONSTRUCT" => {
+                let mut m = existing.unwrap_or_default();
+                m.built = true;
+                m.damaged = false;
+                self.living.marks.insert(key, m);
+            }
+            "DAMAGE" => {
+                if let Some(mut m) = existing {
+                    if m.built {
+                        m.damaged = true;
+                        self.living.marks.insert(key, m);
+                    }
+                }
+            }
+            "COLLAPSE" => {
+                if let Some(mut m) = existing {
+                    m.built = false;
+                    m.damaged = false;
+                    if m.coat.is_none() {
+                        self.living.marks.remove(&key);
+                    } else {
+                        self.living.marks.insert(key, m);
+                    }
+                }
+            }
+            "REPAIR" => {
+                if let Some(mut m) = existing {
+                    if m.damaged {
+                        m.damaged = false;
+                        self.living.marks.insert(key, m);
+                    }
+                }
+            }
+            "COAT" => {
+                let mut m = existing.unwrap_or_default();
+                match surface {
+                    Some(s) if depth > 0.0 => {
+                        m.coat = Some(s);
+                        self.living.marks.insert(key, m);
+                    }
+                    _ => {
+                        m.coat = None;
+                        if m.built {
+                            self.living.marks.insert(key, m);
+                        } else {
+                            self.living.marks.remove(&key);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Re-fold the whole log into marks (after eviction).
+    fn rebuild_marks(&mut self) {
+        self.living.marks.clear();
+        let ledger = std::mem::take(&mut self.living.ledger);
+        for e in &ledger {
+            self.apply_mark(&e.kind, e.sx, e.sy, e.surface.clone(), e.depth);
+        }
+        self.living.ledger = ledger;
+    }
+
+    /// Per-district aggregates from marks: (built, damaged, coated,
+    /// damaged_slots). BTreeMap ⇒ deterministic key order.
+    fn scan_districts(&self) -> BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)> {
+        let mut out: BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)> = BTreeMap::new();
+        for (key, m) in &self.living.marks {
+            let mut it = key.split(',');
+            let parsed: Option<(i32, i32)> = match (it.next(), it.next()) {
+                (Some(a), Some(b)) => match (a.parse::<i32>(), b.parse::<i32>()) {
+                    (Ok(a), Ok(b)) => Some((a, b)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let (sx, sy) = match parsed {
+                Some(p) => p,
+                None => continue,
+            };
+            let e = out
+                .entry(Self::district_key(sx, sy))
+                .or_insert((0, 0, 0, Vec::new()));
+            if m.built {
+                e.0 += 1;
+            }
+            if m.damaged {
+                e.1 += 1;
+                e.3.push((sx, sy));
+            }
+            if m.coat.is_some() {
+                e.2 += 1;
+            }
+        }
+        out
+    }
+
+    /// Nearest built slot within `radius` Chebyshev cells of (x, y) — nearest
+    /// first, ties by slot order. Server approximation of the client's
+    /// footprint-rect distance: measured to the slot anchor cell.
+    fn nearest_built_slot(&self, x: i32, y: i32, radius: i32) -> Option<(i32, i32)> {
+        let mut best: Option<((i32, i32), i32)> = None;
+        for (key, m) in &self.living.marks {
+            if !m.built {
+                continue;
+            }
+            let mut it = key.split(',');
+            let parsed: Option<(i32, i32)> = match (it.next(), it.next()) {
+                (Some(a), Some(b)) => match (a.parse::<i32>(), b.parse::<i32>()) {
+                    (Ok(a), Ok(b)) => Some((a, b)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let (sx, sy) = match parsed {
+                Some(p) => p,
+                None => continue,
+            };
+            let dist = (x - sx * SLOT_CELLS)
+                .abs()
+                .max((y - sy * SLOT_CELLS).abs());
+            if dist > radius {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some(((bsx, bsy), bd)) => {
+                    dist < *bd || (dist == *bd && (sx < *bsx || (sx == *bsx && sy < *bsy)))
+                }
+            };
+            if better {
+                best = Some(((sx, sy), dist));
+            }
+        }
+        best.map(|(s, _)| s)
+    }
+
+    fn nearest_monument(&self, x: i32, y: i32, radius: i32) -> Option<(i32, i32)> {
+        let mut best: Option<((i32, i32), i32)> = None;
+        for m in &self.monuments {
+            let dist = (x - m.x).abs().max((y - m.y).abs());
+            if dist > radius {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((_, bd)) => dist < *bd,
+            };
+            if better {
+                best = Some(((m.x, m.y), dist));
+            }
+        }
+        best.map(|(p, _)| p)
+    }
+
+    /// One director-clock tick: front expiry, weather lanes, proposal due.
+    fn step_living_director(&mut self) {
+        self.living.director.clock += 1;
+        if let Some(f) = self.living.director.front.clone() {
+            if self.living.director.clock >= f.ends_at {
+                self.living.director.front = None;
+            }
+        }
+        self.living_weather_lanes();
+        if self.living.director.clock >= self.living.director.next_at {
+            self.director_propose();
+        }
+    }
+
+    /// Coat + peak-damage lanes while a front is active (bounded writes —
+    /// the headless mirror of the client's weather-coats driver).
+    fn living_weather_lanes(&mut self) {
+        let front = match self.living.director.front.clone() {
+            Some(f) => f,
+            None => return,
+        };
+        let focus = self.living_focus();
+        let fsx = focus.0.div_euclid(SLOT_CELLS);
+        let fsy = focus.1.div_euclid(SLOT_CELLS);
+        let scan = self.scan_districts();
+        let dk = Self::district_key(fsx, fsy);
+        let (_, damaged, coated, _) = scan.get(&dk).cloned().unwrap_or((0, 0, 0, Vec::new()));
+        // Coat lane: one bounded write every COAT_EVERY_TICKS while the
+        // district is below its coat cap.
+        self.living.coat_cd = self.living.coat_cd.saturating_sub(1);
+        if self.living.coat_cd == 0 {
+            self.living.coat_cd = COAT_EVERY_TICKS;
+            if coated < MAX_DISTRICT_COATED {
+                if let Some(surface) = coat_surface(&front.weather) {
+                    let span = (2 * DIRECTOR_RADIUS_SLOTS + 1) as f64;
+                    let sx =
+                        fsx + (self.living.rng.next_f64() * span) as i32 - DIRECTOR_RADIUS_SLOTS;
+                    let sy =
+                        fsy + (self.living.rng.next_f64() * span) as i32 - DIRECTOR_RADIUS_SLOTS;
+                    self.living_append("COAT", sx, sy, None, 0, Some(surface.to_string()), 0.5);
+                }
+            }
+        }
+        // Peak-damage lane: chip one built slot per cooldown during peak
+        // fronts (client plan.peak: STORM/HURRICANE).
+        if is_peak_weather(&front.weather) {
+            self.living.damage_cd = self.living.damage_cd.saturating_sub(1);
+            if self.living.damage_cd == 0 {
+                self.living.damage_cd = PEAK_DAMAGE_EVERY_TICKS;
+                if damaged < MAX_DISTRICT_DAMAGED {
+                    if let Some(slot) = self.nearest_built_slot(
+                        focus.0,
+                        focus.1,
+                        (DIRECTOR_RADIUS_SLOTS + 2) * SLOT_CELLS,
+                    ) {
+                        self.living_append("DAMAGE", slot.0, slot.1, None, 1, None, 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fire one director proposal: weighted lane draw among ACTIONABLE lanes
+    /// (client LANE_WEIGHTS + repair tilt), then execute it.
+    fn director_propose(&mut self) {
+        let focus = self.living_focus();
+        let scan = self.scan_districts();
+        let total_damaged: u32 = scan.values().map(|d| d.1).sum();
+        // Actionability pre-checks — a lane with nothing to do never draws.
+        let construct_cands = self.build_candidates(focus, &scan);
+        let repair_ok = total_damaged > 0;
+        let front_ok = !self.front_candidates(focus, &scan).is_empty();
+        let mature_ok = self
+            .maturation_ranks(focus, &scan)
+            .iter()
+            .any(|(_, _, _, built, _)| *built < MAX_DISTRICT_BUILT);
+        let mut lanes: Vec<(&str, f64)> = Vec::new();
+        if !construct_cands.is_empty() {
+            lanes.push(("CONSTRUCT", 3.0));
+        }
+        if repair_ok {
+            // Client: REPAIR weight += min(6, damagedTotal).
+            lanes.push(("REPAIR", 2.0 + (total_damaged.min(6)) as f64));
+        }
+        if front_ok {
+            lanes.push(("WEATHER_FRONT", 2.0));
+        }
+        if mature_ok {
+            lanes.push(("MATURATION", 3.0));
+        }
+        if lanes.is_empty() {
+            // Nothing actionable — retry shortly (client SKIP_RETRY).
+            self.living.director.skipped += 1;
+            self.living.director.next_at = self.living.director.clock + SKIP_RETRY_TICKS;
+            return;
+        }
+        let total: f64 = lanes.iter().map(|(_, w)| *w).sum();
+        let mut roll = self.living.rng.next_f64() * total;
+        let mut lane = lanes[lanes.len() - 1].0; // float edge ⇒ last
+        for (name, w) in &lanes {
+            roll -= w;
+            if roll < 0.0 {
+                lane = name;
+                break;
+            }
+        }
+        let fired = match lane {
+            "CONSTRUCT" => self.exec_construct(&construct_cands),
+            "REPAIR" => self.exec_repair(&scan),
+            "WEATHER_FRONT" => self.exec_front(focus, &scan),
+            _ => self.exec_maturation(focus, &scan),
+        };
+        if fired {
+            self.living.director.count += 1;
+            self.living.director.next_at = self.living.director.clock
+                + (GAP_MIN_TICKS as f64
+                    + self.living.rng.next_f64() * (GAP_MAX_TICKS - GAP_MIN_TICKS) as f64)
+                    .round() as u64;
+        } else {
+            self.living.director.skipped += 1;
+            self.living.director.next_at = self.living.director.clock + SKIP_RETRY_TICKS;
+        }
+    }
+
+    /// Construction candidates: window slots that pass the density gate, are
+    /// not already built, and whose district is below the built cap. (The
+    /// client additionally skips authored downtown cores; the server can't
+    /// enumerate those — a CONSTRUCT there hydrates harmlessly under the
+    /// authored structure because the client fold never touches author cores.)
+    fn build_candidates(
+        &self,
+        focus: (i32, i32),
+        scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>,
+    ) -> Vec<(i32, i32)> {
+        let fsx = focus.0.div_euclid(SLOT_CELLS);
+        let fsy = focus.1.div_euclid(SLOT_CELLS);
+        let mut cands = Vec::new();
+        for sy in fsy - DIRECTOR_RADIUS_SLOTS..=fsy + DIRECTOR_RADIUS_SLOTS {
+            for sx in fsx - DIRECTOR_RADIUS_SLOTS..=fsx + DIRECTOR_RADIUS_SLOTS {
+                let dk = Self::district_key(sx, sy);
+                if let Some(d) = scan.get(&dk) {
+                    if d.0 >= MAX_DISTRICT_BUILT {
+                        continue;
+                    }
+                }
+                if hash_cell(self.seed ^ BUILD_SALT, sx, sy) % 1000 >= BUILD_CANDIDATE_PPM {
+                    continue;
+                }
+                let key = Self::mark_key(sx, sy);
+                if let Some(m) = self.living.marks.get(&key) {
+                    if m.built {
+                        continue;
+                    }
+                }
+                cands.push((sx, sy));
+            }
+        }
+        cands
+    }
+
+    /// Weather-front candidates: the pool minus gated weathers (fully coated
+    /// district ⇒ none; damaged-cap district ⇒ non-peak only).
+    fn front_candidates(
+        &self,
+        focus: (i32, i32),
+        scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>,
+    ) -> Vec<&'static str> {
+        if self.living.director.front.is_some() {
+            return Vec::new();
+        }
+        let fsx = focus.0.div_euclid(SLOT_CELLS);
+        let fsy = focus.1.div_euclid(SLOT_CELLS);
+        let dk = Self::district_key(fsx, fsy);
+        let (_, damaged, coated, _) = scan.get(&dk).cloned().unwrap_or((0, 0, 0, Vec::new()));
+        if coated >= MAX_DISTRICT_COATED {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for w in FRONT_WEATHER {
+            if damaged >= MAX_DISTRICT_DAMAGED && !is_peak_weather(w) {
+                continue;
+            }
+            out.push(w);
+        }
+        out
+    }
+
+    /// Maturation candidates: ring districts ranked by (built desc, jitter
+    /// desc, dx asc, dy asc) — the client's execMature ordering.
+    fn maturation_ranks(
+        &self,
+        focus: (i32, i32),
+        scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>,
+    ) -> Vec<(String, i32, i32, u32, i32)> {
+        let fsx = focus.0.div_euclid(SLOT_CELLS);
+        let fsy = focus.1.div_euclid(SLOT_CELLS);
+        let x0 = (fsx - MATURATION_RING_SLOTS).div_euclid(DISTRICT_SPAN);
+        let x1 = (fsx + MATURATION_RING_SLOTS).div_euclid(DISTRICT_SPAN);
+        let y0 = (fsy - MATURATION_RING_SLOTS).div_euclid(DISTRICT_SPAN);
+        let y1 = (fsy + MATURATION_RING_SLOTS).div_euclid(DISTRICT_SPAN);
+        let mut out: Vec<(String, i32, i32, u32, i32)> = Vec::new();
+        for dy in y0..=y1 {
+            for dx in x0..=x1 {
+                let dk = format!("{dx},{dy}");
+                let built = scan.get(&dk).map(|d| d.0).unwrap_or(0);
+                if built >= MAX_DISTRICT_BUILT {
+                    continue;
+                }
+                let jitter = (hash_cell(self.seed ^ MATURE_SALT, dx, dy) % 1000) as i32;
+                out.push((dk, dx, dy, built, jitter));
+            }
+        }
+        out.sort_by(|a, b| {
+            b.3
+                .cmp(&a.3)
+                .then(b.4.cmp(&a.4))
+                .then(a.1.cmp(&b.1))
+                .then(a.2.cmp(&b.2))
+        });
+        out
+    }
+
+    fn exec_construct(&mut self, cands: &[(i32, i32)]) -> bool {
+        if cands.is_empty() {
+            return false;
+        }
+        let idx = ((self.living.rng.next_f64() * cands.len() as f64) as usize).min(cands.len() - 1);
+        let (sx, sy) = cands[idx];
+        let cx = sx * SLOT_CELLS + SLOT_CELLS / 2;
+        let cy = sy * SLOT_CELLS + SLOT_CELLS / 2;
+        let dk = Self::district_key(sx, sy);
+        // bp: None ⇒ the client resolves the blueprint deterministically.
+        self.living_append("CONSTRUCT", sx, sy, None, 0, None, 0.0);
+        let mut row = self.feed_row("WORLD_BUILD", cx, cy);
+        row.bp = Some(String::new());
+        row.district = Some(dk.clone());
+        self.push_feed(row);
+        self.living.director.history.push(Proposal {
+            lane: "CONSTRUCT".to_string(),
+            t: self.living.director.clock,
+            sx: Some(sx),
+            sy: Some(sy),
+            bp: None,
+            weather: None,
+            district: Some(dk),
+        });
+        self.trim_history();
+        true
+    }
+
+    fn exec_repair(&mut self, scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>) -> bool {
+        // District with the most damaged slots (ties ⇒ lowest key —
+        // BTreeMap order, like the client's sorted-key scan).
+        let mut best: Option<(String, Vec<(i32, i32)>)> = None;
+        for (dk, d) in scan {
+            if d.3.is_empty() {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((_, slots)) => d.3.len() > slots.len(),
+            };
+            if better {
+                best = Some((dk.clone(), d.3.clone()));
+            }
+        }
+        let (dk, slots) = match best {
+            Some(b) => b,
+            None => return false,
+        };
+        let idx = ((self.living.rng.next_f64() * slots.len() as f64) as usize).min(slots.len() - 1);
+        let (sx, sy) = slots[idx];
+        let cx = sx * SLOT_CELLS + SLOT_CELLS / 2;
+        let cy = sy * SLOT_CELLS + SLOT_CELLS / 2;
+        self.living_append("REPAIR", sx, sy, None, 0, None, 0.0);
+        let mut row = self.feed_row("WORLD_REPAIR", cx, cy);
+        row.district = Some(dk.clone());
+        self.push_feed(row);
+        self.living.director.history.push(Proposal {
+            lane: "REPAIR".to_string(),
+            t: self.living.director.clock,
+            sx: Some(sx),
+            sy: Some(sy),
+            bp: None,
+            weather: None,
+            district: Some(dk),
+        });
+        self.trim_history();
+        true
+    }
+
+    fn exec_front(
+        &mut self,
+        focus: (i32, i32),
+        scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>,
+    ) -> bool {
+        let cands = self.front_candidates(focus, scan);
+        if cands.is_empty() {
+            return false;
+        }
+        let idx = ((self.living.rng.next_f64() * cands.len() as f64) as usize).min(cands.len() - 1);
+        let weather = cands[idx].to_string();
+        let duration = (FRONT_MIN_TICKS as f64
+            + self.living.rng.next_f64() * (FRONT_MAX_TICKS - FRONT_MIN_TICKS) as f64)
+            .round() as u64;
+        let clock = self.living.director.clock;
+        self.living.director.front = Some(Front {
+            weather: weather.clone(),
+            baseline: "CLEAR".to_string(),
+            starts_at: clock,
+            ends_at: clock + duration,
+        });
+        let mut row = self.feed_row("WORLD_FRONT", focus.0, focus.1);
+        row.weather = Some(weather.clone());
+        self.push_feed(row);
+        let dk = Self::district_key(focus.0.div_euclid(SLOT_CELLS), focus.1.div_euclid(SLOT_CELLS));
+        self.living.director.history.push(Proposal {
+            lane: "WEATHER_FRONT".to_string(),
+            t: clock,
+            sx: None,
+            sy: None,
+            bp: None,
+            weather: Some(weather),
+            district: Some(dk),
+        });
+        self.trim_history();
+        true
+    }
+
+    fn exec_maturation(
+        &mut self,
+        focus: (i32, i32),
+        scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>,
+    ) -> bool {
+        let ranks = self.maturation_ranks(focus, scan);
+        // Scan the top-ranked districts for an empty slot (client
+        // MATURATION_SCAN_CAP).
+        let mut empties: Vec<(i32, i32)> = Vec::new();
+        let mut dk_best = String::new();
+        for (dk, dx, dy, _, _) in ranks.iter().take(MATURATION_SCAN_CAP) {
+            let mut found = Vec::new();
+            for sy in dy * DISTRICT_SPAN..(dy + 1) * DISTRICT_SPAN {
+                for sx in dx * DISTRICT_SPAN..(dx + 1) * DISTRICT_SPAN {
+                    let key = Self::mark_key(sx, sy);
+                    if let Some(m) = self.living.marks.get(&key) {
+                        if m.built {
+                            continue;
+                        }
+                    }
+                    found.push((sx, sy));
+                }
+            }
+            if !found.is_empty() {
+                dk_best = dk.clone();
+                empties = found;
+                break;
+            }
+        }
+        if empties.is_empty() {
+            return false;
+        }
+        let idx = ((self.living.rng.next_f64() * empties.len() as f64) as usize).min(empties.len() - 1);
+        let (sx, sy) = empties[idx];
+        let cx = sx * SLOT_CELLS + SLOT_CELLS / 2;
+        let cy = sy * SLOT_CELLS + SLOT_CELLS / 2;
+        self.living_append("CONSTRUCT", sx, sy, None, 0, None, 0.0);
+        let mut row = self.feed_row("WORLD_MATURE", cx, cy);
+        row.bp = Some(String::new());
+        row.district = Some(dk_best.clone());
+        self.push_feed(row);
+        self.living.director.history.push(Proposal {
+            lane: "MATURATION".to_string(),
+            t: self.living.director.clock,
+            sx: Some(sx),
+            sy: Some(sy),
+            bp: None,
+            weather: None,
+            district: Some(dk_best),
+        });
+        self.trim_history();
+        true
+    }
+
+    /// Resident routines: the client's priority ladder (SHELTER →
+    /// INVESTIGATE → VISIT → IDLE/WANDER), headless-mirrored per world tick.
+    fn step_resident_routines(&mut self) {
+        // Forward-only reaction window: CONSTRUCT entries appended since the
+        // last high-water seq (client seenSeq contract).
+        let new_constructs: Vec<(String, i32, i32)> = self
+            .living
+            .ledger
+            .iter()
+            .filter(|e| e.kind == "CONSTRUCT" && e.seq > self.living.seen_seq)
+            .map(|e| (e.id.clone(), e.sx, e.sy))
+            .collect();
+        if let Some(last) = self.living.ledger.last() {
+            if last.seq > self.living.seen_seq {
+                self.living.seen_seq = last.seq;
+            }
+        }
+        let weather = self
+            .living
+            .director
+            .front
+            .as_ref()
+            .map(|f| f.weather.clone())
+            .unwrap_or_else(|| "CLEAR".to_string());
+        let shelter_weather = weather == "STORM" || weather == "HURRICANE";
+        let tick = self.tick as i64;
+        for i in 0..self.living.residents.len() {
+            self.step_resident(i, &new_constructs, &weather, shelter_weather, tick);
+        }
+    }
+
+    /// Greedy one-cell step toward the resident's target (client
+    /// stepToward). Returns true on arrival.
+    fn resident_step_toward(r: &mut Resident) -> bool {
+        let (tx, ty) = match r.target {
+            Some(t) => t,
+            None => return true,
+        };
+        let dx = tx - r.x;
+        let dy = ty - r.y;
+        if dx == 0 && dy == 0 {
+            return true;
+        }
+        if dx.abs() >= dy.abs() {
+            r.x += if dx > 0 { 1 } else { -1 };
+            r.dir_idx = if dx > 0 { 0 } else { 2 };
+        } else {
+            r.y += if dy > 0 { 1 } else { -1 };
+            r.dir_idx = if dy > 0 { 1 } else { 3 };
+        }
+        r.x == tx && r.y == ty
+    }
+
+    fn step_resident(
+        &mut self,
+        idx: usize,
+        new_constructs: &[(String, i32, i32)],
+        weather: &str,
+        shelter_weather: bool,
+        tick: i64,
+    ) {
+        let mut r = self.living.residents[idx].clone();
+        let a = archetype_index(&r.archetype);
+        let at_home = r.x == r.home_x && r.y == r.home_y;
+
+        // 1) SHELTER — storms call everyone home except the ANOMALY.
+        if shelter_weather && CAST_SHELTERS[a] {
+            if at_home && !r.sheltered {
+                r.sheltered = true;
+                r.state = "SHELTER".to_string();
+                r.mood = "ALARMED".to_string();
+                r.target = None;
+                r.target_kind = None;
+                self.resident_milestone(
+                    &r,
+                    "SHELTERED",
+                    &format!("was already home when the {} sounded", weather.to_lowercase()),
+                );
+                self.living.residents[idx] = r;
+                return;
+            }
+            if !at_home {
+                r.state = "SHELTER".to_string();
+                r.mood = "ALARMED".to_string();
+                r.target = Some((r.home_x, r.home_y));
+                r.target_kind = Some("home".to_string());
+                if Self::resident_step_toward(&mut r) {
+                    r.sheltered = true;
+                    self.resident_milestone(
+                        &r,
+                        "SHELTERED",
+                        &format!("shelters at home from the {}", weather.to_lowercase()),
+                    );
+                }
+                self.living.residents[idx] = r;
+                return;
+            }
+            r.state = "SHELTER".to_string();
+            r.target = None;
+            r.target_kind = None;
+            self.living.residents[idx] = r;
+            return;
+        }
+        if r.sheltered {
+            r.sheltered = false;
+            r.state = "IDLE".to_string();
+            r.target = None;
+            r.target_kind = None;
+        }
+        if r.state == "SHELTER" {
+            r.state = "IDLE".to_string();
+        }
+        // The ANOMALY takes storms as a show (mood only — the client's
+        // moodTicks decay has no headless equivalent).
+        if shelter_weather && !CAST_SHELTERS[a] {
+            r.mood = "DELIGHTED".to_string();
+        }
+
+        // 2) INVESTIGATE — freshly built slots near the resident (forward-only).
+        if r.state != "INVESTIGATE" && !new_constructs.is_empty() {
+            let radius = CAST_INVESTIGATE_RADIUS[a];
+            let mut best: Option<(usize, i32)> = None;
+            for (ci, (id, sx, sy)) in new_constructs.iter().enumerate() {
+                if r.investigated.iter().any(|v| v == id) {
+                    continue;
+                }
+                let cx = sx * SLOT_CELLS + SLOT_CELLS / 2;
+                let cy = sy * SLOT_CELLS + SLOT_CELLS / 2;
+                let dist = (cx - r.x).abs().max((cy - r.y).abs());
+                if dist > radius {
+                    continue;
+                }
+                if best.map(|(_, d)| dist < d).unwrap_or(true) {
+                    best = Some((ci, dist));
+                }
+            }
+            if let Some((ci, _)) = best {
+                let (id, sx, sy) = &new_constructs[ci];
+                r.state = "INVESTIGATE".to_string();
+                r.mood = "CURIOUS".to_string();
+                r.target = Some((sx * SLOT_CELLS + SLOT_CELLS / 2, sy * SLOT_CELLS + SLOT_CELLS / 2));
+                r.target_kind = Some("construct".to_string());
+                r.target_entry_id = Some(id.clone());
+            }
+        }
+        if r.state == "INVESTIGATE" {
+            if Self::resident_step_toward(&mut r) {
+                let (tx, ty) = r.target.unwrap_or((r.x, r.y));
+                r.mood = "DELIGHTED".to_string();
+                self.resident_milestone(
+                    &r,
+                    "INVESTIGATED",
+                    &format!("investigates the freshly built structure at ({tx},{ty})"),
+                );
+                if let Some(id) = r.target_entry_id.clone() {
+                    r.investigated.push(id);
+                    while r.investigated.len() > INVESTIGATED_CAP {
+                        r.investigated.remove(0);
+                    }
+                }
+                r.target = None;
+                r.target_kind = None;
+                r.target_entry_id = None;
+                r.state = "IDLE".to_string();
+            }
+            self.living.residents[idx] = r;
+            return;
+        }
+
+        // 3) VISIT — monuments are the pilgrimage landmarks (server
+        //    stand-in for the client's landmark footprints).
+        if r.state != "VISIT"
+            && (tick + (r.id as i64) * 7) % VISIT_CHECK_EVERY == 0
+            && tick - r.last_visit_tick >= VISIT_COOLDOWN_TICKS
+        {
+            if let Some(m) = self.nearest_monument(r.x, r.y, CAST_VISIT_RADIUS[a]) {
+                r.state = "VISIT".to_string();
+                r.mood = "CURIOUS".to_string();
+                r.target = Some(m);
+                r.target_kind = Some("landmark".to_string());
+            }
+        }
+        if r.state == "VISIT" {
+            if Self::resident_step_toward(&mut r) {
+                r.visited += 1;
+                r.last_visit_tick = tick;
+                r.mood = "DELIGHTED".to_string();
+                self.resident_milestone(&r, "VISITED", "makes the pilgrimage to the monument");
+                r.target = None;
+                r.target_kind = None;
+                r.state = "IDLE".to_string();
+            }
+            self.living.residents[idx] = r;
+            return;
+        }
+
+        // 4) IDLE / WANDER.
+        if at_home {
+            r.state = "IDLE".to_string();
+            r.target = None;
+            r.target_kind = None;
+            if self.living.rng.next_f64() < 0.35 {
+                self.living.residents[idx] = r;
+                return;
+            }
+        }
+        r.state = "WANDER".to_string();
+        let home_dist = (r.x - r.home_x).abs().max((r.y - r.home_y).abs());
+        if home_dist > HOME_RADIUS {
+            r.target = Some((r.home_x, r.home_y));
+            r.target_kind = Some("home".to_string());
+            if Self::resident_step_toward(&mut r) {
+                r.target = None;
+                r.target_kind = None;
+                r.state = "IDLE".to_string();
+            }
+        } else {
+            r.target = None;
+            r.target_kind = None;
+            // Wander: keep heading 65% of the time, turn otherwise (client
+            // 0.35/0.175 split).
+            let roll = self.living.rng.next_f64();
+            if roll < 0.35 {
+                r.dir_idx = (r.dir_idx + if roll < 0.175 { 1 } else { 3 }) % 4;
+            }
+            let (dx, dy) = DIRS[r.dir_idx as usize];
+            r.x += dx;
+            r.y += dy;
+        }
+        self.living.residents[idx] = r;
+    }
+
+    /// Wire ledger entry — the client's normalizeStoredMutation shape
+    /// (`{v, id, kind, sx, sy, t, seed, data, seq}`).
+    fn ledger_entry_wire(&self, e: &LedgerEntry) -> serde_json::Value {
+        let data = match e.kind.as_str() {
+            "CONSTRUCT" => match &e.bp {
+                Some(bp) => json!({ "bp": bp }),
+                None => json!({}),
+            },
+            "DAMAGE" => json!({ "amount": e.amount }),
+            "COAT" => json!({ "surface": e.surface, "depth": e.depth }),
+            _ => json!({}),
+        };
+        json!({
+            "v": 1,
+            "id": e.id,
+            "kind": e.kind,
+            "sx": e.sx,
+            "sy": e.sy,
+            "t": e.t,
+            "seed": self.seed,
+            "seq": e.seq,
+            "data": data,
+        })
+    }
+
+    /// Wire feed row — the client chronicle-event shape for makeEvent.
+    fn feed_row_wire(&self, r: &FeedRow) -> serde_json::Value {
+        let data = match r.kind.as_str() {
+            "WORLD_BUILD" | "WORLD_MATURE" => json!({
+                "bp": r.bp.clone().unwrap_or_default(),
+                "district": r.district.clone().unwrap_or_default(),
+            }),
+            "WORLD_REPAIR" => json!({ "district": r.district.clone().unwrap_or_default() }),
+            "WORLD_FRONT" => json!({ "weather": r.weather.clone().unwrap_or_default() }),
+            "RESIDENT_MILESTONE" => json!({
+                "resident": r.resident.clone().unwrap_or_default(),
+                "archetype": r.archetype.clone().unwrap_or_default(),
+                "milestone": r.milestone.clone().unwrap_or_default(),
+                "detail": r.detail.clone().unwrap_or_default(),
+            }),
+            _ => json!({}),
+        };
+        json!({
+            "id": r.id,
+            "kind": r.kind,
+            "x": r.x,
+            "y": r.y,
+            "t": r.wall_ms,
+            "seed": self.seed,
+            "data": data,
+        })
+    }
+
+    fn residents_wire(&self) -> Vec<serde_json::Value> {
+        self.living
+            .residents
+            .iter()
+            .map(|r| json!({
+                "id": r.id,
+                "name": r.name,
+                "archetype": r.archetype,
+                "state": r.state,
+                "mood": r.mood,
+                "pos": [r.x, r.y],
+                "home": [r.home_x, r.home_y],
+                "visited": r.visited,
+                "sheltered": r.sheltered,
+            }))
+            .collect()
+    }
+
+    fn director_wire(&self) -> serde_json::Value {
+        let d = &self.living.director;
+        json!({
+            "clock": d.clock,
+            "next_at": d.next_at,
+            "count": d.count,
+            "skipped": d.skipped,
+            "active_front": d.front.as_ref().map(|f| json!({
+                "weather": f.weather,
+                "baseline": f.baseline,
+                "starts_at": f.starts_at,
+                "ends_at": f.ends_at,
+            })),
+            "history": d.history.iter().map(|p| json!({
+                "lane": p.lane,
+                "t": p.t,
+                "sx": p.sx,
+                "sy": p.sy,
+                "bp": p.bp,
+                "weather": p.weather,
+                "district": p.district,
+            })).collect::<Vec<_>>(),
+            "caps": {
+                "built": MAX_DISTRICT_BUILT,
+                "damaged": MAX_DISTRICT_DAMAGED,
+                "coated": MAX_DISTRICT_COATED,
+            },
+        })
+    }
+
+    /// Full Living World hydration block (GET /api/world/:theme) — everything
+    /// ui/src/server-world.js needs to rehydrate ledger + feed + director +
+    /// residents client-side.
+    fn living_wire(&self) -> serde_json::Value {
+        json!({
+            "ledger": {
+                "total": self.living.ledger.len(),
+                "capacity": LEDGER_CAP,
+                "entries": self.living.ledger.iter().map(|e| self.ledger_entry_wire(e)).collect::<Vec<_>>(),
+            },
+            "feed": self.living.feed.iter().map(|r| self.feed_row_wire(r)).collect::<Vec<_>>(),
+            "director": self.director_wire(),
+            "residents": self.residents_wire(),
+        })
+    }
+
     /// Live snapshot for `GET /api/world/:theme`.
     pub fn snapshot(&self, advanced: u64, persistence: &str) -> serde_json::Value {
         let mut top_districts: Vec<&District> = self.districts.values().collect();
@@ -981,6 +2415,9 @@ impl World {
                 "monuments": self.totals.monuments, "recoveries": self.totals.recoveries,
             }),
             "chronicle": self.chronicle.iter().rev().take(12).rev().collect::<Vec<_>>(),
+            // Living World hydration block (worm#111): ledger + feed +
+            // director + residents for ui/src/server-world.js.
+            "living": self.living_wire(),
         })
     }
 
@@ -1006,6 +2443,25 @@ impl World {
             })).collect::<Vec<_>>(),
             "monument_count": self.monuments.len(),
             "districts_tracked": self.districts.len(),
+            // Compact Living World spectator block (worm#111): feed rows
+            // newer than `since` + resident/director summaries.
+            "living": json!({
+                "feed": self.living.feed.iter()
+                    .filter(|r| r.tick > since)
+                    .map(|r| self.feed_row_wire(r))
+                    .collect::<Vec<_>>(),
+                "residents": self.residents_wire(),
+                "director": json!({
+                    "clock": self.living.director.clock,
+                    "count": self.living.director.count,
+                    "active_front": self.living.director.front.as_ref().map(|f| json!({
+                        "weather": f.weather,
+                        "starts_at": f.starts_at,
+                        "ends_at": f.ends_at,
+                    })),
+                }),
+                "ledger_total": self.living.ledger.len(),
+            }),
         })
     }
 }
@@ -1187,6 +2643,16 @@ mod tests {
         vb.as_object_mut().unwrap().remove("wall_ms");
         va["totals"]["recoveries"] = serde_json::json!(0);
         vb["totals"]["recoveries"] = serde_json::json!(0);
+        // Living feed rows carry wall-clock stamps (display metadata — same
+        // class as the top-level wall anchor): compare kind/geometry/payload,
+        // not stamps.
+        for v in [&mut va, &mut vb] {
+            if let Some(rows) = v["living"]["feed"].as_array_mut() {
+                for row in rows {
+                    row.as_object_mut().unwrap().remove("wall_ms");
+                }
+            }
+        }
         assert_eq!(va, vb, "restarted world diverged from uninterrupted world");
         // The recovery is visible in history.
         assert!(a2.chronicle.iter().any(|e| e.kind == "recovered"));
@@ -1226,6 +2692,137 @@ mod tests {
         let cp = w.to_checkpoint().unwrap();
         assert!(World::from_checkpoint(&cp).is_err());
         assert!(World::from_checkpoint("not json").is_err());
+    }
+
+    // ---- Living World bridge (worm#111) -----------------------------------
+
+    /// AC1: the server evolves and persists the Living World — a long run
+    /// grows the ledger/director/resident lanes and stays inside every
+    /// bounded cap (the same caps the client stores enforce).
+    #[test]
+    fn living_world_advances_bounds_and_persists() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=4000u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        assert_eq!(w.tick, 4000);
+        // Director fired and constructed over the run.
+        assert!(w.living.director.count >= 1, "director never fired");
+        assert!(!w.living.ledger.is_empty(), "ledger stayed empty");
+        // Cast: 4 residents incl. the universal ANOMALY.
+        assert_eq!(w.living.residents.len(), 4);
+        assert!(w.living.residents.iter().any(|r| r.archetype == "ANOMALY"));
+        // Feed carries Living World rows (arrivals at minimum).
+        assert!(!w.living.feed.is_empty());
+        assert!(w.living.feed.iter().any(|r| r.kind == "RESIDENT_MILESTONE"));
+        // Bounded caps.
+        assert!(w.living.ledger.len() <= LEDGER_CAP);
+        assert!(w.living.feed.len() <= LIVING_FEED_CAP);
+        assert!(w.living.director.history.len() <= DIRECTOR_HISTORY_CAP);
+        // Vocabulary: every entry is a client-recognized mutation kind.
+        for e in &w.living.ledger {
+            assert!(matches!(
+                e.kind.as_str(),
+                "CONSTRUCT" | "DAMAGE" | "COLLAPSE" | "REPAIR" | "COAT"
+            ));
+        }
+        // Marks stay consistent with the log fold (built ⇒ present).
+        for (key, m) in &w.living.marks {
+            assert!(m.built || m.coat.is_some(), "dangling mark {key}");
+        }
+    }
+
+    /// AC1 (restart half): the Living World survives a checkpoint round-trip
+    /// byte-identically, and lazy catch-up keeps evolving it after reload.
+    #[test]
+    fn living_state_survives_checkpoint_restart() {
+        let mut a = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=2500u64 {
+            a.advance_to(t * TICK_MS);
+        }
+        let cp = a.to_checkpoint().unwrap();
+        let b = World::from_checkpoint(&cp).unwrap();
+        // Clean reload: Living World state identical.
+        assert_eq!(
+            serde_json::to_value(&b.living).unwrap(),
+            serde_json::to_value(&a.living).unwrap()
+        );
+        // Recovered with downtime: keeps evolving, still bounded.
+        let mut c = World::from_checkpoint(&cp).unwrap();
+        c.recover(60_000, a.wall_ms + 60_000);
+        assert!(c.living.director.clock > b.living.director.clock);
+        assert!(c.living.ledger.len() <= LEDGER_CAP);
+        assert!(c.living.feed.len() <= LIVING_FEED_CAP);
+    }
+
+    /// Same seed ⇒ identical Living World evolution (the client hydrates by
+    /// id-dedup, but determinism keeps same-seed worlds converged).
+    #[test]
+    fn living_checkpoint_is_deterministic() {
+        let mut a = World::new("GARDEN", 99, 0, 500);
+        let mut b = World::new("GARDEN", 99, 0, 500);
+        for t in 1..=1500u64 {
+            a.advance_to(t * TICK_MS);
+            b.advance_to(t * TICK_MS);
+        }
+        assert_eq!(
+            serde_json::to_value(&a.living).unwrap(),
+            serde_json::to_value(&b.living).unwrap()
+        );
+    }
+
+    /// AC3: pre-#111 checkpoints (version 1, no `living` field) reset
+    /// gracefully — `from_checkpoint` rejects them so the route recreates a
+    /// fresh world instead of panicking.
+    #[test]
+    fn old_version_checkpoint_resets_gracefully() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=500u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let base: serde_json::Value = serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+        // Stale version on an otherwise-current blob ⇒ version gate rejects.
+        let mut stale = base.clone();
+        stale["v"] = serde_json::json!(1);
+        assert!(World::from_checkpoint(&stale.to_string()).is_err());
+        // The real pre-#111 shape: no `living` field ⇒ schema rejects.
+        let mut no_living = base;
+        no_living.as_object_mut().unwrap().remove("living");
+        assert!(World::from_checkpoint(&no_living.to_string()).is_err());
+    }
+
+    /// AC2 (server half): `GET /api/world/:theme` and the stream expose the
+    /// Living World in the client's wire vocabulary.
+    #[test]
+    fn snapshot_and_stream_expose_living() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=800u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let snap = w.snapshot(0, "ok");
+        let living = &snap["living"];
+        // Ledger wire entries carry the client normalizeStoredMutation shape.
+        let entries = living["ledger"]["entries"].as_array().unwrap();
+        assert!(!entries.is_empty());
+        let e = &entries[0];
+        assert_eq!(e["v"], serde_json::json!(1));
+        assert!(e["id"].as_str().unwrap().starts_with("sw-CYBER-"));
+        assert!(e["kind"].is_string());
+        assert!(e["sx"].is_number() && e["sy"].is_number());
+        assert!(e["data"].is_object());
+        assert_eq!(living["ledger"]["total"], serde_json::json!(w.living.ledger.len()));
+        // Feed + director + residents summaries.
+        assert!(living["feed"].as_array().unwrap().iter().any(|r| r["kind"]
+            .as_str()
+            .map(|k| k.starts_with("WORLD_") || k == "RESIDENT_MILESTONE")
+            .unwrap_or(false)));
+        assert_eq!(living["director"]["clock"], serde_json::json!(w.living.director.clock));
+        assert_eq!(living["residents"].as_array().unwrap().len(), 4);
+        // Stream: compact living block (feed rows newer than `since`).
+        let stream = w.stream_view(0, 0, 0, "ok");
+        assert!(stream["living"]["feed"].as_array().is_some());
+        assert_eq!(stream["living"]["residents"].as_array().unwrap().len(), 4);
+        assert_eq!(stream["living"]["ledger_total"], serde_json::json!(w.living.ledger.len()));
     }
 
     #[test]
