@@ -195,7 +195,7 @@ function nextShotId(counter) {
  * @param {object} [opts] Finite numeric overrides of SHOT_DEFAULTS (keys
  *   outside SHOT_DEFAULTS are ignored). The seed fixes the private stream;
  *   the same seed replays the identical sequence at any frame rate.
- * @returns {{ plan: (input?: { t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => PlannerSnapshot }}
+ * @returns {{ plan: (input?: { t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput | null, candidates?: CandidateInput[] | null }) => Shot, snapshot: () => PlannerSnapshot, reframe: (targetId: string) => void }}
  */
 export function createShotPlanner(opts = {}) {
   const D = { ...SHOT_DEFAULTS };
@@ -220,6 +220,7 @@ export function createShotPlanner(opts = {}) {
   let lastSelectedId = null; // last framed candidate id (no-consecutive-repeat memory)
   let lastValidTarget = null; // frozen target of the last candidate-derived shot (fallback anchor)
   let lastTracked = null; // { id, x, z } teleport guard for the framed subject
+  let pendingReframe = null; // worm#122: candidate id awaiting a forced eased reframe (death reacquisition)
   let reduced = null; // reduced-motion state (null in full motion)
   /** @type {string} */
   let motionNow = MOTION.FULL;
@@ -234,6 +235,17 @@ export function createShotPlanner(opts = {}) {
 
   function defaultPose() {
     return { azimuth: D.defaultAz, elevation: D.defaultEl, distance: D.wideDist, target: { x: 0, y: D.targetYDefault, z: 0 } };
+  }
+
+  // worm#122: convert a display-space feedback pose to planner-logical space
+  // (the distance carries the viewport widen; targets are not widened).
+  function poseToLogical(pose, aspect) {
+    return {
+      azimuth: wrapAngle(pose.azimuth),
+      elevation: clamp(pose.elevation, EL_MIN, EL_MAX),
+      distance: clamp(pose.distance / widenOf(aspect), D.distMin, D.finalDistMax),
+      target: { x: pose.target.x, y: pose.target.y, z: pose.target.z },
+    };
   }
 
   // ---- input sanitising (missing/nonfinite rejected, never trusted) ------
@@ -365,6 +377,9 @@ export function createShotPlanner(opts = {}) {
         target: { x: from.target.x, y: from.target.y, z: from.target.z },
       },
       deltas: null,
+      // worm#122: opening-hold pullback for a live entry (attached in plan
+      // when the opening shot is seeded from the fed-back camera pose).
+      widenIn: null,
       startT: internalT,
       endT: internalT + durS,
     };
@@ -446,6 +461,17 @@ export function createShotPlanner(opts = {}) {
     lastSelectedId = pickId;
     lastTracked = live ? { id: pickId, x: live.x, z: live.z } : null;
     version += 1;
+  }
+
+  /**
+   * Request a forced eased reframe to `targetId` (worm#122 death
+   * reacquisition). The reframe lands on the next plan() where the subject
+   * is a valid candidate, easing from the current pose — a respawn under the
+   * teleport threshold would otherwise read as ordinary motion and cut.
+   * @param {string} targetId candidate id to reacquire
+   */
+  function reframe(targetId) {
+    if (typeof targetId === "string" && targetId.length > 0) pendingReframe = targetId;
   }
 
   function startFallback(from) {
@@ -598,6 +624,19 @@ export function createShotPlanner(opts = {}) {
         target: live ? lerp3(e.from.target, live, p) : { ...e.from.target },
       };
     }
+    // worm#122: the live-entry opening hold eases out from the viewer's
+    // framing to the wide establishing distance; the target eases to the
+    // chosen subject over the same span, so entry never cuts.
+    if (e.widenIn) {
+      const w = e.widenIn;
+      const p = w.easeDur > 0 ? smooth01(clamp01((t - e.startT) / w.easeDur)) : 1;
+      return {
+        azimuth: e.from.azimuth,
+        elevation: clamp(e.from.elevation, EL_MIN, EL_MAX),
+        distance: lerp(w.distFrom, w.distGoal, p),
+        target: live ? lerp3(w.targetFrom, live, p) : { ...w.targetFrom },
+      };
+    }
     return { azimuth: e.from.azimuth, elevation: e.from.elevation, distance: e.from.distance, target };
   }
 
@@ -612,7 +651,14 @@ export function createShotPlanner(opts = {}) {
         target,
       };
     }
-    return { azimuth: e.from.azimuth, elevation: e.from.elevation, distance: e.from.distance, target };
+    // worm#122: a pullback entry chains on at its eased wide distance, so the
+    // opening hold's pullback is never undone by the next shot's start pose.
+    return {
+      azimuth: e.from.azimuth,
+      elevation: clamp(e.from.elevation, EL_MIN, EL_MAX),
+      distance: e.widenIn ? e.widenIn.distGoal : e.from.distance,
+      target,
+    };
   }
 
   // ---- output -------------------------------------------------------------
@@ -873,8 +919,46 @@ export function createShotPlanner(opts = {}) {
 
     // 4. Ensure a current shot exists.
     if (!current) {
-      if (valid.length) startEntry(defaultPose(), valid);
-      else startFallback(defaultPose());
+      // worm#122: seed the opening shot from the live camera pose when one is
+      // fed back, and ease it out to the wide establishing distance, so
+      // entering Observe pulls back from the viewer's framing instead of
+      // cutting to the planner default and tripping takeover detection on
+      // the first frame.
+      const from = pose ? poseToLogical(pose, aspect) : defaultPose();
+      if (valid.length) {
+        startEntry(from, valid);
+        if (pose && current.kind === "entry" && current.entry.index === 0) {
+          // Opening-hold pullback: a bounded ease from the viewer's distance
+          // out to the wide establishing distance, with the target easing to
+          // the chosen subject over the same span — the held pose never snaps
+          // to the subject and the takeover check sees no deviation.
+          const e = current.entry;
+          const live = posOf(valid, e.targetId);
+          const dDist = Math.abs(D.wideDist - from.distance);
+          const dTgt = live ? Math.hypot(live.x - from.target.x, live.z - from.target.z) : 0;
+          e.widenIn = {
+            distFrom: from.distance,
+            distGoal: D.wideDist,
+            targetFrom: { x: from.target.x, y: from.target.y, z: from.target.z },
+            easeDur: Math.max(D.reframeMoveS, (1.5 * dDist) / D.maxDistSpeed, (1.5 * dTgt) / D.maxTargetSpeed),
+          };
+          version += 1;
+        }
+      } else {
+        startFallback(from);
+      }
+    }
+
+    // 4b. Forced reframe (worm#122 death reacquisition): a death request
+    // reacquires the named subject with a bounded ease on the first frame it
+    // is a valid candidate, whichever shot kind was active. The ease starts
+    // from the fed-back camera pose — the viewer's actual framing — so a
+    // respawn under the teleport threshold eases into view instead of
+    // cutting, and the takeover check on the same frame sees no deviation.
+    if (pendingReframe !== null && current && hasId(valid, pendingReframe)) {
+      const reacquire = pendingReframe;
+      pendingReframe = null;
+      startReframe(pose ? poseToLogical(pose, aspect) : currentPose(valid), reacquire, valid);
     }
 
     // 5. Subject integrity: a vanished/teleported subject reframes, never cuts.
@@ -985,5 +1069,6 @@ export function createShotPlanner(opts = {}) {
   return freeze({
     plan,
     snapshot,
+    reframe,
   });
 }

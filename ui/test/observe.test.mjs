@@ -343,3 +343,48 @@ test("the module is DOM-free: no DOM, timer or clock references in source", () =
     assert.equal(src.includes(token), false, `source must not reference ${token}`);
   }
 });
+
+test("death event: a sub-threshold respawn reacquires the worm with a bounded ease (no cut, no false takeover)", () => {
+  // Blocker 3 at the session layer: onWorldEvent(DEATH) must drive the
+  // planner's eased reframe. The respawn lands inside the teleport threshold,
+  // so without the hook the camera would cut up to the threshold distance in
+  // one frame (shots are written straight to the camera).
+  const s = createObserveSession();
+  s.enter(T0);
+  let worm = { x: 3, z: -2 };
+  let pose = null;
+  let prev = null;
+  let dead = false;
+  const tBound = (1.5 * D.maxTargetSpeed) / 60;
+  for (const t of grid60(0, 12)) {
+    if (!dead && t >= 3) {
+      worm = { x: 8, z: 1 }; // 5.83-unit respawn — under the teleport guard
+      assert.equal(s.onWorldEvent(OBSERVE_EVENT.DEATH, T0 + 3000), true);
+      dead = true;
+    }
+    const shot = s.frame({
+      t, aspect: 16 / 9, motion: MOTION.FULL, pose,
+      candidates: [
+        { id: "worm", x: worm.x, y: 0.4, z: worm.z },
+        { id: "wide", x: 13, y: 0.4, z: -12 },
+      ],
+    });
+    assert.ok(shot, "a frame always returns a shot while active");
+    assert.ok(shot.targetId !== null, `no subject tracked at t=${t} — false takeover`);
+    if (prev) {
+      const step = Math.hypot(shot.target.x - prev.target.x, shot.target.z - prev.target.z);
+      assert.ok(step <= tBound, `target cut at t=${t}: step ${step} > ${tBound}`);
+    }
+    if (dead && t >= 8 && t <= 9.5) {
+      // Inside the reframe hold (the ease lands ~4 s after the death): the
+      // camera must be on the respawned worm, converged and tracking.
+      assert.equal(shot.targetId, "worm", "the session must reacquire the worm after death");
+      assert.ok(Math.hypot(shot.target.x - 8, shot.target.z - 1) < 0.5, "the reframe must converge on the respawn");
+    }
+    prev = poseOf(shot);
+    pose = prev;
+  }
+  const snap = s.snapshot();
+  assert.ok(snap.events.some((e) => e.kind === "death"), "the death is recorded in the trace");
+  s.exit(T0 + 13000);
+});

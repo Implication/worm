@@ -3661,6 +3661,8 @@ import { MOTION } from './shot-planner.js';
         const head = segPos[0];
         if (head) out.push({ id: "worm", x: head.x, y: 0.4, z: head.z });
         if (game.sandbox) {
+          // worm#122: head-relative offset anchor — an offset follow, not a
+          // true wide (the arena "center" is the genuinely wide anchor).
           if (head) out.push({ id: "wide", x: head.x + 10, y: 0.4, z: head.z - 10 });
         } else {
           out.push({ id: "center", x: 0, y: 0.4, z: 0 });
@@ -3749,12 +3751,16 @@ import { MOTION } from './shot-planner.js';
       // this is the only place camera position/lookAt are written — one pose
       // per frame, including death shake and the narrow-viewport perspective
       // widening.
-      function applyCameraPose(dt) {
+      function applyCameraPose(dt, widen = true) {
         cam.shake *= Math.exp(-dt * 5.0);
         const shX = (Math.random() - 0.5) * cam.shake * 0.9;
         const shY = (Math.random() - 0.5) * cam.shake * 0.6;
         const shZ = (Math.random() - 0.5) * cam.shake * 0.9;
-        const dist = cam.dist * Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
+        // worm#122: the Observe shot planner already widens distance for narrow
+        // viewports and caps it at finalDistMax, so the renderer must not widen
+        // a second time or portrait frames land roughly twice as far as intended.
+        // Every other owner keeps the renderer's widen.
+        const dist = cam.dist * (widen ? Math.max(1, 1.45 / Math.max(0.4, camera.aspect)) : 1);
         camera.position.set(
           cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + shX,
           cam.target.y + Math.sin(cam.el) * dist + shY,
@@ -5109,7 +5115,9 @@ import { MOTION } from './shot-planner.js';
         }
         // One final pose application per frame (worm#120): shake decay,
         // perspective widening, position and lookAt all live in there.
-        applyCameraPose(dt);
+        // worm#122: Observe owns aspect widening (the planner widens and caps
+        // distance), so the renderer widen is skipped while it steers.
+        applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE);
 
         // Post-processing (worm#60): weather/mood grading sync + composed
         // render. Bypasses to a plain renderer.render under software GL /
@@ -5140,6 +5148,9 @@ import { MOTION } from './shot-planner.js';
         glowTex.dispose();
       }
 
+      // worm#122: the viewer's camera pose before Observe, restored on exit so
+      // leaving the cinematic hands back the previous zoom/framing.
+      let preObservePose = null;
       applyWorldLook();
       return {
         ready: true, renderer, scene, camera,
@@ -5168,11 +5179,25 @@ import { MOTION } from './shot-planner.js';
           if (want === observeSession.active) return observeSession.active;
           const now = performance.now();
           if (want) {
+            // worm#122: remember the viewer's pose so exit restores their zoom.
+            preObservePose = {
+              az: cam.az, el: cam.el, dist: cam.dist,
+              target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+            };
             observeSession.enter(now);
             camOwner.setObserve(true, now);
           } else {
             camOwner.setObserve(false, now);
             observeSession.exit(now);
+            // worm#122: hand the previous framing back (the planner may have
+            // pulled out to its wide cap); head-follow re-aims the target.
+            if (preObservePose) {
+              cam.az = preObservePose.az;
+              cam.el = preObservePose.el;
+              cam.dist = preObservePose.dist;
+              cam.target.set(preObservePose.target.x, preObservePose.target.y, preObservePose.target.z);
+              preObservePose = null;
+            }
           }
           return observeSession.active;
         },
@@ -5181,7 +5206,7 @@ import { MOTION } from './shot-planner.js';
         // harness and dev tools. Frozen plain data; null-safe when inactive.
         observeDebug() {
           const snap = observeSession.snapshot();
-          return {
+          return Object.freeze({
             active: snap.active,
             owner: camOwner.owner,
             lastEvent: snap.lastEvent,
@@ -5191,11 +5216,11 @@ import { MOTION } from './shot-planner.js';
             targetId: snap.planner ? snap.planner.targetId : null,
             motion: snap.planner ? snap.planner.motion : null,
             internalT: snap.planner ? snap.planner.internalT : null,
-            pose: {
+            pose: Object.freeze({
               az: cam.az, el: cam.el, dist: cam.dist,
-              target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
-            },
-          };
+              target: Object.freeze({ x: cam.target.x, y: cam.target.y, z: cam.target.z }),
+            }),
+          });
         },
         // worm#120: synchronous theme-hop hook. applyWorld() calls this the
         // moment the theme changes so a live feed focus drops immediately —

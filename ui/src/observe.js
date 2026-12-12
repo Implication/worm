@@ -17,17 +17,18 @@
 //   * user drag/wheel/touch yield immediately — a deviating input pose is
 //     adopted verbatim for one cooldown beat and the schedule resumes from
 //     the adopted pose (never a snap-back, never fighting the player);
-//   * a vanished or teleported candidate (death respawn, rebuilt streamed
-//     tiles, world change) triggers the planner's bounded reframe, never a
-//     cut — reacquisition rides that contract plus per-frame candidate
-//     re-collection, so no stale target can survive a rebuild;
+//   * a vanished or teleported candidate (rebuilt streamed tiles, world
+//     change) triggers the planner's bounded reframe, never a cut; a death
+//     respawn — which can land inside the teleport threshold — requests an
+//     explicit reframe to the worm, so reacquisition eases instead of cutting;
 //   * reduced motion freezes to static framing (the planner's own contract).
 //
 // Session events: "enter"/"exit" bracket every watch; "death" and "hop" are
-// recorded when the renderer reports them (tracing only — the planner's
-// subject-integrity checks do the actual reacquisition). A streamed-tile
-// rebuild needs no event: candidates are re-collected every frame, so a
-// rebuilt tile field can never leave a stale target behind.
+// recorded when the renderer reports them. A death also requests a bounded
+// reframe to the worm, so reacquisition eases even when the respawn lands
+// inside the teleport threshold. A streamed-tile rebuild needs no event:
+// candidates are re-collected every frame, so a rebuilt tile field can never
+// leave a stale target behind.
 
 import { createShotPlanner } from "./shot-planner.js";
 
@@ -38,6 +39,11 @@ export const OBSERVE_EVENT = Object.freeze({
   DEATH: "death",
   HOP: "hop",
 });
+
+// The renderer's canonical head candidate id. A death respawn can land inside
+// the planner's teleport threshold, which would read as ordinary motion and
+// cut the camera, so a death requests a bounded reframe to this subject.
+const WORM_CANDIDATE_ID = "worm";
 
 // Bounded trace: long watches must not grow an unbounded list in a probe.
 const TRACE_MAX = 8;
@@ -119,10 +125,10 @@ export function createObserveSession(opts = {}) {
     },
 
     /**
-     * Record a world event for the trace (death / hop). Tracing only:
-     * reacquisition is the planner's bounded-reframe contract plus the
-     * renderer's per-frame candidate re-collection. Unknown kinds are
-     * rejected; events while inactive are dropped.
+     * Record a world event for the trace (death / hop). A death also requests
+     * a bounded reframe to the worm, so reacquisition eases even when the
+     * respawn lands inside the planner's teleport threshold. Unknown kinds
+     * are rejected; events while inactive are dropped.
      * @param {string} kind an OBSERVE_EVENT value (death|hop)
      * @param {number} now injected clock (ms)
      * @returns {boolean} true when the event was recorded
@@ -131,6 +137,9 @@ export function createObserveSession(opts = {}) {
       if (!active) return false;
       if (kind !== OBSERVE_EVENT.DEATH && kind !== OBSERVE_EVENT.HOP) return false;
       record(kind, now);
+      // worm#122: a respawn under the teleport threshold would otherwise read
+      // as ordinary motion and cut; ask the planner for an eased reacquisition.
+      if (kind === OBSERVE_EVENT.DEATH && planner) planner.reframe(WORM_CANDIDATE_ID);
       return true;
     },
 
