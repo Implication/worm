@@ -26,7 +26,12 @@ concurrency:
 jobs:
   build-preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # worm#130 (B3): the job now also runs the preview-evidence pipeline
+    # (native host tests + head/base visual comparison on loopback Spin).
+    # Budget: two wasm builds, two harness runs, pinned Spin + Chromium
+    # installs. Longer soaks (perf harness) deliberately stay out of this
+    # hot path.
+    timeout-minutes: 45
     steps:
       - name: Resolve PR number and head SHA
         id: pr
@@ -49,6 +54,12 @@ jobs:
           echo "number=${NUM}" >> "$GITHUB_OUTPUT"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "ref=refs/pull/${NUM}/head" >> "$GITHUB_OUTPUT"
+          # worm#130 (B3): the advisory base/head visual comparison needs the
+          # PR base commit. Soft-fail by design: an unresolvable base is
+          # reported EXPLICITLY by the evidence pipeline (skip with reason),
+          # never a silent pass.
+          BASE="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUM}" --jq '.base.sha' 2>/dev/null || true)"
+          echo "base_sha=${BASE}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
@@ -116,3 +127,44 @@ jobs:
 
           *Provisioned automatically by Argo CD \`worm-preview\` ApplicationSet and pruned when this PR closes.*"
           gh pr comment "$PR_NUM" --edit-last --body "$BODY" 2>/dev/null || gh pr comment "$PR_NUM" --body "$BODY"
+
+      # worm#130 (B3): preview evidence — native world-sim tests + advisory
+      # base/head visual comparison on the pinned B1 harness (PR #163).
+      # Runs AFTER the image push + PR comment so the preview flow itself is
+      # unchanged: a failure here fails the job (surfacing the regression on
+      # the PR check) but never blocks the preview URL. No new tokens, no
+      # privileged execution, no image-promotion changes. A broken render
+      # (harness contract failure, exit 1) and a missing browser prerequisite
+      # (harness setup error, exit 2) are reported as DISTINCT classifications.
+      - name: Install pinned Spin CLI (v4.3.1, checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -sSL -o "$RUNNER_TEMP/spin.tar.gz" \
+            https://github.com/spinframework/spin/releases/download/v4.3.1/spin-v4.3.1-linux-amd64.tar.gz
+          echo "85b092600424a874d5ec2e603e56c8264e84ae2f4d8848a350c0dfe7dd0b850b  $RUNNER_TEMP/spin.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/spin-bin"
+          tar xzf "$RUNNER_TEMP/spin.tar.gz" -C "$RUNNER_TEMP/spin-bin" spin
+          "$RUNNER_TEMP/spin-bin/spin" --version
+          echo "$RUNNER_TEMP/spin-bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Chromium headless shell (playwright-core 1.61.0 → rev 1228)
+        working-directory: ui
+        run: npx playwright-core install chromium-headless-shell
+
+      - name: Preview evidence (native world-sim tests + base/head visual comparison)
+        env:
+          PR_NUM: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          WORM_SPIN_BIN: spin
+        run: node scripts/ci-preview-evidence.mjs --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --pr-num "$PR_NUM"
+        working-directory: ui
+
+      - name: Upload preview evidence artifacts (bounded retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worm-preview-evidence-pr-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.sha }}
+          path: ui/preview-evidence/publish/
+          retention-days: 14
+          if-no-files-found: warn
