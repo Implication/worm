@@ -8,10 +8,12 @@
     "build": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --target=es2022 --minify --allow-overwrite --log-level=warning",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run build && npm test",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "smoke:visual": "node scripts/visual-smoke.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.0",
+    "playwright-core": "1.61.0",
     "typescript": "^7.0.0"
   }
 }

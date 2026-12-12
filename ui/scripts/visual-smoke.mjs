@@ -1,0 +1,964 @@
+#!/usr/bin/env node
+// worm#128 — repeatable Chromium contact sheet against the built Spin client.
+//
+// Gives reviewers comparable pictures of the product client (`/`, JS/Three.js)
+// across themes, modes and weather, with every non-product variable pinned:
+// viewport, world seed, camera state (Free Cam off), simulation step count,
+// render clock, weather, and the browser's Math.random stream (seeded
+// test-only override — see makeInitScript). Captures are written as named
+// PNGs plus a contact sheet and a JSON manifest (git SHA, served-vs-built
+// bundle hash, browser, seeds, per-case state and errors) into a gitignored
+// output directory. Nothing here touches production behavior: the only
+// product-side change is the optional pinned render clock argument on the
+// existing __voxelStep headless hook (src/main.js).
+//
+// Reproduction (from a fresh main checkout, repo root):
+//   npm --prefix ui ci
+//   npm --prefix ui run build                              # ui/dist/bundle.js
+//   cargo build --target wasm32-wasip2 --release           # embeds the bundle
+//   spin up --listen 127.0.0.1:3000 &                      # loopback Spin
+//   npm --prefix ui run smoke:visual                       # this harness
+//   npm --prefix ui run smoke:visual -- --out visual-out/run2
+//   npm --prefix ui run smoke:visual -- --compare visual-out/run1 visual-out/run2
+//
+// The browser binary is resolved from (first match wins):
+//   1. $WORM_UI_BROWSER
+//   2. ~/.cache/ms-playwright/chromium_headless_shell-1228 (the build pinned
+//      by playwright-core 1.61.0), then any other cached chromium build
+//   3. system chromium / chromium-browser
+// Install one with:  npx playwright-core install chromium-headless-shell
+// (or `chromium`). WebGL runs through SwiftShader (--use-angle=swiftshader),
+// so captures are software-rasterized but deterministic per machine.
+//
+// Capture contracts (all must hold or the run exits 1):
+//   C1 renderer   real WebGL (mode "3d", ready true) — never the 2D fallback
+//   C2 draw       drawCalls/triangles > 0 after the pinned pump
+//   C3 world      pinned theme/weather/mode/seed took effect; no game-over
+//   C4 blank      captured canvas PNG has >= BLANK_MAX_UNIQUE_COLORS colors
+//   C5 errors     zero page errors and zero unwhitelisted console errors
+// Plus the theme round trip (A→B→A): terrain parity + state restoration are
+// HARD contracts; its A-vs-A2 pixel diff is reported as evidence against the
+// in-session noise floor (the live scene keeps spawning ambient particles, so
+// byte-identity within one session is not a valid contract — see the
+// ROUNDTRIP_MAX_* bounds and the noise-floor case).
+//
+// Failure-proof knobs (each MUST make the run exit non-zero — the harness
+// asserts the contract, these knobs violate it on purpose):
+//   --force-fallback  load /?renderer=2d → the WebGL contract must fail
+//   --blank           skip the render pump → blank-canvas + drawCalls must fail
+//   --inject-error    emit a console error at page init → error contract fails
+// Env equivalents: WORM_SMOKE_FORCE_FALLBACK / WORM_SMOKE_BLANK /
+// WORM_SMOKE_INJECT_ERROR (=1). There is deliberately no baseline-update
+// mode: generated screenshots are never committed, and --compare is read-only.
+//
+// Exit codes: 0 = all contracts held, 1 = contract failure(s), 2 = setup error
+// (Spin unreachable, stale bundle, missing browser, bad args).
+
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { decodePNG, pngStats, pngDiff } from "./visual-png.mjs";
+
+const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
+const UI_DIR = resolve(SCRIPT_DIR, "..");
+
+// ---- Pinned capture parameters (the whole point of the harness) ----------
+const VIEWPORT = { width: 1280, height: 800 };
+const DEVICE_SCALE = 1;
+const WORLD_SEED = 1337;        // pinned world seed (the UI default)
+const SIM_STEPS = 24;           // deterministic __stepWorm ticks per case
+// 60 render frames: the follow-camera damping converges by ~60 frames
+// (measured: 30-frame captures still carry a camera transient worth ~40%
+// pixel delta vs a converged frame; 60+ frames plateau). Dust/particle
+// counts also plateau near 60-120 frames.
+const RENDER_FRAMES = 60;
+const RENDER_CLOCK_T0 = 1000;   // pinned render-clock base (ms) for __voxelStep
+const RENDER_DT = 1 / 60;
+const RANDOM_SEED = 0x5eed128;  // seeded Math.random override (test-only)
+const BLANK_MAX_UNIQUE_COLORS = 8; // canvas PNGs below this are "blank"
+const TRANSITION_SETTLE_MS = 4000; // ceiling for the CSS-transition wait
+const PAGE_TIMEOUT_MS = 60_000;
+const BOOT_TIMEOUT_MS = 90_000; // CDN-loaded Three.js gets a generous budget
+// Round-trip pixel guard: NOT a precision contract — the streamed scene stays
+// alive in-session (ambient dust/particles keep spawning; measured in-session
+// drift is ~35-38% pixels / mean Δ~10-11 even with NO theme excursion), so
+// byte-identity across a theme round trip is unattainable without freezing
+// the product. These loose bounds catch catastrophic breakage (wrong theme
+// rendered ≈ 90%+ delta) while the exact numbers are reported as evidence.
+const ROUNDTRIP_MAX_DIFFERING_PCT = 55;
+const ROUNDTRIP_MAX_MEAN_DELTA = 20;
+
+// Console-error whitelist: test-only isolation noise, documented per entry.
+// Everything else fails the error contract (that is the point).
+const CONSOLE_ALLOWLIST = [
+  // The harness aborts /api/world/** (server-world bridge) so captures are a
+  // pure function of (seed, theme, mode, weather, steps) — the browser logs
+  // the aborted fetch as a resource error.
+  /net::ERR_FAILED/,
+  // Known host-level CDN flap (jsdelivr intermittently returns
+  // ERR_NETWORK_CHANGED from this network). The product's multi-CDN fallback
+  // chain (renderer.js VOXEL_CDN_SOURCES: jsdelivr → unpkg) recovers and the
+  // renderer contract C1 independently proves Three.js loaded — a logged and
+  // recovered fetch failure is environment noise, not a capture blocker.
+  /net::ERR_NETWORK_CHANGED/,
+  // Spin's catch-all route 404s /favicon.ico; index.html declares none.
+  /favicon\.ico/,
+];
+
+// ---- Case table: CYBER/GARDEN/VOLCANO × Arena/Sandbox ---------------------
+// Weather is pinned per theme to that theme's signature weather (all are in
+// the theme's supported roster: CYBER accepts every weather, GARDEN supports
+// RAIN, VOLCANO supports EMBERFALL).
+const CASES = [
+  { name: "arena-cyber", theme: "CYBER", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
+  { name: "arena-garden", theme: "GARDEN", mode: "arena", weather: "RAIN", steps: SIM_STEPS },
+  { name: "arena-volcano", theme: "VOLCANO", mode: "arena", weather: "EMBERFALL", steps: SIM_STEPS },
+  { name: "sandbox-cyber", theme: "CYBER", mode: "sandbox", weather: "CLEAR", steps: SIM_STEPS },
+  { name: "sandbox-garden", theme: "GARDEN", mode: "sandbox", weather: "RAIN", steps: SIM_STEPS },
+  { name: "sandbox-volcano", theme: "VOLCANO", mode: "sandbox", weather: "EMBERFALL", steps: SIM_STEPS },
+];
+// Theme round trip: CYBER → GARDEN → CYBER inside one context, zero sim steps.
+// No stepping means no milestone events, so the ledger/chronicle stay empty and
+// the return to CYBER must restore the exact world (terrain parity is probed
+// via __chronicleWorld base cells; food is NOT re-rolled because syncFoodCount
+// only tops up/trims to the target count).
+//
+// Arena, not sandbox: the streamed sandbox world evolves in-session on its own
+// (chunk origin re-centering, LRU eviction, city-life agent generations —
+// measured at ~72% pixel drift / meanΔ~31 across the excursion), which would
+// conflate streaming evolution with theme-switch restoration. Arena isolates
+// the theme-switch effect; the six per-case captures already cover the
+// streamed sandbox lane.
+const ROUNDTRIP = {
+  name: "roundtrip",
+  mode: "arena",
+  phases: [
+    { theme: "CYBER", weather: "CLEAR" },
+    { theme: "GARDEN", weather: "RAIN" },
+    { theme: "CYBER", weather: "CLEAR" },
+  ],
+  // Fixed cells probed before/after the round trip for terrain parity.
+  probeCells: [
+    [0, 0], [12, -7], [-20, 33], [40, 40], [7, 7],
+  ],
+};
+
+// In-session noise floor (the meter, not a contract): two captures 60 render
+// frames apart in ONE context, no theme excursion, no stream reset between.
+// Measures how much the live scene drifts by itself (ambient dust/particles
+// keep spawning). The round-trip residual is only meaningful against this
+// floor: excursion residual ≈ floor ⇒ theme switching leaks no pixel state.
+const NOISE_FLOOR = {
+  name: "noise-floor",
+  theme: "CYBER",
+  mode: "arena",
+  weather: "CLEAR",
+};
+
+const BROWSER_ARGS = [
+  "--no-sandbox",
+  "--disable-dev-shm-usage",
+  "--enable-unsafe-swiftshader", // software WebGL (SwiftShader) in headless
+  "--use-gl=angle",
+  "--use-angle=swiftshader",
+  "--hide-scrollbars",
+  "--force-color-profile=srgb",
+  "--mute-audio",
+];
+
+// ---- CLI -------------------------------------------------------------------
+function parseArgs(argv) {
+  const opts = {
+    baseUrl: process.env.WORM_SMOKE_BASE_URL || "http://127.0.0.1:3000",
+    out: null,
+    cases: null,
+    compare: null,
+    forceFallback: process.env.WORM_SMOKE_FORCE_FALLBACK === "1",
+    blank: process.env.WORM_SMOKE_BLANK === "1",
+    injectError: process.env.WORM_SMOKE_INJECT_ERROR === "1",
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--base-url") opts.baseUrl = argv[++i];
+    else if (a === "--out") opts.out = argv[++i];
+    else if (a === "--cases") opts.cases = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--compare") { opts.compare = [argv[++i], argv[++i]]; }
+    else if (a === "--force-fallback") opts.forceFallback = true;
+    else if (a === "--blank") opts.blank = true;
+    else if (a === "--inject-error") opts.injectError = true;
+    else if (a === "--help" || a === "-h") { printUsage(); process.exit(0); }
+    else throw new UsageError(`unknown argument: ${a}`);
+  }
+  if (opts.compare && (opts.compare.length !== 2 || !opts.compare[0] || !opts.compare[1])) {
+    throw new UsageError("--compare needs two directories");
+  }
+  return opts;
+}
+
+class UsageError extends Error {}
+
+function printUsage() {
+  console.log(`usage: node scripts/visual-smoke.mjs [options]
+  --base-url <url>    loopback Spin base URL (default http://127.0.0.1:3000)
+  --out <dir>         output directory (default visual-out/run-<UTC stamp>)
+  --cases <csv>       comma-separated subset of case names
+  --compare <a> <b>   read-only per-case pixel-noise diff of two output dirs
+  --force-fallback    FAILURE PROOF: load /?renderer=2d (must fail loudly)
+  --blank             FAILURE PROOF: skip the render pump (must fail loudly)
+  --inject-error      FAILURE PROOF: inject a console error (must fail loudly)`);
+}
+
+// ---- Browser resolution ----------------------------------------------------
+function resolveBrowser() {
+  const fromEnv = process.env.WORM_UI_BROWSER;
+  if (fromEnv) {
+    if (!existsSync(fromEnv)) {
+      throw new SetupError(`WORM_UI_BROWSER points at a missing file: ${fromEnv}`);
+    }
+    return { path: fromEnv, source: "WORM_UI_BROWSER" };
+  }
+  const cache = join(homedir(), ".cache", "ms-playwright");
+  const installHint = "install one with: npx playwright-core install chromium-headless-shell (or `chromium`)";
+  if (existsSync(cache)) {
+    // Prefer the build pinned by playwright-core 1.61.0 (browsers.json rev 1228).
+    const pinned = join(cache, "chromium_headless_shell-1228", "chrome-headless-shell-linux64", "chrome-headless-shell");
+    if (existsSync(pinned)) return { path: pinned, source: `ms-playwright cache (pinned build 1228)` };
+    const dirs = [];
+    for (const entry of readdirSafe(cache)) {
+      const m = /^(chromium_headless_shell|chromium)-(\d+)$/.exec(entry);
+      if (m) dirs.push({ entry, kind: m[1], rev: Number(m[2]) });
+    }
+    dirs.sort((a, b) => (a.kind === b.kind ? b.rev - a.rev : a.kind === "chromium_headless_shell" ? -1 : 1));
+    for (const d of dirs) {
+      const sub = d.kind === "chromium_headless_shell"
+        ? join(cache, d.entry, "chrome-headless-shell-linux64", "chrome-headless-shell")
+        : join(cache, d.entry, "chrome-linux64", "chrome");
+      if (existsSync(sub)) return { path: sub, source: `ms-playwright cache (${d.entry})` };
+    }
+  }
+  for (const sys of ["/usr/bin/chromium-browser", "/usr/bin/chromium", "/snap/bin/chromium"]) {
+    if (existsSync(sys)) return { path: sys, source: "system chromium" };
+  }
+  throw new SetupError(`no Chromium found. ${installHint}`);
+}
+
+class SetupError extends Error {}
+
+function readdirSafe(p) {
+  try { return readdirSync(p); } catch { return []; }
+}
+
+// ---- Preflight: Spin reachable + served bundle == built bundle -------------
+async function preflight(baseUrl) {
+  let health;
+  try {
+    const res = await fetch(baseUrl + "/healthz", { signal: AbortSignal.timeout(10_000) });
+    health = { status: res.status, body: await res.text() };
+  } catch (e) {
+    throw new SetupError(
+      `Spin not reachable at ${baseUrl} (${e.message}).\n` +
+      `Build and serve first:\n` +
+      `  npm --prefix ui ci && npm --prefix ui run build\n` +
+      `  cargo build --target wasm32-wasip2 --release\n` +
+      `  spin up --listen 127.0.0.1:3000 &`
+    );
+  }
+  if (health.status !== 200) {
+    throw new SetupError(`Spin /healthz returned ${health.status}: ${health.body.slice(0, 200)}`);
+  }
+  const localPath = join(UI_DIR, "dist", "bundle.js");
+  if (!existsSync(localPath)) {
+    throw new SetupError(`ui/dist/bundle.js missing — run: npm --prefix ui run build`);
+  }
+  const local = createHash("sha256").update(readFileSync(localPath)).digest("hex");
+  let served;
+  try {
+    const res = await fetch(baseUrl + "/dist/bundle.js", { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    served = createHash("sha256").update(Buffer.from(await res.arrayBuffer())).digest("hex");
+  } catch (e) {
+    throw new SetupError(`could not fetch served /dist/bundle.js from ${baseUrl}: ${e.message}`);
+  }
+  if (served !== local) {
+    throw new SetupError(
+      `served bundle (${served.slice(0, 16)}…) ≠ built ui/dist/bundle.js (${local.slice(0, 16)}…).\n` +
+      `The wasm embeds the bundle at compile time — rebuild and restart Spin:\n` +
+      `  npm --prefix ui run build && cargo build --target wasm32-wasip2 --release && spin up …`
+    );
+  }
+  return { localSha256: local, servedSha256: served, health };
+}
+
+function gitCommit() {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: UI_DIR, encoding: "utf8" }).trim();
+  } catch {
+    return null; // e.g. CI checkout without .git — recorded as null, not fatal
+  }
+}
+
+// ---- In-page test-only adapters --------------------------------------------
+function makeInitScript({ injectError }) {
+  return `(() => {
+  // worm#128 test-only: seeded Math.random. Food spots/shapes/phases draw from
+  // it (see sandboxFoodSpot/syncFoodCount in src/game.js); a fixed stream makes
+  // captures a pure function of (seed, theme, mode, weather, steps). Production
+  // code is untouched — the override lives only in this browser context.
+  // __wormSmokeResetRandom rewinds the stream so multi-phase sessions (theme
+  // round trip, noise floor) start each phase from the same position.
+  {
+    const SEED = ${RANDOM_SEED} >>> 0;
+    let a = SEED;
+    Math.random = function wormSmokeSeededRandom() {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    window.__wormSmokeResetRandom = () => { a = SEED; };
+  }
+  // worm#128: freeze the wall-clock frame loop. The harness pumps simulation
+  // (__stepWorm) and rendering (__voxelStep with a pinned clock) deterministically
+  // instead — the repo's established headless pattern (see src/main.js hook docs).
+  window.requestAnimationFrame = function wormSmokeRafStub() { return 0; };
+  window.cancelAnimationFrame = function wormSmokeCafStub() {};
+  ${injectError ? `console.error("WORM_SMOKE_INJECTED_ERROR: this run is expected to fail the error contract");
+  // Deferred uncaught exception — proves the pageerror channel as well. The
+  // setTimeout keeps it off the boot path: the init script itself must not
+  // break loading; the error contract is what has to catch it.
+  setTimeout(() => { throw new Error("WORM_SMOKE_INJECTED_UNCAUGHT: this run is expected to fail the error contract"); }, 0);` : ""}
+})();`;
+}
+
+// Wait for deterministic end states — resources and transitions, not sleeps.
+async function settleUi(page) {
+  // Toasts auto-hide on a timer; wait for the hidden class rather than guessing.
+  await page.waitForFunction(() => {
+    const t = document.getElementById("toast");
+    return !t || t.classList.contains("hidden");
+  }, null, { polling: 100, timeout: 10_000 }).catch(() => {
+    // A stuck toast is not a capture blocker by itself; the error contract and
+    // transition wait below still apply. Record nothing — screenshots show it.
+  });
+  // All finite CSS transitions (chrome recolor, vignette fades) must finish;
+  // infinite CSS animations (pulse dots) are excluded — they never finish.
+  await page.evaluate((timeoutMs) => Promise.race([
+    Promise.all(
+      document.getAnimations()
+        .filter((a) => a instanceof CSSTransition)
+        .map((a) => a.finished.catch(() => {}))
+    ),
+    new Promise((res) => setTimeout(res, timeoutMs)),
+  ]), TRANSITION_SETTLE_MS);
+  // Web fonts: capture only after font loading settles.
+  await page.evaluate(() => document.fonts.ready);
+}
+
+// ---- Per-case execution ----------------------------------------------------
+async function bootCase(page, opts) {
+  const url = opts.forceFallback ? opts.baseUrl + "/?renderer=2d" : opts.baseUrl + "/";
+  await page.goto(url, { waitUntil: "load", timeout: PAGE_TIMEOUT_MS });
+  // onload installs every debug hook last (__serverWorld is the final statement
+  // of window.onload), so its presence means boot completed. polling: a number
+  // because requestAnimationFrame is stubbed in this context.
+  await page.waitForFunction(() => typeof window.__serverWorld === "function", null, {
+    polling: 250, timeout: BOOT_TIMEOUT_MS,
+  });
+}
+
+function whitelistedConsoleError(text) {
+  return CONSOLE_ALLOWLIST.some((re) => re.test(text));
+}
+
+async function capturePngs(page, outDir, stem) {
+  const pagePath = join(outDir, `${stem}.page.png`);
+  const canvasPath = join(outDir, `${stem}.canvas.png`);
+  await page.screenshot({ path: pagePath, timeout: PAGE_TIMEOUT_MS });
+  // In the 2D fallback the voxel canvas is display:none — there is no 3D
+  // artifact to capture. The renderer contract (C1) already fails those runs;
+  // record canvasScreenshot: null instead of a confusing element error.
+  const canvasLoc = page.locator("#voxel-canvas");
+  if (!(await canvasLoc.isVisible())) {
+    return { pagePath, canvasPath: null, canvasImg: null, pageSha256: sha256File(pagePath), canvasSha256: null, stats: null };
+  }
+  await canvasLoc.screenshot({ path: canvasPath, timeout: PAGE_TIMEOUT_MS });
+  const canvasImg = decodePNG(readFileSync(canvasPath));
+  return {
+    pagePath, canvasPath, canvasImg,
+    pageSha256: sha256File(pagePath),
+    canvasSha256: sha256File(canvasPath),
+    stats: pngStats(canvasImg),
+  };
+}
+
+function sha256File(p) {
+  return createHash("sha256").update(readFileSync(p)).digest("hex");
+}
+
+async function applyCaseSetup(page, spec) {
+  // Rewind the seeded-random stream so setup + pump consume from a fixed
+  // position (no-op drift protection for multi-phase sessions).
+  await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
+  // 1. Pin the seed through the production control, then rebuild the world.
+  await page.fill("#sandbox-seed", String(spec.seed ?? WORLD_SEED));
+  // 2. Mode through the real buttons (clicks count as user gestures for audio;
+  //    __sandboxToggle is the same applySandbox path but hook-only).
+  const st = await page.evaluate(() => window.__sandboxState());
+  const wantSandbox = spec.mode === "sandbox";
+  if (wantSandbox !== st.on) {
+    await page.click("#btn-sandbox");
+  } else if (!wantSandbox) {
+    // Arena at boot already: re-apply the pinned seed via Rebuild (resetGame).
+    await page.click("#btn-sandbox-seed");
+  }
+  // 3. Theme + weather through the real registry buttons (delegated applyWorld).
+  await page.click(`[data-attr="theme"] [data-val="${spec.theme}"]`);
+  await page.click(`[data-attr="weather"] [data-val="${spec.weather}"]`);
+  await settleUi(page);
+}
+
+async function pumpAndProbe(page, spec) {
+  // Deterministic pumps: fixed sim ticks, then fixed render frames on a pinned
+  // clock. --blank skips the render pump on purpose (failure proof).
+  if (spec.steps > 0) {
+    await page.evaluate((n) => window.__stepWorm(n), spec.steps);
+  }
+  if (!spec.skipRenderPump) {
+    await page.evaluate(
+      ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
+      [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
+    );
+  }
+  return page.evaluate(() => ({
+    dbg: window.__voxelDebug(),
+    sandbox: window.__sandboxState(),
+    badge: (document.getElementById("renderer-badge") || {}).textContent || "",
+    gameoverVisible: !document.getElementById("gameover-overlay").classList.contains("hidden"),
+  }));
+}
+
+/**
+ * Run one theme×mode×weather case in a fresh isolated context.
+ * Returns a manifest entry; contract violations are recorded in `failures`
+ * (the run continues so every case reports, then the process exits 1).
+ */
+async function runCase(browser, spec, opts, outDir) {
+  const entry = {
+    name: spec.name,
+    theme: spec.theme,
+    mode: spec.mode,
+    weather: spec.weather,
+    seed: spec.seed ?? WORLD_SEED,
+    simSteps: spec.steps,
+    renderFrames: spec.skipRenderPump ? 0 : RENDER_FRAMES,
+    renderClockT0: RENDER_CLOCK_T0,
+    failures: [],
+    errors: [],
+    consoleErrors: [],
+  };
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
+  // Test-only isolation: block the server-world bridge so a capture is a pure
+  // function of the pinned case parameters — no server checkpoint state.
+  await context.route("**/api/world/**", (route) => route.abort());
+  await context.addInitScript(makeInitScript({ injectError: opts.injectError }));
+  const page = await context.newPage();
+  page.on("pageerror", (e) => entry.errors.push(String((e && e.stack) || e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") entry.consoleErrors.push(m.text());
+  });
+  try {
+    await bootCase(page, opts);
+    await applyCaseSetup(page, spec);
+    const probe = await pumpAndProbe(page, spec);
+    entry.state = {
+      rendererMode: probe.dbg.mode,
+      ready: probe.dbg.ready,
+      drawCalls: probe.dbg.drawCalls,
+      triangles: probe.dbg.triangles,
+      theme: probe.dbg.theme,
+      weather: probe.dbg.weather,
+      headPos: probe.dbg.headPos,
+      score: probe.dbg.score,
+      wormLen: probe.dbg.wormLen,
+      foods: probe.dbg.foods,
+      sandboxOn: probe.sandbox.on,
+      sandboxSeed: probe.sandbox.seed,
+      sandboxChunks: probe.sandbox.sandbox && probe.sandbox.sandbox.chunks
+        ? { loaded: probe.sandbox.sandbox.chunks.loaded, generated: probe.sandbox.sandbox.chunks.generated }
+        : null,
+      gameoverVisible: probe.gameoverVisible,
+      badge: probe.badge,
+    };
+    // C1 — real WebGL, not the 2D fallback.
+    if (probe.dbg.mode !== "3d" || probe.dbg.ready !== true) {
+      entry.failures.push(`renderer contract: mode=${probe.dbg.mode} ready=${probe.dbg.ready} badge="${probe.badge}" (expected 3D WebGL)`);
+    }
+    // C2 — the renderer actually drew (blank-canvas guard, renderer side).
+    // NOTE: no skipRenderPump exemption — in --blank proof mode the missing
+    // pump MUST trip this contract (that is the proof).
+    if (probe.dbg.drawCalls <= 0 || probe.dbg.triangles <= 0) {
+      entry.failures.push(`draw contract: drawCalls=${probe.dbg.drawCalls} triangles=${probe.dbg.triangles} (expected > 0 after pump)`);
+    }
+    // C3 — the pinned world parameters took effect.
+    if (probe.dbg.theme !== spec.theme || probe.dbg.weather !== spec.weather) {
+      entry.failures.push(`world contract: theme=${probe.dbg.theme} weather=${probe.dbg.weather} (expected ${spec.theme}/${spec.weather})`);
+    }
+    if (probe.sandbox.on !== (spec.mode === "sandbox") || probe.sandbox.seed !== (spec.seed ?? WORLD_SEED)) {
+      entry.failures.push(`mode contract: sandbox=${probe.sandbox.on} seed=${probe.sandbox.seed} (expected ${spec.mode}/${spec.seed ?? WORLD_SEED})`);
+    }
+    if (probe.gameoverVisible) {
+      entry.failures.push("game-over overlay visible at capture time — case parameters let the worm die; adjust steps/seed");
+    }
+    if (spec.mode === "sandbox" && probe.sandbox.sandbox && probe.sandbox.sandbox.chunks
+        && probe.sandbox.sandbox.chunks.loaded <= 0) {
+      entry.failures.push("sandbox contract: no terrain chunks loaded after pump");
+    }
+    // Captures (page context + canvas element).
+    const caps = await capturePngs(page, outDir, spec.name);
+    entry.screenshot = caps.pagePath;
+    entry.canvasScreenshot = caps.canvasPath;
+    entry.pageSha256 = caps.pageSha256;
+    entry.canvasSha256 = caps.canvasSha256;
+    if (caps.canvasImg) {
+      entry.canvasPixels = { width: caps.canvasImg.width, height: caps.canvasImg.height };
+    }
+    entry.stats = caps.stats;
+    // C4 — blank-canvas contract on the captured artifact itself (no
+    // skipRenderPump exemption: --blank proof mode must trip this loudly).
+    if (caps.stats && caps.stats.uniqueColors < BLANK_MAX_UNIQUE_COLORS) {
+      entry.failures.push(`blank-canvas contract: canvas PNG has ${caps.stats.uniqueColors} unique colors (< ${BLANK_MAX_UNIQUE_COLORS}), topColorFraction=${caps.stats.topColorFraction}`);
+    }
+    // C5 — error contract: no page errors, no unwhitelisted console errors.
+    const badConsole = entry.consoleErrors.filter((t) => !whitelistedConsoleError(t));
+    if (entry.errors.length || badConsole.length) {
+      entry.failures.push(`error contract: ${entry.errors.length} page error(s), ${badConsole.length} console error(s)`);
+      entry.consoleErrorsFiltered = badConsole;
+    }
+  } catch (e) {
+    entry.failures.push(`harness error: ${e.message}`);
+    entry.errors.push(String((e && e.stack) || e));
+  } finally {
+    await context.close().catch(() => {});
+  }
+  return entry;
+}
+
+// ---- Theme round trip (A → B → A) ------------------------------------------
+async function runRoundTrip(browser, opts, outDir) {
+  const entry = {
+    name: ROUNDTRIP.name,
+    mode: ROUNDTRIP.mode,
+    seed: WORLD_SEED,
+    simSteps: 0,
+    renderFrames: RENDER_FRAMES,
+    renderClockT0: RENDER_CLOCK_T0,
+    failures: [],
+    errors: [],
+    consoleErrors: [],
+    captures: [],
+  };
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
+  await context.route("**/api/world/**", (route) => route.abort());
+  await context.addInitScript(makeInitScript({ injectError: opts.injectError }));
+  const page = await context.newPage();
+  page.on("pageerror", (e) => entry.errors.push(String((e && e.stack) || e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") entry.consoleErrors.push(m.text());
+  });
+  try {
+    await bootCase(page, opts);
+    await page.fill("#sandbox-seed", String(WORLD_SEED));
+    const st = await page.evaluate(() => window.__sandboxState());
+    if (ROUNDTRIP.mode === "sandbox" && !st.on) await page.click("#btn-sandbox");
+    await settleUi(page);
+    /** @type {Array<{ theme: string, weather: string, state: any, caps: any, probes: any }>} */
+    const phases = [];
+    for (let i = 0; i < ROUNDTRIP.phases.length; i++) {
+      const ph = ROUNDTRIP.phases[i];
+      // Rewind the stream per phase: decor/city rebuilds on theme entry draw
+      // from Math.random, so each phase starts from the same stream position.
+      await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
+      await page.click(`[data-attr="theme"] [data-val="${ph.theme}"]`);
+      await page.click(`[data-attr="weather"] [data-val="${ph.weather}"]`);
+      await settleUi(page);
+      // Zero sim steps: no milestone events, so the ledger stays empty and the
+      // world must come back identical. Render pump only.
+      await page.evaluate(
+        ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
+        [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
+      );
+      const state = await page.evaluate(() => ({
+        dbg: window.__voxelDebug(),
+        sandbox: window.__sandboxState(),
+      }));
+      const probes = await page.evaluate(
+        (cells) => cells.map(([x, y]) => window.__chronicleWorld(x, y).base),
+        ROUNDTRIP.probeCells
+      );
+      const stem = `${ROUNDTRIP.name}-${["a1", "b", "a2"][i]}`;
+      const caps = await capturePngs(page, outDir, stem);
+      phases.push({ theme: ph.theme, weather: ph.weather, state, probes, caps, stem });
+      entry.captures.push({
+        stem, theme: ph.theme, weather: ph.weather,
+        pageSha256: caps.pageSha256, canvasSha256: caps.canvasSha256,
+        screenshot: caps.pagePath, canvasScreenshot: caps.canvasPath,
+        stats: caps.stats,
+        headPos: state.dbg.headPos, score: state.dbg.score,
+      });
+    }
+    const [a1, , a2] = phases;
+    // Terrain parity across the round trip: base cells are pure functions of
+    // (seed, chronicle, obstacles, arch) — they must be bit-identical.
+    const terrainEqual = JSON.stringify(a1.probes) === JSON.stringify(a2.probes);
+    if (!terrainEqual) {
+      entry.failures.push(`terrain parity: base cells differ across round trip ${JSON.stringify(a1.probes)} vs ${JSON.stringify(a2.probes)}`);
+    }
+    if (a2.state.dbg.theme !== ROUNDTRIP.phases[0].theme) {
+      entry.failures.push(`round trip did not restore theme: ${a2.state.dbg.theme}`);
+    }
+    if (JSON.stringify(a1.state.dbg.headPos) !== JSON.stringify(a2.state.dbg.headPos)
+        || a1.state.dbg.score !== a2.state.dbg.score) {
+      entry.failures.push("round trip changed run state (headPos/score) — zero-step captures must not");
+    }
+    // Pixel fidelity A vs A2 — a loose catastrophic-break guard, NOT a
+    // precision contract. Measured in-session drift (ambient dust/particles
+    // keep spawning; ~35-38% pixels / mean Δ~10-11 even with no theme
+    // excursion) sets the noise floor; the excursion residual sits at that
+    // floor, i.e. theme switching leaks no measurable pixel state beyond it.
+    // Exact numbers are recorded as evidence (manifest.roundTripPixelNoise).
+    entry.roundTripDiff = pngDiff(a1.caps.canvasImg, a2.caps.canvasImg);
+    entry.roundTripPixelNoise = {
+      ...entry.roundTripDiff,
+      note: "in-session aliveness floor ≈35-38% / meanΔ≈10-11 (measured, no-excursion control); byte-identity is not a valid contract for a live scene",
+      bounds: { maxDifferingPct: ROUNDTRIP_MAX_DIFFERING_PCT, maxMeanDelta: ROUNDTRIP_MAX_MEAN_DELTA },
+    };
+    if (entry.roundTripDiff.differingPct > ROUNDTRIP_MAX_DIFFERING_PCT
+        || entry.roundTripDiff.meanAbsDelta > ROUNDTRIP_MAX_MEAN_DELTA) {
+      entry.failures.push(`round-trip pixel guard: ${entry.roundTripDiff.differingPct}% pixels differ, meanΔ=${entry.roundTripDiff.meanAbsDelta} (bounds ${ROUNDTRIP_MAX_DIFFERING_PCT}% / Δ${ROUNDTRIP_MAX_MEAN_DELTA}) — theme switch leaked state beyond the in-session noise floor`);
+    }
+    const badConsole = entry.consoleErrors.filter((t) => !whitelistedConsoleError(t));
+    if (entry.errors.length || badConsole.length) {
+      entry.failures.push(`error contract: ${entry.errors.length} page error(s), ${badConsole.length} console error(s)`);
+      entry.consoleErrorsFiltered = badConsole;
+    }
+  } catch (e) {
+    entry.failures.push(`harness error: ${e.message}`);
+    entry.errors.push(String((e && e.stack) || e));
+  } finally {
+    await context.close().catch(() => {});
+  }
+  return entry;
+}
+
+// ---- In-session noise floor (meter) ----------------------------------------
+async function runNoiseFloor(browser, opts, outDir) {
+  const entry = {
+    name: NOISE_FLOOR.name,
+    theme: NOISE_FLOOR.theme,
+    mode: NOISE_FLOOR.mode,
+    weather: NOISE_FLOOR.weather,
+    seed: WORLD_SEED,
+    simSteps: 0,
+    renderFrames: RENDER_FRAMES * 2,
+    renderClockT0: RENDER_CLOCK_T0,
+    failures: [],
+    errors: [],
+    consoleErrors: [],
+    captures: [],
+  };
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
+  await context.route("**/api/world/**", (route) => route.abort());
+  await context.addInitScript(makeInitScript({ injectError: opts.injectError }));
+  const page = await context.newPage();
+  page.on("pageerror", (e) => entry.errors.push(String((e && e.stack) || e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") entry.consoleErrors.push(m.text());
+  });
+  try {
+    await bootCase(page, opts);
+    await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
+    await page.click(`[data-attr="theme"] [data-val="${NOISE_FLOOR.theme}"]`);
+    await page.click(`[data-attr="weather"] [data-val="${NOISE_FLOOR.weather}"]`);
+    await settleUi(page);
+    const shots = [];
+    for (const stem of ["noise-floor-a", "noise-floor-b"]) {
+      // First stem: capture after setup. Second: 60 frames later — no stream
+      // reset, no excursion: pure in-session aliveness drift.
+      await page.evaluate(
+        ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
+        [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
+      );
+      const caps = await capturePngs(page, outDir, stem);
+      const dbg = await page.evaluate(() => window.__voxelDebug());
+      shots.push(caps);
+      entry.captures.push({
+        stem, theme: NOISE_FLOOR.theme, weather: NOISE_FLOOR.weather,
+        pageSha256: caps.pageSha256, canvasSha256: caps.canvasSha256,
+        screenshot: caps.pagePath, canvasScreenshot: caps.canvasPath,
+        stats: caps.stats, dustAlive: dbg.dustAlive, triangles: dbg.triangles,
+      });
+    }
+    entry.noiseFloorDiff = pngDiff(shots[0].canvasImg, shots[1].canvasImg);
+    entry.noiseFloorNote =
+      "in-session aliveness drift over " + RENDER_FRAMES + " render frames, no theme excursion, no stream reset — the floor the round-trip residual is measured against";
+  } catch (e) {
+    entry.failures.push(`harness error: ${e.message}`);
+    entry.errors.push(String((e && e.stack) || e));
+  } finally {
+    await context.close().catch(() => {});
+  }
+  return entry;
+}
+
+// ---- Contact sheet ----------------------------------------------------------
+async function buildContactSheet(browser, entries, outDir) {
+  const tiles = [];
+  for (const e of entries) {
+    if (e.captures) {
+      for (const c of e.captures) {
+        const theme = c.theme || e.theme;
+        const weather = c.weather || e.weather;
+        tiles.push({ label: `${c.stem} — ${theme} · ${e.mode} · ${weather} · ${e.simSteps} steps`, file: c.canvasScreenshot });
+      }
+    } else if (e.canvasScreenshot && existsSync(e.canvasScreenshot)) {
+      tiles.push({ label: `${e.name} — ${e.theme} · ${e.mode} · ${e.weather} · ${e.simSteps} steps`, file: e.canvasScreenshot });
+    }
+  }
+  if (!tiles.length) return null;
+  const first = decodePNG(readFileSync(tiles[0].file));
+  const tileW = 460;
+  const tileH = Math.round((tileW * first.height) / first.width);
+  const cols = 3;
+  const gap = 14;
+  const pad = 18;
+  const labelH = 34;
+  const rows = Math.ceil(tiles.length / cols);
+  const width = pad * 2 + cols * tileW + (cols - 1) * gap;
+  const height = pad * 2 + rows * (tileH + labelH) + (rows - 1) * gap;
+  const imgs = tiles.map((t) => {
+    const b64 = readFileSync(t.file).toString("base64");
+    return `<div style="background:#11141f;border:1px solid #2a2f3f;border-radius:8px;overflow:hidden">
+  <div style="height:${labelH}px;line-height:${labelH}px;padding:0 10px;font-size:12px;color:#dbe4f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.label}</div>
+  <img src="data:image/png;base64,${b64}" style="width:${tileW}px;height:${tileH}px;display:block">
+</div>`;
+  }).join("\n");
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0b0e17;font-family:'JetBrains Mono',ui-monospace,monospace}
+#grid{display:grid;grid-template-columns:repeat(${cols},${tileW}px);gap:${gap}px;padding:${pad}px;width:${width}px}
+</style></head><body><div id="grid">${imgs}</div></body></html>`;
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  await page.setContent(html, { waitUntil: "load" });
+  await page.evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))));
+  await page.evaluate(() => document.fonts.ready);
+  const sheetPath = join(outDir, "contact-sheet.png");
+  await page.locator("#grid").screenshot({ path: sheetPath, timeout: PAGE_TIMEOUT_MS });
+  await context.close().catch(() => {});
+  return sheetPath;
+}
+
+// ---- Compare mode (read-only noise quantification) --------------------------
+function runCompare(dirA, dirB) {
+  const manA = JSON.parse(readFileSync(join(dirA, "manifest.json"), "utf8"));
+  const manB = JSON.parse(readFileSync(join(dirB, "manifest.json"), "utf8"));
+  const byNameB = new Map(manB.cases.map((c) => [c.name, c]));
+  const rows = [];
+  for (const a of manA.cases) {
+    if (a.captures && a.captures.length) continue; // handled below
+    const b = byNameB.get(a.name);
+    if (!b) { rows.push({ name: a.name, status: "missing-in-B" }); continue; }
+    if (!a.canvasSha256 || !b.canvasSha256) { rows.push({ name: a.name, status: "no-capture-in-one-run" }); continue; }
+    const diff = pngDiff(decodePNG(readFileSync(a.canvasScreenshot)), decodePNG(readFileSync(b.canvasScreenshot)));
+    rows.push({ name: a.name, status: "ok", ...diff });
+  }
+  // Multi-capture entries (round trip, noise floor): diff same-stem captures
+  // across the two runs.
+  for (const a of manA.cases) {
+    if (!a.captures || !a.captures.length) continue;
+    const b = byNameB.get(a.name);
+    if (!b || !b.captures) { rows.push({ name: a.name, status: "missing-in-B" }); continue; }
+    for (let i = 0; i < a.captures.length; i++) {
+      const ca = a.captures[i];
+      const cb = b.captures[i];
+      if (!ca || !cb) continue;
+      const diff = pngDiff(decodePNG(readFileSync(ca.canvasScreenshot)), decodePNG(readFileSync(cb.canvasScreenshot)));
+      rows.push({ name: `${a.name}/${ca.stem}`, status: "ok", ...diff });
+    }
+  }
+  const ok = rows.filter((r) => r.status === "ok");
+  console.log(`compare ${dirA} vs ${dirB}`);
+  console.log("case                          identical  differing%  meanAbsDelta  maxDelta");
+  for (const r of rows) {
+    if (r.status !== "ok") { console.log(`${r.name.padEnd(28)} ${r.status}`); continue; }
+    console.log(
+      `${r.name.padEnd(28)} ${String(r.identical).padEnd(10)} ${String(r.differingPct).padEnd(11)} ${String(r.meanAbsDelta).padEnd(12)} ${r.maxDelta}`
+    );
+  }
+  const identicalCount = ok.filter((r) => r.identical).length;
+  const maxPct = ok.reduce((m, r) => Math.max(m, r.differingPct), 0);
+  const maxMean = ok.reduce((m, r) => Math.max(m, r.meanAbsDelta), 0);
+  console.log(`\n${identicalCount}/${ok.length} cases pixel-identical; worst differing%%=${maxPct}%, worst meanAbsDelta=${maxMean}`);
+  const outPath = join(dirA, `compare-vs-${dirB.split("/").pop()}.json`);
+  writeFileSync(outPath, JSON.stringify({ dirA, dirB, rows }, null, 2) + "\n");
+  console.log(`wrote ${outPath}`);
+  return rows.some((r) => r.status !== "ok") ? 1 : 0;
+}
+
+// ---- Main --------------------------------------------------------------------
+async function main() {
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    if (e instanceof UsageError) { console.error(e.message); printUsage(); process.exit(2); }
+    throw e;
+  }
+  if (opts.compare) process.exit(runCompare(opts.compare[0], opts.compare[1]));
+
+  // playwright-core is a pinned devDependency (no browser auto-download — the
+  // binary is resolved explicitly below, keeping `npm ci` in CI lightweight).
+  let chromium;
+  try {
+    ({ chromium } = await import("playwright-core"));
+  } catch {
+    throw new SetupError("playwright-core is not installed — run: npm --prefix ui ci");
+  }
+  const browserInfo = resolveBrowser();
+  const bundle = await preflight(opts.baseUrl);
+  const outDir = resolve(process.cwd(), opts.out || join("visual-out", `run-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "")}`));
+  mkdirSync(outDir, { recursive: true });
+
+  const proofKnobs = [
+    opts.forceFallback && "--force-fallback",
+    opts.blank && "--blank",
+    opts.injectError && "--inject-error",
+  ].filter(Boolean);
+  if (proofKnobs.length) {
+    console.log(`FAILURE-PROOF MODE: ${proofKnobs.join(", ")} — this run is EXPECTED to exit non-zero.`);
+  }
+
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: browserInfo.path, args: BROWSER_ARGS, headless: true });
+  } catch (e) {
+    throw new SetupError(`could not launch ${browserInfo.path}: ${e.message}`);
+  }
+
+  const wanted = opts.cases && opts.cases.length ? new Set(opts.cases) : null;
+  const cases = CASES.filter((c) => !wanted || wanted.has(c.name));
+  if (wanted) {
+    const missing = [...wanted].filter((n) => !CASES.some((c) => c.name === n));
+    if (missing.length) throw new SetupError(`unknown case(s): ${missing.join(", ")}`);
+  }
+
+  console.log(`worm#128 visual smoke — ${opts.baseUrl} → ${outDir}`);
+  console.log(`browser: ${browserInfo.path} (${browserInfo.source})`);
+  console.log(`bundle sha256: ${bundle.localSha256.slice(0, 16)}… (served == built)`);
+
+  const started = Date.now();
+  /** @type {any[]} */
+  const entries = [];
+  for (const spec of cases) {
+    const runSpec = opts.blank ? { ...spec, skipRenderPump: true } : spec;
+    process.stdout.write(`  case ${spec.name} … `);
+    const entry = await runCase(browser, runSpec, opts, outDir);
+    entries.push(entry);
+    console.log(entry.failures.length ? `FAIL (${entry.failures.length})` : "ok");
+  }
+  // Blank-proof mode: the six theme cases already prove the blank-canvas and
+  // draw contracts; the round trip and noise floor would only produce
+  // blank-vs-blank diffs.
+  const wantRoundTrip = !opts.blank && (!wanted || wanted.has(ROUNDTRIP.name));
+  if (wantRoundTrip) {
+    process.stdout.write(`  case ${ROUNDTRIP.name} (A→B→A) … `);
+    const entry = await runRoundTrip(browser, opts, outDir);
+    entries.push(entry);
+    console.log(entry.failures.length ? `FAIL (${entry.failures.length})` : "ok");
+    if (entry.roundTripPixelNoise) {
+      console.log(`    round-trip pixel noise: ${entry.roundTripPixelNoise.differingPct}% differ, meanΔ=${entry.roundTripPixelNoise.meanAbsDelta}`);
+    }
+  } else if (opts.blank) {
+    console.log(`  case ${ROUNDTRIP.name} (A→B→A) … skipped (blank-proof mode)`);
+  }
+  const wantNoiseFloor = !opts.blank && (!wanted || wanted.has(NOISE_FLOOR.name));
+  if (wantNoiseFloor) {
+    process.stdout.write(`  case ${NOISE_FLOOR.name} (in-session drift meter) … `);
+    const entry = await runNoiseFloor(browser, opts, outDir);
+    entries.push(entry);
+    console.log(entry.failures.length ? `FAIL (${entry.failures.length})` : "ok");
+    if (entry.noiseFloorDiff) {
+      console.log(`    noise floor: ${entry.noiseFloorDiff.differingPct}% drift over ${RENDER_FRAMES} frames, meanΔ=${entry.noiseFloorDiff.meanAbsDelta}`);
+    }
+  } else if (opts.blank) {
+    console.log(`  case ${NOISE_FLOOR.name} … skipped (blank-proof mode)`);
+  }
+
+  const sheetPath = await buildContactSheet(browser, entries, outDir).catch((e) => {
+    console.error(`contact sheet failed: ${e.message}`);
+    return null;
+  });
+
+  const manifest = {
+    generatedAt: new Date().toISOString(),
+    durationMs: Date.now() - started,
+    baseUrl: opts.baseUrl,
+    gitCommit: gitCommit(),
+    bundle,
+    browser: {
+      executablePath: browserInfo.path,
+      source: browserInfo.source,
+      version: browser.version(),
+      args: BROWSER_ARGS,
+    },
+    viewport: VIEWPORT,
+    deviceScaleFactor: DEVICE_SCALE,
+    pinned: {
+      worldSeed: WORLD_SEED,
+      simSteps: SIM_STEPS,
+      renderFrames: RENDER_FRAMES,
+      renderClockT0: RENDER_CLOCK_T0,
+      renderDt: RENDER_DT,
+      mathRandomSeed: RANDOM_SEED,
+      mathRandomOverridden: true,
+      rafStubbed: true,
+      serverWorldBlocked: true,
+    },
+    failureProofKnobs: proofKnobs,
+    blankMaxUniqueColors: BLANK_MAX_UNIQUE_COLORS,
+    contactSheet: sheetPath,
+    cases: entries,
+  };
+  const manifestPath = join(outDir, "manifest.json");
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+
+  await browser.close().catch(() => {});
+
+  const allFailures = entries.flatMap((e) => e.failures.map((f) => `${e.name}: ${f}`));
+  console.log(`\nmanifest: ${manifestPath}`);
+  if (sheetPath) console.log(`contact sheet: ${sheetPath}`);
+  if (allFailures.length) {
+    console.error(`\n${allFailures.length} CONTRACT FAILURE(S):`);
+    for (const f of allFailures) console.error(`  - ${f}`);
+    if (proofKnobs.length) {
+      console.error(`\nFailure proof PASSED: the knobs (${proofKnobs.join(", ")}) were violated and the harness failed loudly, exit 1.`);
+    }
+    process.exit(1);
+  }
+  console.log(`\nall ${entries.length} cases passed every contract in ${manifest.durationMs} ms.`);
+  if (proofKnobs.length) {
+    console.error("FAILURE-PROOF MODE was set but no contract failed — the harness is NOT proving the failure path. Investigate.");
+    process.exit(1);
+  }
+}
+
+main().catch((e) => {
+  if (e instanceof SetupError || e instanceof UsageError) {
+    console.error(`setup error: ${e.message}`);
+    process.exit(2);
+  }
+  console.error(e);
+  process.exit(2);
+});
