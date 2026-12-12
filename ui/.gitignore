@@ -4,3 +4,5 @@ dist/
 visual-out/
 # worm#129: perf baseline harness output (manifests, summaries) — never commit.
 perf-out/
+# worm#130: CI preview evidence output (manifests, contact sheets, summaries) — never commit.
+preview-evidence/
