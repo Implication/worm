@@ -56,8 +56,8 @@ export const citySnow = { gen: 0, mesh: null, mat: null, caps: [], cover: 0 };
 // stable IDs + world coords/full sizes/base-vs-center Y; `anchors` carries
 // the hook/pickup/bridge-seat/crown points I3 will animate against. Scenery
 // only — nothing here feeds worm collision/sensor/path/scoring/hazard.
-/** @type {{ built: boolean, stage: number, components: any[], anchors: any }} */
-export const cityWorks = { built: false, stage: 3, components: [], anchors: {} };
+/** @type {{ built: boolean, stage: number, components: any[], anchors: any, meshes: any[], art: any }} */
+export const cityWorks = { built: false, stage: 3, components: [], anchors: {}, meshes: [], art: null };
 
 export function build(ctx) {
   const { db, THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
@@ -81,6 +81,8 @@ export function build(ctx) {
   cityWorks.stage = 3;
   cityWorks.components.length = 0;
   cityWorks.anchors = {};
+  cityWorks.meshes.length = 0;
+  cityWorks.art = null;
   const CY = "#22d3ee", PK = "#ec4899", IN = "#6366f1";
   const DARK = "#151d36", DARKER = "#0e1530", ROAD = "#0d142c";
 
@@ -716,8 +718,12 @@ export function build(ctx) {
   db(21.1, 7.12, -0.5, 0.5, 0.46, 0.4, DARKER);           // counterweight
   db(19.75, 7.02, -0.5, 0.5, 0.42, 0.45, "#1a2340");      // cab
   const hookDrop = worksStage === 3 ? 0.6 : 1.7;          // hook retracted when seated
-  db(16.6, 7.5 - hookDrop, -0.5, 0.05, hookDrop, 0.05, DARKER);   // hook cable (from jib top)
-  db(16.6, 7.34 - hookDrop, -0.5, 0.16, 0.16, 0.16, PK, PK, 1.8); // hook light
+  const hookCableMesh = db(16.6, 7.5 - hookDrop, -0.5, 0.05, hookDrop, 0.05, DARKER);   // hook cable (from jib top)
+  const hookLightMesh = db(16.6, 7.34 - hookDrop, -0.5, 0.16, 0.16, 0.16, PK, PK, 1.8); // hook light
+  // worm#179 (I3): recorded handles only — while a confirmed landmark pose
+  // drives the animated worksite sequence, these static hook meshes are
+  // hidden so the sequence's own cable/hook is the ONLY hook on site.
+  cityWorks.meshes.push(hookCableMesh, hookLightMesh);
 
   // ---- worm#173 (I1) east worksite ----------------------------------------
   // An unfinished pair of offset cores rising around a strip of open sky,
@@ -741,7 +747,10 @@ export function build(ctx) {
   // the monorail chords; the parked car at (14.75,-0.6) stays clear of A.
   const coreA = { x: 14.1, z: -0.35, w: 1.1, d: 1.1 };
   const coreB = { x: 18.15, z: -0.65, w: 1.2, d: 1.2 };
-  const coreH = [{ a: 2.4, b: 2.9 }, { a: 3.2, b: 3.8 }, { a: 5.9, b: 6.8 }][worksStage - 1];
+  // Full height ladder (west/east) — the animated sequence grows through
+  // these same steps; exported via cityWorks.art so it never re-measures.
+  const CORE_H_LADDER = [{ a: 2.4, b: 2.9 }, { a: 3.2, b: 3.8 }, { a: 5.9, b: 6.8 }];
+  const coreH = CORE_H_LADDER[worksStage - 1];
   const GIRDER_H = 0.32;
   const SEAT_Y = 4.2;                        // seated span girder baseY
   const seatCenter = SEAT_Y + GIRDER_H / 2;  // 4.36
@@ -782,9 +791,10 @@ export function build(ctx) {
   // toward the gap with a warm work lamp — construction activity, not glow.
   if (worksStage <= 2) {
     const workDeckY = 2.2;
-    db(coreA.x + 0.35, workDeckY, coreA.z, 1.4, 0.1, 0.85, WSTEEL2);
+    const deckMesh = db(coreA.x + 0.35, workDeckY, coreA.z, 1.4, 0.1, 0.85, WSTEEL2);
     const deckLamp = db(coreA.x + 0.85, workDeckY + 0.1, coreA.z + 0.12, 0.34, 0.3, 0.12, WARM, WARM, 1.8);
     regDead(deckLamp, 1.8);
+    cityWorks.meshes.push(deckMesh, deckLamp);
     wComps.push({ id: "work-deck", kind: "deck", x: coreA.x + 0.35, yBase: workDeckY, z: coreA.z, sx: 1.4, sy: 0.1, sz: 0.85, yRef: "base" });
   }
 
@@ -797,7 +807,8 @@ export function build(ctx) {
       const core = ci === 0 ? coreA : coreB;
       const h = ci === 0 ? coreH.a : coreH.b;
       const glazeH = Math.min(h - 1.1, SEAT_Y + 0.55);
-      db(core.x, -0.5, core.z, core.w - 0.16, glazeH, core.d - 0.16, WGLASS);
+      const glazeMesh = db(core.x, -0.5, core.z, core.w - 0.16, glazeH, core.d - 0.16, WGLASS);
+      cityWorks.meshes.push(glazeMesh);
       const gx = core.w - 0.16, gz = core.d - 0.16;
       const rows = Math.max(1, Math.floor((glazeH - 0.3) / 0.62));
       const faceSgn = [1, -1, -1, 1], faceIsZ = [true, true, false, false]; // +z,-z,-x,+x
@@ -824,6 +835,7 @@ export function build(ctx) {
     }
     const crownTip = db(coreB.x, -0.5 + coreH.b + 0.62, coreB.z, 0.1, 0.1, 0.1, CY, CY, 1.4);
     regDead(crownTip, 1.4);
+    cityWorks.meshes.push(crownTip);
     wComps.push({ id: "crown", kind: "crown", x: coreB.x, yBase: -0.5 + coreH.b, z: coreB.z, sx: coreB.w, sy: 0.6, sz: coreB.d, yRef: "base" });
     wComps.push({ id: "glazing", kind: "glazing", x: midX, yBase: -0.5, z: midZ, sx: 0, sy: 0, sz: 0, yRef: "base" });
   }
@@ -834,8 +846,8 @@ export function build(ctx) {
   // SEAT_Y, lands on both cores and the crane is clear (no cable).
   if (worksStage >= 2) {
     const trussY = worksStage === 2 ? suspCenter : seatCenter;
-    db(midX, trussY - GIRDER_H / 2, midZ, spanLen, GIRDER_H, 0.5, WSTEEL);
-    db(midX, trussY + GIRDER_H / 2, midZ, spanLen, 0.1, 0.62, WSTEEL2);
+    const girderMesh = db(midX, trussY - GIRDER_H / 2, midZ, spanLen, GIRDER_H, 0.5, WSTEEL);
+    const flangeMesh = db(midX, trussY + GIRDER_H / 2, midZ, spanLen, 0.1, 0.62, WSTEEL2);
     // Amber work-light rides the deck top so the truss reads WARM from the
     // review angles; the cyan stays a restrained edge accent (the issue's
     // palette: an amber truss with cyan edges, never an emissive slab).
@@ -844,12 +856,15 @@ export function build(ctx) {
     for (const s of [-1, 1]) {
       const cyanEdge = db(midX, trussY + GIRDER_H / 2 + 0.02, midZ + s * 0.29, spanLen, 0.04, 0.04, CY, CY, 0.5);
       regDead(cyanEdge, 0.5);
+      cityWorks.meshes.push(cyanEdge);
     }
+    cityWorks.meshes.push(girderMesh, flangeMesh, amberStrip);
     wComps.push({ id: "span", kind: "span", x: midX, yBase: trussY - GIRDER_H / 2, z: midZ, sx: spanLen, sy: GIRDER_H, sz: 0.5, yRef: "base", seated: worksStage === 3 });
     if (worksStage === 2) {
       const cabBase = suspCenter + GIRDER_H / 2 + 0.1;
       const cabH = HOOK.y - cabBase;
-      db(HOOK.x, cabBase, HOOK.z, 0.06, cabH, 0.06, WSTEEL2);
+      const cabMesh = db(HOOK.x, cabBase, HOOK.z, 0.06, cabH, 0.06, WSTEEL2);
+      cityWorks.meshes.push(cabMesh);
       wComps.push({ id: "lift-cable", kind: "cable", x: HOOK.x, yBase: cabBase, z: HOOK.z, sx: 0.06, sy: cabH, sz: 0.06, yRef: "base" });
     }
   }
@@ -869,6 +884,7 @@ export function build(ctx) {
       steelMesh.setColorAt(i, tmpColor.set(b.c));
     });
     decorGroup.add(steelMesh);
+    cityWorks.meshes.push(steelMesh);
   }
   if (wGlass.length) {
     const glassMat = new THREE.MeshBasicMaterial({ fog: false });
@@ -884,6 +900,7 @@ export function build(ctx) {
       glassMesh.setColorAt(i, tmpColor.set(c));
     });
     decorGroup.add(glassMesh);
+    cityWorks.meshes.push(glassMesh);
     const gBase = new Float32Array(wGlass.length * 3);
     if (glassMesh.instanceColor) gBase.set(glassMesh.instanceColor.array);
     cityWindows.meshes.push({ mesh: glassMesh, base: gBase, count: wGlass.length });
@@ -898,6 +915,26 @@ export function build(ctx) {
     crown: { x: coreB.x, y: -0.5 + coreH.b, z: coreB.z, yRef: "base", note: "top of the taller east core; unfinished crown above" },
   };
   cityWorks.built = true;
+  // worm#179 (I3): geometry contract for the animated worksite sequence —
+  // the SAME numbers the static art above is built from, exported once so
+  // rigs/cyber-works.js + works-sequence.js never re-measure meshes. Pure
+  // data, frozen at build time.
+  cityWorks.art = Object.freeze({
+    hookRest: Object.freeze({ x: 16.6, y: 6.82, z: -0.5 }),
+    yard: Object.freeze({ x: PICKUP.x, y: GIRDER_H / 2, z: PICKUP.z }),
+    seat: Object.freeze({ x: midX, y: seatCenter, z: midZ }),
+    hoverY: suspCenter,
+    girderH: GIRDER_H,
+    spanLen: spanLen,
+    cableTopY: 7.5,
+    liftGap: 0.6,
+    tiltMax: 0.055,
+    coreBase: -0.5,
+    coreHeights: CORE_H_LADDER.map((h) => [h.a, h.b]),
+    glazeH: Math.min(CORE_H_LADDER[2].a - 1.1, SEAT_Y + 0.55),
+    deckTopY: 2.3,
+    cores: [Object.freeze({ ...coreA }), Object.freeze({ ...coreB })],
+  });
 
   // ---- City ground: the district finally sits on a surface. Plate
   // jitter over the horizon plane (r <= 30) reads as worn asphalt
