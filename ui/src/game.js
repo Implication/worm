@@ -153,7 +153,7 @@ const game = {
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
   dream: /** @type {{ id: string, def: Record<string, any>, startedAt: number, endsAt: number, weather: string, fruit: Record<string, any> } | null} */ (null),
   speciesEaten: 0, // player meals under the active species — #9 A/B telemetry
-  // Independent persisted preferences (opt-out defaults ON for eco/dreams).
+  // Independent persisted preferences (eco defaults ON; dreams default OFF).
   ecoEnabled: loadEcoPref(),
   dreamsEnabled: loadDreamsPref(),
   speciesOverride: loadSpeciesPref(),
@@ -692,7 +692,7 @@ function saveEcoPref(on) {
   try { localStorage.setItem(storageKey(ECO_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
 }
 function loadDreamsPref() {
-  try { return localStorage.getItem(storageKey(DREAMS_PREF_KEY)) !== "0"; } catch { return true; }
+  try { return localStorage.getItem(storageKey(DREAMS_PREF_KEY)) === "1"; } catch { return false; }
 }
 function saveDreamsPref(on) {
   try { localStorage.setItem(storageKey(DREAMS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }

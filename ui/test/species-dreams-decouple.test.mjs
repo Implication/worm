@@ -43,6 +43,8 @@ const {
   setEcoEnabled, resetEco,
 } = await import("../src/game.js");
 
+const initialDreamsEnabled = game.dreamsEnabled;
+
 function resetAll() {
   store.clear();
   setSandbox(false, 1337);
@@ -51,6 +53,10 @@ function resetAll() {
   clearDream();
   setSpecies(null);
 }
+
+test("dreams default to off when no preference is stored", () => {
+  assert.equal(initialDreamsEnabled, false, "dreams should be off by default");
+});
 
 test("species selection works independently when both dreams and NPC ecosystem are off", () => {
   resetAll();
