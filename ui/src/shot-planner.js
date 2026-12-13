@@ -22,7 +22,9 @@
 //     from the last commanded pose.
 //   * A user drag/wheel (an input pose deviating from the command) is
 //     adopted verbatim for one cooldown beat, then the schedule resumes
-//     from the adopted pose — the planner never fights the player.
+//     from the adopted pose through a bounded ease — never a target cut to
+//     the new shot's subject (worm#205) — the planner never fights the
+//     player.
 //   * Missing/nonfinite candidates are rejected; an empty candidate list
 //     holds a safe wide fallback; a vanished or teleported subject triggers
 //     a bounded reframe instead of a cut. Reduced motion freezes static
@@ -239,6 +241,14 @@ export function createShotPlanner(opts = {}) {
   const rng = createRng(D.seed);
   const EL_MIN = D.elMin;
   const EL_MAX = D.elMax;
+  // worm#205: tolerance for "the adopted target already sits on the live
+  // subject" when resuming after a takeover cooldown. A HOLD/FOLLOW entry
+  // snaps its target to the live subject on the first frame, so ANY
+  // residual beyond this is an instantaneous translation — unbounded at
+  // the frame rate and outside the bounded re-ease contract. It must go
+  // through the bounded reframe ease instead. (takeoverTargetUnits is the
+  // takeover *detection* threshold, not a resume-snap allowance.)
+  const RESUME_TARGET_EPS = 1e-6;
 
   // ---- state (all deterministic; no wall-clock, no globals) --------------
   let version = 0;
@@ -653,12 +663,22 @@ export function createShotPlanner(opts = {}) {
       target: { x: pose.target.x, y: pose.target.y, z: pose.target.z },
     };
     const wasEntry = current && current.kind === "entry";
-    const pausedEntry = wasEntry ? current.entry : null;
-    if (wasEntry) {
+    // worm#205: a real drag spans several deviating frames, so startAdopt
+    // fires repeatedly for one gesture. The first adopt parks the
+    // interrupted entry as `pausedEntry`; every later adopt of the SAME
+    // gesture sees the adopt-cooldown as `current` and must CARRY that
+    // paused entry forward instead of degrading to "generate" — otherwise
+    // the bounded reanchor guard in resolveCooldown never runs and the
+    // resume cuts the target straight to the new shot's subject.
+    const carried = !wasEntry && current && current.kind === "cooldown" && current.mode === "reanchor"
+      ? current.pausedEntry
+      : null;
+    const pausedEntry = wasEntry ? current.entry : carried;
+    if (pausedEntry) {
       // Reanchor on resume: the paused shot replays from the adopted pose.
       pausedEntry.from = { ...held, target: { ...held.target } };
     }
-    startCooldown(held, SHOT_PHASE.HOLD, null, wasEntry ? "reanchor" : "generate", internalT + D.cooldownS, pausedEntry);
+    startCooldown(held, SHOT_PHASE.HOLD, null, pausedEntry ? "reanchor" : "generate", internalT + D.cooldownS, pausedEntry);
     lastEntry = null;
     lastSelectedId = null;
   }
@@ -668,11 +688,11 @@ export function createShotPlanner(opts = {}) {
     if (c.mode === "reanchor" && c.pausedEntry) {
       const e = c.pausedEntry;
       const live = posOf(valid, e.targetId);
-      // entryPose snaps the target to live for HOLD/FOLLOW, so a residual far
-      // from the adopted (user-panned or drifted) pose would hard-cut. Ease
-      // back via a bounded reframe instead.
+      // entryPose snaps the target to live for HOLD/FOLLOW, so a residual
+      // from the adopted (user-panned or drifted) pose would hard-cut at
+      // the frame rate. Ease back via a bounded reframe instead.
       if ((e.phase === SHOT_PHASE.HOLD || e.phase === SHOT_PHASE.FOLLOW) && live
-        && Math.hypot(live.x - e.from.target.x, live.z - e.from.target.z) > D.takeoverTargetUnits) {
+        && Math.hypot(live.x - e.from.target.x, live.z - e.from.target.z) > RESUME_TARGET_EPS) {
         startReframe(c.pose, e.targetId, valid);
         return;
       }
@@ -703,6 +723,21 @@ export function createShotPlanner(opts = {}) {
       return;
     } else if (valid.length) {
       startEntry({ ...c.pose }, valid, null, motivation);
+      // worm#205: a HOLD/FOLLOW entryPose snaps the target to the live
+      // subject on its first frame. Resuming from an adopted (user-panned)
+      // pose that is an unbounded cut — the #156 soak measured 202–466 u/s
+      // landing on the arena `center` candidate against the 40 u/s
+      // snap-back ceiling. Any residual must ease back through the bounded
+      // reframe. An ARC is exempt: it eases from the adopted pose and
+      // boundedDuration already covers its target distance, so replacing it
+      // would discard the seeded orbit for a transition that is already
+      // bounded.
+      const e = current.kind === "entry" ? current.entry : null;
+      const live = e && e.targetId !== null ? posOf(valid, e.targetId) : null;
+      if (live && (e.phase === SHOT_PHASE.HOLD || e.phase === SHOT_PHASE.FOLLOW)
+        && Math.hypot(live.x - c.pose.target.x, live.z - c.pose.target.z) > RESUME_TARGET_EPS) {
+        startReframe(c.pose, e.targetId, valid);
+      }
       return;
     } else {
       startFallback(c.pose);

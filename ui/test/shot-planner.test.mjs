@@ -687,6 +687,112 @@ test("user takeover is adopted, held for the cooldown, then the sequence resumes
   assert.ok(after.some((s) => s.shot.shotId !== adopted.shotId) || after.length > 0);
 });
 
+// ---- 11b. worm#205: bounded takeover re-ease ---------------------------------
+//
+// The #156 soak found that a multi-frame takeover drag resumed at cooldown
+// end by CUTTING the target from the adopted (user-panned) pose straight to
+// the arena `center` candidate — 202–466 u/s against the 40 u/s snap-back
+// ceiling, orbit frozen. Root cause: every adopt after the first saw the
+// adopt-cooldown as `current`, degraded to "generate" mode and dropped the
+// paused entry, so resolveCooldown's bounded reanchor guard never ran and
+// the freshly generated HOLD/FOLLOW entry snapped its target to the live
+// subject on its first frame. These tests pin the bounded contract with
+// STATIC candidates, so the only target motion is the planner's own ease
+// and the bound is exactly maxTargetSpeed.
+
+const ARENA_CANDS = [
+  { id: "center", x: 0, z: 0 },
+  { id: "worm", x: 9, z: -4 },
+];
+
+const ARENA3_CANDS = [
+  { id: "center", x: 0, z: 0 },
+  { id: "obelisk", x: -12, z: 8 },
+  { id: "worm", x: 9, z: -4 },
+];
+
+/** Max single-frame target translation over samples from `fromT` on. */
+function maxTargetStepAfter(samples, fromT, step) {
+  const win = samples.filter((s) => s.t >= fromT);
+  let maxV = 0;
+  for (let i = 1; i < win.length; i++) {
+    const a = win[i - 1].shot.target;
+    const b = win[i].shot.target;
+    maxV = Math.max(maxV, Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / step);
+  }
+  return maxV;
+}
+
+/** Linear pan profile from a fixed drag-start base (a real mouse drag). */
+function dragPose(base, f, azPull, target) {
+  return {
+    azimuth: wrapAngle(base.azimuth + azPull * f),
+    elevation: base.elevation,
+    distance: base.distance,
+    target: {
+      x: base.target.x + (target.x - base.target.x) * f,
+      y: 0.4,
+      z: base.target.z + (target.z - base.target.z) * f,
+    },
+  };
+}
+
+test("worm#205: a multi-frame takeover drag resumes with a bounded target ease — no cut to arena home", () => {
+  const dragFrom = 30, dragDur = 0.25, step = 1 / 60;
+  const adopted = { x: -7.75, z: -6.5 }; // seg0-style: far from both subjects
+  let base = null;
+  const { samples } = runGrid({
+    grid: uniformGrid(0, 50, 60),
+    seed: 1337,
+    scenario: (t, prevPose) => {
+      if (t >= dragFrom && t < dragFrom + dragDur && prevPose) {
+        if (!base) base = { ...prevPose, target: { ...prevPose.target } };
+        const f = (t - dragFrom) / dragDur;
+        return { pose: dragPose(base, f, 0.4, adopted), candidates: ARENA_CANDS };
+      }
+      return { candidates: ARENA_CANDS };
+    },
+  });
+  // The drag window itself is user-driven and excluded; the contract covers
+  // the cooldown + resume. Pre-fix this window contained the 202–466 u/s
+  // cut to [0, 0.4, 0]; the resume must stay inside the planner's own
+  // target speed bound (peak of the bounded smoothstep).
+  const v = maxTargetStepAfter(samples, dragFrom + dragDur - step, step);
+  assert.ok(v <= D.maxTargetSpeed + 1e-6,
+    `takeover resume target velocity ${v.toFixed(1)} u/s exceeds maxTargetSpeed ${D.maxTargetSpeed} (unbounded cut)`);
+});
+
+test("worm#205: a takeover that begins mid-reframe still resumes bounded (generate-mode guard)", () => {
+  // Force a reframe: the followed subject vanishes at t=20, so the drag at
+  // t=21 lands on a live reframe descriptor — the first adopt there is
+  // "generate" mode (no entry to park), the path Fix 1 does not cover.
+  const probe = runGrid({
+    grid: uniformGrid(0, 20, 60), seed: 1337,
+    scenario: () => ({ candidates: ARENA3_CANDS }),
+  });
+  const victim = probe.samples[probe.samples.length - 1].shot.targetId;
+  assert.ok(victim, "probe must be framing a subject before the vanish");
+  const dragFrom = 21, dragDur = 0.25, step = 1 / 60;
+  const adopted = { x: -14, z: 10 }; // far from every remaining subject
+  let base = null;
+  const { samples } = runGrid({
+    grid: uniformGrid(0, 45, 60),
+    seed: 1337,
+    scenario: (t, prevPose) => {
+      const cands = t < 20 ? ARENA3_CANDS : ARENA3_CANDS.filter((c) => c.id !== victim);
+      if (t >= dragFrom && t < dragFrom + dragDur && prevPose) {
+        if (!base) base = { ...prevPose, target: { ...prevPose.target } };
+        const f = (t - dragFrom) / dragDur;
+        return { pose: dragPose(base, f, 0.4, adopted), candidates: cands };
+      }
+      return { candidates: cands };
+    },
+  });
+  const v = maxTargetStepAfter(samples, dragFrom + dragDur - step, step);
+  assert.ok(v <= D.maxTargetSpeed + 1e-6,
+    `generate-mode resume target velocity ${v.toFixed(1)} u/s exceeds maxTargetSpeed ${D.maxTargetSpeed} (unbounded cut)`);
+});
+
 // ---- 12. 30/60 Hz fake-clock parity (acceptance evidence) ----------------------
 
 test("30/60 Hz parity at common sample times — static scene, ±π, gap, portrait (strict)", () => {
