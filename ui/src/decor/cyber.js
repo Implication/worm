@@ -50,6 +50,14 @@ export const cityBlocks = { gen: 0, list: [], meshBlock: null, meshRing2: null }
 // so switching weather away leaves no trace. `gen` bumps per decor rebuild.
 /** @type {{ gen: number, mesh: any, mat: any, caps: { x: number, y: number, z: number, sx: number, sz: number }[], cover: number }} */
 export const citySnow = { gen: 0, mesh: null, mat: null, caps: [], cover: 0 };
+// worm#173 (I1) east worksite: staged CYBER construction art (two offset
+// cores, an incomplete span the crane hoists across the gap). Populated by
+// build() below from ctx.worksStage (1..3; default 3). `components` carries
+// stable IDs + world coords/full sizes/base-vs-center Y; `anchors` carries
+// the hook/pickup/bridge-seat/crown points I3 will animate against. Scenery
+// only — nothing here feeds worm collision/sensor/path/scoring/hazard.
+/** @type {{ built: boolean, stage: number, components: any[], anchors: any }} */
+export const cityWorks = { built: false, stage: 3, components: [], anchors: {} };
 
 export function build(ctx) {
   const { db, THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
@@ -69,6 +77,10 @@ export function build(ctx) {
   citySnow.mat = null;
   citySnow.caps.length = 0;
   citySnow.cover = 0;
+  cityWorks.built = false;
+  cityWorks.stage = 3;
+  cityWorks.components.length = 0;
+  cityWorks.anchors = {};
   const CY = "#22d3ee", PK = "#ec4899", IN = "#6366f1";
   const DARK = "#151d36", DARKER = "#0e1530", ROAD = "#0d142c";
 
@@ -661,7 +673,7 @@ export function build(ctx) {
     [0, 4.8, 12.6, 31, 0],                // over near-side street
     [-12.9, 4.6, 0.85, 23.5, Math.PI / 2],// over west street
     [-19, 4.6, 7.5, 8.9, 2.034],          // tower5 <-> tower9
-    [16.5, 4.9, -0.4, 26, Math.PI / 2],   // over right avenue
+    [16.0, 5.6, -0.4, 26, Math.PI / 2],   // over right avenue (shifted W + raised clear of the worm#173 worksite span + crane lift cable)
   ];
   const cableMat = new THREE.MeshStandardMaterial({ color: "#26345c", roughness: 0.9, metalness: 0.05, fog: false });
   decorMats.push(cableMat);
@@ -686,18 +698,206 @@ export function build(ctx) {
   db(0, 1.62, -10.65, 1.2, 0.26, 0.06, "#f8fafc", "#f8fafc", 1.9);
   db(0, 1.02, -10.75, 1.2, 0.3, 0.08, PK, PK, 1.55);
 
+  // Staging for the local review harness (worm#173): 1 = low open steel +
+  // lit work deck, 2 = amber truss hoisted on the crane's hook, 3 = seated
+  // span + glazed lower floors under an unfinished crown. Shipping default 3
+  // keeps the normal unsynced view coherent. See the worksite block below.
+  const worksStage = Math.min(3, Math.max(1, Math.round(ctx.worksStage ?? 3)));
   // Construction crane on the east side — the city is always being
   // built. West placement projected above the frame top in every
   // camera state (dead draws); at this distance only geometry within
   // ~30 units keeps its top inside the frame. Jib leans over the
-  // right avenue, hook and all.
+  // right avenue, hook and all. The hook stays down only while lifting
+  // (stage 2); once the span is seated (stage 3) it retracts up toward the
+  // jib so "bridge seated, crane clear" reads unambiguously.
   db(19.5, -0.5, -0.5, 0.28, 8, 0.28, "#1a2340");
   db(17.65, 7.5, -0.5, 3.7, 0.22, 0.26, "#1a2340");       // jib (-x)
   db(20.45, 7.3, -0.5, 1.7, 0.3, 0.3, "#1a2340");         // counter-jib (+x)
   db(21.1, 7.12, -0.5, 0.5, 0.46, 0.4, DARKER);           // counterweight
   db(19.75, 7.02, -0.5, 0.5, 0.42, 0.45, "#1a2340");      // cab
-  db(16.6, 5.8, -0.5, 0.05, 1.7, 0.05, DARKER);           // hook cable
-  db(16.6, 5.64, -0.5, 0.16, 0.16, 0.16, PK, PK, 1.8);    // hook light
+  const hookDrop = worksStage === 3 ? 0.6 : 1.7;          // hook retracted when seated
+  db(16.6, 7.5 - hookDrop, -0.5, 0.05, hookDrop, 0.05, DARKER);   // hook cable (from jib top)
+  db(16.6, 7.34 - hookDrop, -0.5, 0.16, 0.16, 0.16, PK, PK, 1.8); // hook light
+
+  // ---- worm#173 (I1) east worksite ----------------------------------------
+  // An unfinished pair of offset cores rising around a strip of open sky,
+  // with the lit truss the crane hoists across the gap. Scenery only — NO
+  // worm interaction in either direction (no collision, sensor, path,
+  // scoring, hazard, terrain or progress input). The crane above is the ONLY
+  // crane: this reuses its hook (16.6, 5.72, -0.5) as the lift anchor and
+  // never draws a second mast/jib. Staged for the local review harness via
+  // ctx.worksStage — 1 = low open steel + lit work deck, 2 = amber truss
+  // hoisted across the gap, 3 = seated span + glazed lower floors under an
+  // unfinished crown — with a shipping default of 3 so the normal unsynced
+  // view stays coherent. cityWorks records stable component IDs plus the
+  // hook/pickup/bridge-seat/crown anchors (world coords, full sizes,
+  // base-vs-center Y) so I3 can animate the hoist without re-measuring
+  // meshes. Palette per the issue: deep indigo steel, patchy warm occupancy,
+  // restrained cyan edges — never an emissive slab.
+  const WSTEEL = "#1a2340", WSTEEL2 = "#232c4e", WGLASS = "#101d42";
+  const WARM = "#f59e0b", WARM2 = "#fbbf24";
+  // Offset cores: A (west/south) and B (east/north) differ in z, footprint
+  // and height. Both clear the right avenue (x 15.55..17.45), the board and
+  // the monorail chords; the parked car at (14.75,-0.6) stays clear of A.
+  const coreA = { x: 14.1, z: -0.35, w: 1.1, d: 1.1 };
+  const coreB = { x: 18.15, z: -0.65, w: 1.2, d: 1.2 };
+  const coreH = [{ a: 2.4, b: 2.9 }, { a: 3.2, b: 3.8 }, { a: 5.9, b: 6.8 }][worksStage - 1];
+  const GIRDER_H = 0.32;
+  const SEAT_Y = 4.2;                        // seated span girder baseY
+  const seatCenter = SEAT_Y + GIRDER_H / 2;  // 4.36
+  const suspCenter = seatCenter + 0.5;       // hoisted span centre (stage 2)
+  const HOOK = { x: 16.6, y: 5.72, z: -0.5 };    // existing crane hook centre
+  const PICKUP = { x: 18.8, z: 1.4 };         // truss staging yard (span <2)
+  const midX = (coreA.x + coreB.x) / 2, midZ = (coreA.z + coreB.z) / 2;
+  // Span runs east-west (axis-aligned). The cores are offset only ~0.3 in z,
+  // so the girder ends overlap both core footprints and read as seated without
+  // a per-mesh yaw — which also keeps the theme-isolation harness (whose stub
+  // db() has no .rotation) valid.
+  const spanLen = Math.hypot(coreB.x - coreA.x, coreB.z - coreA.z) + 0.2;
+
+  const wSteel = [];  // batched indigo steel {x,yBase,z,sx,sy,sz,c}
+  const wGlass = [];  // patchy warm occupancy [x,y,z,c] (stage 3)
+  const wComps = [];  // stable component records for cityWorks
+
+  // Open-steel skeleton: corner columns + perimeter girts at floor levels.
+  const wFrame = (core, h) => {
+    const { x: cx, z: cz, w, d } = core;
+    for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
+      wSteel.push({ x: cx + ox * (w / 2 - 0.07), yBase: -0.5, z: cz + oz * (d / 2 - 0.07), sx: 0.14, sy: h, sz: 0.14, c: WSTEEL });
+    const floors = Math.max(1, Math.round(h / 1.2));
+    for (let f = 1; f <= floors; f++) {
+      const y = -0.5 + (h * f) / (floors + 0.25);
+      wSteel.push({ x: cx, yBase: y, z: cz - d / 2 + 0.05, sx: w, sy: 0.09, sz: 0.09, c: WSTEEL2 });
+      wSteel.push({ x: cx, yBase: y, z: cz + d / 2 - 0.05, sx: w, sy: 0.09, sz: 0.09, c: WSTEEL2 });
+      wSteel.push({ x: cx - w / 2 + 0.05, yBase: y, z: cz, sx: 0.09, sy: 0.09, sz: d, c: WSTEEL2 });
+      wSteel.push({ x: cx + w / 2 - 0.05, yBase: y, z: cz, sx: 0.09, sy: 0.09, sz: d, c: WSTEEL2 });
+    }
+  };
+  wFrame(coreA, coreH.a);
+  wFrame(coreB, coreH.b);
+  wComps.push({ id: "core-west", kind: "core", x: coreA.x, yBase: -0.5, z: coreA.z, sx: coreA.w, sy: coreH.a, sz: coreA.d, yRef: "base" });
+  wComps.push({ id: "core-east", kind: "core", x: coreB.x, yBase: -0.5, z: coreB.z, sx: coreB.w, sy: coreH.b, sz: coreB.d, yRef: "base" });
+
+  // Lit work deck (stage 1-2): scaffold platform on the west core jutting
+  // toward the gap with a warm work lamp — construction activity, not glow.
+  if (worksStage <= 2) {
+    const workDeckY = 2.2;
+    db(coreA.x + 0.35, workDeckY, coreA.z, 1.4, 0.1, 0.85, WSTEEL2);
+    const deckLamp = db(coreA.x + 0.85, workDeckY + 0.1, coreA.z + 0.12, 0.34, 0.3, 0.12, WARM, WARM, 1.8);
+    regDead(deckLamp, 1.8);
+    wComps.push({ id: "work-deck", kind: "deck", x: coreA.x + 0.35, yBase: workDeckY, z: coreA.z, sx: 1.4, sy: 0.1, sz: 0.85, yRef: "base" });
+  }
+
+  // Glazed lower floors + unfinished crown (stage 3). The glazed volume is a
+  // dark indigo mass inset inside the steel frame; warm occupancy rides one
+  // instanced draw and stays patchy (~30% of cells) so it never reads as an
+  // emissive slab. The crown above stays open steel.
+  if (worksStage === 3) {
+    for (let ci = 0; ci < 2; ci++) {
+      const core = ci === 0 ? coreA : coreB;
+      const h = ci === 0 ? coreH.a : coreH.b;
+      const glazeH = Math.min(h - 1.1, SEAT_Y + 0.55);
+      db(core.x, -0.5, core.z, core.w - 0.16, glazeH, core.d - 0.16, WGLASS);
+      const gx = core.w - 0.16, gz = core.d - 0.16;
+      const rows = Math.max(1, Math.floor((glazeH - 0.3) / 0.62));
+      const faceSgn = [1, -1, -1, 1], faceIsZ = [true, true, false, false]; // +z,-z,-x,+x
+      for (let r = 0; r < rows; r++) {
+        const wy = -0.28 + r * 0.62;
+        for (let fi = 0; fi < 4; fi++) {
+          const sgn = faceSgn[fi], isZ = faceIsZ[fi];
+          const along = isZ ? gx : gz;
+          const cols = Math.max(1, Math.floor(along / 0.44));
+          for (let c = 0; c < cols; c++) {
+            if (((c * 73 + r * 151 + fi * 37 + 11) % 997) / 997 >= 0.3) continue;
+            const lat = (c - (cols - 1) / 2) * 0.44;
+            const wx = isZ ? core.x + lat : core.x + sgn * (gx / 2 + 0.02);
+            const wz = isZ ? core.z + sgn * (gz / 2 + 0.02) : core.z + lat;
+            wGlass.push([wx, wy, wz, (c + r + fi) % 4 === 0 ? WARM2 : WARM]);
+          }
+        }
+      }
+      // Unfinished crown: sparse rebar stubs + one partial ring beam.
+      const coreTop = -0.5 + h;
+      for (const [ox, oz, hh] of [[-1, -1, 0.55], [1, -1, 0.4], [-1, 1, 0.45], [1, 1, 0.6], [0, 0, 0.35]])
+        wSteel.push({ x: core.x + ox * (core.w / 2 - 0.12), yBase: coreTop, z: core.z + oz * (core.d / 2 - 0.12), sx: 0.07, sy: hh, sz: 0.07, c: WSTEEL2 });
+      wSteel.push({ x: core.x, yBase: coreTop + 0.3, z: core.z - core.d / 2 + 0.1, sx: core.w * 0.7, sy: 0.06, sz: 0.06, c: WSTEEL2 });
+    }
+    const crownTip = db(coreB.x, -0.5 + coreH.b + 0.62, coreB.z, 0.1, 0.1, 0.1, CY, CY, 1.4);
+    regDead(crownTip, 1.4);
+    wComps.push({ id: "crown", kind: "crown", x: coreB.x, yBase: -0.5 + coreH.b, z: coreB.z, sx: coreB.w, sy: 0.6, sz: coreB.d, yRef: "base" });
+    wComps.push({ id: "glazing", kind: "glazing", x: midX, yBase: -0.5, z: midZ, sx: 0, sy: 0, sz: 0, yRef: "base" });
+  }
+
+  // The span: girder + deck + amber light strip + restrained cyan deck-edge
+  // lighting, rotated to run core A -> core B. Hoisted (stage 2) it hangs from
+  // the hook above the cores on a lift cable; seated (stage 3) it lands at
+  // SEAT_Y, lands on both cores and the crane is clear (no cable).
+  if (worksStage >= 2) {
+    const trussY = worksStage === 2 ? suspCenter : seatCenter;
+    db(midX, trussY - GIRDER_H / 2, midZ, spanLen, GIRDER_H, 0.5, WSTEEL);
+    db(midX, trussY + GIRDER_H / 2, midZ, spanLen, 0.1, 0.62, WSTEEL2);
+    // Amber work-light rides the deck top so the truss reads WARM from the
+    // review angles; the cyan stays a restrained edge accent (the issue's
+    // palette: an amber truss with cyan edges, never an emissive slab).
+    const amberStrip = db(midX, trussY + GIRDER_H / 2 + 0.1, midZ, spanLen, 0.09, 0.22, WARM, WARM, 1.8);
+    regDead(amberStrip, 1.8);
+    for (const s of [-1, 1]) {
+      const cyanEdge = db(midX, trussY + GIRDER_H / 2 + 0.02, midZ + s * 0.29, spanLen, 0.04, 0.04, CY, CY, 0.5);
+      regDead(cyanEdge, 0.5);
+    }
+    wComps.push({ id: "span", kind: "span", x: midX, yBase: trussY - GIRDER_H / 2, z: midZ, sx: spanLen, sy: GIRDER_H, sz: 0.5, yRef: "base", seated: worksStage === 3 });
+    if (worksStage === 2) {
+      const cabBase = suspCenter + GIRDER_H / 2 + 0.1;
+      const cabH = HOOK.y - cabBase;
+      db(HOOK.x, cabBase, HOOK.z, 0.06, cabH, 0.06, WSTEEL2);
+      wComps.push({ id: "lift-cable", kind: "cable", x: HOOK.x, yBase: cabBase, z: HOOK.z, sx: 0.06, sy: cabH, sz: 0.06, yRef: "base" });
+    }
+  }
+
+  // Batched draws: one instanced steel skeleton, one instanced glazing mesh.
+  if (wSteel.length) {
+    const steelMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0.02, fog: false });
+    decorMats.push(steelMat);
+    const steelMesh = new THREE.InstancedMesh(box, steelMat, wSteel.length);
+    steelMesh.frustumCulled = false;
+    wSteel.forEach((b, i) => {
+      dummy.position.set(b.x, b.yBase + b.sy / 2, b.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(b.sx, b.sy, b.sz);
+      dummy.updateMatrix();
+      steelMesh.setMatrixAt(i, dummy.matrix);
+      steelMesh.setColorAt(i, tmpColor.set(b.c));
+    });
+    decorGroup.add(steelMesh);
+  }
+  if (wGlass.length) {
+    const glassMat = new THREE.MeshBasicMaterial({ fog: false });
+    decorMats.push(glassMat);
+    const glassMesh = new THREE.InstancedMesh(box, glassMat, wGlass.length);
+    glassMesh.frustumCulled = false;
+    wGlass.forEach(([wx, wy, wz, c], i) => {
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(0.16);
+      dummy.updateMatrix();
+      glassMesh.setMatrixAt(i, dummy.matrix);
+      glassMesh.setColorAt(i, tmpColor.set(c));
+    });
+    decorGroup.add(glassMesh);
+    const gBase = new Float32Array(wGlass.length * 3);
+    if (glassMesh.instanceColor) gBase.set(glassMesh.instanceColor.array);
+    cityWindows.meshes.push({ mesh: glassMesh, base: gBase, count: wGlass.length });
+  }
+
+  cityWorks.stage = worksStage;
+  cityWorks.components = wComps;
+  cityWorks.anchors = {
+    hook: { x: HOOK.x, y: HOOK.y, z: HOOK.z, yRef: "center", note: "crane hook-light lift anchor (stage-2 hoist at y=5.72); the visual hook retracts to y=6.82 once the span is seated in stage 3" },
+    pickup: { x: PICKUP.x, y: 0, z: PICKUP.z, yRef: "base", note: "truss staging yard east of the avenue; span hoisted from stage 2" },
+    bridgeSeat: { x: midX, y: SEAT_Y, z: midZ, yRef: "base", note: "seated span girder baseY; girder centre = y + 0.16" },
+    crown: { x: coreB.x, y: -0.5 + coreH.b, z: coreB.z, yRef: "base", note: "top of the taller east core; unfinished crown above" },
+  };
+  cityWorks.built = true;
 
   // ---- City ground: the district finally sits on a surface. Plate
   // jitter over the horizon plane (r <= 30) reads as worn asphalt
