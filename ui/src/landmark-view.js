@@ -63,8 +63,10 @@ const CHANGE_KINDS = Object.freeze(new Set(["STAGE", "REPAIR", "RENEWAL"]));
 /**
  * serde SCREAMING_SNAKE_CASE enum: landmark::OutcomeAction (worm#176) — the
  * theme-facing action keys carried by the bounded recent-outcomes ring.
+ * Exported for the worm#178 feed lane (server-world.js), which maps action
+ * keys to display verbs without duplicating the vocabulary.
  */
-const OUTCOME_ACTIONS = Object.freeze(new Set([
+export const OUTCOME_ACTIONS = Object.freeze(new Set([
   "SECURED_HOLD", "COMPLETED_REPAIR", "STAGE_COMPLETE",
   "RENEWED_SITE", "DIVERTED_SHIPMENT", "ODD_DETAIL",
 ]));
@@ -392,5 +394,40 @@ export function createLandmarkPoseSampler(opts = {}) {
     },
     pose: () => pose,
     siteId: () => installedSiteId,
+  };
+}
+
+/**
+ * Deterministic RECORD anchor for a landmark site's feed rows (worm#178).
+ *
+ * The landmark site is a server-side project with no scene position yet
+ * (the rig art leaves own that later), so its chronicle rows carry a
+ * derived anchor purely as a stable record coordinate — the same convention
+ * the baked GitOps rows use (prAnchor). It is NOT a map target: feed rows
+ * built from it are non-spatial and never focus the camera, and the anchor
+ * is ring-bounded away from the arena origin so it can never masquerade as
+ * the forbidden (0,0) fallback.
+ *
+ * FNV-1a over the site id ⇒ radius ∈ [24, 64] + angle ⇒ integer (x, y).
+ * Deterministic per site: the same site always records at the same spot.
+ *
+ * @param {string} siteId validated landmark site key ("<theme lc>:<seed>")
+ * @returns {{x: number, y: number}}
+ */
+export function landmarkOutcomeAnchor(siteId) {
+  const s = typeof siteId === "string" ? siteId : "";
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h >>>= 0;
+  const radius = 24 + (h % 41); // 24..64 — never near the arena origin
+  const angle = ((h >>> 8) % 360) * (Math.PI / 180);
+  // r ≥ 24 makes (0,0) unreachable: |cos·r| and |sin·r| cannot both round
+  // to zero (that would need r < 1). No fallback branch needed.
+  return {
+    x: Math.round(Math.cos(angle) * radius),
+    y: Math.round(Math.sin(angle) * radius),
   };
 }

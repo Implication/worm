@@ -19,6 +19,7 @@ import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
 import {
   hashNum, prAnchor, prToEvent, commitToEvent, commitAnchor, strHash, resolveBranch, renderModule,
 } from "../scripts/bake-gitops-chronicle.mjs";
+import { landmarkOutcomeAnchor } from "../src/landmark-view.js";
 
 // In-memory localStorage shim (feature-detected storage injection — the
 // stuck-guard test pattern).
@@ -484,6 +485,126 @@ test("loreFor renders each kind's display string", () => {
   assert.match(loreFor(ev("CRASH_SITE", 10, 10, { intensity: 0.9, score: 100, length: 9 })), /epic crash site/);
   assert.match(loreFor(ev("STUCK_ESCAPE", 10, 10, { ticks: 111, trigger: "fruit", resolution: "escaped" })), /111 ticks/);
   assert.match(loreFor(ev("LLM_SURGE", 10, 10, { tier: "busy", workers: 3, severity: "warn", intensity: 0.65 })), /busy LLM surge/);
+});
+
+// ---------------------------------------------------------------------------
+// Landmark milestone feed rows (worm#178, epic H leaf 5)
+// ---------------------------------------------------------------------------
+
+test("LANDMARK_MILESTONE is a validated feed-only kind with bounded payload", () => {
+  assert.ok(CHRONICLE_KINDS.includes("LANDMARK_MILESTONE"), "kind is in the vocabulary");
+  const e = ev("LANDMARK_MILESTONE", 30, 40, {
+    site: "cyber:1337",
+    outcome: "out:1:1",
+    change: "chg:1:1:stage",
+    resident: "Test Resident",
+    archetype: "HERO",
+    action: "STAGE_COMPLETE",
+    detail: "sees the stage through to its target",
+    cycle: 1,
+    revision: 1,
+    delay: 0,
+  });
+  assert.equal(e.kind, "LANDMARK_MILESTONE");
+  assert.equal(e.data.site, "cyber:1337");
+  assert.equal(e.data.outcome, "out:1:1");
+  assert.equal(e.data.detail, "sees the stage through to its target");
+  // Bounded strings truncate; bounded ints clamp — oversized junk never
+  // rides into the persisted log.
+  const fat = ev("LANDMARK_MILESTONE", 30, 40, {
+    site: "s".repeat(500),
+    outcome: "o".repeat(500),
+    change: "c".repeat(500),
+    resident: "r".repeat(500),
+    archetype: "a".repeat(500),
+    action: "ACT".repeat(100),
+    detail: "d".repeat(5000),
+    cycle: 1e30,
+    revision: -5,
+    delay: 1e30,
+  });
+  assert.ok(fat.data.site.length <= 40, "site bounded");
+  assert.ok(fat.data.outcome.length <= 64, "outcome bounded");
+  assert.ok(fat.data.change.length <= 64, "change bounded");
+  assert.ok(fat.data.resident.length <= 40, "resident bounded");
+  assert.ok(fat.data.archetype.length <= 16, "archetype bounded");
+  assert.ok(fat.data.action.length <= 24, "action bounded");
+  assert.ok(fat.data.detail.length <= 160, "detail bounded");
+  assert.ok(fat.data.cycle >= 0 && Number.isInteger(fat.data.cycle), "cycle clamped");
+  assert.ok(fat.data.revision >= 0 && Number.isInteger(fat.data.revision), "revision clamped");
+  assert.ok(fat.data.delay >= 0 && Number.isInteger(fat.data.delay), "delay clamped");
+  // Non-object payload degrades to empties (never throws into an emitter).
+  const bare = makeEvent("LANDMARK_MILESTONE", 1, 1, null);
+  assert.ok(bare && bare.data.site === "" && bare.data.cycle === 0);
+});
+
+test("LANDMARK_MILESTONE lore: server actor + verb phrase + scope; nameless stays nameless", () => {
+  // With the server actor: name first, the server's own verb/component/
+  // consequence phrase, then the (site, cycle, revision) scope.
+  const withActor = loreFor(ev("LANDMARK_MILESTONE", 30, 40, {
+    site: "cyber:1337", outcome: "out:1:1", change: "chg:1:1:stage",
+    resident: "Solene the Steadfast", archetype: "HERO", action: "COMPLETED_REPAIR",
+    detail: "completes the bounded repair", cycle: 1, revision: 1, delay: 0,
+  }));
+  assert.match(withActor, /^Solene the Steadfast completes the bounded repair/);
+  assert.match(withActor, /cyber:1337/);
+  assert.match(withActor, /cycle 1/);
+  assert.match(withActor, /rev 1/);
+  // A nameless outcome never gets a fabricated actor: the row starts with
+  // the verb phrase itself (weather-style anonymity is preserved).
+  const nameless = loreFor(ev("LANDMARK_MILESTONE", 30, 40, {
+    site: "cyber:1337", outcome: "out:1:2", change: "chg:1:2:repair",
+    resident: "", archetype: "", action: "COMPLETED_REPAIR",
+    detail: "completes the bounded repair", cycle: 1, revision: 2, delay: 0,
+  }));
+  assert.match(nameless, /^completes the bounded repair/);
+  assert.ok(!nameless.includes("undefined") && !nameless.includes("null"));
+  // Empty server detail falls back to the action key's display verb (the
+  // feed lane owns the mapping — landmark.rs keeps the keys theme-facing).
+  const noDetail = loreFor(ev("LANDMARK_MILESTONE", 30, 40, {
+    site: "garden:9", outcome: "out:2:1", change: "chg:2:1:renew",
+    resident: "Marrow", archetype: "VILLAIN", action: "DIVERTED_SHIPMENT",
+    detail: "", cycle: 2, revision: 1, delay: 8000,
+  }));
+  assert.match(noDetail, /diverts/i);
+  assert.match(noDetail, /Marrow/);
+  // A capped diversion delay is part of the consequence: it rides the row.
+  assert.match(noDetail, /8s delay/);
+  // Every variant stays bounded and never leaks prototype junk.
+  for (const line of [withActor, nameless, noDetail]) {
+    assert.ok(line.length > 0 && line.length <= 200, "lore bounded");
+  }
+});
+
+test("LANDMARK_MILESTONE stamps no overlay and survives a store round trip (worm#178)", () => {
+  const seed = 77;
+  const store = memStorage();
+  const chron = createChronicle({ storage: store });
+  const a = landmarkOutcomeAnchor("cyber:1337");
+  const added = chron.append(makeEvent("LANDMARK_MILESTONE", a.x, a.y, {
+    site: "cyber:1337", outcome: "out:1:1", change: "chg:1:1:stage",
+    resident: "Test Resident", archetype: "HERO", action: "STAGE_COMPLETE",
+    detail: "sees the stage through to its target", cycle: 1, revision: 1, delay: 0,
+  }, { id: "lm:cyber:1337:out:1:1", seed, t: 1_797_000_000_000 }));
+  assert.ok(added, "the row records");
+  // Feed-only: no overlay cell anywhere, terrain reads identical to base.
+  assert.equal(buildOverlayIndex(chron.events(), SAFE_RADIUS).size, 0,
+    "landmark rows must never stamp an overlay cell");
+  assert.equal(overlayOf(chron, a.x, a.y, SAFE_RADIUS), null);
+  for (let dx = -3; dx <= 3; dx++) {
+    for (let dy = -3; dy <= 3; dy++) {
+      assert.equal(cellAt(seed, a.x + dx, a.y + dy, chron).solid,
+        cellAt(seed, a.x + dx, a.y + dy).solid, "terrain untouched");
+    }
+  }
+  // Persist → reload: the row normalizes back identically (id dedup holds).
+  const reloaded = createChronicle({ storage: store });
+  assert.equal(reloaded.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 1);
+  assert.equal(reloaded.append(makeEvent("LANDMARK_MILESTONE", a.x, a.y, {
+    site: "cyber:1337", outcome: "out:1:1", change: "chg:1:1:stage",
+    resident: "Test Resident", archetype: "HERO", action: "STAGE_COMPLETE",
+    detail: "sees the stage through to its target", cycle: 1, revision: 1, delay: 0,
+  }, { id: "lm:cyber:1337:out:1:1", seed })), null, "duplicate id is a no-op");
 });
 
 // ---------------------------------------------------------------------------
