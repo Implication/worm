@@ -73,6 +73,7 @@ globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};
 
 const { WEATHER_REGISTRY, isWeatherSupported } = await import("../src/data.js");
+const { resolveThemeHopWeather } = await import("../src/world-director.js");
 for (const val of Object.keys(WEATHER_REGISTRY)) {
   const b = makeEl("wc-btn-" + val);
   b.dataset.val = val;
@@ -190,4 +191,91 @@ test("syncWeatherHud keeps the menu responsive to repeated manual writes", () =>
     assert.equal(selectedWeathers().length, 1);
   }
   for (const b of weatherButtons) assert.equal(b.disabled, false);
+});
+
+// ---- worm#217: Director fronts persist across theme hops and ledger switches
+
+// Mirror the shell's applyWorld theme-hop: resolve the hop weather through
+// the shared precedence (live front > manual pick > support > hint), then
+// sync the HUD exactly as syncWorldUI does.
+function themeHop(theme, weatherTouched = false) {
+  const front = game.director ? game.director.snapshot().activeFront : null;
+  const next = resolveThemeHopWeather(theme, game.env.weather, front, weatherTouched);
+  game.env.theme = theme;
+  game.env.weather = next;
+  syncWeatherHud(next, theme);
+  return next;
+}
+
+test("worm#217: METEORS front survives CYBER→GARDEN→VOLCANO→CYBER with HUD in sync", () => {
+  // Seed 2120 deterministically rolls METEORS in CYBER (theme-gated off
+  // GARDEN and VOLCANO). resetDirector gives a clean front store so the
+  // test is order-independent.
+  resetDirector();
+  scenario(2120, "CYBER", "CLEAR");
+  const r = forceDirector("WEATHER_FRONT");
+  assert.equal(r.ok, true);
+  assert.equal(r.fired.weather, "METEORS", "the front rolled METEORS as pinned");
+  assert.equal(game.env.weather, "METEORS");
+  // GARDEN gates METEORS → temporary supported fallback (its RAIN hint);
+  // the front itself stays live in the director.
+  assert.equal(themeHop("GARDEN"), "RAIN");
+  assert.ok(game.director.snapshot().activeFront, "the front survives the unsupported hop");
+  assert.equal(pillWeather(), "RAIN");
+  assert.equal(selectedWeather(), "RAIN");
+  // VOLCANO gates METEORS too → its EMBERFALL fallback.
+  assert.equal(themeHop("VOLCANO"), "EMBERFALL");
+  assert.ok(game.director.snapshot().activeFront, "still live");
+  // Back to CYBER while the front is active → METEORS restored everywhere.
+  assert.equal(themeHop("CYBER"), "METEORS");
+  assert.equal(game.env.weather, "METEORS");
+  assert.equal(pillWeather(), "METEORS");
+  assert.equal(selectedWeather(), "METEORS");
+});
+
+test("worm#217: two ledgers keep independent fronts; returning restores each", () => {
+  resetDirector();
+  // Ledger A (seed 2120) fires METEORS.
+  scenario(2120, "CYBER", "CLEAR");
+  const a = forceDirector("WEATHER_FRONT");
+  assert.equal(a.fired.weather, "METEORS");
+  // Switch to ledger B (seed 2114, rolls AURORA): A's front is remembered
+  // for A; B fires its own front.
+  scenario(2114, "CYBER", "CLEAR");
+  const b = forceDirector("WEATHER_FRONT");
+  assert.equal(b.fired.weather, "AURORA");
+  assert.equal(game.env.weather, "AURORA");
+  // Return to ledger A while its front is still live: the resync restores
+  // METEORS, and the force seam finds the front already active (no
+  // double-fire).
+  scenario(2120, "CYBER", "AURORA");
+  const back = forceDirector("WEATHER_FRONT");
+  assert.ok(back.restored && back.restored.weather === "METEORS", "A's front restored");
+  assert.equal(back.fired, null, "no second front over the restored one");
+  assert.match(String(back.skipped), /already active/);
+  assert.equal(game.env.weather, "METEORS");
+  assert.equal(pillWeather(), "METEORS");
+  assert.equal(selectedWeather(), "METEORS");
+});
+
+test("worm#217: a manual pick survives a ledger switch to a memoryless world", () => {
+  resetDirector();
+  scenario(2120, "CYBER", "CLEAR");
+  const a = forceDirector("WEATHER_FRONT");
+  assert.equal(a.fired.weather, "METEORS");
+  // Manual pick on ledger A while the front is live.
+  game.env.weather = "SNOW";
+  syncWeatherHud("SNOW", "CYBER");
+  // Switch to ledger B (no memory of its own). The leaving resolution
+  // belongs to ledger A and keeps the match guard: SNOW !== METEORS, so
+  // the player's pick survives instead of being clobbered by A's baseline.
+  // A non-weather lane is forced so B's own front draw cannot move the
+  // weather inside this same step.
+  scenario(2114, "CYBER", "SNOW");
+  const hop = forceDirector("CONSTRUCT");
+  assert.ok(hop.resolved, "leaving A resolves A's front on B");
+  assert.ok(!hop.resolved.resync, "the leaving resolution is guard-owned, not resync-owned");
+  assert.equal(game.env.weather, "SNOW", "the manual pick survives the ledger switch");
+  assert.equal(pillWeather(), "SNOW");
+  assert.equal(selectedWeather(), "SNOW");
 });

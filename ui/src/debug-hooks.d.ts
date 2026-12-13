@@ -55,6 +55,13 @@ interface Window {
   // cumulative chips, tracked cooldown slots, tuning bounds.
   __wormScrapes?: () => any;
   __phaseThroughToggle?: (on?: boolean) => any;
+  __weatherState?: () => {
+    weather: string;
+    theme: string;
+    activeFront: { weather: string; baseline: string; startsAt: number; endsAt: number } | null;
+    pill: string | null;
+    menuSelection: string | null;
+  };
   __speciesSet?: (id: string | null) => any;
   __speciesCycle?: (dir?: number) => any;
   __speciesState?: () => any;

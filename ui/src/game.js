@@ -15,7 +15,7 @@
 //     Feed — never map geometry.
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin, DREAM_MOODS } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin, DREAM_MOODS, resolveThemeWeather } from './data.js';
 import { storageKey } from './preview-base.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
@@ -708,10 +708,29 @@ function applyDirectorProposal(p) {
 }
 function resolveDirectorFront(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
-  if (game.env.weather !== r.weather) return; // superseded — never clobber
+  // worm#217: a resync-flagged resolution is the INCOMING ledger's own
+  // expired-while-away transition — it owns the world boundary, so the
+  // baseline is restored unconditionally (whatever the away ledger was
+  // showing must not stick). Every other resolution — natural expiry, or a
+  // leaving ledger's front dropped off a memoryless world — keeps the match
+  // guard so a manual player pick is never clobbered.
+  if (!r.resync && game.env.weather !== r.weather) return; // superseded — never clobber
   game.env.weather = r.baseline;
   syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
   showToast(`World Director — ${String(r.weather).toLowerCase()} front passes`);
+}
+
+// worm#217: returning to a ledger that still has its own live front
+// re-applies that ledger's weather. Resolved through the current theme's
+// gating first: a theme that doesn't support the remembered front shows its
+// fallback WITHOUT cancelling the front — the same contract a theme hop
+// applies (resolveThemeHopWeather).
+function applyDirectorFrontRestored(r) {
+  if (!r || r.lane !== "WEATHER_FRONT") return;
+  const weather = resolveThemeWeather(game.env.theme, r.weather);
+  game.env.weather = weather;
+  syncWeatherHud(weather, game.env.theme); // worm#201: pill + menu
+  showToast(`World Director — ${String(r.weather).toLowerCase()} front returns with this world`);
 }
 
 // Probe/demo lane (main.js __directorForce + Living tab Force button): queue
@@ -728,11 +747,14 @@ function forceDirector(lane) {
     arch: game.arch,
     focus: game.worm[0] || null,
     dtTicks: 0,
+    tickMs: (SPEED_MS[game.env.speed] || 95) / Math.max(0.001, game.directorSpeed || 1),
     nowMs: Date.now(),
   });
-  if (out.fired) applyDirectorProposal(out.fired);
+  // Same boundary-first ordering as the live tick (worm#217).
   if (out.resolved) resolveDirectorFront(out.resolved);
-  return { ok: true, queued: true, lane: r.lane, fired: out.fired, resolved: out.resolved, skipped: out.skipped };
+  if (out.restored) applyDirectorFrontRestored(out.restored);
+  if (out.fired) applyDirectorProposal(out.fired);
+  return { ok: true, queued: true, lane: r.lane, fired: out.fired, restored: out.restored, resolved: out.resolved, skipped: out.skipped };
 }
 
 // Debug lane (main.js __directorReset): a fresh clock for the same world.
@@ -1273,10 +1295,17 @@ function stepGame() {
       arch: game.arch,
       focus: game.worm[0] || null,
       dtTicks: game.directorSpeed,
+      // worm#217: real ms per director tick so a front's cross-ledger
+      // persistence window matches its perceived in-world lifetime.
+      tickMs: (SPEED_MS[game.env.speed] || 95) / Math.max(0.001, game.directorSpeed || 1),
       nowMs: Date.now(),
     });
-    if (dirRes.fired) applyDirectorProposal(dirRes.fired);
+    // Order matters (worm#217): the resync resolution belongs to the world
+    // boundary and lands FIRST; the incoming ledger's restored front and any
+    // proposal fired this tick then own the visible weather on top of it.
     if (dirRes.resolved) resolveDirectorFront(dirRes.resolved);
+    if (dirRes.restored) applyDirectorFrontRestored(dirRes.restored);
+    if (dirRes.fired) applyDirectorProposal(dirRes.fired);
   }
 
   let sensors = null; // kept for the stuck-guard corpus (worm#45)
