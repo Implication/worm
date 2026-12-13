@@ -770,6 +770,13 @@ async function runCase(spec, browser, baseUrl, outDir) {
     notes: [],
     shot: async (p, name) => {
       const file = join(outDir, `${spec.name}-${name}.png`);
+      // Render settle: hiding the chrome resizes the canvas (existing
+      // ResizeObserver → resizeCanvas path), which clears the backing store;
+      // on software GL the first post-resize frame can lag the capture and a
+      // too-early shot records a blank canvas. Every visible-state shot in
+      // this suite sits in a stable state (off, or a 60 s idle), so the delay
+      // cannot race an assertion.
+      await p.waitForTimeout(900);
       await p.screenshot({ path: file });
       return file;
     },
