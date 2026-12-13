@@ -22,6 +22,7 @@ import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
 import { createSpectator, mountSpectatorUI } from './spectator.js';
+import { mountAmbientHud } from './ambient-hud.js';
 
 // Server World bridge (worm#111): one sync driver for the page lifetime.
 // Polls /api/world/:theme while the sandbox is on and hydrates the Living
@@ -148,6 +149,10 @@ function initCollapsibles() {
 // header row stays and only the body shrinks. Opt in with the attribute on a
 // <section> + a button with id collapse-sec-<name> and a body with id
 // sec-<name>-body.
+// worm#123: ambient-HUD snapshot/restore seam — published by initDockTabs so
+// the Observe-only idle hide can save the ACTUAL dock/tab state on entry and
+// restore it on exit (the ambient cycle never clobbers the viewer's layout).
+let dockTabsApi = null;
 function initDockTabs() {
   const dock = document.getElementById("side-dock");
   const toggleBtn = document.getElementById("btn-dock-toggle");
@@ -226,6 +231,16 @@ function initDockTabs() {
   }
 
   let savedTab = "world";
+  // worm#123: silent read/restore API for the ambient HUD (see dockTabsApi).
+  dockTabsApi = {
+    selectedTab: () => {
+      const on = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+      return on ? on.dataset.dockTab : null;
+    },
+    selectTabSilent: (tabId) => selectTab(tabId, false, true),
+    dockCollapsed: () => dock.classList.contains("dock-collapsed"),
+    setDockCollapsedSilent: (collapsed) => setDockCollapsed(collapsed, true),
+  };
   // Default collapsed on narrow mobile viewports so the worm fills the screen on first load
   let savedCollapsed = window.innerWidth < 960;
   try {
@@ -513,6 +528,9 @@ function reconcileSpectator() {
     spectatorCtl.setActive(!!voxel3D.observe);
     if (spectatorUI) spectatorUI.refresh();
   }
+  // worm#123: external Observe changes (Free Cam button / "c") must also end
+  // an ambient HUD session — same reconciliation point as the spectator flag.
+  if (ambientHud) ambientHud.syncObserve(!!(voxel3D && voxel3D.observe));
 }
 document.getElementById("btn-freecam").addEventListener("click", () => {
   sfx.play("ui");
@@ -1374,6 +1392,9 @@ let spectatorUI = null;
 // worm#122: set by mountTimelineUI; the Escape handler exits Observe through
 // the controller's own toggle (the only path that reports to the viewer).
 let spectatorCtl = null;
+// worm#123: set by mountTimelineUI — the Observe-only ambient HUD (idle chrome
+// hide + touch wake). Reconciled from onToggle + reconcileSpectator.
+let ambientHud = null;
 function mountTimelineUI() {
   const scrubber = createScrubber(game, {
     // Snap the 3D camera/segments so a scrub jump doesn't lerp across worlds.
@@ -1409,6 +1430,10 @@ function mountTimelineUI() {
       // state immediately (the 400 ms poll stays as the reconciliation
       // backstop for external changes).
       if (spectatorUI) spectatorUI.refresh();
+      // worm#123: the ambient HUD follows the same authoritative state —
+      // entering arms the idle hide + wake listeners, leaving restores the
+      // saved dock/tab chrome and disarms the single poll timer.
+      if (ambientHud) ambientHud.syncObserve(!!(voxel3D && voxel3D.observe));
       // Report real transitions only: a click consumed by a session state
       // that already changed (external exit reconciled a tick late) must not
       // toast — the viewer hears about what actually happened to the camera.
@@ -1427,9 +1452,42 @@ function mountTimelineUI() {
     readObserve: () => !!(rendererMode === "3d" && voxel3D && voxel3D.observe),
     observeSupported: () => rendererMode === "3d" && !!voxel3D,
   });
+  // worm#123: ambient HUD — Observe-only idle chrome hide + touch wake.
+  // Driven by the same ownership transitions as the spectator flag (the
+  // onToggle hook above + reconcileSpectator), and reconciled against the
+  // renderer's authoritative Observe state from its own single armed poll —
+  // external exits end the session the same way the button does. The
+  // dock/tab snapshot (captured each time the chrome hides, restored on
+  // exit) makes the ambient cycle state-neutral: whatever tab is selected
+  // and whatever dock visibility the viewer left, that is exactly what comes
+  // back on exit.
+  ambientHud = mountAmbientHud({
+    readObserve: () => !!(rendererMode === "3d" && voxel3D && voxel3D.observe),
+    captureChrome: () => dockTabsApi
+      ? { dockCollapsed: dockTabsApi.dockCollapsed(), selectedTab: dockTabsApi.selectedTab() }
+      : null,
+    restoreChrome: (saved) => {
+      if (!dockTabsApi || !saved) return;
+      // Tab first, dock visibility second: selectTab auto-expands a collapsed
+      // dock, so the saved collapsed state must be the last write.
+      if (saved.selectedTab) dockTabsApi.selectTabSilent(saved.selectedTab);
+      if (saved.dockCollapsed !== dockTabsApi.dockCollapsed()) {
+        dockTabsApi.setDockCollapsedSilent(saved.dockCollapsed);
+      }
+    },
+  });
   // Expose for the headless e2e harness + debug hooks.
   window.__scrubber = scrubber;
   window.__spectator = spectator;
+  // worm#123: snapshot probe (state, idleMs, timerArmed, chromeHidden,
+  // counters); patch { idleMs } reconfigures the idle window so a harness can
+  // exercise hides on a short cadence.
+  window.__ambientHud = (patch) => {
+    if (patch && typeof patch === "object" && patch.idleMs !== undefined && ambientHud) {
+      ambientHud.configure(patch.idleMs);
+    }
+    return ambientHud ? ambientHud.snapshot() : null;
+  };
 }
 
 // Boot

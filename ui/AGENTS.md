@@ -15,7 +15,7 @@
   - Rendering & FX: `renderer.js` (3D Three.js voxel diorama + 2D fallback), `camera-owner.js` (per-frame camera-ownership machine — follow/focus/observe/free with recorded transition reasons), `shot-planner.js` (deterministic seeded cinematic shot planner — bounded-speed hold/arc/follow sequencing with reduced-motion static framing), `postfx.js`, `reactive.js`, `tuner.js`, `decor/` (per-theme diorama builders registered in `decor/index.js`), `rigs/` (animated environmental rigs).
   - Audio: `audio.js`, `audio-profiles.js`.
   - AI, pilot & LLM integration: `pilot.js`, `autopilot-weights.js` (**generated** — do not hand-edit), `stuck-guard.js`, `llm-source.js`, `wasm-binary.js`.
-  - Chronicle, replay & spectator: `chronicle.js`, `chronicle-gitops.js`, `chronicle-scrubber.js`, `replay.js`, `spectator.js`, `observe.js` (Observe cinematic session — DOM-free shot-planner consumer), `dreams.js`.
+  - Chronicle, replay & spectator: `chronicle.js`, `chronicle-gitops.js`, `chronicle-scrubber.js`, `replay.js`, `spectator.js`, `observe.js` (Observe cinematic session — DOM-free shot-planner consumer), `ambient-hud.js` (Observe-only ambient HUD — DOM-free idle controller + single-poll DOM layer), `dreams.js`.
 - `ui/scripts/bake-gitops-chronicle.mjs` — Fail-open CI script that refreshes the merged-PR monument seed before bundling.
 - `ui/test/` — Node built-in test runner (`node --test test/*.test.mjs`), including `hash-parity.json` / `gen-hash-parity.mjs`.
 - `ui/renderer/` — **Generated** `wasm-bindgen` output from `renderer/` (`worm_renderer.js`, `worm_renderer_bg.wasm`). Do not hand-edit.

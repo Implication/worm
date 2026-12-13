@@ -6,3 +6,5 @@ __pycache__/
 train/corpus/
 # worm#129: perf baseline harness output (any depth) — never commit.
 perf-out/
+# worm#123: ambient-HUD e2e harness output (captures + manifest) — never commit.
+ambient-out/
