@@ -14,9 +14,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createWormScrapeDriver,
-  SCRAPE_CHANCE, SCRAPE_COOLDOWN, SCRAPE_AMOUNT, SCRAPE_TRACK_CAP,
+  createWormScrapeDriver, isLargeStructure,
+  SCRAPE_CHANCE, SCRAPE_COOLDOWN, SCRAPE_AMOUNT, SCRAPE_LARGE_AMOUNT, SCRAPE_TRACK_CAP,
 } from "../src/worm-scrapes.js";
+import { createResidents, stepResidents, WORM_ALARM_RADIUS } from "../src/residents.js";
 import {
   createWorldLedger, makeMutation, resolveSlotState, DAMAGE_MAX,
 } from "../src/world-ledger.js";
@@ -328,6 +329,64 @@ test("the cooldown tracker stays bounded (LRU eviction past the cap)", () => {
 test("tuning constants stay inside the issue's contract", () => {
   assert.ok(SCRAPE_CHANCE > 0 && SCRAPE_CHANCE < 1, "occasional, not constant");
   assert.ok(SCRAPE_COOLDOWN >= 30, "a real cooldown — the map cannot be flattened by loitering");
-  assert.equal(SCRAPE_AMOUNT, 1, "the lane only ever writes bounded amount-1 chips");
+  assert.equal(SCRAPE_AMOUNT, 1, "normal structures take bounded amount-1 chips");
+  assert.equal(SCRAPE_LARGE_AMOUNT, 2, "larger structures can occasionally take heavier amount-2 blows");
   assert.ok(SCRAPE_TRACK_CAP > 0);
+});
+
+test("larger structures take occasional heavy hits; authored towers emit visual hits without ledger writes", () => {
+  const slots = allStructureSlots(SEED, CYBER, 8);
+  const large = slots.find((s) => isLargeStructure(s.plan));
+  assert.ok(large, "CYBER has procedural larger structures");
+  const led = recordingLedger();
+  const driver = createWormScrapeDriver({ ledger: led });
+  const cell = insideCell(large.plan);
+  // Forced punch-through on a large structure delivers the heavier blow and hit payload.
+  const res = driver.step({ seed: SEED, arch: CYBER, head: cell, moved: true, force: true });
+  assert.equal(res.appended, 1);
+  assert.ok(res.hit && res.hit.large === true && res.hit.authored === false);
+  assert.equal(res.hit.amount, SCRAPE_LARGE_AMOUNT);
+  assert.equal(damagesOf(led)[0].data.amount, SCRAPE_LARGE_AMOUNT);
+
+  // Authored downtown core: still zero ledger writes, but emits a visual/alarm hit.
+  let placedCell = null;
+  for (let y = -25; y <= 25 && !placedCell; y++) {
+    for (let x = -25; x <= 25; x++) {
+      if (placedAt(CYBER, x, y)) { placedCell = { x, y }; break; }
+    }
+  }
+  assert.ok(placedCell);
+  const authLed = recordingLedger();
+  const authDriver = createWormScrapeDriver({ ledger: authLed });
+  let authHit = null;
+  for (let i = 0; i < 200 && !authHit; i++) {
+    const r = authDriver.step({ seed: SEED, arch: CYBER, head: placedCell, moved: true });
+    if (r.hit) authHit = r.hit;
+  }
+  assert.equal(authLed.appends.length, 0, "authored core never mutates ledger");
+  assert.ok(authHit && authHit.authored === true && authHit.large === true && authHit.amount === 0,
+    "authored core still emits a visual/alarm hit payload");
+});
+
+test("nearby residents panic and emit a concern milestone when the worm damages a building", () => {
+  const res = createResidents({ seed: SEED, themeId: "CYBER", focus: { x: 0, y: 0 } });
+  const hero = res.residents.find((r) => r.archetype === "HERO");
+  assert.ok(hero, "HERO resident exists");
+  const hitPos = { x: hero.pos.x + 2, y: hero.pos.y, large: true, authored: false };
+  const milestones = stepResidents(res, {
+    seed: SEED, themeId: "CYBER", weather: "CLEAR", arch: CYBER, wormHit: hitPos,
+  });
+  assert.equal(hero.mood, "ALARMED", "nearby sheltering resident becomes ALARMED");
+  assert.ok(milestones.some((m) => m.archetype === "HERO" && m.milestone === "SHELTERED" && /worm/i.test(m.detail)),
+    "emits a concern milestone mentioning the worm");
+
+  // A distant hit outside WORM_ALARM_RADIUS does not alarm a calm resident.
+  const res2 = createResidents({ seed: SEED, themeId: "CYBER", focus: { x: 0, y: 0 } });
+  const hero2 = res2.residents.find((r) => r.archetype === "HERO");
+  const farHit = { x: hero2.pos.x + WORM_ALARM_RADIUS + 20, y: hero2.pos.y, large: true, authored: false };
+  const farMs = stepResidents(res2, {
+    seed: SEED, themeId: "CYBER", weather: "CLEAR", arch: CYBER, wormHit: farHit,
+  });
+  assert.notEqual(hero2.mood, "ALARMED");
+  assert.equal(farMs.filter((m) => /worm/i.test(m.detail)).length, 0);
 });

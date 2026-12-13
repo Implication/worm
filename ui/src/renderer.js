@@ -5597,6 +5597,11 @@ import { createStoryFollow } from './story-follow.js';
         // worm#218 voxel debris probe: pool census, active weather profile,
         // damage-lane writes and the deterministic state digest.
         debrisDebug: () => debrisRig.debug(),
+        // worm#204 × worm#218: spawn a visible voxel debris + spark burst
+        // where the main worm grazed/damaged a building in sandbox mode.
+        wormImpact: (gx, height, gz, large) => {
+          if (debrisRig) debrisRig.wormImpact(gx + 0.5 - cx, height, gz + 0.5 - cz, !!large);
+        },
         // Live tuner + post-processing surface (worm#60 ?tune=1 / Shift+G).
         applyTune, getTune,
         postfxDebug: () => postfx.debug(),

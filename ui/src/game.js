@@ -52,6 +52,7 @@ const SPECIES_PREF_KEY = "worm-species";
 // cast reads as incomplete floating voxel boxes until its visuals/behavior
 // are reworked, so it never clutters the default world or Observe mode.
 const RESIDENTS_PREF_KEY = "worm-residents";
+const PHASE_PREF_KEY = "worm-phase-through";
 
 const game = {
   worm: [],
@@ -172,6 +173,11 @@ const game = {
   ecoEnabled: loadEcoPref(),
   dreamsEnabled: loadDreamsPref(),
   residentsEnabled: loadResidentsPref(),
+  // Sandbox building phase-through toggle (worm#204): default ON so dense
+  // worlds stay fluid while occasionally scraping/damaging structures; OFF
+  // makes the worm steer around solid buildings and only punch through if
+  // boxed in (never gets permanently stuck or instant-dies).
+  phaseThrough: loadPhasePref(),
   speciesOverride: loadSpeciesPref(),
   // World Director (worm#108): the autonomous world-evolution clock — built
   // below against the persistent ledger + chronicle (same pattern as
@@ -774,6 +780,14 @@ function loadResidentsPref() {
 function saveResidentsPref(on) {
   try { localStorage.setItem(storageKey(RESIDENTS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
 }
+// Building phase-through defaults ON (worm#204): only an explicit stored "0"
+// switches to solid steer-around / punch-through mode.
+function loadPhasePref() {
+  try { return localStorage.getItem(storageKey(PHASE_PREF_KEY)) !== "0"; } catch { return true; }
+}
+function savePhasePref(on) {
+  try { localStorage.setItem(storageKey(PHASE_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+}
 function loadSpeciesPref() {
   try {
     const id = localStorage.getItem(storageKey(SPECIES_PREF_KEY));
@@ -831,6 +845,18 @@ function setResidentsEnabled(on) {
   } else {
     game.residents = null;
   }
+  return { on: next };
+}
+
+/** Toggle sandbox building phase-through (worm#204; persisted, DEFAULT ON).
+ *  On: worm phases through structures and occasionally scrapes/damages them.
+ *  Off: worm steers around solid buildings and only punches through (with a
+ *  forced scrape) if boxed in — middle ground that never gets stuck. */
+function setPhaseThrough(on) {
+  const next = !!on;
+  if (game.phaseThrough === next) return { on: next };
+  game.phaseThrough = next;
+  savePhasePref(next);
   return { on: next };
 }
 
@@ -1408,6 +1434,34 @@ function stepGame() {
 
   // worm#204: did the head actually move this tick? Both movement paths
   // report it — the contact lane below keys off it (fail-closed).
+  // Sandbox solid-building deflection (worm#204): when phaseThrough is OFF,
+  // try steering around a solid building cell into a non-lethal, open
+  // perpendicular cell (preferring the one closer to food). If boxed in on
+  // both sides, fall back to punching through with a forced scrape so the
+  // worm never gets permanently stuck in dense CYBER canyons.
+  let forcedPunchThrough = false;
+  if (game.sandbox && !game.phaseThrough && game.worm.length) {
+    const head = game.worm[0];
+    const ahead = sim.nextPos(game, config, head, game.dirIdx);
+    if (isPhaseable(ahead)) {
+      const left = (game.dirIdx + 3) & 3;
+      const right = (game.dirIdx + 1) & 3;
+      const food = sim.nearestFood(game, head);
+      let bestDir = -1, bestScore = Infinity;
+      for (const cand of [left, right]) {
+        const p = sim.nextPos(game, config, head, cand);
+        if (sim.isLethal(game, config, p) || isPhaseable(p)) continue;
+        const dist = food ? Math.abs(p.x - food.x) + Math.abs(p.y - food.y) : 0;
+        if (dist < bestScore) { bestScore = dist; bestDir = cand; }
+      }
+      if (bestDir !== -1) {
+        game.dirIdx = bestDir;
+      } else {
+        forcedPunchThrough = true;
+      }
+    }
+  }
+
   let movedThisTick = false;
 
   if (game.llmDrive || game.endless) {
@@ -1491,13 +1545,21 @@ function stepGame() {
   // changes terrain solidity (world-ledger.js floors at 1 tier / 60% height),
   // so sensors, collision and food placement — and therefore replay
   // determinism — read exactly the same world with or without chips.
+  let wormHit = null;
   if (game.sandbox && game.wormScrapes && movedThisTick && game.worm.length) {
-    game.wormScrapes.step({
+    const scrapeRes = game.wormScrapes.step({
       seed: game.seed,
       arch: game.arch,
       head: game.worm[0],
       moved: true,
+      force: forcedPunchThrough,
     });
+    if (scrapeRes && scrapeRes.hit) {
+      wormHit = scrapeRes.hit;
+      if (rendererMode === "3d" && voxel3D && typeof voxel3D.wormImpact === "function") {
+        voxel3D.wormImpact(wormHit.x, wormHit.height, wormHit.y, wormHit.large);
+      }
+    }
   }
 
   // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
@@ -1529,6 +1591,7 @@ function stepGame() {
       weather: game.env.weather,
       arch: game.arch,
       ledger: game.ledger,
+      wormHit,
     }));
   }
 }
@@ -1716,7 +1779,7 @@ newWorldSchedule();
 
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
-  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, llmStepInterval,
+  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval,
   // worm#108: World Director control seams (main.js debug hooks + headless
   // probes): force one proposal, reset the clock, toggle the lane.
   forceDirector, resetDirector, setDirectorEnabled,

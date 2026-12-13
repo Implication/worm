@@ -43,8 +43,22 @@ import { defaultArchitecture, placedAt } from "./architecture.js";
 export const SCRAPE_CHANCE = 0.15;
 /** Ticks between chips on the SAME slot (loiter/through-traffic bound). */
 export const SCRAPE_COOLDOWN = 120;
-/** Chip size — the lane only ever writes amount 1 (bounded chip damage). */
+/** Chip size — normal structures take 1; larger structures can take 2. */
 export const SCRAPE_AMOUNT = 1;
+/** Heavier chip amount occasionally applied to larger structures (tiers>=3 / h>=5). */
+export const SCRAPE_LARGE_AMOUNT = 2;
+/** Thresholds that qualify a building as a "larger structure". */
+export const LARGE_HEIGHT_MIN = 5;
+export const LARGE_TIERS_MIN = 3;
+export const LARGE_AREA_MIN = 12;
+
+/** True when a structure profile counts as a larger tower/building. */
+export function isLargeStructure(p) {
+  if (!p) return false;
+  return (p.height >= LARGE_HEIGHT_MIN)
+    || (p.tiers >= LARGE_TIERS_MIN)
+    || ((p.fw || 0) * (p.fh || 0) >= LARGE_AREA_MIN);
+}
 /** Hash salt — independent of every other seeded subsystem's stream. */
 export const SCRAPE_SALT = 0x51c7a4d3;
 /** Fixed hash cell for the per-tick roll (the tick is the varying input). */
@@ -65,6 +79,20 @@ export const SCRAPE_TRACK_CAP = 64;
  * @property {{x: number, y: number} | null} [head] the main worm's head cell
  * @property {boolean} [moved] did the head actually move this tick — a held
  *   worm never grinds a building (fail-closed: falsy ⇒ no draw at all)
+ * @property {boolean} [force] bypasses the probability roll (used when boxed-in
+ *   worm punches through a solid building with phaseThrough off)
+ */
+
+/**
+ * @typedef {object} WormHitEvent
+ * @property {number} x head cell x
+ * @property {number} y head cell y
+ * @property {number} sx ledger slot x
+ * @property {number} sy ledger slot y
+ * @property {number} height structure height at contact
+ * @property {number} amount ledger DAMAGE amount written (0 for authored downtown visual graze)
+ * @property {boolean} large true when the hit structure is a larger tower/building
+ * @property {boolean} authored true when grazing an authored downtown placement (visual/alarm only)
  */
 
 /**
@@ -74,6 +102,7 @@ export const SCRAPE_TRACK_CAP = 64;
  *   lane only ever writes one bounded mutation)
  * @property {number} holds ticks where the draw fired but the per-slot
  *   cooldown held it (observability: the bound working, not a silent skip)
+ * @property {WormHitEvent | null} hit contact payload for debris bursts + resident alarm
  */
 
 /**
@@ -117,7 +146,7 @@ export function createWormScrapeDriver(opts = {}) {
    * @returns {ScrapeStepResult}
    */
   function step(ctx) {
-    const result = /** @type {ScrapeStepResult} */ ({ appended: 0, damaged: 0, holds: 0 });
+    const result = /** @type {ScrapeStepResult} */ ({ appended: 0, damaged: 0, holds: 0, hit: null });
     if (!ledger || !ctx) return result;
     resync(Number.isFinite(Number(ctx.seed)) ? (ctx.seed | 0) : 0);
     tick++;
@@ -127,10 +156,35 @@ export function createWormScrapeDriver(opts = {}) {
     if (!head || !Number.isFinite(head.x) || !Number.isFinite(head.y)) return result;
     const a = ctx.arch || defaultArchitecture();
     const S = a.slot;
-    // Authored downtown cores stay immune (placedAt wins the read; the fold
-    // never touches them either — the lane simply never writes for them).
-    if (placedAt(a, head.x, head.y)) return result;
     const sx = Math.floor(head.x / S), sy = Math.floor(head.y / S);
+    const k = key(sx, sy);
+
+    // Authored downtown cores stay ledger-immune (placedAt wins the fold),
+    // but grazing one can still fire a visual rubble/spark hit + resident
+    // alarm so massive downtown towers visibly react when brushed.
+    const authored = placedAt(a, head.x, head.y);
+    if (authored) {
+      const roll = hashCell((seed | 0) ^ SCRAPE_SALT, tick, SCRAPE_ROLL_CELL) / 4294967296;
+      if (roll >= SCRAPE_CHANCE) return result;
+      const last = lastHit.get(k);
+      if (last !== undefined && tick - last < SCRAPE_COOLDOWN) {
+        result.holds++;
+        return result;
+      }
+      lastHit.set(k, tick);
+      while (lastHit.size > SCRAPE_TRACK_CAP) {
+        const oldest = lastHit.keys().next().value;
+        if (oldest === undefined) break;
+        lastHit.delete(oldest);
+      }
+      result.hit = {
+        x: head.x, y: head.y, sx, sy,
+        height: Number.isFinite(authored.height) ? authored.height : 8,
+        amount: 0, large: true, authored: true,
+      };
+      return result;
+    }
+
     const st = ledger.slotState(seed | 0, a, sx, sy);
     if (!st || !st.structure) return result; // empty slot: nothing to interact with
     const p = st.structure;
@@ -144,18 +198,26 @@ export function createWormScrapeDriver(opts = {}) {
     // Seeded draw: (seed, tick) hash over [0, 1) — reproducible per step
     // sequence, independent of every other subsystem's stream.
     const roll = hashCell((seed | 0) ^ SCRAPE_SALT, tick, SCRAPE_ROLL_CELL) / 4294967296;
-    if (roll >= SCRAPE_CHANCE) return result;
-    const k = key(sx, sy);
+    if (!ctx.force && roll >= SCRAPE_CHANCE) return result;
     const last = lastHit.get(k);
     if (last !== undefined && tick - last < SCRAPE_COOLDOWN) {
       result.holds++; // the bound working: draw fired, cooldown held it
       return result;
     }
-    const m = ledger.append("DAMAGE", sx, sy, { amount: SCRAPE_AMOUNT }, { seed: seed | 0, t: tick });
+    const large = isLargeStructure(p);
+    // Larger structures occasionally take a heavier 2-tier structural blow
+    // (still floored by world-ledger at 1 tier / 60% height — solidity intact).
+    const amount = large && (ctx.force || roll < SCRAPE_CHANCE * 0.45) ? SCRAPE_LARGE_AMOUNT : SCRAPE_AMOUNT;
+    const m = ledger.append("DAMAGE", sx, sy, { amount }, { seed: seed | 0, t: tick });
     if (!m) return result; // ledger rejected it (fail-soft) — stay quiet
     damaged++;
     result.appended = 1;
     result.damaged = 1;
+    result.hit = {
+      x: head.x, y: head.y, sx, sy,
+      height: Number.isFinite(p.height) ? p.height : 2,
+      amount, large, authored: false,
+    };
     lastHit.set(k, tick);
     // Cooldown-map bound: evict oldest-touched slots past the cap (their
     // ledger entries persist until the ledger's own capacity evicts them).
