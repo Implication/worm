@@ -294,6 +294,12 @@ export const MAX_MILESTONES_PER_STEP = 4;
 /** Weather that sends sheltering residents home (theme-resolved first).
  *  worm#202: blizzards shelter too — a SNOWSTORM front is major weather. */
 export const SHELTER_WEATHER = Object.freeze({ HURRICANE: true, STORM: true, SNOWSTORM: true });
+/** Chebyshev radius within which a worm building hit alarms nearby residents (worm#204). */
+export const WORM_ALARM_RADIUS = 24;
+/** Ticks a resident stays alarmed / scurries for cover after a nearby worm hit. */
+export const WORM_PANIC_TICKS = 75;
+/** Per-resident cooldown (ticks) between worm-alarm feed milestones. */
+export const WORM_ALARM_COOLDOWN = 120;
 
 // ---------------------------------------------------------------------------
 // Deterministic RNG (mulberry32 — same pattern as ecosystem.js)
@@ -549,7 +555,8 @@ function stepToward(r, rng) {
  * @param {Record<string, any>} res  driver from createResidents
  * @param {{ seed?: number, themeId?: string, weather?: string,
  *           arch?: object, ledger?: { list?: () => any[], slotState?: Function } | null,
- *           focus?: {x:number,y:number} | null }} ctx
+ *           focus?: {x:number,y:number} | null,
+ *           wormHit?: { x: number, y: number, large?: boolean, authored?: boolean } | null }} ctx
  * @returns {{ residentId: number, name: string, archetype: string, milestone: string, x: number, y: number, detail: string }[]}
  */
 export function stepResidents(res, ctx = {}) {
@@ -588,9 +595,35 @@ export function stepResidents(res, ctx = {}) {
   }
 
   const milestones = [];
+  const wormHit = ctx.wormHit && Number.isFinite(ctx.wormHit.x) && Number.isFinite(ctx.wormHit.y)
+    ? ctx.wormHit : null;
+
   for (const r of res.residents) {
     const def = ARCHETYPE_REGISTRY[r.archetype] || ARCHETYPE_REGISTRY.HERO;
     let arrivedKind = null;
+
+    // -- worm building-contact alarm (worm#204): nearby residents panic /
+    //    show concern when the main worm scrapes or damages a building.
+    if (wormHit && Math.max(Math.abs(r.pos.x - wormHit.x), Math.abs(r.pos.y - wormHit.y)) <= WORM_ALARM_RADIUS) {
+      const lastAlarm = Number.isFinite(r.lastWormAlarmTick) ? r.lastWormAlarmTick : -WORM_ALARM_COOLDOWN;
+      if (def.shelter) {
+        r.mood = "ALARMED";
+        r.moodTicks = WORM_PANIC_TICKS;
+        r.panicTicks = WORM_PANIC_TICKS;
+        if (res.tick - lastAlarm >= WORM_ALARM_COOLDOWN) {
+          r.lastWormAlarmTick = res.tick;
+          const detail = wormHit.large
+            ? "scrambles for cover as the worm damages a nearby tower"
+            : "flinches as the worm scrapes a nearby building";
+          milestones.push(milestone(r, "SHELTERED", detail));
+        }
+      } else {
+        // ANOMALY doesn't shelter — watches the worm's destruction with fascination.
+        r.mood = "CURIOUS";
+        r.moodTicks = WORM_PANIC_TICKS;
+      }
+    }
+    if (r.panicTicks > 0) r.panicTicks--;
 
     // -- movement cadence (species speedMul, fractional accumulator) --------
     r.acc += r.speedMul;
@@ -601,17 +634,19 @@ export function stepResidents(res, ctx = {}) {
       if (arrivedKind) break; // one milestone event per tick per resident (cap below)
     }
 
-    // -- mood (derived, deterministic; DELIGHTED decays via moodTicks) -----
-    if (r.state === "SHELTER") r.mood = "ALARMED";
+    // -- mood (derived, deterministic; timed moods decay via moodTicks) -----
+    if (r.state === "SHELTER" || r.panicTicks > 0) r.mood = "ALARMED";
     else if (r.state === "INVESTIGATE" || r.state === "VISIT") r.mood = "CURIOUS";
-    else if (r.mood !== "DELIGHTED") r.mood = "CALM";
+    else if (r.moodTicks <= 0) r.mood = "CALM";
     if (shelterWeather && !def.shelter) {
       r.mood = "DELIGHTED"; // the ANOMALY's favourite weather
       r.moodTicks = 60;     // refreshes while the storm lasts, decays ~1 s after
     }
     if (r.moodTicks > 0) {
       r.moodTicks--;
-      if (r.moodTicks === 0 && r.mood === "DELIGHTED") r.mood = "CALM";
+      if (r.moodTicks === 0 && (r.mood === "DELIGHTED" || r.mood === "ALARMED" || r.mood === "CURIOUS")) {
+        r.mood = "CALM";
+      }
     }
   }
 
@@ -668,6 +703,22 @@ function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, 
     r.targetKind = null;
   }
   if (r.state === "SHELTER") r.state = "IDLE";
+
+  // 1b) WORM PANIC — brief scurry home when the main worm damages a nearby
+  //     building (worm#204); expires automatically when panicTicks reaches 0.
+  if (r.panicTicks > 0 && def.shelter) {
+    r.state = "SHELTER";
+    r.mood = "ALARMED";
+    if (!atHome) {
+      r.target = { x: r.home.x, y: r.home.y };
+      r.targetKind = "home";
+      stepToward(r, rng);
+    } else {
+      r.target = null;
+      r.targetKind = null;
+    }
+    return null;
+  }
 
   // 2) INVESTIGATE — a newly constructed building within the archetype's
   //    nosy radius, not yet investigated by THIS resident.

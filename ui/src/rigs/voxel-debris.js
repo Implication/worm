@@ -238,6 +238,25 @@ export function createVoxelDebrisRig(THREE, ctx) {
     }
   }
 
+  // ---- public: worm building-contact burst (worm#204 × worm#218) ------------
+  function wormImpact(wx, height, wz, large = false) {
+    if (!game.sandbox || reducedMotion()) return;
+    const col = chunkColor();
+    const y = Math.max(0.4, Math.min(height, 1.4));
+    const n = physics.spawnBurst(wx, y, wz, large ? 10 : 6, {
+      speedMin: large ? 1.8 : 1.2, speedMax: large ? 4.2 : 2.8,
+      upMin: large ? 3.2 : 2.2, upMax: large ? 6.4 : 4.4,
+      sizeMin: large ? 0.30 : 0.22, sizeMax: large ? 0.56 : 0.40,
+      lifeMin: 1.8, lifeMax: 3.4,
+      r: col.r, g: col.g, b: col.b, kind: DK_CHUNK,
+    });
+    stats.chunksSpawned += n;
+    if (spark) {
+      const pal = palette();
+      spark(wx, y + 0.2, wz, pal.head != null ? pal.head : "#ffd27a", large ? 7 : 4, large ? 1.25 : 0.9);
+    }
+  }
+
   // ---- public: meteor impact hook (wired from weatherfx's landing seam) -----
   function meteorImpact(wx, wz) {
     if (!game.sandbox || reducedMotion()) return;
@@ -328,5 +347,5 @@ export function createVoxelDebrisRig(THREE, ctx) {
     mat.dispose();
   }
 
-  return { update, reset: hardReset, meteorImpact, debug, dispose, physics, lane, mats: [mat], mesh };
+  return { update, reset: hardReset, meteorImpact, wormImpact, debug, dispose, physics, lane, mats: [mat], mesh };
 }

@@ -5,7 +5,7 @@ import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, forceDirector, resetDirector, setDirectorEnabled } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
@@ -928,6 +928,8 @@ function syncNpcControls() {
   // visuals are reworked. Independent of the Ecosystem toggle.
   const residentsBtn = document.getElementById("btn-residents");
   if (residentsBtn) residentsBtn.textContent = `Residents: ${game.residentsEnabled ? "On" : "Off"}`;
+  const phaseBtn = document.getElementById("btn-phase");
+  if (phaseBtn) phaseBtn.textContent = `Building Phase: ${game.phaseThrough ? "On" : "Off"}`;
   updateEcoStats();
 }
 function syncDirectorControls() {
@@ -1044,6 +1046,14 @@ document.getElementById("btn-residents")?.addEventListener("click", () => {
   showToast(r.on
     ? "Residents on — the named cast moves in (sandbox only)"
     : "Residents off — the named cast has left the world");
+  sfx.play("ui");
+  syncEcoControls();
+});
+document.getElementById("btn-phase")?.addEventListener("click", () => {
+  const r = setPhaseThrough(!game.phaseThrough);
+  showToast(r.on
+    ? "Building Phase on — worm phases through and occasionally scrapes structures"
+    : "Building Phase off — worm steers around buildings (punches through if boxed in)");
   sfx.play("ui");
   syncEcoControls();
 });
@@ -1364,6 +1374,15 @@ window.__directorSpeed = (mult) => {
   return { speed: game.directorSpeed };
 };
 window.__directorReset = () => resetDirector();
+
+// Worm contact lane hook (worm#204): read-only scrape-lane snapshot — lane
+// tick, cumulative chips, tracked cooldown slots, tuning bounds.
+window.__wormScrapes = () => (game.wormScrapes ? { ...game.wormScrapes.snapshot(), phaseThrough: game.phaseThrough } : null);
+window.__phaseThroughToggle = (on) => {
+  const r = setPhaseThrough(on === undefined ? !game.phaseThrough : !!on);
+  syncEcoControls();
+  return r;
+};
 
 // Species / brain hooks (decoupled from dreams and NPC ecosystem).
 window.__speciesSet = (id) => { const r = setSpecies(id); syncEcoControls(); return r; };

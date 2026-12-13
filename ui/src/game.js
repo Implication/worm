@@ -22,6 +22,7 @@ import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
 import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
 import { createWeatherCoatDriver } from './weather-coats.js';
+import { createWormScrapeDriver } from './worm-scrapes.js';
 import { createWorldDirector } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
@@ -51,6 +52,7 @@ const SPECIES_PREF_KEY = "worm-species";
 // cast reads as incomplete floating voxel boxes until its visuals/behavior
 // are reworked, so it never clutters the default world or Observe mode.
 const RESIDENTS_PREF_KEY = "worm-residents";
+const PHASE_PREF_KEY = "worm-phase-through";
 
 const game = {
   worm: [],
@@ -132,6 +134,12 @@ const game = {
   // them back to clean ground. Initialized right after the object (it needs
   // the ledger reference); see the init line below.
   weatherCoats: /** @type {any} */ (null),
+  // Worm contact lane (worm#204): while the main worm's head moves through a
+  // structure's footprint, a seeded, bounded, cooldown-gated draw chips the
+  // slot with a ledger DAMAGE — the worm occasionally physically interacts
+  // with the buildings it phases through. Initialized right after the object
+  // (it needs the ledger reference); see the init line below.
+  wormScrapes: /** @type {any} */ (null),
   // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
   // (bounded), baked into the HIGH_SCORE event when a new best run ends.
   trail: /** @type {{x:number, y:number}[]} */ ([]),
@@ -165,6 +173,11 @@ const game = {
   ecoEnabled: loadEcoPref(),
   dreamsEnabled: loadDreamsPref(),
   residentsEnabled: loadResidentsPref(),
+  // Sandbox building phase-through toggle (worm#204): default ON so dense
+  // worlds stay fluid while occasionally scraping/damaging structures; OFF
+  // makes the worm steer around solid buildings and only punch through if
+  // boxed in (never gets permanently stuck or instant-dies).
+  phaseThrough: loadPhasePref(),
   speciesOverride: loadSpeciesPref(),
   // World Director (worm#108): the autonomous world-evolution clock — built
   // below against the persistent ledger + chronicle (same pattern as
@@ -193,6 +206,14 @@ const game = {
 // a normal ledger mutation. Sandbox-only in practice: the ledger targets
 // streamed architecture slots (same gate as the death mutations below).
 game.weatherCoats = createWeatherCoatDriver({ ledger: game.ledger });
+
+// Worm contact lane (worm#204): built once against the persistent ledger —
+// it owns only derived state (per-slot scrape cooldowns); every mark is a
+// normal ledger DAMAGE mutation. Sandbox-only in practice: the ledger targets
+// streamed architecture slots (same gate as the weather coats above). DAMAGE
+// never changes terrain solidity, so sensors/collision/replay are untouched;
+// the World Director's REPAIR lane heals what the worm chips.
+game.wormScrapes = createWormScrapeDriver({ ledger: game.ledger });
 
 // World Director (worm#108): the autonomous evolution clock — constructs,
 // repairs, weather fronts, district maturation, with no player-death trigger.
@@ -759,6 +780,14 @@ function loadResidentsPref() {
 function saveResidentsPref(on) {
   try { localStorage.setItem(storageKey(RESIDENTS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
 }
+// Building phase-through defaults ON (worm#204): only an explicit stored "0"
+// switches to solid steer-around / punch-through mode.
+function loadPhasePref() {
+  try { return localStorage.getItem(storageKey(PHASE_PREF_KEY)) !== "0"; } catch { return true; }
+}
+function savePhasePref(on) {
+  try { localStorage.setItem(storageKey(PHASE_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+}
 function loadSpeciesPref() {
   try {
     const id = localStorage.getItem(storageKey(SPECIES_PREF_KEY));
@@ -816,6 +845,18 @@ function setResidentsEnabled(on) {
   } else {
     game.residents = null;
   }
+  return { on: next };
+}
+
+/** Toggle sandbox building phase-through (worm#204; persisted, DEFAULT ON).
+ *  On: worm phases through structures and occasionally scrapes/damages them.
+ *  Off: worm steers around solid buildings and only punches through (with a
+ *  forced scrape) if boxed in — middle ground that never gets stuck. */
+function setPhaseThrough(on) {
+  const next = !!on;
+  if (game.phaseThrough === next) return { on: next };
+  game.phaseThrough = next;
+  savePhasePref(next);
   return { on: next };
 }
 
@@ -1151,9 +1192,11 @@ function moveHead(cell) {
 // Non-endless manual play keeps the full death semantics via sim.stepWorld.
 // Telemetry (phases/holds) stays LLM-only: endless manual runs never touch
 // llmDriveStats, so the worm#72 counters keep their meaning.
+// Returns true when the head actually moved this tick (the worm#204 contact
+// lane keys off it: a held/boxed worm never grinds a building).
 function degradeLethalStep() {
   const next = nextPos(game.worm[0], game.dirIdx);
-  if (!isLethal(next)) { moveHead(next); return; }
+  if (!isLethal(next)) { moveHead(next); return true; }
   const head = game.worm[0];
   const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
   // Bounds only exist in the arena — the sandbox is an infinite world where
@@ -1164,21 +1207,23 @@ function degradeLethalStep() {
   if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
     if (game.llmDrive) game.llmDriveStats.phases += 1;
     moveHead(next);
+    return true;
   } else {
     let slid = false;
     for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
       const alt = nextPos(head, d);
       if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
     }
-    if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
+    if (slid) { return true; /* grazed rock/bounds: slid along, solidity preserved */ }
     else if (onRock && !outOfBounds) {
       // Fully boxed against stone: the boulder yields — the drive phases
       // through it rather than freeze.
       if (game.llmDrive) game.llmDriveStats.phases += 1;
       moveHead(next);
+      return true;
     } else {
       if (game.llmDrive) game.llmDriveStats.holds += 1;
-      return; // boxed against a SOLID wall: hold — never a game-over
+      return false; // boxed against a SOLID wall: hold — never a game-over
     }
   }
 }
@@ -1387,6 +1432,38 @@ function stepGame() {
   // AI auto-respawn) — worm#64's sensors read the same isLethal predicate.
   game.replay.recordTick(game.dirIdx);
 
+  // worm#204: did the head actually move this tick? Both movement paths
+  // report it — the contact lane below keys off it (fail-closed).
+  // Sandbox solid-building deflection (worm#204): when phaseThrough is OFF,
+  // try steering around a solid building cell into a non-lethal, open
+  // perpendicular cell (preferring the one closer to food). If boxed in on
+  // both sides, fall back to punching through with a forced scrape so the
+  // worm never gets permanently stuck in dense CYBER canyons.
+  let forcedPunchThrough = false;
+  if (game.sandbox && !game.phaseThrough && game.worm.length) {
+    const head = game.worm[0];
+    const ahead = sim.nextPos(game, config, head, game.dirIdx);
+    if (isPhaseable(ahead)) {
+      const left = (game.dirIdx + 3) & 3;
+      const right = (game.dirIdx + 1) & 3;
+      const food = sim.nearestFood(game, head);
+      let bestDir = -1, bestScore = Infinity;
+      for (const cand of [left, right]) {
+        const p = sim.nextPos(game, config, head, cand);
+        if (sim.isLethal(game, config, p) || isPhaseable(p)) continue;
+        const dist = food ? Math.abs(p.x - food.x) + Math.abs(p.y - food.y) : 0;
+        if (dist < bestScore) { bestScore = dist; bestDir = cand; }
+      }
+      if (bestDir !== -1) {
+        game.dirIdx = bestDir;
+      } else {
+        forcedPunchThrough = true;
+      }
+    }
+  }
+
+  let movedThisTick = false;
+
   if (game.llmDrive || game.endless) {
     // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 ----
     // Under LLM drive — and under the endless flag in ANY mode — the worm
@@ -1396,7 +1473,7 @@ function stepGame() {
     // Scribe run-end events (acceptable: there are no runs to record).
     // Manual play (no LLM, no endless) keeps the full death semantics via
     // sim.stepWorld below, unchanged.
-    degradeLethalStep();
+    movedThisTick = degradeLethalStep();
   } else {
     // Capture pre-step stats for the World Scribe run-end emitters:
     // sim.stepWorld resets the field on AI auto-respawn, so record
@@ -1408,6 +1485,7 @@ function stepGame() {
     // seeded, chronicle-aware sensors). It owns sandbox food re-homing,
     // movement collision (LETHAL domain), eating, growth and AI auto-respawn.
     const outcome = sim.stepWorld(game, config, game.dirIdx);
+    movedThisTick = outcome.moved;
 
     if (outcome.ate) {
       const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
@@ -1458,6 +1536,43 @@ function stepGame() {
     }
   }
 
+  // Worm-to-structure contact (worm#204): while the head travels through a
+  // structure's footprint, the contact lane draws a seeded, bounded,
+  // cooldown-gated chip — a ledger DAMAGE on the slot the worm is grazing,
+  // the same mutation vocabulary as the death (#106) and weather (#107/#202)
+  // lanes, so the renderer's damaged-state dimming and the Director's REPAIR
+  // lane come for free. Sandbox-only, like the lanes above. DAMAGE never
+  // changes terrain solidity (world-ledger.js floors at 1 tier / 60% height),
+  // so sensors, collision and food placement — and therefore replay
+  // determinism — read exactly the same world with or without chips.
+  let wormHit = null;
+  if (game.sandbox && game.wormScrapes && movedThisTick && game.worm.length) {
+    const scrapeRes = game.wormScrapes.step({
+      seed: game.seed,
+      arch: game.arch,
+      head: game.worm[0],
+      moved: true,
+      force: forcedPunchThrough,
+    });
+    if (scrapeRes && scrapeRes.hit) {
+      wormHit = scrapeRes.hit;
+      if (rendererMode === "3d" && voxel3D && typeof voxel3D.wormImpact === "function") {
+        voxel3D.wormImpact(wormHit.x, wormHit.height, wormHit.y, wormHit.large);
+      }
+      // Record in the Chronicle / Living World Event Feed (worm#204) with
+      // spatial coordinates so clicking focuses the camera on the building.
+      if (game.chron) {
+        game.chron.append(makeEvent("WORM_DAMAGE", wormHit.x, wormHit.y, {
+          sx: wormHit.sx,
+          sy: wormHit.sy,
+          amount: wormHit.amount,
+          large: wormHit.large,
+          authored: wormHit.authored,
+        }, { seed: game.seed }));
+      }
+    }
+  }
+
   // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
   // field — their meals are competition and telemetry, not score. onEat
   // replaces the fruit so syncFoodCount keeps the field at its (dream-scaled)
@@ -1487,6 +1602,7 @@ function stepGame() {
       weather: game.env.weather,
       arch: game.arch,
       ledger: game.ledger,
+      wormHit,
     }));
   }
 }
@@ -1674,7 +1790,7 @@ newWorldSchedule();
 
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
-  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, llmStepInterval,
+  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval,
   // worm#108: World Director control seams (main.js debug hooks + headless
   // probes): force one proposal, reset the clock, toggle the lane.
   forceDirector, resetDirector, setDirectorEnabled,
