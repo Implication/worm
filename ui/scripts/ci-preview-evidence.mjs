@@ -89,6 +89,8 @@ function parseArgs(argv) {
     spin: process.env.WORM_SPIN_BIN || "spin",
     skipNative: false,
     skipVisual: false,
+    forceVisual: process.env.WORM_EVIDENCE_FORCE_VISUAL === "1",
+    withBase: process.env.WORM_EVIDENCE_WITH_BASE === "1",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -101,6 +103,8 @@ function parseArgs(argv) {
     else if (a === "--spin") opts.spin = argv[++i];
     else if (a === "--skip-native") opts.skipNative = true;
     else if (a === "--skip-visual") opts.skipVisual = true;
+    else if (a === "--force-visual") opts.forceVisual = true;
+    else if (a === "--with-base") opts.withBase = true;
     else if (a === "--help" || a === "-h") { printUsage(); process.exit(0); }
     else throw new UsageError(`unknown argument: ${a}`);
   }
@@ -132,6 +136,8 @@ function printUsage() {
   --spin <path>        Spin CLI binary (default $WORM_SPIN_BIN or "spin" on PATH)
   --skip-native        skip the native host-test phase
   --skip-visual        skip the visual phases (native only)
+  --force-visual       run visual phases even if no UI/visual files changed
+  --with-base          also rebuild + render the base commit for advisory diff (opt-in)
   Exit: 0 clean/advisory-only, 1 hard failure (native/contract), 2 prerequisite.`);
 }
 
@@ -542,6 +548,24 @@ function curatePublish(outDir, { native, headVisual, base, summaryText, statuses
   return pub;
 }
 
+// Paths whose changes can affect browser visuals (server-only Rust / docs PRs
+// skip the Chromium SwiftShader render pass and finish in ~1 min).
+const VISUAL_PATH_RE = /^(ui\/src\/|ui\/index\.html$|ui\/legacy\.html$|ui\/rust\.html$|ui\/renderer\/|ui\/package(-lock)?\.json$|ui\/scripts\/(visual-smoke|visual-png|ci-preview-evidence)\.mjs$)/;
+
+function checkVisualPathsChanged(baseSha, headSha) {
+  if (!baseSha || !headSha) return { runVisual: true, reason: "no base/head SHA range" };
+  let r = git(["diff", "--name-only", `${baseSha}...${headSha}`]);
+  if (r.status !== 0) r = git(["diff", "--name-only", `${baseSha}..${headSha}`]);
+  if (r.status !== 0) return { runVisual: true, reason: "git diff unavailable (fail-open)" };
+  const files = r.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!files.length) return { runVisual: true, reason: "empty diff list (fail-open)" };
+  const touched = files.filter((f) => VISUAL_PATH_RE.test(f));
+  if (!touched.length) {
+    return { runVisual: false, reason: `no UI/visual files changed (${files.length} non-UI file(s) touched)` };
+  }
+  return { runVisual: true, reason: `${touched.length} UI/visual file(s) changed` };
+}
+
 // ---- Main ------------------------------------------------------------------------
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
@@ -561,6 +585,16 @@ async function main() {
   const headSubject = headSha
     ? git(["log", "-1", "--format=%s", headSha]).out.trim()
     : null;
+
+  let visualSkipReason = opts.skipVisual ? "--skip-visual" : null;
+  if (!opts.skipVisual && !opts.forceVisual && opts.baseSha && headSha) {
+    const check = checkVisualPathsChanged(opts.baseSha, headSha);
+    if (!check.runVisual) {
+      opts.skipVisual = true;
+      visualSkipReason = check.reason;
+      console.log(`visual path gate: skipping Chromium capture (${check.reason})`);
+    }
+  }
 
   let spinVersionStr = null;
   try {
@@ -638,21 +672,25 @@ async function main() {
         exitCode = cls.kind === "prerequisite" ? 2 : 1;
       }
     } else if (opts.skipVisual) {
-      console.log("phase 2/3: visual — skipped (--skip-visual)");
+      console.log(`phase 2/3: visual — skipped (${visualSkipReason || "--skip-visual"})`);
     }
 
-    // Phase 3 — base comparison (advisory; only after a clean head visual).
-    if (exitCode === 0 && !opts.skipVisual && headVisual && headVisual.exitCode === 0) {
-      console.log("phase 3/3: base comparison (advisory)");
+    // Phase 3 — base comparison (advisory; opt-in via --with-base so PR CI
+    // doesn't spend ~7 min rebuilding and re-rendering main on every push).
+    if (exitCode === 0 && !opts.skipVisual && opts.withBase && headVisual && headVisual.exitCode === 0) {
+      console.log("phase 3/3: base comparison (advisory, --with-base)");
       base = await runBaseComparison(opts, opts.out, headVisual.headRunDir, `http://127.0.0.1:${opts.headPort}`);
       statuses.base = base;
     } else {
-      console.log("phase 3/3: base comparison — skipped (head not clean or visual skipped)");
+      const skipWhy = opts.skipVisual
+        ? `visual phase skipped (${visualSkipReason || "--skip-visual"}) — comparison skipped (advisory)`
+        : !opts.withBase
+          ? "base comparison is opt-in (--with-base) to keep PR CI fast (advisory)"
+          : "head visual phase did not complete cleanly — comparison skipped (advisory)";
+      console.log(`phase 3/3: base comparison — skipped (${skipWhy})`);
       base = {
         status: "skipped",
-        reason: opts.skipVisual
-          ? "visual phase skipped (--skip-visual) — comparison skipped (advisory)"
-          : "head visual phase did not complete cleanly — comparison skipped (advisory)",
+        reason: skipWhy,
         baseSha: opts.baseSha,
       };
       statuses.base = base;
