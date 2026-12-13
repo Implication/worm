@@ -67,10 +67,11 @@ const FRONT_WEATHERS = Object.freeze(new Set([
 /** serde UPPERCASE enum: landmark::ChangeKind. */
 const CHANGE_KINDS = Object.freeze(new Set(["STAGE", "REPAIR", "RENEWAL"]));
 /**
- * serde UPPERCASE enum: landmark::PrepKind (worm#177) — the bounded prep
- * step a front queues before stage work resumes. Wire-stable UPPERCASE.
+ * serde UPPERCASE enum: landmark::PrepKind (worm#177; worm#184 adds LOAD) —
+ * the bounded prep step a front queues before stage work resumes.
+ * Wire-stable UPPERCASE.
  */
-const PREP_KINDS = Object.freeze(new Set(["THAW", "CLEAN"]));
+const PREP_KINDS = Object.freeze(new Set(["THAW", "CLEAN", "LOAD"]));
 /**
  * serde SCREAMING_SNAKE_CASE enum: landmark::OutcomeAction (worm#176) — the
  * theme-facing action keys carried by the bounded recent-outcomes ring.
@@ -109,12 +110,13 @@ const LANDMARK_OUTCOME_RING_MAX = 4;
  * @property {number} revision major-change counter (monotonic)
  * @property {{elapsed_ms: number, duration_ms: number}} hold
  * @property {{work: number, target: number, weather: string, bay: string}|null} repair worm#177: `bay` is the named affected bay the repair works in ("" on a pre-#177 blob — additive serde-default parity)
- * @property {{weather: string, kind: string, ms_done: number, target_ms: number}|null} prep worm#177: bounded prep step in flight (THAW for the SNOW family, CLEAN for ASHFALL/LAVARAIN); null when none
+ * @property {{weather: string, kind: string, ms_done: number, target_ms: number}|null} prep worm#177: bounded prep step in flight (THAW for the CYBER SNOW family, LOAD for GARDEN's snow load (worm#184), CLEAN for ASHFALL/LAVARAIN); null when none
  * @property {{id: string, weather: string, cycle: number, revision: number, bay: string, seam: string}|null} last_scar worm#177: `bay`/`seam` name the affected bay + the deterministic repair seam the durable brace sits on ("" on a pre-#177 blob)
  * @property {{id: string, kind: string, cycle: number, revision: number}|null} last_change
  * @property {{bay: string, reason: string|null, phase: string, seam: string|null}} affected worm#177: consolidated current-impact view — the affected bay, the weather driving it (null when no front is charged to the site), the phase and the durable repair seam
  * @property {string[]} bays worm#177: the site's fixed named-bay vocabulary (parity: cyber_profile().bays)
  * @property {string} renewed_module worm#177: the module renewed this cycle ("" when none) — provenance for the art leaves
+ * @property {boolean} dedication_marked worm#184 (J3): the durable festival mark on a ready GARDEN lantern dedication (PETALS observed while the dedication was under work); false on CYBER and on pre-#184 blocks (additive)
  * @property {LandmarkOutcome[]} recent_outcomes bounded outcome ring (oldest first; normalized to [] when the wire omits it — pre-#176 blocks)
  * @property {number} crew_beat derived visual beat (never gates work)
  */
@@ -248,6 +250,10 @@ export function validateLandmarkBlock(block, theme, seed) {
       seam: af.seam == null ? null : /** @type {string} */ (af.seam),
     };
   }
+  // worm#184 (J3): the durable festival mark (a ready GARDEN dedication
+  // observed under PETALS) — optional + additive (absent ⇒ false, exactly
+  // like the Rust #[serde(default)]); present ⇒ strictly boolean.
+  if (block.dedication_marked != null && typeof block.dedication_marked !== "boolean") return null;
   // worm#177: the fixed named-bay vocabulary + the renewed module — both
   // optional + additive (absent ⇒ [] / ""); present ⇒ strictly typed.
   /** @type {string[]} */
@@ -316,6 +322,7 @@ export function validateLandmarkBlock(block, theme, seed) {
     affected,
     bays,
     renewed_module: renewedModule,
+    dedication_marked: block.dedication_marked === true,
     recent_outcomes: outcomes,
     crew_beat: block.crew_beat,
   };

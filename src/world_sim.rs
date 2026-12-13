@@ -2981,11 +2981,13 @@ impl World {
                 "weather": r.weather,
                 "bay": r.bay,
             })),
-            // worm#177: bounded prep step in flight (thaw/clean) — routine
-            // overhead charged before stage work resumes; null when none.
+            // worm#177: bounded prep step in flight (thaw/clean; worm#184:
+            // GARDEN load) — routine overhead charged before stage work
+            // resumes; null when none. The kind is profile-owned: the state
+            // carries the weather, the activated profile decides the step.
             "prep": lm.prep.as_ref().map(|p| json!({
                 "weather": p.weather,
-                "kind": p.weather.prep_kind(),
+                "kind": profile.as_ref().and_then(|pr| pr.prep_for(p.weather)),
                 "ms_done": p.ms_done,
                 "target_ms": profile.as_ref().map(|p| p.prep_target_ms()).unwrap_or(0),
             })),
@@ -2997,6 +2999,11 @@ impl World {
                 "bay": s.bay,
                 "seam": s.seam,
             })),
+            // worm#184 (J3) GARDEN: the durable festival mark on a ready
+            // lantern dedication (PETALS observed while the dedication was
+            // under work). Additive; always false for CYBER. J4/J5 read it
+            // to hang the marked lanterns.
+            "dedication_marked": lm.dedication_marked,
             // worm#177: the affected bay / reason / phase / repair seam.
             "affected": {
                 "bay": affected_bay,
@@ -4308,6 +4315,171 @@ mod tests {
         assert_eq!(prep["target_ms"], serde_json::json!(30_000));
     }
 
+    /// worm#184 (J3) acceptance: the GARDEN profile activates at the existing
+    /// server selection seam — a GARDEN world carries the bounded landmark
+    /// block with the garden stage/socket vocabulary, and the unsupported
+    /// front (HURRICANE — outside the garden roster) maps to neutral project
+    /// behavior: an equal-duration trace matches the calm control exactly.
+    #[test]
+    fn garden_world_activates_the_landmark_with_neutral_unsupported_fronts() {
+        let mut calm = World::new("GARDEN", 1337, 0, 1_000);
+        let mut hw = World::new("GARDEN", 1337, 0, 1_000);
+        // Proposal-free window: the injected front is the only weather.
+        calm.living.director.next_at = u64::MAX / 2;
+        hw.living.director.next_at = u64::MAX / 2;
+        hw.living.director.front = Some(Front {
+            weather: "HURRICANE".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 2_000,
+        });
+        calm.advance_to(40 * TICK_MS);
+        hw.advance_to(40 * TICK_MS);
+
+        // The garden vocabulary rides the existing wire block (J4/J5 read
+        // this shape; stage/socket semantics published for the leaf's peers).
+        let wire = hw.landmark_wire();
+        assert_eq!(wire["profile"], serde_json::json!("GARDEN"));
+        assert_eq!(wire["site_id"], serde_json::json!("garden:1337"));
+        assert_eq!(wire["stage"]["name"], serde_json::json!("BOUGH"));
+        assert_eq!(wire["renewed_module"], serde_json::json!("SIDE_WALK"));
+        let bays = wire["bays"].as_array().expect("named sockets");
+        assert_eq!(bays.len(), 6, "the whole tree carries named sockets");
+        assert!(bays.contains(&serde_json::json!("PLANK_CROSSING")));
+        assert_eq!(wire["dedication_marked"], serde_json::json!(false));
+
+        // HURRICANE is neutral in the garden: equal-duration trace identical
+        // to the calm control — no repair, no strip, no prep, no scar.
+        let c = calm.living.landmark.as_ref().expect("calm landmark");
+        let h = hw.living.landmark.as_ref().expect("hurricane landmark");
+        assert_eq!(h.stage_work, c.stage_work, "HURRICANE maps to neutral");
+        assert_eq!(h.pieces, c.pieces);
+        assert_eq!(h.revision, c.revision);
+        assert_eq!(h.phase, landmark::Phase::Working);
+        assert!(h.prep.is_none() && h.repair.is_none() && h.last_scar.is_none());
+    }
+
+    /// worm#184 (J3) acceptance: the wire publishes the garden stage/socket
+    /// semantics for J4/J5 — the LOAD prep step (snow loads the supports),
+    /// the storm closing one exposed span (the repair names the affected
+    /// socket, the pale splice follows) and the durable dedication mark
+    /// (PETALS over a ready lantern dedication).
+    #[test]
+    fn garden_wire_publishes_load_prep_storm_spans_and_dedication_mark() {
+        // SNOW loads the supports: the bounded LOAD prep step is published
+        // (the state carries the weather; the profile decides the step).
+        let mut w = World::new("GARDEN", 1337, 0, 1_000);
+        w.living.director.next_at = u64::MAX / 2;
+        w.living.director.front = Some(Front {
+            weather: "SNOW".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 2_000,
+        });
+        w.advance_to(20 * TICK_MS);
+        let prep = w.landmark_wire()["prep"].clone();
+        assert_eq!(prep["weather"], serde_json::json!("SNOW"));
+        assert_eq!(prep["kind"], serde_json::json!("LOAD"), "snow loads the supports");
+        assert!(prep["ms_done"].as_u64().unwrap() > 0, "load step is charging");
+        assert_eq!(prep["target_ms"], serde_json::json!(30_000));
+
+        // STORM closes one exposed span: mid-crossing, the repair names
+        // PLANK_CROSSING and the cleared storm leaves the pale splice. The
+        // deep walk is per-tick (advance_to clamps at MAX_CATCHUP_TICKS);
+        // assertions are diversion-robust (work captured before the front).
+        let mut s = World::new("GARDEN", 1337, 0, 1_000);
+        s.living.director.next_at = u64::MAX / 2;
+        for t in 1..=14_000u64 {
+            s.advance_to(t * TICK_MS);
+        }
+        let lm = s.living.landmark.as_ref().expect("landmark");
+        assert_eq!(lm.stage, 3, "fixture: mid-CROSSING");
+        let work_before = lm.stage_work;
+        s.living.director.front = Some(Front {
+            weather: "STORM".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 30_000,
+        });
+        for t in 14_001..=14_500u64 {
+            s.advance_to(t * TICK_MS);
+        }
+        let mid = s.landmark_wire();
+        assert_eq!(mid["phase"], serde_json::json!("REPAIRING"));
+        assert_eq!(mid["affected"]["bay"], serde_json::json!("PLANK_CROSSING"),
+            "the storm closes the exposed span");
+        assert_eq!(mid["repair"]["bay"], serde_json::json!("PLANK_CROSSING"));
+        let mid_lm = s.living.landmark.as_ref().expect("landmark");
+        assert_eq!(mid_lm.stage_work, work_before,
+            "in-flight crossing work is frozen (never erased) during the repair");
+        for t in 14_501..=16_500u64 {
+            s.advance_to(t * TICK_MS);
+        }
+        let wire = s.landmark_wire();
+        assert_eq!(wire["last_scar"]["bay"], serde_json::json!("PLANK_CROSSING"),
+            "the cleared storm leaves the pale splice");
+        // The affected block persists (stable keys for I3/I4): it now names
+        // the scarred socket and its seam at the current (working) phase.
+        assert_eq!(wire["affected"]["bay"], serde_json::json!("PLANK_CROSSING"));
+        assert_eq!(wire["affected"]["seam"], serde_json::json!("seam:1:4"));
+        let lm = s.living.landmark.as_ref().expect("landmark");
+        assert!(lm.stage_work >= work_before, "work resumes after the repair");
+        assert_eq!(lm.phase, landmark::Phase::Working);
+
+        // PETALS marks a ready dedication: the durable festival mark rides
+        // the wire (work proceeds; the mark is never a gate).
+        let mut p = World::new("GARDEN", 1337, 0, 1_000);
+        p.living.director.next_at = u64::MAX / 2;
+        for t in 1..=24_400u64 {
+            p.advance_to(t * TICK_MS);
+        }
+        let lm = p.living.landmark.as_ref().expect("landmark");
+        assert_eq!(lm.stage, 5, "fixture: mid-DEDICATION");
+        assert!(!lm.dedication_marked, "nothing marked before PETALS");
+        p.living.director.front = Some(Front {
+            weather: "PETALS".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 30_000,
+        });
+        p.advance_to(24_402 * TICK_MS);
+        let wire = p.landmark_wire();
+        assert_eq!(wire["dedication_marked"], serde_json::json!(true),
+            "PETALS marks a ready dedication");
+        assert_eq!(wire["stage"]["name"], serde_json::json!("DEDICATION"));
+        let lm = p.living.landmark.as_ref().expect("landmark");
+        assert_eq!(lm.phase, landmark::Phase::Working, "the mark is not a gate");
+    }
+
+    /// worm#184 (J3): a pre-#184 GARDEN checkpoint (the block absent — the
+    /// profile did not exist yet) parses and genesis-freshes at the first
+    /// observed tick with the garden profile — elapsed from zero, never
+    /// backdated. (Same lazy-genesis contract as the pre-#174 CYBER blob.)
+    #[test]
+    fn garden_pre184_blob_regenises_with_the_garden_profile() {
+        let mut w = World::new("GARDEN", 42, 0, 0);
+        for t in 1..=20u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let mut blob: serde_json::Value =
+            serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+        blob["living"].as_object_mut().unwrap().remove("landmark");
+        let mut parsed = World::from_checkpoint(&blob.to_string()).unwrap();
+        assert!(parsed.living.landmark.is_none());
+        for _ in 0..5 {
+            parsed.step();
+        }
+        let lm = parsed.living.landmark.as_ref().expect("genesis at first tick");
+        assert_eq!(lm.profile, "GARDEN");
+        assert_eq!(lm.phase, landmark::Phase::Working);
+        assert_eq!(lm.stage, 0);
+        // floor(5*52/250) = 1 work unit — elapsed starts at zero.
+        assert_eq!(lm.stage_work, 1, "elapsed must start at zero (no backdating)");
+        assert_eq!(lm.pieces, 0);
+        assert_eq!(lm.revision, 0);
+        assert!(!lm.dedication_marked);
+    }
+
     /// worm#177 acceptance: ordinary building-mutation counts and the seeded
     /// RNG are unaffected by the weather→work lane. The landmark reducer takes
     /// no RNG (`advance(state, profile, elapsed, front)`) and `step_living_landmark`
@@ -4362,7 +4534,10 @@ mod tests {
     /// normally.
     #[test]
     fn unrelated_themes_carry_no_landmark() {
-        let mut g = World::new("GARDEN", 42, 0, 0);
+        // worm#184: GARDEN activated its profile at the seam; the absent-
+        // landmark contract is now proven on a theme whose leaf has not
+        // landed (VOLCANO).
+        let mut g = World::new("VOLCANO", 42, 0, 0);
         for t in 1..=800u64 {
             g.advance_to(t * TICK_MS);
         }
