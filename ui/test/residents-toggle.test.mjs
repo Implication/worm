@@ -70,22 +70,23 @@ function steps(n) {
 }
 
 // The pref is read at module init (before any toggle ran in this process).
-test("residents default to OFF when no preference is stored", () => {
+test("residents and ecosystem both default to OFF when no preference is stored", () => {
   assert.equal(store.has(RES_KEY), false, "no residents pref written yet");
-  assert.equal(game.residentsEnabled, false, "default must be off");
+  assert.equal(game.residentsEnabled, false, "residents default must be off");
+  assert.equal(game.ecoEnabled, false, "ecosystem default must be off");
 });
 
-test("default-off sandbox world: no cast, no arrival milestones", () => {
+test("default-off sandbox world: no cast, no eco worms, no arrival milestones", () => {
   reseed(SEED);
   setSandbox(true, SEED);
   assert.equal(game.sandbox, true);
   assert.equal(game.residents, null, "no resident cast while the toggle is off");
+  assert.equal(game.eco, null, "no eco worms while the eco toggle is off");
   assert.equal(residentEvents().length, 0, "no RESIDENT_MILESTONE events in the chronicle");
   steps(120);
   assert.equal(game.residents, null, "stepping never resurrects the cast while off");
+  assert.equal(game.eco, null, "stepping never resurrects eco worms while off");
   assert.equal(residentEvents().length, 0, "stepping emits no resident milestones");
-  // The eco lane is untouched by the new gate: it still defaults ON.
-  assert.ok(game.eco && game.eco.worms.length > 0, "eco worms still spawn (default on)");
 });
 
 test("enabling in sandbox casts the full deterministic roster + arrival milestones", () => {
@@ -115,6 +116,7 @@ test("enabled cast steps and emits milestones normally (no regression)", () => {
 
 test("disabling drops the cast; stepping emits zero resident events", () => {
   reseed(SEED);
+  setEcoEnabled(true);
   const before = residentEvents().length;
   const r = setResidentsEnabled(false);
   assert.equal(r.on, false);
@@ -125,6 +127,7 @@ test("disabling drops the cast; stepping emits zero resident events", () => {
   assert.equal(store.get(RES_KEY), "0", "off persisted");
   // Eco lane keeps running independently of the resident disable.
   assert.ok(game.eco && game.eco.worms.length > 0, "eco lane unaffected");
+  setEcoEnabled(false);
 });
 
 test("enabling in the arena stores the pref but spawns nothing until sandbox", () => {

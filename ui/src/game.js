@@ -473,7 +473,7 @@ function resetGame() {
 
 // (Re)create the sandbox NPC lane: the generic eco worms AND the named
 // Resident cast (worm#110). The two lanes have INDEPENDENT gates since
-// worm#198: eco rides ecoEnabled (default ON), residents ride
+// worm#198: eco rides ecoEnabled (default OFF), residents ride
 // residentsEnabled (default OFF) — residents coexist alongside the
 // ecosystem worms, never replace them, and no longer ride the eco lane.
 // Returns the arrival milestones of the fresh Resident cast (empty when the
@@ -727,18 +727,20 @@ function resetDirector() {
 
 // Toggle lane (main.js __directorToggle): session-level on/off for the
 // autonomous clock (the step gate above; no persisted preference — the
-// default is ON, like eco; dreams default OFF).
+// default is ON; eco, residents, and dreams default OFF).
 function setDirectorEnabled(on) {
   game.directorEnabled = !!on;
   return { enabled: game.directorEnabled };
 }
 
 // ---- Independent controls: species, dreams, sandbox NPC ecosystem ----------
-// Pref pattern mirrors the chronicle/clouds toggles: persisted, opt-out
-// (default ON for eco/dreams), feature-detected + quota-guarded.
+// Pref pattern mirrors the chronicle/clouds toggles: persisted, opt-in
+// (default OFF for eco/residents/dreams), feature-detected + quota-guarded.
 
+// Ecosystem extra species worms default OFF (worm#198): only an explicit
+// stored "1" enables them — missing/corrupt pref keeps the world single-worm.
 function loadEcoPref() {
-  try { return localStorage.getItem(storageKey(ECO_PREF_KEY)) !== "0"; } catch { return true; }
+  try { return localStorage.getItem(storageKey(ECO_PREF_KEY)) === "1"; } catch { return false; }
 }
 function saveEcoPref(on) {
   try { localStorage.setItem(storageKey(ECO_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
