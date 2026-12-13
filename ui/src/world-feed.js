@@ -67,6 +67,10 @@ export const FEED_META = {
   // x,y anchor is the author's position — spatial like the milestones, so a
   // click focuses the camera on who wrote it. Log/lore only: no geometry.
   WORLD_JOURNAL: { label: "World Journal", glyph: "📖", tone: "journal" },
+  // Worm-to-structure contact (worm#204): spatial record of a building
+  // crashed/damaged by the main worm so it shows in the Chronicle / Event Feed
+  // with click-to-focus. Log/lore only: terrain mutations live in the ledger.
+  WORM_DAMAGE: { label: "Worm Impact", glyph: "❖", tone: "warn" },
 };
 
 const FALLBACK_META = { label: "", glyph: "•", tone: "dim" };

@@ -42,7 +42,7 @@ import { storageKey } from "./preview-base.js";
 /** Typed milestone kinds. Adding a kind = adding it here + a footprint rule
  *  (a kind MAY omit the footprint rule — GitOps, World Director, and Resident
  *  feed kinds are read-only and stamp no terrain). */
-const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE", "WORLD_JOURNAL"];
+const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE", "WORLD_JOURNAL", "WORM_DAMAGE"];
 
 // Stable numeric salts per kind (mixing material for geometry hashes).
 const KIND_SALT = {
@@ -51,6 +51,7 @@ const KIND_SALT = {
   WORLD_BUILD: 0x574244, WORLD_REPAIR: 0x575250, WORLD_FRONT: 0x574652, WORLD_MATURE: 0x574d54,
   RESIDENT_MILESTONE: 0x524553, // "RES"
   WORLD_JOURNAL: 0x574a4c, // "WJL"
+  WORM_DAMAGE: 0x57444d, // "WDM" — worm building contact/damage (#204)
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
@@ -191,6 +192,17 @@ function sanitizeData(kind, data) {
         archetype: str(d.archetype, 16),
         text: str(d.text, 240),
         source: str(d.source, 8),
+      };
+    case "WORM_DAMAGE":
+      // Worm-to-structure contact (worm#204): spatial Chronicle / Feed record
+      // of a building damaged by the main worm (terrain mutation lives in the
+      // World Mutation Ledger).
+      return {
+        sx: clampInt(d.sx, -1e6, 1e6),
+        sy: clampInt(d.sy, -1e6, 1e6),
+        amount: clampInt(d.amount, 0, 10),
+        large: !!d.large,
+        authored: !!d.authored,
       };
     default:
       return null;
@@ -357,6 +369,9 @@ function loreFor(ev) {
       return `${d.resident || "a resident"} — ${d.detail || "lives on"}`.slice(0, 200);
     case "WORLD_JOURNAL":
       return `${d.resident || "a resident"} writes: ${d.text || "the day passes"}`.slice(0, 300);
+    case "WORM_DAMAGE":
+      return (d.large ? "worm crashed into a tower" : "worm damaged a building")
+        + (d.amount > 1 ? ` (heavy impact, -${d.amount} tiers)` : d.authored ? " (downtown graze)" : "");
     default:
       return "";
   }

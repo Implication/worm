@@ -18,6 +18,9 @@ import {
   SCRAPE_CHANCE, SCRAPE_COOLDOWN, SCRAPE_AMOUNT, SCRAPE_LARGE_AMOUNT, SCRAPE_TRACK_CAP,
 } from "../src/worm-scrapes.js";
 import { createResidents, stepResidents, WORM_ALARM_RADIUS } from "../src/residents.js";
+import { createChronicle, makeEvent, loreFor } from "../src/chronicle.js";
+import { buildFeedEntries } from "../src/world-feed.js";
+import { createWorldDirector } from "../src/world-director.js";
 import {
   createWorldLedger, makeMutation, resolveSlotState, DAMAGE_MAX,
 } from "../src/world-ledger.js";
@@ -389,4 +392,37 @@ test("nearby residents panic and emit a concern milestone when the worm damages 
   });
   assert.notEqual(hero2.mood, "ALARMED");
   assert.equal(farMs.filter((m) => /worm/i.test(m.detail)).length, 0);
+});
+
+test("worm building hits record in the Chronicle/Feed and are repaired by World Director", () => {
+  const chron = createChronicle({ storage: null });
+  const led = createWorldLedger({ storage: null });
+  const driver = createWormScrapeDriver({ ledger: led });
+  const target = findStructureSlot(SEED, CYBER);
+  assert.ok(target);
+  const cell = insideCell(target.plan);
+  const res = driver.step({ seed: SEED, arch: CYBER, head: cell, moved: true, force: true });
+  assert.equal(res.appended, 1);
+  assert.ok(res.hit);
+
+  // Chronicle records WORM_DAMAGE with spatial anchor and readable feed entry.
+  const ev = makeEvent("WORM_DAMAGE", res.hit.x, res.hit.y, {
+    sx: res.hit.sx, sy: res.hit.sy, amount: res.hit.amount, large: res.hit.large, authored: false,
+  }, { seed: SEED });
+  chron.append(ev);
+  assert.match(loreFor(ev), /worm/i);
+  const feed = buildFeedEntries(chron.events());
+  const row = feed.find((e) => e.kind === "WORM_DAMAGE");
+  assert.ok(row && row.x === res.hit.x && row.y === res.hit.y, "spatial WORM_DAMAGE feed row present");
+
+  // World Director's REPAIR lane picks up and restores the worm-damaged building.
+  const dir = createWorldDirector({ ledger: led, chron });
+  dir.force("REPAIR");
+  const out = dir.step({
+    seed: SEED, themeId: "CYBER", arch: CYBER, focus: cell,
+    weather: "CLEAR", dtTicks: 1, nowMs: 1000,
+  });
+  assert.ok(out.fired && out.fired.lane === "REPAIR", "World Director repairs worm-damaged slot");
+  assert.equal(led.slotState(SEED, CYBER, target.sx, target.sy).damaged, false,
+    "building restored to pristine after Director REPAIR");
 });

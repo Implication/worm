@@ -1559,6 +1559,17 @@ function stepGame() {
       if (rendererMode === "3d" && voxel3D && typeof voxel3D.wormImpact === "function") {
         voxel3D.wormImpact(wormHit.x, wormHit.height, wormHit.y, wormHit.large);
       }
+      // Record in the Chronicle / Living World Event Feed (worm#204) with
+      // spatial coordinates so clicking focuses the camera on the building.
+      if (game.chron) {
+        game.chron.append(makeEvent("WORM_DAMAGE", wormHit.x, wormHit.y, {
+          sx: wormHit.sx,
+          sy: wormHit.sy,
+          amount: wormHit.amount,
+          large: wormHit.large,
+          authored: wormHit.authored,
+        }, { seed: game.seed }));
+      }
     }
   }
 
