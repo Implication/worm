@@ -96,6 +96,7 @@ const clampNum = (v, lo, hi) => {
  * @property {(x: number, y: number, z: number, sx: number, sy: number, sz: number, opts?: any) => number} spawn
  * @property {(x: number, y: number, z: number, n: number, opts?: any) => number} spawnBurst
  * @property {(x: number, y: number, z: number, radius: number, power: number, opts?: any) => {affected: number, spawned: number}} blast
+ * @property {(wx: number, wz: number, opts?: any) => {surf: number, struckStructure: boolean, spawned: number, affected: number} | null} strike weather-projectile surface strike (worm#221)
  * @property {(x: number, z: number, radius: number, lift: number, swirl: number, ttl: number) => boolean} addVortex
  * @property {(dx: number, dy: number, dz: number, power: number, ttl: number) => boolean} addGust
  * @property {() => void} clearFields
@@ -265,6 +266,52 @@ export function createDebrisPhysics(opts = {}) {
       spawned = spawnBurst(x, y + 0.2, z, n, o);
     }
     return { affected, spawned };
+  }
+
+  /**
+   * Weather-strike primitive (worm#221): a destructive weather projectile
+   * (lava blob, ember cinder) lands at world (wx, wz). Samples the bound
+   * world, launches contact chunks just INSIDE the struck surface so the
+   * next step registers real structure impacts (→ the impact lane writes
+   * live DAMAGE) instead of spraying harmlessly over the roof, scatters
+   * rubble, and applies a small radial blast that relaunches nearby
+   * settled debris. Pure mechanics: which weathers strike, their colors and
+   * the strike rate are the binding's coupling (rigs/voxel-debris.js).
+   * @param {number} wx world x @param {number} wz world z
+   * @param {{chunks?:number, rubble?:number, blastRadius?:number, blastPower?:number,
+   *   speedMin?:number, speedMax?:number, upMin?:number, upMax?:number,
+   *   sizeMin?:number, sizeMax?:number, r?:number, g?:number, b?:number}} [o]
+   * @returns {{surf: number, struckStructure: boolean, spawned: number, affected: number} | null}
+   *   null when no world adapter is bound or the inputs are unusable.
+   */
+  function strike(wx, wz, o = {}) {
+    if (!world) return null;
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return null;
+    world.sample(wx, wz, sampleOut);
+    const ground = sampleOut.ground;
+    const top = sampleOut.top;
+    const struck = top !== null && top !== undefined;
+    // Surface height at the contact column. The rig adapter reports
+    // ground == top on structure cells; test adapters report ground =
+    // terrain and top = structure height — max() covers both.
+    const surf = struck ? Math.max(ground, top) : ground;
+    // Contact point: just inside the struck volume so the first integrated
+    // step sees py < top and emits a real impact event (IMPACT_MIN_SPEED
+    // applies); open ground gets a small hop above the surface.
+    const y = struck ? surf - 0.15 : surf + 0.12;
+    let spawned = spawnBurst(wx, y, wz, clampNum(o.chunks, 0, 16) | 0, {
+      speedMin: o.speedMin, speedMax: o.speedMax,
+      upMin: o.upMin, upMax: o.upMax,
+      sizeMin: o.sizeMin, sizeMax: o.sizeMax,
+      r: o.r, g: o.g, b: o.b, kind: DK_CHUNK,
+    });
+    spawned += spawnBurst(wx, surf + 0.04, wz, clampNum(o.rubble, 0, 16) | 0, {
+      speedMin: 0.8, speedMax: 2.2, upMin: 0.8, upMax: 2.4,
+      sizeMin: 0.06, sizeMax: 0.15,
+      r: o.r, g: o.g, b: o.b, kind: DK_RUBBLE,
+    });
+    const b = blast(wx, y, wz, o.blastRadius || 2.2, o.blastPower || 2.0);
+    return { surf, struckStructure: struck, spawned, affected: b.affected };
   }
 
   /**
@@ -523,7 +570,7 @@ export function createDebrisPhysics(opts = {}) {
   }
 
   return {
-    spawn, spawnBurst, blast, addVortex, addGust, clearFields,
+    spawn, spawnBurst, blast, strike, addVortex, addGust, clearFields,
     step, reset, snapshot, digest, validate, aliveCount, readSlot, events,
   };
 }

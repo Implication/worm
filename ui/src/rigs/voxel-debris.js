@@ -22,22 +22,47 @@ import { createDebrisPhysics, createImpactLane, DEBRIS_MAX, DK_CHUNK, DK_RUBBLE,
 import { cellAt, districtActive, towerAt } from "../sandbox.js";
 import { hashCell } from "../chronicle.js";
 import { hasArchitecture, placedAt } from "../architecture.js";
-import { THEME_PALETTES } from "../data.js";
+import { THEME_PALETTES, effectiveWeather } from "../data.js";
 import { createRng } from "../rng.js";
 
 // Destructive-weather profiles: which force fields the lane injects and how
 // many structures the onset burst tears at (mirrors the PEAK_IMPACT_* budget
 // in weather-coats.js so the visible breakage matches the ledger burst).
+//
+// worm#221 `strike` sub-profiles: how a falling projectile of that weather
+// (LAVARAIN blob, EMBERFALL cinder) transfers into the world through the
+// physics.strike primitive. Whether a weather strikes AT ALL is decided by
+// the EFFECTIVE weather entry's `strikes` flag (VOLCANO theme overrides in
+// data.js) — so the same weather id in another theme never damages through
+// this seam. STORM/HURRICANE destruction rides the vortex/gust/onset
+// fields above (already theme-agnostic L1 wiring).
 const WEATHER_PROFILES = Object.freeze({
   HURRICANE: Object.freeze({ vortexR: 10, vortexLift: 7.5, vortexSwirl: 11, gustPower: 0, onsetChunks: 5, onsetPer: 4 }),
   STORM: Object.freeze({ vortexR: 8, vortexLift: 4.0, vortexSwirl: 6.5, gustPower: 5.0, onsetChunks: 3, onsetPer: 3 }),
   SNOWSTORM: Object.freeze({ vortexR: 7, vortexLift: 2.5, vortexSwirl: 4.0, gustPower: 6.0, gustDowndraft: -2.0, onsetChunks: 4, onsetPer: 3 }),
   METEORS: Object.freeze({ blastRadius: 6.5, blastPower: 9.5, blastSpawn: 5 }),
+  // Volcanic downpour: hot blobs chip the harbor on impact + a light thermal
+  // shudder. Onset tears a small cluster when the front arrives.
+  LAVARAIN: Object.freeze({
+    gustPower: 2.2, onsetChunks: 2, onsetPer: 3,
+    strike: Object.freeze({ minInterval: 0.35, chunks: 2, rubble: 2, blastRadius: 2.2, blastPower: 2.2,
+      speedMin: 1.6, speedMax: 3.4, upMin: 2.2, upMax: 4.4, sizeMin: 0.14, sizeMax: 0.3 }),
+  }),
+  // Ember furnace: a gentle thermal column (fire-whirl lift) + cinder pops
+  // that chip structures. No onset burst — EMBERFALL is VOLCANO's baseline
+  // hint, and the calm-harbor contract says arrival must not pre-break the
+  // skyline; the damage accrues live while the front runs instead.
+  EMBERFALL: Object.freeze({
+    vortexR: 5, vortexLift: 1.6, vortexSwirl: 2.8,
+    strike: Object.freeze({ minInterval: 0.5, chunks: 1, rubble: 1, blastRadius: 1.6, blastPower: 1.2,
+      speedMin: 1.4, speedMax: 2.6, upMin: 1.6, upMax: 3.0, sizeMin: 0.1, sizeMax: 0.2 }),
+  }),
 });
 const FIELD_TTL = 0.45;          // s — refreshed every frame while weather holds
 const BLAST_COOLDOWN = 0.3;      // s between meteor blasts (rate limiter)
 const ONSET_SCAN_SLOTS = 3;      // ±slots around the focus scanned for onset
 const ONSET_SALT = 0x4d3b9a27;   // slot-ranking salt (positional variety)
+const STRIKE_SPARK = "#ff4a1f";  // molten contact flash for weather strikes
 
 /**
  * @param {any} THREE runtime-loaded three module
@@ -96,7 +121,10 @@ export function createVoxelDebrisRig(THREE, ctx) {
   let lastWeather = "";
   let lastReduced = false;
   let blastAccum = 0;
-  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0 };
+  let strikeAccum = 0;
+  let oceanAccum = 0;
+  const OCEAN_COOLDOWN = 1.6;
+  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0, strikes: 0, struckStructures: 0, oceanImpacts: 0, oceanFloods: 0 };
 
   // Reused per-frame read out (zero-allocation instance loop).
   const slotOut = { x: 0, y: 0, z: 0, size: 0, life: 0, maxLife: 0, rot: 0, r: 0, g: 0, b: 0, kind: 0, st: 0 };
@@ -128,6 +156,8 @@ export function createVoxelDebrisRig(THREE, ctx) {
     mesh.count = 0;
     lastWeather = "";
     blastAccum = 0;
+    strikeAccum = 0;
+    oceanAccum = 0;
   }
 
   // World identity resync (theme hop / world reset / sandbox flip).
@@ -281,6 +311,74 @@ export function createVoxelDebrisRig(THREE, ctx) {
     }
   }
 
+  // ---- public: weather strike hook (wired from weatherfx's landing seam) ----
+  // worm#221: a LAVARAIN blob / EMBERFALL cinder lands at world (wx, wz).
+  // Gated on the EFFECTIVE weather entry's `strikes` flag (VOLCANO-only in
+  // data.js) so the seam is theme-isolated, then rate-limited so a
+  // full-screen downpour can't machine-gun the ledger (the lane's per-slot
+  // cooldown + per-frame write cap bound writes further).
+  function weatherStrike(wx, wz) {
+    if (!game.sandbox || reducedMotion()) return false;
+    const weather = game.env.weather;
+    const w = effectiveWeather(game.env.theme, weather);
+    if (!w || !w.strikes) return false;
+    const profile = WEATHER_PROFILES[weather];
+    const s = profile && profile.strike;
+    if (!s) return false;
+    if (strikeAccum > 0) return false;
+    strikeAccum = s.minInterval;
+    const col = chunkColor();
+    const res = physics.strike(wx, wz, { ...s, r: col.r, g: col.g, b: col.b });
+    if (!res) return false;
+    stats.strikes++;
+    if (res.struckStructure) stats.struckStructures++;
+    stats.chunksSpawned += res.spawned;
+    if (spark) spark(wx, res.surf + 0.18, wz, STRIKE_SPARK, res.struckStructure ? 5 : 3, 1.0);
+    return true;
+  }
+
+  // ---- public: ocean meteor surge / coastal flooding (worm#221) -------------
+  // When a VOLCANO meteor drops into the surrounding ocean, the wave surge
+  // shifts coastal debris and applies bounded water damage/flooding (COAT
+  // "water" + DAMAGE) to up to 2 nearby built coastal structures.
+  function oceanImpact(wx, wz) {
+    if (!game.sandbox || game.env.theme !== "VOLCANO" || reducedMotion()) return false;
+    if (oceanAccum > 0) return false;
+    oceanAccum = OCEAN_COOLDOWN;
+    stats.oceanImpacts++;
+    const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
+    const col = chunkColor();
+    const r = physics.blast(wx, 0.25, wz, 5.5, 6.5, {
+      spawn: 4, speedMin: 1.4, speedMax: 3.2, upMin: 2.2, upMax: 4.8,
+      sizeMin: 0.14, sizeMax: 0.28, r: col.r, g: col.g, b: col.b, kind: DK_CHUNK,
+    });
+    stats.chunksSpawned += r.spawned;
+    if (game.ledger && typeof game.ledger.append === "function") {
+      let flooded = 0;
+      const seen = new Set();
+      for (let dz = -5; dz <= 5 && flooded < 2; dz++) {
+        for (let dx = -5; dx <= 5 && flooded < 2; dx++) {
+          const sx = gx + dx, sz = gz + dz;
+          const c = cellAt(game.seed, sx, sz, game.chron, game.env.obstacles, game.arch, game.ledger);
+          if (!c.solid || !c.struct || c.struct.authored) continue;
+          const key = `${c.struct.slotX ?? sx},${c.struct.slotZ ?? sz}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const rx = c.struct.slotX ?? sx, rz = c.struct.slotZ ?? sz;
+          game.ledger.append("COAT", rx, rz, { surface: "water", depth: 0.78 });
+          if (!c.struct.damaged) {
+            game.ledger.append("DAMAGE", rx, rz, { amount: 1 });
+            stats.writes++;
+          }
+          flooded++;
+          stats.oceanFloods++;
+        }
+      }
+    }
+    if (spark) spark(wx, 0.2, wz, "#7ca6b4", 5, 1.1);
+    return true;
+  }
+
   // ---- per-frame update -------------------------------------------------------
   function update(dt, ts) {
     resync();
@@ -291,6 +389,8 @@ export function createVoxelDebrisRig(THREE, ctx) {
     lastReduced = reduced;
     if (reduced) { mesh.count = 0; return; }
     if (blastAccum > 0) blastAccum -= dt;
+    if (strikeAccum > 0) strikeAccum -= dt;
+    if (oceanAccum > 0) oceanAccum -= dt;
 
     let eventCount = 0;
     if (game.sandbox) {
@@ -347,5 +447,5 @@ export function createVoxelDebrisRig(THREE, ctx) {
     mat.dispose();
   }
 
-  return { update, reset: hardReset, meteorImpact, wormImpact, debug, dispose, physics, lane, mats: [mat], mesh };
+  return { update, reset: hardReset, meteorImpact, wormImpact, weatherStrike, oceanImpact, debug, dispose, physics, lane, mats: [mat], mesh };
 }

@@ -223,8 +223,9 @@ test("worm#217: METEORS front survives CYBER→GARDEN→VOLCANO→CYBER with HUD
   assert.ok(game.director.snapshot().activeFront, "the front survives the hop");
   assert.equal(pillWeather(), "METEORS");
   assert.equal(selectedWeather(), "METEORS");
-  // VOLCANO gates METEORS → its EMBERFALL fallback.
-  assert.equal(themeHop("VOLCANO"), "EMBERFALL");
+  // worm#221: VOLCANO now SUPPORTS METEORS (theme-native crimson bolide) —
+  // the front stays METEORS across the hop instead of falling back.
+  assert.equal(themeHop("VOLCANO"), "METEORS");
   assert.ok(game.director.snapshot().activeFront, "still live");
   // Back to CYBER while the front is active → METEORS restored everywhere.
   assert.equal(themeHop("CYBER"), "METEORS");
