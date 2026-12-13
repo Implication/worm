@@ -1529,6 +1529,14 @@ window.onload = async () => {
   };
   window.__llmState = llmState;
   window.__wormHead = () => ({ ...game.worm[0] });
+  // worm#156 (A7 soak): expose the worm#64 benchmark seam so a headless
+  // driver can install/remove a full-replacement pilot policy (e.g. an
+  // always-straight policy that drives a deterministic arena death/reset
+  // cycle). Null by default — product behavior is unchanged when unused.
+  window.__pilotOverride = (policy) => {
+    game.pilotOverride = policy === undefined ? null : policy;
+    return game.pilotOverride === null;
+  };
   // Deterministic step pump: headless virtual time starves rAF, so probes
   // drive stepGame() synchronously instead of waiting on frames.
   window.__stepWorm = (n = 1) => { for (let i = 0; i < n; i++) stepGame(); };

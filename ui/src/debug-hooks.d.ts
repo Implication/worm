@@ -77,4 +77,8 @@ interface Window {
   // snapshot probe (state/idleMs/timerArmed/chromeHidden/counters); patch
   // { idleMs } reconfigures the window (headless e2e harness).
   __ambientHud?: (patch?: { idleMs?: number }) => any;
+  // worm#156 (A7 soak): exposes the worm#64 benchmark seam — install/remove a
+  // full-replacement pilot policy (sensors/act). Null default; product
+  // behavior unchanged when unused. Returns true when the override is null.
+  __pilotOverride?: (policy?: { sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null) => boolean;
 }
