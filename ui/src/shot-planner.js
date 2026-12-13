@@ -233,6 +233,19 @@ export function createShotPlanner(opts = {}) {
   let shotCounter = 0;
   let internalT = 0;
   let lastWallT = null;
+  // worm#124: aspect of the last emitted frame (step 8). The feedback pose is
+  // the display-space shot the renderer applied verbatim at that aspect —
+  // takeover comparisons must un-widen it at cmdAspect, not the current one
+  // (see step 6).
+  let cmdAspect = null;
+  // worm#124: the last emitted shot — the pose the renderer applied verbatim
+  // and therefore what the next frame's feedback pose reflects (plus any user
+  // delta). The takeover baseline: comparing against the NEW command instead
+  // folds the planner's own per-frame motion into the "deviation" — with a
+  // stall-clamped dt (resumeClampS = 0.25 s) and the bias easing at peak rate
+  // (maxAzSpeed × 0.25 = 0.075 rad) that alone crosses takeoverAzRad (0.05)
+  // and false-triggers a takeover on every frame gap (e.g. a resize stall).
+  let lastCmd = null;
   let attempts = 0; // stream position: schedule attempts made (draws are fixed per attempt)
   let lastEntry = null; // last activated scheduled entry (phase walk)
   let current = null; // active descriptor
@@ -1024,7 +1037,12 @@ export function createShotPlanner(opts = {}) {
     motionNow = reducedWanted ? MOTION.REDUCED : MOTION.FULL;
 
     // 3. Reduced motion: static framing only.
-    if (reduced) return reducedShot(valid, aspect);
+    if (reduced) {
+      const shot = reducedShot(valid, aspect);
+      lastCmd = shot; // applied verbatim — the next frame's feedback baseline
+      cmdAspect = aspect;
+      return shot;
+    }
 
     // 4. Ensure a current shot exists.
     if (!current) {
@@ -1084,35 +1102,49 @@ export function createShotPlanner(opts = {}) {
     }
 
     // 5. Subject integrity: a vanished/teleported subject reframes, never cuts.
+    //    worm#124: every transition here eases from the VIEWER'S ACTUAL
+    //    FRAMING — the fed-back pose (un-widened at the aspect it was
+    //    commanded at), exactly like the 4b forced reframe. currentPose()
+    //    reads the live candidate position through the entry output, so a
+    //    teleported subject or a vanished pool would otherwise seed the ease
+    //    FROM the jump itself (targetFrom = post-teleport live position) and
+    //    the "bounded" reframe would cut on its first frame. With the
+    //    worm#124 takeover baseline (lastCmd), the old accidental adopt that
+    //    masked this no longer fires on planner-side jumps, so the ease must
+    //    be genuinely anchored on the feedback pose.
+    const fbPose = () => (pose
+      ? poseToLogical(pose, cmdAspect === null ? aspect : cmdAspect)
+      : currentPose(valid));
     if (current.kind === "entry") {
       const e = current.entry;
       if (!valid.length) {
-        startFallback(currentPose(valid));
+        startFallback(fbPose());
       } else if (!hasId(valid, e.targetId)) {
         const pick = selectDeterministic(valid);
-        if (pick) startReframe(currentPose(valid), pick, valid);
-        else startFallback(currentPose(valid));
+        if (pick) startReframe(fbPose(), pick, valid);
+        else startFallback(fbPose());
       } else {
         const live = posOf(valid, e.targetId);
         if (lastTracked && lastTracked.id === e.targetId
           && Math.hypot(live.x - lastTracked.x, live.z - lastTracked.z) > D.teleportUnits) {
-          startReframe(currentPose(valid), e.targetId, valid); // teleported: same subject, new place
+          startReframe(fbPose(), e.targetId, valid); // teleported: same subject, new place
         }
         lastTracked = { id: e.targetId, x: live.x, z: live.z };
       }
     } else if (current.kind === "reframe") {
       const d = current;
       if (!valid.length) {
-        startFallback(currentPose(valid));
+        startFallback(fbPose());
       } else if (!hasId(valid, d.targetId)) {
         const pick = selectDeterministic(valid);
-        if (pick) startReframe(currentPose(valid), pick, valid);
-        else startFallback(currentPose(valid));
+        if (pick) startReframe(fbPose(), pick, valid);
+        else startFallback(fbPose());
       } else {
         const live = posOf(valid, d.targetId);
         if (d.lastLive && Math.hypot(live.x - d.lastLive.x, live.z - d.lastLive.z) > D.teleportUnits) {
-          // Teleport mid-reframe: restart the bounded ease from here.
-          const poseNow = currentPose(valid);
+          // Teleport mid-reframe: restart the bounded ease from the viewer's
+          // current framing (the feedback pose), not the jumped position.
+          const poseNow = fbPose();
           d.targetFrom = { ...poseNow.target };
           d.startT = internalT;
           d.easeDur = Math.max(D.reframeMoveS, (1.5 * Math.hypot(live.x - poseNow.target.x, live.z - poseNow.target.z)) / D.maxTargetSpeed);
@@ -1125,9 +1157,20 @@ export function createShotPlanner(opts = {}) {
     }
 
     // 6. User takeover (drag/wheel): adopt the input pose verbatim for a beat.
-    if (pose && current) {
-      const cmd = shotOf(current, valid, aspect);
-      if (deviates(cmd, pose)) startAdopt(pose, aspect);
+    if (pose && current && lastCmd) {
+      // worm#124: the baseline is lastCmd — the shot the renderer applied
+      // verbatim, so the feedback pose reflects lastCmd plus any user delta
+      // and nothing else. Comparing against the NEW command instead folded
+      // two planner-side motions into the "deviation": (a) the stall-clamped
+      // dt moves it up to maxRate × resumeClampS (az: 0.075 rad >
+      // takeoverAzRad 0.05), reading the planner's own motion as a user grab
+      // on every frame gap (e.g. a resize stall); (b) an aspect change
+      // rescales it (base × ΔwidenOf ≈ 8.8 units across the 947/759 →
+      // 1280/800 dock transition — #195 idle-hide resizes the canvas), far
+      // past takeoverDistUnits. The feedback pose (cam.*) is aspect-independent
+      // under Observe — the renderer never rewrites it on resize — so against
+      // lastCmd the plain display-space comparison is exact on both axes.
+      if (deviates(lastCmd, pose)) startAdopt(pose, cmdAspect === null ? aspect : cmdAspect);
     }
 
     // 7. Lifecycle expirations (fixed order; each transition lands in the
@@ -1151,6 +1194,8 @@ export function createShotPlanner(opts = {}) {
     if (shot.targetId !== null) {
       lastValidTarget = { x: shot.target.x, y: shot.target.y, z: shot.target.z };
     }
+    lastCmd = shot; // the takeover baseline for the next frame's feedback
+    cmdAspect = aspect; // the feedback pose will be commanded at this aspect
     return shot;
   }
 
