@@ -2936,6 +2936,27 @@ impl World {
         };
         let profile = landmark::landmark_profile_for(&self.theme);
         let stage = profile.as_ref().and_then(|p| p.stages.get(lm.stage));
+        // worm#177: consolidated "current impact" view — the affected bay,
+        // the weather driving it (reason), the phase and the repair seam —
+        // so I3/I4 read the weather→work outcome from one place. The bay is
+        // the repaired bay while repairing, else the active stage's home bay;
+        // the seam is the durable brace left by the last completed repair.
+        let affected_bay = lm
+            .repair
+            .as_ref()
+            .map(|r| r.bay.clone())
+            .unwrap_or_else(|| {
+                profile
+                    .as_ref()
+                    .map(|p| p.bay_of_stage(lm.stage).to_string())
+                    .unwrap_or_default()
+            });
+        let affected_reason: Option<landmark::FrontWeather> = lm
+            .repair
+            .as_ref()
+            .map(|r| r.weather)
+            .or_else(|| lm.prep.as_ref().map(|p| p.weather));
+        let affected_seam = lm.last_scar.as_ref().map(|s| s.seam.clone());
         json!({
             "version": lm.version,
             "profile": lm.profile,
@@ -2954,17 +2975,42 @@ impl World {
                 "elapsed_ms": lm.hold_elapsed_ms,
                 "duration_ms": profile.as_ref().map(|p| p.hold_ms).unwrap_or(0),
             },
-            "repair": lm.repair.map(|r| json!({
+            "repair": lm.repair.as_ref().map(|r| json!({
                 "work": r.work,
                 "target": profile.as_ref().map(|p| p.repair_work).unwrap_or(0),
                 "weather": r.weather,
+                "bay": r.bay,
+            })),
+            // worm#177: bounded prep step in flight (thaw/clean) — routine
+            // overhead charged before stage work resumes; null when none.
+            "prep": lm.prep.as_ref().map(|p| json!({
+                "weather": p.weather,
+                "kind": p.weather.prep_kind(),
+                "ms_done": p.ms_done,
+                "target_ms": profile.as_ref().map(|p| p.prep_target_ms()).unwrap_or(0),
             })),
             "last_scar": lm.last_scar.as_ref().map(|s| json!({
                 "id": s.id,
                 "weather": s.weather,
                 "cycle": s.cycle,
                 "revision": s.revision,
+                "bay": s.bay,
+                "seam": s.seam,
             })),
+            // worm#177: the affected bay / reason / phase / repair seam.
+            "affected": {
+                "bay": affected_bay,
+                "reason": affected_reason,
+                "phase": lm.phase,
+                "seam": affected_seam,
+            },
+            // worm#177: the named-bay vocabulary (fixed skyline envelope) and
+            // the module renewed this cycle — stable keys for I3/I4.
+            "bays": profile.as_ref().map(|p| json!(p.bays)).unwrap_or_else(|| json!([])),
+            "renewed_module": profile
+                .as_ref()
+                .map(|p| landmark::renewed_module(p, lm.cycle))
+                .unwrap_or(""),
             "last_change": lm.last_change.as_ref().map(|c| json!({
                 "id": c.id,
                 "kind": c.kind,
@@ -4063,6 +4109,120 @@ mod tests {
         assert_eq!(lm.stage_work, 0, "the interval was charged to the repair");
     }
 
+    /// worm#177 acceptance: snapshot examples for I3/I4. The consolidated
+    /// weather→work impact (affected bay / reason / phase / repair seam), the
+    /// bounded prep step, the named-bay vocabulary and the renewed module are
+    /// all published on the existing `living.landmark` block — I3/I4 read the
+    /// weather→work outcome from one place without re-deriving pacing.
+    #[test]
+    fn landmark_wire_publishes_weather_impact_for_i3_i4() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        // A storm long enough to both open and finish one repair inside the
+        // front (the active front also blocks the director from proposing).
+        w.living.director.front = Some(Front {
+            weather: "STORM".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 2_000,
+        });
+
+        // During the repair: the affected bay is the repaired bay, the reason
+        // is the driving front, the phase is REPAIRING, and no scar yet.
+        w.advance_to(100 * TICK_MS);
+        let wire = w.landmark_wire();
+        assert_eq!(wire["affected"]["bay"], serde_json::json!("CORE_WEST"));
+        assert_eq!(wire["affected"]["reason"], serde_json::json!("STORM"));
+        assert_eq!(wire["affected"]["phase"], serde_json::json!("REPAIRING"));
+        assert!(wire["affected"]["seam"].is_null(), "no completed repair yet");
+        assert_eq!(wire["repair"]["bay"], serde_json::json!("CORE_WEST"));
+        assert_eq!(wire["repair"]["weather"], serde_json::json!("STORM"));
+        assert!(wire["prep"].is_null(), "a storm opens no thaw/clean step");
+        assert!(wire["last_scar"].is_null());
+        // The named-bay vocabulary + renewed module are stable I3/I4 keys.
+        assert!(wire["bays"].as_array().is_some_and(|b| !b.is_empty()));
+        assert_eq!(wire["renewed_module"], serde_json::json!("WEST_WING"));
+
+        // After the repair completes: the durable brace names the bay + seam,
+        // and `affected.seam` mirrors it (a later visit recognises the brace).
+        // Advance in catch-up-sized chunks — a single 1_700-tick jump would be
+        // clamped to MAX_CATCHUP_TICKS and silently drop the elapsed.
+        w.advance_to(1_100 * TICK_MS); // ticks 100 → 1_100
+        w.advance_to(1_800 * TICK_MS); // ticks 1_100 → 1_800
+        let wire = w.landmark_wire();
+        assert_eq!(wire["affected"]["phase"], serde_json::json!("WORKING"));
+        assert_eq!(wire["last_scar"]["bay"], serde_json::json!("CORE_WEST"));
+        assert_eq!(wire["last_scar"]["seam"], serde_json::json!("seam:1:1"));
+        assert_eq!(wire["last_scar"]["weather"], serde_json::json!("STORM"));
+        assert_eq!(wire["affected"]["seam"], wire["last_scar"]["seam"]);
+        // The snapshot exposes the identical block.
+        let snap = w.snapshot(0, "ok");
+        assert_eq!(snap["living"]["landmark"], wire);
+
+        // The bounded prep step is published the same way: SNOW queues a thaw
+        // step charged before stage work resumes.
+        let mut ws = World::new("CYBER", 1337, 0, 1_000);
+        ws.living.director.front = Some(Front {
+            weather: "SNOW".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 2_000,
+        });
+        ws.advance_to(20 * TICK_MS); // 20 ticks = 1_040 ms of thaw charged
+        let prep = ws.landmark_wire()["prep"].clone();
+        assert_eq!(prep["weather"], serde_json::json!("SNOW"));
+        assert_eq!(prep["kind"], serde_json::json!("THAW"));
+        assert!(prep["ms_done"].as_u64().unwrap() > 0, "thaw step is charging");
+        assert_eq!(prep["target_ms"], serde_json::json!(30_000));
+    }
+
+    /// worm#177 acceptance: ordinary building-mutation counts and the seeded
+    /// RNG are unaffected by the weather→work lane. The landmark reducer takes
+    /// no RNG (`advance(state, profile, elapsed, front)`) and `step_living_landmark`
+    /// writes only `living.landmark` + `landmark_dirty` — never the ledger,
+    /// never `living.rng`. So two worlds with *different* seeds but the same
+    /// injected front schedule evolve the landmark identically; only the
+    /// `(theme, seed)` site provenance differs. (The COAT/DAMAGE weather lanes
+    /// are a separate pre-existing mechanism that does draw from `living.rng`;
+    /// they are out of scope for this leaf.)
+    #[test]
+    fn landmark_weather_evolution_is_rng_and_ledger_independent() {
+        let run = |seed: i32| {
+            let mut w = World::new("CYBER", seed, 0, 1_000);
+            w.living.director.front = Some(Front {
+                weather: "STORM".to_string(),
+                baseline: "CLEAR".to_string(),
+                starts_at: 0,
+                ends_at: 250,
+            });
+            w.advance_to(400 * TICK_MS);
+            w.living.landmark.clone().expect("landmark active")
+        };
+        let a = run(1337);
+        let b = run(9999); // a different seed ⇒ a different world RNG stream
+        // Only the site provenance differs — the seed is a naming key, never
+        // an input to the weather→work evolution.
+        assert_ne!(a.site.site_id, b.site.site_id);
+        assert_eq!(a.site.site_id, landmark::site_id("CYBER", 1337));
+        assert_eq!(b.site.site_id, landmark::site_id("CYBER", 9999));
+        // Forcing provenance equal, the full landmark states are identical:
+        // building-mutation counts (pieces / revision / stage_work), the repair
+        // in flight, the carry and the applied-front ring all evolve the same
+        // across seeds — the weather lane cannot perturb them.
+        let mut a2 = a;
+        a2.site = b.site.clone();
+        assert_eq!(a2, b, "landmark weather evolution must be RNG-independent");
+        // The reducer is a pure function: identical inputs ⇒ identical output,
+        // with no hidden RNG or state between calls.
+        let profile = landmark::landmark_profile_for("CYBER").unwrap();
+        let state = landmark::genesis(&profile, "CYBER", 1337);
+        let front = landmark::front_signal_of("STORM", 0);
+        assert_eq!(
+            landmark::advance(&state, &profile, 10_000, front),
+            landmark::advance(&state, &profile, 10_000, front),
+            "advance must be a pure function of its inputs"
+        );
+    }
+
     /// Unrelated themes stay absent: the theme-policy seam keeps the
     /// landmark out of state, checkpoint and snapshot for every theme
     /// without an activated profile, while the simulation itself runs
@@ -4211,11 +4371,11 @@ mod tests {
         w.step();
         let lm = w.living.landmark.as_ref().expect("CYBER landmark");
         assert_eq!(lm.phase, landmark::Phase::Holding);
-        assert_eq!(lm.revision, 3, "foundation + frame + fitout bumps");
+        assert_eq!(lm.revision, 5, "all five CYBER stage bumps (worm#177)");
         let o = lm.recent_outcomes.last().expect("one outcome");
         assert_eq!(o.action, landmark::OutcomeAction::SecuredHold);
-        assert_eq!(o.change_id, "chg:1:3:stage");
-        assert_eq!(o.id, "out:1:3");
+        assert_eq!(o.change_id, "chg:1:5:stage");
+        assert_eq!(o.id, "out:1:5");
         assert_eq!(o.delay_ms, 0);
     }
 
@@ -4238,6 +4398,7 @@ mod tests {
         s.repair = Some(landmark::RepairState {
             work: profile.repair_work - 1,
             weather: landmark::FrontWeather::Storm,
+            bay: profile.bay_of_stage(s.stage).to_string(),
         });
         w.living.landmark = Some(s);
         w.living.work_rotation = 1; // cast order: VILLAIN is next on duty.
@@ -4352,7 +4513,7 @@ mod tests {
         let o2 = lm.recent_outcomes.last().expect("second outcome");
         assert_eq!(o2.action, landmark::OutcomeAction::StageComplete);
         assert_eq!(o2.delay_ms, 0);
-        assert_eq!(lm.revision, 2);
+        assert_eq!(lm.revision, 3);
         assert_eq!(actor.living.landmark_delay_ticks, 0);
 
         // A new cycle re-arms the diversion (the gate is per cycle).
@@ -4401,7 +4562,7 @@ mod tests {
         let o2 = lm.recent_outcomes.last().expect("second outcome");
         assert_eq!(o2.action, landmark::OutcomeAction::StageComplete);
         assert_eq!(w.living.odd_detail_cycle, 1);
-        assert_eq!(lm.revision, 2);
+        assert_eq!(lm.revision, 3);
     }
 
     /// No credit to a sheltered/busy cast, and ordinary progress regardless:
@@ -4642,6 +4803,6 @@ mod tests {
         // Progress ran on regardless (the reducer owns it): cycle 2 after
         // the renewal.
         assert_eq!(lm.cycle, 2);
-        assert_eq!(lm.revision, 4);
+        assert_eq!(lm.revision, 6);
     }
 }

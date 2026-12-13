@@ -90,7 +90,16 @@ use serde::{Deserialize, Serialize};
 
 /// Checkpoint schema version for the landmark block (H2 will persist this).
 /// Bump on any incompatible state-shape change.
-pub const LANDMARK_VERSION: u8 = 1;
+///
+/// v2 (worm#177, epic I leaf 2): the CYBER stage list is re-cut to the
+/// stable construction stages (FOUNDATION / CORES / BRIDGE_LIFT / GLAZING /
+/// CROWN_TEST + the OCCUPIED_HOLD hold), so a persisted `stage` index no
+/// longer means what it did in v1 (and a v1 `stage_work` can exceed the new
+/// stage target — an underflow hazard). Old blobs are therefore dropped by
+/// the existing version gate in `World::from_checkpoint` (non-destructive
+/// regenesis at the next observed tick), never migrated. The state shape is
+/// otherwise additive (`prep`, scar/repair `bay`+`seam`).
+pub const LANDMARK_VERSION: u8 = 2;
 
 /// Base work rate denominator: 1 work unit per `WORK_DEN` ms. The numerator
 /// is fixed at 1 in v1 so segment delivery lands exactly on stage targets
@@ -107,6 +116,29 @@ pub const FRONT_ID_RING: usize = 8;
 /// outcomes are evicted as new ones land — the ring is a window, never an
 /// unbounded log (the feed keeps ordinary history; this never evicts it).
 pub const OUTCOME_RING: usize = 4;
+
+// ---------------------------------------------------------------------------
+// worm#177 (I2) weather-work modifiers — all bounded, all integer
+// ---------------------------------------------------------------------------
+
+/// Rate denominator multiplier for a slowed stage: while a slowing front is
+/// observed over its target stage, work delivery uses `WORK_DEN * SLOW_DEN`
+/// (RAIN over GLAZING, WETFOG over BRIDGE_LIFT — worm#177 work item 2).
+/// SLOW_DEN = 2 is exactly half rate.
+pub const SLOW_DEN: u64 = 2;
+
+/// Bounded thaw/clear step (SNOW family) or clean step (ASHFALL/LAVARAIN):
+/// `PREP_WORK * WORK_DEN` ms of elapsed charged to the step before stage
+/// work resumes, queued once per front id and never stacked. 120 units =
+/// 30 s — a visible bounded delay, a fraction of the 90 s repair.
+pub const PREP_WORK: u64 = 120;
+
+/// One unfinished panel a HURRICANE front can strip for reinstallation:
+/// at most `PANEL_WORK` work units of *in-progress* stage work (the
+/// progress inside the current unfinished piece), so completed pieces —
+/// the "completed floors" — are never un-completed. 360 units = half a
+/// piece = 90 s of base work to reinstall.
+pub const PANEL_WORK: u64 = 360;
 
 // ---------------------------------------------------------------------------
 // Weather fronts — explicit simulated input
@@ -133,11 +165,70 @@ pub enum FrontWeather {
 
 impl FrontWeather {
     /// Peak weather chips structures in `world_sim` (`is_peak_weather`:
-    /// STORM/HURRICANE/SNOWSTORM); v1's only front modifier is the peak
-    /// damage trigger.
+    /// STORM/HURRICANE/SNOWSTORM); peak fronts open the one bounded repair
+    /// that ends in a durable scar (v1 behaviour, worm#177 keeps it and
+    /// adds the affected-bay/brace publication).
     pub fn is_peak(self) -> bool {
         matches!(self, FrontWeather::Storm | FrontWeather::Hurricane | FrontWeather::Snowstorm)
     }
+
+    /// worm#177 work item 2 — the bounded prep step a front queues (once per
+    /// front id, never stacked): the SNOW family adds a thaw/clear step,
+    /// ASHFALL/LAVARAIN add a clean step after shielding exposed work.
+    /// Everything else queues no prep.
+    pub fn prep_kind(self) -> Option<PrepKind> {
+        match self {
+            FrontWeather::Snow | FrontWeather::Snowstorm => Some(PrepKind::Thaw),
+            FrontWeather::Ashfall | FrontWeather::Lavarain => Some(PrepKind::Clean),
+            _ => None,
+        }
+    }
+
+    /// worm#177 work item 2 — ASHFALL/LAVARAIN shield exposed work: while
+    /// one of these fronts is observed over a window, stage work (and any
+    /// queued prep) is held for that window. Bounded: the hold lasts only
+    /// while the front is observed (production fronts are 11–25 s; a single
+    /// advance is capped at `max_gap_ms`).
+    pub fn is_shield(self) -> bool {
+        matches!(self, FrontWeather::Ashfall | FrontWeather::Lavarain)
+    }
+
+    /// worm#177 work item 2 — the continuous rate modifier: the work
+    /// denominator multiplier while this front is observed over
+    /// `stage_name`. 1 = base rate. CYBER stage vocabulary (the only
+    /// activated profile): RAIN slows GLAZING, WETFOG puts BRIDGE_LIFT
+    /// lifting on a guide line (both exactly half rate).
+    pub fn rate_den_over(self, stage_name: &str) -> u64 {
+        match (self, stage_name) {
+            (FrontWeather::Rain, "GLAZING") => SLOW_DEN,
+            (FrontWeather::Wetfog, "BRIDGE_LIFT") => SLOW_DEN,
+            _ => 1,
+        }
+    }
+
+    /// worm#177 work item 2 — WETFOG puts lifting on a guide line: the
+    /// presentation mode published alongside the (halved) lift rate.
+    pub fn guides_lift_over(self, stage_name: &str) -> bool {
+        self == FrontWeather::Wetfog && stage_name == "BRIDGE_LIFT"
+    }
+
+    /// worm#177 work item 2 — HURRICANE can strip one unfinished panel for
+    /// reinstallation (the only stripping front; capped at [`PANEL_WORK`]
+    /// and never below the last completed-piece boundary).
+    pub fn strips_panel(self) -> bool {
+        self == FrontWeather::Hurricane
+    }
+}
+
+/// The bounded prep step a front queues before stage work resumes
+/// (worm#177 work item 2). Wire-stable UPPERCASE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum PrepKind {
+    /// SNOW family: thaw/clear before work (SNOW, SNOWSTORM).
+    Thaw,
+    /// ASHFALL/LAVARAIN: clean after shielding exposed work.
+    Clean,
 }
 
 /// One known simulated front overlap handed to the reducer by the world
@@ -168,7 +259,11 @@ pub struct StageSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LandmarkProfile {
     pub name: &'static str,
-    /// Early → mid → done stages of one cycle.
+    /// Early → mid → done stages of one cycle. The bounded occupied hold
+    /// (`hold_ms`, `Phase::Holding`) is the cycle's final *named* stage —
+    /// worm#177 publishes it as `OCCUPIED_HOLD` (index `stages.len()`)
+    /// rather than a work stage, because the hold is time-bounded, not
+    /// work-bounded.
     pub stages: &'static [StageSpec],
     /// Work units per durable piece (one piece = one visible installation).
     pub piece_work: u64,
@@ -179,6 +274,21 @@ pub struct LandmarkProfile {
     /// Visual crew-activity beat (10–20 s target band). Derived only —
     /// never gates work, FPS, worm ticks or poll counts.
     pub crew_activity_ms: u64,
+    /// worm#177: the site's stable named work bays — the fixed skyline
+    /// envelope. Never renamed, added or removed across cycles; the
+    /// renderer (I3/I4) maps these names to worksite anchors.
+    pub bays: &'static [&'static str],
+    /// worm#177: the home bay of each stage (parallel to `stages`) — the
+    /// named bay current work happens in, and the bay a front acts on
+    /// ("the affected bay"). Always one of `bays`.
+    pub stage_bays: &'static [&'static str],
+    /// worm#177: the subset of `bays` that is weather-exposed (unfinished
+    /// open work). The sheltered staging bay is never exposed.
+    pub exposed_bays: &'static [&'static str],
+    /// worm#177: the module renewed in place on each cycle renewal — one
+    /// wing or roof module per cycle, deterministic by cycle number, with
+    /// the fixed skyline envelope preserved (completed core carried).
+    pub renewal_modules: &'static [&'static str],
 }
 
 impl LandmarkProfile {
@@ -197,14 +307,32 @@ impl LandmarkProfile {
     pub fn max_gap_ms(&self) -> u64 {
         self.cycle_work_ms().saturating_add(self.hold_ms)
     }
+
+    /// worm#177: the home bay of a stage index (never out of range for a
+    /// validated state; falls back to the first bay for a defensive read).
+    pub fn bay_of_stage(&self, stage: usize) -> &'static str {
+        self.stage_bays.get(stage).copied().unwrap_or(self.bays[0])
+    }
+
+    /// worm#177: whether a bay name is weather-exposed open work.
+    pub fn is_exposed_bay(&self, bay: &str) -> bool {
+        self.exposed_bays.contains(&bay)
+    }
+
+    /// worm#177: the bounded prep-step duration in ms (`PREP_WORK * WORK_DEN`).
+    pub fn prep_target_ms(&self) -> u64 {
+        PREP_WORK.saturating_mul(WORK_DEN)
+    }
 }
 
-/// CYBER v1 profile (worm#172 pacing targets):
+/// CYBER v1 stage pacing (worm#172 targets, re-cut by worm#177 to the
+/// stable construction stages — same measured cadence):
 ///
 /// - piece = 720 units = 3 min (2–4 min band),
-/// - FOUNDATION 2 pieces / FRAME 3 / FITOUT 3 → cycle = 8 pieces = 24 min
-///   (major change within the half-hour target),
-/// - hold = 15 min (long occupied hold),
+/// - FOUNDATION 2 / CORES 2 / BRIDGE_LIFT 1 / GLAZING 2 / CROWN_TEST 1
+///   pieces → cycle = 8 pieces = 24 min (major change within the
+///   half-hour target),
+/// - hold = 15 min (long occupied hold — the sixth named stage),
 /// - repair = 360 units = 90 s (bounded),
 /// - crew beat = 15 s (10–20 s band, visual only),
 /// - max gap = 24 min + 15 min = 39 min (one cycle incl. hold).
@@ -217,18 +345,47 @@ pub const fn cyber_profile() -> LandmarkProfile {
                 target_work: 1440,
             },
             StageSpec {
-                name: "FRAME",
-                target_work: 2160,
+                name: "CORES",
+                target_work: 1440,
             },
             StageSpec {
-                name: "FITOUT",
-                target_work: 2160,
+                name: "BRIDGE_LIFT",
+                target_work: 720,
+            },
+            StageSpec {
+                name: "GLAZING",
+                target_work: 1440,
+            },
+            StageSpec {
+                name: "CROWN_TEST",
+                target_work: 720,
             },
         ],
         piece_work: 720,
         hold_ms: 900_000,
         repair_work: 360,
         crew_activity_ms: 15_000,
+        // Fixed skyline envelope (worm#177): the worksite's named bays,
+        // mirroring the I1 east-worksite components (two offset cores, the
+        // hoisted span across the gap, the crown, the glazed faces, the
+        // staging deck). Never renamed or extended across cycles.
+        bays: &[
+            "WORK_DECK",
+            "CORE_WEST",
+            "CORE_EAST",
+            "BRIDGE_SPAN",
+            "CROWN",
+            "GLAZING",
+        ],
+        // One home bay per stage (parallel to `stages`): the foundation is
+        // poured at the west core pod, the cores rise east, the truss is
+        // lifted across the span, the faces are glazed, the crown is tested.
+        stage_bays: &["CORE_WEST", "CORE_EAST", "BRIDGE_SPAN", "GLAZING", "CROWN"],
+        // Everything except the sheltered staging deck is open to weather.
+        exposed_bays: &["CORE_WEST", "CORE_EAST", "BRIDGE_SPAN", "CROWN", "GLAZING"],
+        // One wing or roof module renewed per cycle renewal (deterministic
+        // by cycle number); the completed core and the envelope persist.
+        renewal_modules: &["WEST_WING", "EAST_WING", "ROOF_CROWN"],
     }
 }
 
@@ -289,6 +446,52 @@ pub fn site_id(theme: &str, seed: i32) -> String {
     format!("{}:{}", theme.to_lowercase(), seed)
 }
 
+/// worm#177 work item 1 — the module renewed in place when a cycle renews:
+/// one wing or roof module per cycle, deterministic from the cycle number
+/// (`cycle 1` is the initial build; the first renewal is cycle 2). The
+/// fixed skyline envelope persists (completed core + scar carried), so a
+/// renewal renews one module rather than re-grounding the site. Falls back
+/// to the first module for a defensive read on an empty list.
+pub fn renewed_module(profile: &LandmarkProfile, cycle: u64) -> &'static str {
+    if profile.renewal_modules.is_empty() {
+        return "";
+    }
+    // Cycle 1 is the initial build; the first renewal (entering cycle 2)
+    // renews module 0, then cycles through. saturating_sub keeps cycle 1
+    // (a defensive read) on module 0.
+    let idx = ((cycle.saturating_sub(2)) % profile.renewal_modules.len() as u64) as usize;
+    profile.renewal_modules[idx]
+}
+
+/// worm#177 — the deterministic repair seam id for a completed repair.
+/// `seam:<cycle>:<revision>` is checkpoint-stable like the scar id, so a
+/// cleared storm leaves *a specific brace at a specific seam* — never a
+/// random new floor.
+pub fn repair_seam_id(cycle: u64, revision: u64) -> String {
+    format!("seam:{}:{}", cycle, revision)
+}
+
+/// worm#177: HURRICANE strips one unfinished panel for reinstallation.
+/// Regresses at most `PANEL_WORK` units of *in-progress* stage work — the
+/// progress inside the current unfinished piece — so completed pieces (the
+/// "completed floors") are never un-completed and the monotonic `pieces`
+/// counter stays consistent (the strip never crosses a piece boundary
+/// downward). The stripped units are reinstalled as work resumes (bounded
+/// redelivery, not lost progress). A no-op when the current piece has no
+/// progress yet (nothing unfinished to strip).
+fn strip_unfinished_panel(s: &mut LandmarkState, profile: &LandmarkProfile) {
+    let piece = profile.piece_work;
+    if piece == 0 {
+        return;
+    }
+    // Progress inside the current (unfinished) piece.
+    let unfinished = s.stage_work % piece;
+    let strip = unfinished.min(PANEL_WORK);
+    s.stage_work -= strip;
+    // `pieces` is deliberately NOT decremented: the stripped panel was never
+    // a completed piece, so the irreversible counter is untouched.
+}
+
 /// Transient work phase. Hold/repair are separated from irreversible
 /// completed work (`pieces`, `revision`, `last_scar`): phases never
 /// decrement the counters.
@@ -304,7 +507,10 @@ pub enum Phase {
 }
 
 /// The one durable repair scar carried into later cycles (latest wins;
-/// `revision` makes the id unique and stable).
+/// `revision` makes the id unique and stable). worm#177: the scar is the
+/// durable **brace** a cleared front leaves — it names the affected bay and
+/// the repair seam, so a later visit (I4) recognises the same brace after
+/// reload instead of seeing a random new floor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scar {
     /// `scar:<cycle>:<revision>` — deterministic, checkpoint-stable.
@@ -312,6 +518,15 @@ pub struct Scar {
     pub weather: FrontWeather,
     pub cycle: u64,
     pub revision: u64,
+    /// worm#177: the named bay the front isolated/damaged (the affected
+    /// bay at repair time). Additive serde-default: a pre-#177 blob parses
+    /// with an empty bay (it is dropped by the version gate anyway).
+    #[serde(default)]
+    pub bay: String,
+    /// worm#177: `seam:<cycle>:<revision>` — the deterministic repair seam
+    /// the brace sits on (checkpoint-stable, recognisable after reload).
+    #[serde(default)]
+    pub seam: String,
 }
 
 /// Major visible change (stage completion, repair, renewal).
@@ -400,10 +615,28 @@ pub struct Outcome {
 }
 
 /// Bounded repair progress (`work <= profile.repair_work`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// (No longer `Copy` since worm#177 added the affected-bay name.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepairState {
     pub work: u64,
     /// Weather that caused this repair (scar provenance).
+    pub weather: FrontWeather,
+    /// worm#177: the named bay this repair isolates/works in (the affected
+    /// bay when the front hit). Additive serde-default for parse safety.
+    #[serde(default)]
+    pub bay: String,
+}
+
+/// worm#177: a bounded prep step (thaw/clear for the SNOW family, clean for
+/// ASHFALL/LAVARAIN) queued once per front id and charged as elapsed before
+/// stage work resumes. `ms_done <= PREP_WORK * WORK_DEN`; the step never
+/// stacks (a second prep front while one is pending does not restart it) and
+/// is routine overhead — it bumps no revision and leaves no scar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrepState {
+    /// Elapsed ms charged to this step so far (`<= prep target ms`).
+    pub ms_done: u64,
+    /// Which front queued the step (provenance + thaw-vs-clean display).
     pub weather: FrontWeather,
 }
 
@@ -432,6 +665,12 @@ pub struct LandmarkState {
     pub hold_elapsed_ms: u64,
     /// Bounded repair progress (`Some` exactly while `Repairing`).
     pub repair: Option<RepairState>,
+    /// worm#177: bounded prep step in flight (`Some` while a thaw/clean
+    /// step is charging; `None` when no step is pending). Rides the same
+    /// checkpoint as the rest of the state, so a reload during a prep step
+    /// resumes it exactly (no restart, no double charge).
+    #[serde(default)]
+    pub prep: Option<PrepState>,
     /// The one durable scar (latest; retained across renewals).
     pub last_scar: Option<Scar>,
     /// The last major change (None only before the first event).
@@ -498,6 +737,7 @@ pub fn genesis(profile: &LandmarkProfile, theme: &str, seed: i32) -> LandmarkSta
         revision: 0,
         hold_elapsed_ms: 0,
         repair: None,
+        prep: None,
         last_scar: None,
         last_change: None,
         recent_outcomes: Vec::new(),
@@ -552,20 +792,50 @@ pub fn advance(
     }
     s.anchor_ms = s.anchor_ms.saturating_add(gap);
 
-    // Front modifiers: explicit simulated overlap only, idempotent per
-    // front id. Applied before base work for this window — the interval is
-    // charged once, to whichever phase consumes it.
+    // worm#177 front effects — explicit simulated overlap only, idempotent
+    // per front id, applied before base work for this window.
+    //
+    // `was_working` gates every effect so the quiet occupied hold is never
+    // interrupted and an in-flight repair does not stack. The affected bay
+    // is the bay under construction when the front hit (read before any
+    // phase change), and is published on the repair/scar so a cleared front
+    // leaves a *specific brace at a specific seam*, not a random new floor.
+    //
+    // - HURRICANE strips one unfinished panel (capped; completed pieces are
+    //   never un-completed) before the peak repair diverts the window.
+    // - A prep step (SNOW thaw / ASHFALL-LAVARAIN clean) is queued once and
+    //   never stacked; it charges as elapsed before stage work resumes.
+    // - A shield front (ASHFALL/LAVARAIN) shields exposed work for the whole
+    //   window (per-window, id-independent); the queued clean step charges
+    //   only once the shield clears ("shield exposed work then clean").
+    let was_working = s.phase == Phase::Working;
+    let shielded = front.map_or(false, |f| f.weather.is_shield());
     if let Some(f) = front {
         if !s.applied_fronts.contains(&f.id) {
-            // Peak fronts damage active work; the quiet hold is not
-            // interrupted and an in-flight repair does not stack.
-            if f.weather.is_peak() && s.phase == Phase::Working {
-                s.phase = Phase::Repairing;
-                s.repair = Some(RepairState {
-                    work: 0,
-                    weather: f.weather,
-                });
+            if was_working {
+                if f.weather.strips_panel() {
+                    strip_unfinished_panel(&mut s, profile);
+                }
+                if s.prep.is_none() && f.weather.prep_kind().is_some() {
+                    s.prep = Some(PrepState {
+                        ms_done: 0,
+                        weather: f.weather,
+                    });
+                }
+                // Peak fronts damage active work; the quiet hold is not
+                // interrupted and an in-flight repair does not stack. The
+                // repair names the affected bay (the crane parks on it).
+                if f.weather.is_peak() {
+                    s.phase = Phase::Repairing;
+                    s.repair = Some(RepairState {
+                        work: 0,
+                        weather: f.weather,
+                        bay: profile.bay_of_stage(s.stage).to_string(),
+                    });
+                }
             }
+            // Record the id even when the effect was gated: a repeated id
+            // never reapplies (v1 idempotence invariant).
             s.applied_fronts.push(f.id);
             if s.applied_fronts.len() > FRONT_ID_RING {
                 s.applied_fronts.remove(0);
@@ -577,14 +847,44 @@ pub fn advance(
     while ms > 0 {
         match s.phase {
             Phase::Working => {
+                // worm#177: a shield front (ASHFALL/LAVARAIN) shields exposed
+                // work — the whole window is consumed with no stage work and
+                // no prep charge (bounded by the window cap). Exposed work
+                // resumes, and any queued prep charges, once it clears.
+                if shielded {
+                    break;
+                }
+                // worm#177: a queued prep step (thaw/clean) charges as elapsed
+                // before stage work resumes — routine overhead: no revision
+                // bump, no scar, never stacked.
+                if let Some(prep) = &s.prep {
+                    let prep_target = profile.prep_target_ms();
+                    let prep_remaining = prep_target.saturating_sub(prep.ms_done);
+                    let take_prep = prep_remaining.min(ms);
+                    s.prep.as_mut().expect("prep checked above").ms_done += take_prep;
+                    ms -= take_prep;
+                    if s.prep.as_ref().expect("prep checked above").ms_done >= prep_target {
+                        s.prep = None; // step complete
+                    }
+                    if ms == 0 {
+                        continue; // window fully consumed by the prep step
+                    }
+                }
+                // Base stage work at the front's rate denominator for the
+                // current stage (worm#177: RAIN slows GLAZING, WETFOG puts
+                // BRIDGE_LIFT on a guide line; otherwise full rate). The
+                // denominator threads the same integer carry; the remainder
+                // stays bounded (< WORK_DEN * SLOW_DEN) across rate changes.
+                let stage_name = profile.stages[s.stage].name;
+                let den = WORK_DEN * front.map_or(1, |f| f.weather.rate_den_over(stage_name));
                 let target = profile.stages[s.stage].target_work;
                 let remaining = target - s.stage_work;
                 // ms needed to deliver `remaining` units with the carry.
-                let need = remaining.saturating_mul(WORK_DEN) - s.work_remainder;
+                let need = remaining.saturating_mul(den) - s.work_remainder;
                 let take = need.min(ms);
                 let n = take + s.work_remainder;
-                let work = n / WORK_DEN;
-                s.work_remainder = n % WORK_DEN;
+                let work = n / den;
+                s.work_remainder = n % den;
                 let before = s.stage_work / profile.piece_work;
                 s.stage_work += work;
                 s.pieces += s.stage_work / profile.piece_work - before;
@@ -609,14 +909,22 @@ pub fn advance(
                 let n = take + s.work_remainder;
                 let work = n / WORK_DEN;
                 s.work_remainder = n % WORK_DEN;
+                let bay = repair.bay.clone();
                 s.repair = Some(RepairState {
                     work: repair.work + work,
                     weather: repair.weather,
+                    bay,
                 });
                 ms -= take;
                 if s.repair.as_ref().expect("repair vanished").work >= profile.repair_work {
-                    let weather = s.repair.as_ref().expect("repair vanished").weather;
-                    // Repair complete: the durable scar + a major change.
+                    let (weather, bay) = {
+                        let r = s.repair.as_ref().expect("repair vanished");
+                        (r.weather, r.bay.clone())
+                    };
+                    // Repair complete: the durable scar — the brace a cleared
+                    // front leaves — plus a major change. The scar names the
+                    // affected bay and the deterministic repair seam, so a
+                    // later visit recognises the same brace after reload.
                     // In-flight stage work is untouched (separation of
                     // transient repair from irreversible completed work).
                     s.bump(ChangeKind::Repair);
@@ -625,19 +933,23 @@ pub fn advance(
                         weather,
                         cycle: s.cycle,
                         revision: s.revision,
+                        bay,
+                        seam: repair_seam_id(s.cycle, s.revision),
                     });
                     s.repair = None;
                     s.phase = Phase::Working;
                 }
             }
             Phase::Holding => {
+                // worm#177: the occupied hold is calm — weather does not
+                // interrupt it (the was_working gate above), so a hold always
+                // runs to completion ("calm weather clears holds"). Renewal
+                // preserves the completed core (pieces, revision, scar).
                 let need = profile.hold_ms - s.hold_elapsed_ms;
                 let take = need.min(ms);
                 s.hold_elapsed_ms += take;
                 ms -= take;
                 if s.hold_elapsed_ms >= profile.hold_ms {
-                    // Renewal: new cycle on the same site. The completed
-                    // core (pieces, revision, scar) is preserved.
                     s.cycle += 1;
                     s.stage = 0;
                     s.stage_work = 0;
@@ -763,6 +1075,10 @@ mod tests {
             hold_ms: 1000,
             repair_work: 100,
             crew_activity_ms: 1000,
+            bays: &["BAY"],
+            stage_bays: &["BAY"],
+            exposed_bays: &["BAY"],
+            renewal_modules: &["MOD"],
         };
         let res = std::panic::catch_unwind(|| super::genesis(&bad, "X", 1));
         assert!(
@@ -776,7 +1092,7 @@ mod tests {
     #[test]
     fn early_mid_done_vectors() {
         let mut s = genesis();
-        // 1.5 min — early: mid-Foundation, no piece yet.
+        // 1.5 min — early: mid-FOUNDATION, no piece yet.
         s = adv(&s, 90_000);
         assert_eq!(
             (s.phase, s.stage, s.stage_work, s.pieces, s.revision),
@@ -785,32 +1101,33 @@ mod tests {
         // 3 min — first durable piece.
         s = adv(&s, 90_000);
         assert_eq!((s.stage_work, s.pieces), (720, 1));
-        // 6 min — Foundation done: revision 1, FRAME, pieces 2.
+        // 6 min — FOUNDATION done: revision 1, CORES, pieces 2.
         s = adv(&s, 180_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (1, 0, 2, 1));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:1:stage");
-        // 15 min — Frame done: revision 2, FitOut, pieces 5.
+        // 15 min — CORES + BRIDGE_LIFT done: revision 3, GLAZING, pieces 5.
         s = adv(&s, 540_000);
-        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (2, 0, 5, 2));
-        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:2:stage");
-        // 24 min — FitOut done: cycle complete → quiet hold, pieces 8, rev 3.
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (3, 0, 5, 3));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:3:stage");
+        // 24 min — GLAZING + CROWN_TEST done: cycle complete → quiet hold,
+        // pieces 8, rev 5 (5 stage completions).
         s = adv(&s, 540_000);
         assert_eq!(
             (s.phase, s.cycle, s.stage_work, s.pieces, s.revision),
-            (Phase::Holding, 1, 2160, 8, 3)
+            (Phase::Holding, 1, 720, 8, 5)
         );
-        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:3:stage");
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:5:stage");
         // 30 min — 6 min into the hold.
         s = adv(&s, 360_000);
         assert_eq!((s.phase, s.hold_elapsed_ms), (Phase::Holding, 360_000));
-        // 39 min — hold ends → renewal: cycle 2, rev 4, core preserved.
+        // 39 min — hold ends → renewal: cycle 2, rev 6, core preserved.
         s = adv(&s, 540_000);
         assert_eq!(
             (s.phase, s.cycle, s.stage, s.stage_work, s.hold_elapsed_ms),
             (Phase::Working, 2, 0, 0, 0)
         );
-        assert_eq!((s.pieces, s.revision), (8, 4));
-        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:2:4:renewal");
+        assert_eq!((s.pieces, s.revision), (8, 6));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:2:6:renewal");
         // Piece cadence check: 8 pieces over 24 min = one per 3 min (2–4 min band).
         let t = adv(&genesis(), 180_000);
         assert_eq!(t.pieces, 1);
@@ -930,14 +1247,14 @@ mod tests {
         // One capped advance from genesis = exactly one cycle + hold → renewal.
         assert_eq!(
             (one.phase, one.cycle, one.stage, one.pieces, one.revision),
-            (Phase::Working, 2, 0, 8, 4)
+            (Phase::Working, 2, 0, 8, 6)
         );
         // Repeated capped advances compose deterministically (3 cycles).
         let mut s = genesis();
         for _ in 0..3 {
             s = adv(&s, cap.saturating_mul(1_000));
         }
-        assert_eq!((s.cycle, s.pieces, s.revision), (4, 24, 12));
+        assert_eq!((s.cycle, s.pieces, s.revision), (4, 24, 18));
     }
 
     #[test]
@@ -1028,7 +1345,7 @@ mod tests {
         // One advance with an absurd elapsed + a long-lived storm front.
         let s = advf(&genesis(), u64::MAX / 2, peak(9));
         // Repair (90 s) consumed first, then base work ran to the cap.
-        assert_eq!(s.revision, 4); // repair + 3 stage completions
+        assert_eq!(s.revision, 6); // repair + 5 stage completions
         assert_eq!(s.pieces, 8);
         assert_eq!(s.cycle, 1);
         assert_eq!(s.phase, Phase::Holding);
@@ -1042,8 +1359,8 @@ mod tests {
         assert_eq!(s3.phase, Phase::Repairing);
         let s3 = adv(&s3, 60_000); // repair finishes (360 units total)
         assert_eq!(s3.phase, Phase::Working);
-        // rev 5 = repair + 3 stage bumps + renewal; this repair → 6.
-        assert_eq!(s3.last_scar.as_ref().unwrap().id, "scar:2:6");
+        // rev 7 = repair + 5 stage bumps + renewal; this repair → 8.
+        assert_eq!(s3.last_scar.as_ref().unwrap().id, "scar:2:8");
     }
 
     #[test]
@@ -1122,7 +1439,7 @@ mod tests {
         for _ in 0..50 {
             s = adv(&s, cap);
         }
-        assert_eq!((s.cycle, s.pieces, s.revision), (51, 400, 200));
+        assert_eq!((s.cycle, s.pieces, s.revision), (51, 400, 300));
         let blob = json(&s);
         assert!(
             blob.len() < 2048,
@@ -1277,6 +1594,255 @@ mod tests {
         }
     }
 
+    // -- worm#177: weather → one named work bay -------------------------------
+
+    fn fr(id: u64, weather: FrontWeather) -> FrontSignal {
+        FrontSignal { id, weather }
+    }
+
+    /// Advance a calm genesis to the start of `stage` (stage_work 0). Used to
+    /// place a front over a specific construction stage.
+    fn to_stage(stage: usize) -> LandmarkState {
+        let p = profile();
+        let ms: u64 = p.stages[..stage]
+            .iter()
+            .map(|st| st.target_work * WORK_DEN)
+            .sum();
+        let s = adv(&genesis(), ms);
+        assert_eq!(s.stage, stage, "helper: reached stage {stage}");
+        s
+    }
+
+    #[test]
+    fn rain_slows_glazing_and_only_glazing() {
+        // RAIN over GLAZING: exactly half rate (work item 2).
+        let glazing = to_stage(3);
+        let clear = adv(&glazing, 60_000);
+        let rain = advf(&glazing, 60_000, fr(1, FrontWeather::Rain));
+        assert_eq!(clear.stage_work, 240, "calm: 60 s = 240 units");
+        assert_eq!(rain.stage_work, 120, "RAIN halves the glazing rate");
+        assert_eq!(
+            rain.revision, clear.revision,
+            "a rate modifier is not a major change"
+        );
+        // RAIN over a non-glazing stage: no effect (matches calm).
+        let found_clear = adv(&genesis(), 60_000);
+        let found_rain = advf(&genesis(), 60_000, fr(1, FrontWeather::Rain));
+        assert_eq!(found_rain.stage_work, found_clear.stage_work);
+        // After the front clears, the glazing rate recovers to full.
+        let after = adv(&rain, 60_000);
+        assert_eq!(after.stage_work, 360, "full rate resumes after the front");
+    }
+
+    #[test]
+    fn wetfog_guides_bridge_lift_and_only_bridge_lift() {
+        // WETFOG over BRIDGE_LIFT: lifting on a guide line — half rate.
+        let lift = to_stage(2);
+        let clear = adv(&lift, 60_000);
+        let fog = advf(&lift, 60_000, fr(1, FrontWeather::Wetfog));
+        assert_eq!(clear.stage_work, 240);
+        assert_eq!(fog.stage_work, 120, "WETFOG halves the lift rate");
+        // Guide-line mode is published for the renderer (work item 2).
+        assert!(FrontWeather::Wetfog.guides_lift_over("BRIDGE_LIFT"));
+        assert!(!FrontWeather::Wetfog.guides_lift_over("GLAZING"));
+        // WETFOG over a non-lift stage: no effect.
+        let found_clear = adv(&genesis(), 60_000);
+        let found_fog = advf(&genesis(), 60_000, fr(1, FrontWeather::Wetfog));
+        assert_eq!(found_fog.stage_work, found_clear.stage_work);
+    }
+
+    #[test]
+    fn snow_thaw_prep_is_bounded_and_never_stacks() {
+        // SNOW queues a bounded thaw step (PREP_WORK = 30 s) that charges as
+        // elapsed before stage work resumes; it never stacks.
+        assert_eq!(profile().prep_target_ms(), 30_000, "thaw step = 30 s");
+        // A short SNOW window charges the prep partway (work delayed).
+        let s = advf(&genesis(), 10_000, fr(1, FrontWeather::Snow));
+        assert_eq!(s.stage_work, 0, "prep delays all stage work");
+        assert_eq!(s.prep.as_ref().unwrap().ms_done, 10_000);
+        // A second, different SNOW id while the prep is pending does NOT
+        // restart it — the step threads forward (never stacked).
+        let s2 = advf(&s, 10_000, fr(2, FrontWeather::Snow));
+        assert_eq!(s2.prep.as_ref().unwrap().ms_done, 20_000, "prep not restarted");
+        // The prep completes and work resumes at full rate.
+        let s3 = advf(&s2, 10_000, fr(2, FrontWeather::Snow)); // same id: no re-queue
+        assert!(s3.prep.is_none(), "prep complete");
+        assert_eq!(s3.stage_work, 0, "window fully consumed by the prep step");
+        let s4 = adv(&s3, 60_000);
+        assert_eq!(s4.stage_work, 240, "full rate after the thaw step");
+    }
+
+    #[test]
+    fn ashfall_and_lavarain_shield_exposed_work_then_clean() {
+        // ASHFALL/LAVARAIN shield exposed work for the window, then a clean
+        // step charges once the shield clears ("shield exposed work then clean").
+        for weather in [FrontWeather::Ashfall, FrontWeather::Lavarain] {
+            // During the shield front: no stage work, no prep charge.
+            let s = advf(&genesis(), 60_000, fr(1, weather));
+            assert_eq!(s.stage_work, 0, "{weather:?} shields all work");
+            assert!(s.prep.is_some(), "{weather:?} queues a clean step");
+            assert_eq!(
+                s.prep.as_ref().unwrap().ms_done,
+                0,
+                "clean not charged while shielded"
+            );
+            // Once the shield clears, the clean step charges (30 s), then work.
+            let s2 = adv(&s, 30_000);
+            assert!(s2.prep.is_none(), "{weather:?} clean step complete");
+            assert_eq!(s2.stage_work, 0, "clean step consumed the window");
+            let s3 = adv(&s2, 60_000);
+            assert_eq!(s3.stage_work, 240, "{weather:?} work resumes after clean");
+        }
+    }
+
+    #[test]
+    fn hurricane_strips_one_unfinished_panel_capped() {
+        // HURRICANE strips at most PANEL_WORK of *in-progress* work; completed
+        // pieces are never un-completed and the monotonic counter is intact.
+        // Case 1: in-progress work below the cap → all of it stripped.
+        let s = adv(&genesis(), 1000 * WORK_DEN); // 1000 units: 1 piece + 280 in progress
+        assert_eq!((s.stage_work, s.pieces), (1000, 1));
+        let s2 = advf(&s, 1_000, fr(1, FrontWeather::Hurricane));
+        assert_eq!(
+            s2.stage_work, 720,
+            "in-progress 280 stripped, completed piece kept"
+        );
+        assert_eq!(s2.pieces, 1, "completed piece never un-completed");
+        assert_eq!(s2.phase, Phase::Repairing, "hurricane is a peak front");
+        // Case 2: in-progress work above the cap → the strip is capped.
+        let s = adv(&genesis(), 1400 * WORK_DEN); // 1400 units: 1 piece + 680 in progress
+        let s2 = advf(&s, 1_000, fr(1, FrontWeather::Hurricane));
+        assert_eq!(s2.stage_work, 1400 - PANEL_WORK, "strip capped at PANEL_WORK");
+        assert_eq!(s2.pieces, 1);
+        // The stripped panel is reinstalled: after the bounded repair, work
+        // resumes and re-delivers past the strip point (bounded redelivery).
+        let s3 = adv(&s2, 90_000); // repair finishes
+        assert_eq!(s3.phase, Phase::Working);
+        let s4 = adv(&s3, 60_000);
+        assert!(
+            s4.stage_work > 1400 - PANEL_WORK,
+            "stripped panel reinstalled"
+        );
+    }
+
+    #[test]
+    fn storm_mid_lift_names_the_bridge_span_bay() {
+        // A storm mid-lift parks the crane on the bridge span: the repair (and
+        // the scar it leaves) names BRIDGE_SPAN — the affected bay (item 1).
+        let lift = to_stage(2); // BRIDGE_LIFT
+        let s = adv(&lift, 100_000); // 400 units into the lift
+        assert_eq!((s.stage, s.stage_work), (2, 400));
+        let s2 = advf(&s, 90_000, fr(1, FrontWeather::Storm)); // repair completes
+        assert_eq!(s2.phase, Phase::Working);
+        let scar = s2.last_scar.as_ref().unwrap();
+        assert_eq!(scar.bay, "BRIDGE_SPAN", "storm mid-lift isolates the span");
+        assert_eq!(scar.seam, repair_seam_id(1, scar.revision), "deterministic seam");
+        assert_eq!(scar.weather, FrontWeather::Storm);
+        // The repair froze the lift work (never erased it).
+        assert_eq!(s2.stage_work, 400, "lift work frozen across the repair");
+    }
+
+    #[test]
+    fn cleared_storm_brace_is_specific_and_survives_reload() {
+        // A cleared storm leaves a *specific* brace (named bay + deterministic
+        // seam), not a random new floor — and it survives a reload unchanged.
+        let s = advf(&genesis(), 90_000, fr(1, FrontWeather::Storm));
+        assert_eq!(s.phase, Phase::Working);
+        let scar = s.last_scar.as_ref().unwrap();
+        assert_eq!(scar.bay, "CORE_WEST", "genesis stage home bay");
+        assert_eq!(scar.seam, "seam:1:1");
+        // Reload (checkpoint round-trip): the brace is byte-identical — a later
+        // visit recognises the same brace.
+        let blob = json(&s);
+        let back: LandmarkState = serde_json::from_str(&blob).unwrap();
+        assert_eq!(back.last_scar, s.last_scar, "brace survives reload");
+        assert_eq!(json(&back), blob, "reload is byte-stable");
+        // A second storm at a different stage names a different (still
+        // specific) bay — the brace is deterministic, not random.
+        let lift = to_stage(2);
+        let s2 = advf(&lift, 90_000, fr(2, FrontWeather::Storm));
+        let scar2 = s2.last_scar.as_ref().unwrap();
+        assert_eq!(scar2.bay, "BRIDGE_SPAN");
+        assert_ne!(scar2.bay, scar.bay, "different stage → different named bay");
+    }
+
+    #[test]
+    fn a_front_ending_between_polls_applies_once() {
+        // A front observed in exactly one window (it ends between polls)
+        // applies its consequence once; the next calm window is plain work.
+        let s = advf(&genesis(), 10_000, fr(1, FrontWeather::Storm));
+        assert_eq!(s.phase, Phase::Repairing, "storm damage captured once");
+        assert_eq!(s.repair.as_ref().unwrap().work, 40, "10 s = 40 repair units");
+        // Calm after: the repair completes, no second damage from the same id.
+        let s2 = adv(&s, 90_000);
+        assert_eq!(s2.phase, Phase::Working);
+        assert_eq!(s2.revision, 1, "exactly one repair bump");
+        assert!(s2.last_scar.is_some());
+        // The repair finished with 10 s of leftover window, which already
+        // resumed work; the next calm window adds a full 240 on top.
+        assert_eq!(s2.stage_work, 40, "repair-completion residual resumed work");
+        let s3 = adv(&s2, 60_000);
+        assert_eq!(s3.stage_work, 280, "plain work resumes at full rate");
+    }
+
+    #[test]
+    fn reload_during_repair_resumes_exactly() {
+        // Reload mid-repair (checkpoint round-trip): the repair resumes from
+        // its exact progress — no restart, no double charge.
+        let s = advf(&genesis(), 30_000, fr(1, FrontWeather::Storm));
+        assert_eq!(s.phase, Phase::Repairing);
+        assert_eq!(s.repair.as_ref().unwrap().work, 120);
+        let blob = json(&s);
+        let back: LandmarkState = serde_json::from_str(&blob).unwrap();
+        assert_eq!(json(&back), blob, "mid-repair state is checkpoint-stable");
+        // Resumed repair == the uninterrupted repair.
+        let resumed = adv(&back, 60_000);
+        let direct = adv(&s, 60_000);
+        assert_eq!(
+            json(&resumed),
+            json(&direct),
+            "reload during repair resumes exactly"
+        );
+        assert_eq!(resumed.phase, Phase::Working);
+        assert_eq!(resumed.revision, 1);
+    }
+
+    #[test]
+    fn prep_steps_are_routine_no_revision_no_scar() {
+        // Thaw/clean prep is bounded overhead: it never bumps the revision and
+        // never leaves a scar (only peak-front repairs do).
+        let s0 = genesis();
+        assert_eq!(s0.revision, 0);
+        let s = advf(&s0, 30_000, fr(1, FrontWeather::Snow)); // thaw completes
+        assert!(s.prep.is_none());
+        assert_eq!(s.revision, 0, "prep bumps no revision");
+        assert!(s.last_scar.is_none(), "prep leaves no scar");
+        assert!(s.last_change.is_none(), "prep is not a major change");
+        // Ashfall clean (after the shield) is likewise routine.
+        let s2 = advf(&s0, 60_000, fr(2, FrontWeather::Ashfall)); // shield window
+        let s3 = adv(&s2, 30_000); // clean completes
+        assert_eq!(s3.revision, 0, "clean bumps no revision");
+        assert!(s3.last_scar.is_none());
+    }
+
+    #[test]
+    fn petals_is_harmless_and_unknown_fronts_fail_safe() {
+        // PETALS is harmless: identical progress to a calm control, no repair,
+        // no prep, no scar.
+        let clear = adv(&genesis(), 60_000);
+        let petals = advf(&genesis(), 60_000, fr(1, FrontWeather::Petals));
+        assert_eq!(petals.stage_work, clear.stage_work, "PETALS does not slow work");
+        assert!(petals.repair.is_none() && petals.prep.is_none() && petals.last_scar.is_none());
+        // Unknown / browser-only wire values translate to no signal (fail-safe):
+        // no synthetic server front is ever invented for them.
+        for unknown in ["SUNSHINE", "FOG", "EERIE", "EMBERFALL", "FIREFLIES", ""] {
+            assert!(
+                front_signal_of(unknown, 1).is_none(),
+                "{unknown:?} must not synthesize a server front"
+            );
+        }
+    }
+
     #[test]
     fn outcomes_roundtrip_and_pre_176_blocks_parse_empty() {
         let mut s = genesis();
@@ -1305,5 +1871,75 @@ mod tests {
         let mut kept = old;
         kept.recent_outcomes = back.recent_outcomes.clone();
         assert_eq!(json(&kept), text);
+    }
+
+    #[test]
+    fn every_server_front_versus_clear_during_and_after() {
+        // worm#177 acceptance: table-test every production front against a calm
+        // control at equal elapsed time — during the front and after it clears.
+        let win = 60_000u64;
+        let calm = adv(&genesis(), win);
+        // (weather, expected consequence class at the FOUNDATION stage).
+        let table: &[(FrontWeather, &str)] = &[
+            (FrontWeather::Rain, "off-stage"),      // slows GLAZING only
+            (FrontWeather::Snow, "prep"),           // thaw step
+            (FrontWeather::Snowstorm, "repair"),    // peak + thaw
+            (FrontWeather::Storm, "repair"),        // peak
+            (FrontWeather::Hurricane, "repair"),    // peak + strip (no-op at 0)
+            (FrontWeather::Petals, "harmless"),     // harmless
+            (FrontWeather::Ashfall, "shield"),      // shield + clean
+            (FrontWeather::Wetfog, "off-stage"),    // guides BRIDGE_LIFT only
+            (FrontWeather::Lavarain, "shield"),     // shield + clean
+        ];
+        for (weather, class) in table {
+            let s = advf(&genesis(), win, fr(100, *weather));
+            match *class {
+                "harmless" | "off-stage" => {
+                    assert_eq!(s.stage_work, calm.stage_work, "{weather:?}");
+                    assert!(s.repair.is_none() && s.prep.is_none() && s.last_scar.is_none());
+                }
+                "prep" => {
+                    assert!(
+                        s.stage_work < calm.stage_work,
+                        "{weather:?} prep delays work"
+                    );
+                }
+                "repair" => {
+                    assert_eq!(s.phase, Phase::Repairing, "{weather:?} damages work");
+                }
+                "shield" => {
+                    assert_eq!(s.stage_work, 0, "{weather:?} shields work");
+                    assert!(s.prep.is_some(), "{weather:?} queues a clean step");
+                }
+                _ => unreachable!(),
+            }
+            // After the front clears, work resumes — no permanent stall, and
+            // stage work never regresses below the during-front value.
+            let after = adv(&s, win);
+            assert!(
+                after.stage_work >= s.stage_work,
+                "{weather:?} work never regresses after the front"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_modifier_keeps_chunk_invariance() {
+        // The half-rate denominator threads the same integer carry: a RAIN
+        // front over GLAZING delivered in one large vs many small advances is
+        // byte-identical (work delivery stays associative under rate changes).
+        let glazing = to_stage(3);
+        let rain = fr(1, FrontWeather::Rain);
+        let big = advf(&glazing, 123_457, rain);
+        let mut small = glazing;
+        for _ in 0..7 {
+            small = advf(&small, 17_636, rain); // 7 × 17_636 = 123_452
+        }
+        small = advf(&small, 5, rain); // + 5 = 123_457
+        assert_eq!(
+            json(&big),
+            json(&small),
+            "rate-modified delivery must stay chunk-invariant"
+        );
     }
 }
