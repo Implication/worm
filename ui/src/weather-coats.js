@@ -2,10 +2,12 @@
 // World Mutation Ledger. Sustained weather states write bounded COAT marks
 // onto architecture slots around the live focus — puddles/flooded low cells
 // for RAIN/STORM, snow accumulation for SNOW/SNOWSTORM, petal carpets for
-// PETALS, ash/scorch dusting for ASHFALL/LAVARAIN — and rare storm peaks
-// (HURRICANE, sustained STORM) chip one structure tier with DAMAGE. CLEAR
-// weather decays every coating back to a depth-0 removal marker so the map
-// never stays junked (world-ledger.js folds depth-0 COAT back to no-coat).
+// PETALS, ash/scorch dusting for ASHFALL/LAVARAIN — and major weather chips
+// structures with DAMAGE: a bounded onset burst when a peak front arrives
+// (STORM/SNOWSTORM/HURRICANE, worm#202) plus rare trickle damage while the
+// peak sustains. CLEAR weather decays every coating back to a depth-0 removal
+// marker so the map never stays junked (world-ledger.js folds depth-0 COAT
+// back to no-coat).
 //
 // DETERMINISM CONTRACT (same shape as world-ledger.js / chronicle.js): no
 // Math.random, no Date.now. Every draw is 32-bit integer hash math over
@@ -36,15 +38,15 @@ import { resolveThemeWeather } from "./data.js";
 //   rate        depth gained per sustained tick (before flood scaling)
 //   flood       water-plan flag: WATER-band (low) cells flood faster, dry
 //               cells only read as damp surfaces
-//   peak        storm-damage eligible (gated: HURRICANE always, STORM only
-//               once sustained >= STORM_PEAK_TICKS)
+//   peak        structural-damage eligible (gated: HURRICANE/SNOWSTORM
+//               always, STORM only once sustained >= STORM_PEAK_TICKS)
 export const WEATHER_COAT_PLANS = Object.freeze({
   RAIN:      Object.freeze({ surface: "water",  rate: 0.08, flood: true }),
   STORM:     Object.freeze({ surface: "water",  rate: 0.14, flood: true, peak: true }),
   HURRICANE: Object.freeze({ surface: "water",  rate: 0.18, flood: true, peak: true }),
   WETFOG:    Object.freeze({ surface: "water",  rate: 0.05, flood: false }),
   SNOW:      Object.freeze({ surface: "snow",   rate: 0.10, flood: false }),
-  SNOWSTORM: Object.freeze({ surface: "snow",   rate: 0.16, flood: false }),
+  SNOWSTORM: Object.freeze({ surface: "snow",   rate: 0.16, flood: false, peak: true }),
   PETALS:    Object.freeze({ surface: "petals", rate: 0.10, flood: false }),
   ASHFALL:   Object.freeze({ surface: "ash",    rate: 0.10, flood: false }),
   LAVARAIN:  Object.freeze({ surface: "scorch", rate: 0.12, flood: false }),
@@ -67,8 +69,15 @@ export const COAT_DENSITY_PPM = 550;    // part-per-thousand of window slots tha
 export const COAT_FLOOD_BONUS = 1.6;    // WATER-band rate multiplier under flood plans
 export const COAT_FLOOD_DAMP = 0.65;    // dry-cell rate multiplier under flood plans
 export const STORM_PEAK_TICKS = 25;     // sustained ticks before STORM counts as "peak"
-export const STORM_DAMAGE_CHANCE = Object.freeze({ hurricane: 0.0055, storm: 0.0022 });
+export const STORM_DAMAGE_CHANCE = Object.freeze({ hurricane: 0.0055, storm: 0.0022, snowstorm: 0.0035 });
 export const STORM_DAMAGE_COOLDOWN = 90;  // ticks between DAMAGE on the same slot
+// worm#202 major-weather impact: a peak front's onset chips a bounded,
+// hash-ranked cluster of undamaged structures around the focus — one
+// consequential blow per event on top of the rare trickle.
+export const PEAK_IMPACT_HURRICANE = 5; // structures chipped at HURRICANE onset
+export const PEAK_IMPACT_SNOWSTORM = 4; // structures chipped at SNOWSTORM onset
+export const PEAK_IMPACT_STORM = 3;     // structures chipped at sustained-STORM onset
+const PEAK_IMPACT_SALT = 0x2b7f41d9;    // slot-ranking salt (positional variety)
 const STORM_SALT = 0x5ea5d017;
 export const MAX_COAT_APPENDS = 12;     // accumulation write budget per step
 export const MAX_DECAY_APPENDS = 12;    // decay write budget per step
@@ -97,7 +106,8 @@ const round2 = (v) => Math.round(v * 100) / 100;
  * @typedef {object} WeatherStepResult
  * @property {number} appended COAT/DAMAGE mutations written this step
  * @property {number} cleared decay writes (incl. depth-0 removal markers)
- * @property {number} damaged rare storm-damage writes (0 or 1)
+ * @property {number} damaged structural damage writes this step (worm#202
+ *   onset burst + rare trickle; 0 on calm weather)
  * @property {string} weather theme-resolved weather the lane acted on
  * @property {number} sustained consecutive ticks of that weather
  */
@@ -253,13 +263,46 @@ export function createWeatherCoatDriver(opts = {}) {
       }
     }
 
-    // ---- rare structural damage: HURRICANE always, sustained STORM at peak --
-    if (plan && plan.peak) {
+    // ---- structural damage: onset burst + rare trickle on peak plans -------
+    if (plan && plan.peak && typeof ledger.slotState === "function") {
+      // worm#202 major-weather impact: the first tick of a peak weather chips
+      // a bounded, hash-ranked cluster of undamaged structures around the
+      // focus — one consequential blow per event instead of trickle only.
+      if (sustained === 1) {
+        const budget = resolved === "HURRICANE" ? PEAK_IMPACT_HURRICANE
+          : resolved === "SNOWSTORM" ? PEAK_IMPACT_SNOWSTORM
+          : PEAK_IMPACT_STORM;
+        const eligible = [];
+        for (const [sx, sy] of candidateSlots(fsx, fsy, plan.surface)) {
+          const k = key(sx, sy);
+          const last = lastDamage.get(k);
+          if (last !== undefined && tick - last < STORM_DAMAGE_COOLDOWN) continue;
+          // Authored downtown cores stay immune (placedAt wins the read);
+          // already-damaged slots wait for the REPAIR lane instead.
+          const cx = sx * S + (S >> 1), cy = sy * S + (S >> 1);
+          if (placedAt(a, cx, cy)) continue;
+          const st = ledger.slotState(seed | 0, a, sx, sy);
+          if (!st || !st.structure || st.damaged) continue;
+          eligible.push({ sx, sy, rank: hashCell((seed | 0) ^ PEAK_IMPACT_SALT, sx, sy) });
+        }
+        eligible.sort((p, q) => p.rank - q.rank); // stable; ties keep scan order
+        for (const e of eligible.slice(0, budget)) {
+          const m = ledger.append("DAMAGE", e.sx, e.sy, { amount: 1 }, { seed: seed | 0, t: tick });
+          if (m) {
+            lastDamage.set(key(e.sx, e.sy), tick);
+            result.damaged++;
+            result.appended++;
+          }
+        }
+      }
+      // Rare trickle while the peak sustains: HURRICANE/SNOWSTORM always
+      // eligible, STORM once sustained past its peak threshold.
       const chance = resolved === "HURRICANE" ? STORM_DAMAGE_CHANCE.hurricane
+        : resolved === "SNOWSTORM" ? STORM_DAMAGE_CHANCE.snowstorm
         : sustained >= STORM_PEAK_TICKS ? STORM_DAMAGE_CHANCE.storm : 0;
       if (chance > 0) {
         const roll = hashCell((seed | 0) ^ STORM_SALT, tick, 0x51a2) / 4294967296;
-        if (roll < chance && typeof ledger.slotState === "function") {
+        if (roll < chance) {
           for (const [sx, sy] of candidateSlots(fsx, fsy, plan.surface)) {
             const k = key(sx, sy);
             const last = lastDamage.get(k);

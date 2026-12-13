@@ -16,10 +16,14 @@
 //                  ledger's REPAIR marker). Weight scales with how much of
 //                  the world is damaged, so a broken world self-heals.
 //   WEATHER_FRONT  roll a theme-supported weather front in (and back out on
-//                  expiry). One front at a time; peak fronts (STORM/
-//                  HURRICANE) are withheld once the focus district carries
-//                  its damage cap, and all fronts are withheld once it
-//                  carries its coating cap — the readability contract.
+//                  expiry). One front at a time, and a drawn calm window
+//                  (FRONT_COOLDOWN_*, worm#202) follows every expiry so
+//                  repairs and clear weather are visible between events;
+//                  peak fronts (STORM/SNOWSTORM/HURRICANE) are withheld once
+//                  the focus district carries its damage cap, and all fronts
+//                  are withheld once it carries its coating cap — the
+//                  readability contract. The force() debug seam bypasses the
+//                  calm window (an explicit operator action).
 //   MATURATION     infill the district closest to full below the build cap
 //                  inside the maturation ring, so districts visibly grow
 //                  toward their cap instead of the world filling evenly.
@@ -106,6 +110,12 @@ export const SKIP_RETRY_TICKS = 60;
 /** Weather front lifetime range (ticks). */
 export const FRONT_MIN_TICKS = 220;
 export const FRONT_MAX_TICKS = 480;
+/** Calm window between fronts (worm#202): after a front expires, the next
+ *  scheduled front waits out a drawn gap in this range — breathing room so
+ *  repairs and clear weather are visible between events. The force() debug
+ *  seam bypasses it (an explicit operator action, not ambient pacing). */
+export const FRONT_COOLDOWN_MIN_TICKS = 1400;
+export const FRONT_COOLDOWN_MAX_TICKS = 2800;
 /** Per-step dt clamp — one pathological caller tick cannot fast-forward the
  *  whole schedule (speed multipliers compose through this seam). */
 export const MAX_DT_TICKS = 64;
@@ -189,6 +199,8 @@ function validFocus(f) {
  * @property {number} count fired proposals this world
  * @property {number} skipped proposal attempts that found nothing actionable
  * @property {?{weather: string, baseline: string, startsAt: number, endsAt: number}} activeFront
+ * @property {number} frontCooldownTicks director ticks until the next
+ *   scheduled front is allowed (worm#202 calm window; 0 = ready now)
  * @property {?string} pendingForce queued force lane (null = none, "draw" = weighted)
  * @property {DirectorProposal[]} history fired proposals (ring-bounded)
  * @property {Record<string, {built: number, damaged: number, coated: number}>} districts
@@ -233,6 +245,9 @@ export function createWorldDirector(opts = {}) {
   let forceQueued = false;
   let forceLane = null;   // null = draw; string = named lane
   let front = null;       // { weather, baseline, startsAt, endsAt }
+  // worm#202 calm window: no scheduled WEATHER_FRONT fires before this
+  // director tick (armed on every front expiry; reset on world resync).
+  let frontCooldownUntil = 0;
   const history = [];     // fired proposals, ring-bounded
   let lastStats = null;   // most recent scan (snapshot district report)
   let lastGate = null;    // most recent front-gate evaluation (debug)
@@ -252,6 +267,7 @@ export function createWorldDirector(opts = {}) {
     nextAt = Math.round(FIRST_DELAY_MIN_TICKS + rng.next() * (FIRST_DELAY_MAX_TICKS - FIRST_DELAY_MIN_TICKS));
     count = 0;
     skipped = 0;
+    frontCooldownUntil = 0;
     lastStats = null;
     lastGate = null;
     history.length = 0;
@@ -557,7 +573,12 @@ export function createWorldDirector(opts = {}) {
     const actionable = [];
     if (hasBlueprints) actionable.push("CONSTRUCT");
     if (stats.totalDamaged > 0) actionable.push("REPAIR");
-    if (gate.candidates.length) actionable.push("WEATHER_FRONT");
+    // worm#202: the calm window withholds scheduled fronts; the force() seam
+    // is an explicit operator/debug action and bypasses it.
+    const frontCooling = clock < frontCooldownUntil;
+    if (gate.candidates.length && (!frontCooling || forcedLane === "WEATHER_FRONT")) {
+      actionable.push("WEATHER_FRONT");
+    }
     if (hasBlueprints && maturationTargets(stats, fsx, fsy).length) actionable.push("MATURATION");
 
     let lane = forcedLane;
@@ -612,6 +633,11 @@ export function createWorldDirector(opts = {}) {
     if (front && clock >= front.endsAt) {
       out.resolved = { lane: "WEATHER_FRONT", weather: front.weather, baseline: front.baseline, t: Math.round(clock) };
       front = null;
+      // worm#202 calm window: arm the drawn cooldown BEFORE any proposal work
+      // on this tick, so a scheduled front can never replace one on expiry.
+      frontCooldownUntil = clock + Math.round(
+        FRONT_COOLDOWN_MIN_TICKS + rng.next() * (FRONT_COOLDOWN_MAX_TICKS - FRONT_COOLDOWN_MIN_TICKS),
+      );
     }
     if (!ledger) {
       out.skipped = "ledger unavailable";
@@ -661,6 +687,7 @@ export function createWorldDirector(opts = {}) {
       activeFront: front
         ? { weather: front.weather, baseline: front.baseline, startsAt: Math.round(front.startsAt), endsAt: Math.round(front.endsAt) }
         : null,
+      frontCooldownTicks: Math.max(0, Math.round(frontCooldownUntil - clock)),
       pendingForce: forceQueued ? (forceLane || "draw") : null,
       history: history.slice(),
       districts,

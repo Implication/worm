@@ -291,8 +291,9 @@ export const INVESTIGATED_CAP = 32;
  *  a whole-cast shelter episode is the realistic worst case; never truncates
  *  the cast, bounds anything a future cast-size change could add). */
 export const MAX_MILESTONES_PER_STEP = 4;
-/** Weather that sends sheltering residents home (theme-resolved first). */
-export const SHELTER_WEATHER = Object.freeze({ HURRICANE: true, STORM: true });
+/** Weather that sends sheltering residents home (theme-resolved first).
+ *  worm#202: blizzards shelter too — a SNOWSTORM front is major weather. */
+export const SHELTER_WEATHER = Object.freeze({ HURRICANE: true, STORM: true, SNOWSTORM: true });
 
 // ---------------------------------------------------------------------------
 // Deterministic RNG (mulberry32 — same pattern as ecosystem.js)

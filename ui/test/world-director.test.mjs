@@ -13,6 +13,7 @@ import {
   FIRST_DELAY_MIN_TICKS, FIRST_DELAY_MAX_TICKS,
   GAP_MIN_TICKS, GAP_MAX_TICKS, SKIP_RETRY_TICKS,
   FRONT_MIN_TICKS, FRONT_MAX_TICKS, MAX_DT_TICKS,
+  FRONT_COOLDOWN_MIN_TICKS, FRONT_COOLDOWN_MAX_TICKS,
   DISTRICT_REPORT_CAP,
 } from "../src/world-director.js";
 import { createWorldLedger, makeMutation } from "../src/world-ledger.js";
@@ -147,6 +148,10 @@ test("vocabulary: lanes, district geometry, and caps are exported and sane", () 
   assert.ok(GAP_MIN_TICKS > 0 && GAP_MAX_TICKS >= GAP_MIN_TICKS);
   assert.ok(SKIP_RETRY_TICKS > 0);
   assert.ok(FRONT_MIN_TICKS > 0 && FRONT_MAX_TICKS >= FRONT_MIN_TICKS);
+  // worm#202: the calm window is drawn per front expiry and is at least the
+  // whole front-lifetime band — fronts can never back-to-back.
+  assert.ok(FRONT_COOLDOWN_MIN_TICKS > FRONT_MAX_TICKS
+    && FRONT_COOLDOWN_MAX_TICKS >= FRONT_COOLDOWN_MIN_TICKS);
   assert.ok(FIRST_DELAY_MIN_TICKS > 0 && FIRST_DELAY_MAX_TICKS > FIRST_DELAY_MIN_TICKS);
   assert.equal(FOCUS_DISTRICT, "1,1");
 });
@@ -373,8 +378,9 @@ test("front lifecycle: one front at a time, fires once, resolves to baseline", (
   const second = dir.step(ctxFor());
   assert.equal(second.fired, null);
   assert.match(second.skipped, /already active/);
-  // Expiry resolves to the baseline exactly once (stopping at the resolve —
-  // a same-step replacement front is the only legal successor).
+  // Expiry resolves to the baseline exactly once — and because the calm
+  // window is armed on the expiry tick, no scheduled front can be the
+  // same-step successor (worm#202: fronts are never back-to-back).
   let resolved = null, resStepFired = null;
   for (let k = 0; k < FRONT_MAX_TICKS + 4 && !resolved; k++) {
     const r = dir.step(ctxFor());
@@ -384,12 +390,50 @@ test("front lifecycle: one front at a time, fires once, resolves to baseline", (
   assert.equal(resolved.weather, p.weather);
   assert.equal(resolved.baseline, "CLEAR");
   const after = dir.snapshot();
-  assert.ok(after.activeFront === null || resStepFired,
-    "front cleared on expiry (a same-step replacement is the only successor)");
-  if (resStepFired) assert.equal(resStepFired.lane, "WEATHER_FRONT");
+  assert.equal(after.activeFront, null, "front cleared on expiry");
+  assert.ok(after.frontCooldownTicks > 0, "expiry armed the calm window");
+  if (resStepFired) assert.notEqual(resStepFired.lane, "WEATHER_FRONT",
+    "no same-step successor inside the calm window");
   // The feed recorded the front.
   const frontEv = chr.appends.find((e) => e.kind === "WORLD_FRONT");
   assert.ok(frontEv && frontEv.data.weather === p.weather);
+});
+
+test("front cooldown (worm#202): scheduled fronts stay spaced and the force seam bypasses the window", () => {
+  const dir = createWorldDirector({ ledger: recordingLedger(), chron: recordingChronicle() });
+  const ctx = () => ctxFor({ seed: 909091 });
+  // Run until the first scheduled front fires.
+  let front = null;
+  for (let i = 0; i < 20000 && !front; i++) {
+    const r = dir.step(ctx());
+    if (r.fired && r.fired.lane === "WEATHER_FRONT") front = r.fired;
+  }
+  assert.ok(front, "a scheduled front eventually fires");
+  // Step past expiry: the calm window arms on that tick.
+  let resolved = null;
+  for (let k = 0; k < front.durationTicks + 8 && !resolved; k++) {
+    const r = dir.step(ctx());
+    if (r.resolved) resolved = r.resolved;
+  }
+  assert.ok(resolved, "the front resolved on expiry");
+  const snap0 = dir.snapshot();
+  const windowTicks = snap0.frontCooldownTicks;
+  assert.ok(windowTicks > 0 && windowTicks <= FRONT_COOLDOWN_MAX_TICKS,
+    `expiry armed a drawn calm window (got ${windowTicks})`);
+  // No scheduled front may fire inside the calm window.
+  const cooldownEnd = snap0.clock + windowTicks;
+  let firedDuringCalm = null;
+  for (let i = 0; i < windowTicks - 1; i++) {
+    const r = dir.step(ctx());
+    if (r.fired && r.fired.lane === "WEATHER_FRONT") firedDuringCalm = r.fired;
+  }
+  assert.equal(firedDuringCalm, null, "no scheduled front inside the calm window");
+  assert.equal(dir.snapshot().clock, cooldownEnd - 1, "stepped to the last tick of the window");
+  // The force seam is an explicit operator action: it bypasses the window.
+  dir.force("WEATHER_FRONT");
+  const forced = dir.step(ctx());
+  assert.ok(forced.fired && forced.fired.lane === "WEATHER_FRONT",
+    "a forced front fires on demand inside a fresh window");
 });
 
 test("speed seam: dtTicks scales the clock; clamps bound pathological steps", () => {

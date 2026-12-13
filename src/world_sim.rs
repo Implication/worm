@@ -471,6 +471,12 @@ const SKIP_RETRY_TICKS: u64 = 60;
 /// Weather-front duration range — client FRONT_MIN/FRONT_MAX.
 const FRONT_MIN_TICKS: u64 = 220;
 const FRONT_MAX_TICKS: u64 = 480;
+/// Calm window between fronts (worm#202): drawn per front expiry — the next
+/// WEATHER_FRONT proposal waits until the director clock passes this, so
+/// repairs and clear weather are visible between events. Client
+/// FRONT_COOLDOWN_MIN/MAX_TICKS.
+const FRONT_COOLDOWN_MIN_TICKS: u64 = 1400;
+const FRONT_COOLDOWN_MAX_TICKS: u64 = 2800;
 /// Cells per ledger slot / slots per district (default architecture: slot 8).
 const SLOT_CELLS: i32 = 8;
 const DISTRICT_SPAN: i32 = 8;
@@ -491,6 +497,14 @@ const BUILD_CANDIDATE_PPM: u32 = 260;
 const COAT_EVERY_TICKS: u64 = 30;
 /// Peak-damage cadence during peak fronts (ticks).
 const PEAK_DAMAGE_EVERY_TICKS: u64 = 150;
+/// Peak-front onset impact burst (worm#202): a major front chips this many
+/// undamaged built slots when it fires — the consequential blow on top of
+/// the trickle lane. Client PEAK_IMPACT_* constants.
+const PEAK_IMPACT_STORM: usize = 3;
+const PEAK_IMPACT_SNOWSTORM: usize = 4;
+const PEAK_IMPACT_HURRICANE: usize = 5;
+/// Salt for the impact-burst slot ranking (client PEAK_IMPACT_SALT).
+const PEAK_IMPACT_SALT: i32 = 0x2b7f41d9;
 /// Resident wander radius around home (Chebyshev cells).
 const HOME_RADIUS: i32 = 26;
 /// Resident visit check cadence + cooldown (world ticks ≈ 2 s / 3 min at the
@@ -507,8 +521,8 @@ const LIVING_SALT: i32 = 0x51d5eed1;
 const BUILD_SALT: i32 = 0x2f6a91c3;
 const MATURE_SALT: i32 = 0x71a35c09;
 /// Front weather pool — the subset of client weathers the coat plans cover.
-const FRONT_WEATHER: [&str; 8] = [
-    "RAIN", "SNOW", "STORM", "HURRICANE", "PETALS", "ASHFALL", "WETFOG", "LAVARAIN",
+const FRONT_WEATHER: [&str; 9] = [
+    "RAIN", "SNOW", "SNOWSTORM", "STORM", "HURRICANE", "PETALS", "ASHFALL", "WETFOG", "LAVARAIN",
 ];
 
 /// One ledger entry. The client's wire shape is `{v, id, kind, sx, sy, t,
@@ -667,6 +681,12 @@ pub struct LivingWorld {
     pub feed_seq: u64,
     pub coat_cd: u64,
     pub damage_cd: u64,
+    /// Calm window (worm#202): no WEATHER_FRONT proposal fires before this
+    /// director clock tick; armed on every front expiry. Additive
+    /// serde(default) field — pre-#202 v2 checkpoints parse with 0 (ready),
+    /// so no CHECKPOINT_VERSION bump is needed.
+    #[serde(default)]
+    pub front_cooldown_until: u64,
     /// NPC World Journal cache (worm#112): the once-per-world-day entry ring
     /// + cooldown bookkeeping. Additive serde(default) field — pre-#112 v2
     /// checkpoints parse with a default journal, so no CHECKPOINT_VERSION
@@ -702,6 +722,7 @@ impl LivingWorld {
             feed_seq: 0,
             coat_cd: 0,
             damage_cd: 0,
+            front_cooldown_until: 0,
             journal: Default::default(),
         }
     }
@@ -789,9 +810,9 @@ fn coat_surface(weather: &str) -> Option<&'static str> {
     })
 }
 
-/// Peak fronts chip structures (client plan.peak: STORM/HURRICANE).
+/// Peak fronts chip structures (client plan.peak: STORM/HURRICANE/SNOWSTORM).
 fn is_peak_weather(weather: &str) -> bool {
-    weather == "STORM" || weather == "HURRICANE"
+    weather == "STORM" || weather == "HURRICANE" || weather == "SNOWSTORM"
 }
 
 // ---------------------------------------------------------------------------
@@ -1787,6 +1808,42 @@ impl World {
         best.map(|(s, _)| s)
     }
 
+    /// worm#202 major-weather impact: chip up to `budget` undamaged built
+    /// slots within the coat window of the focus — a deterministic cluster
+    /// ranked by the impact salt (client weather-coats.js onset burst).
+    /// Already-damaged slots are skipped: they wait for the REPAIR lane.
+    fn peak_impact_burst(&mut self, focus: (i32, i32), budget: usize) {
+        let fsx = focus.0.div_euclid(SLOT_CELLS);
+        let fsy = focus.1.div_euclid(SLOT_CELLS);
+        let mut cands: Vec<(u32, i32, i32)> = Vec::new();
+        for (key, m) in &self.living.marks {
+            if !m.built || m.damaged {
+                continue;
+            }
+            let mut it = key.split(',');
+            let parsed: Option<(i32, i32)> = match (it.next(), it.next()) {
+                (Some(a), Some(b)) => match (a.parse::<i32>(), b.parse::<i32>()) {
+                    (Ok(a), Ok(b)) => Some((a, b)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let (sx, sy) = match parsed {
+                Some(p) => p,
+                None => continue,
+            };
+            if (sx - fsx).abs() > DIRECTOR_RADIUS_SLOTS || (sy - fsy).abs() > DIRECTOR_RADIUS_SLOTS
+            {
+                continue;
+            }
+            cands.push((hash_cell(self.seed ^ PEAK_IMPACT_SALT, sx, sy), sx, sy));
+        }
+        cands.sort(); // (rank, sx, sy) — deterministic; ties break on slot order
+        for (_, sx, sy) in cands.iter().take(budget) {
+            self.living_append("DAMAGE", *sx, *sy, None, 1, None, 0.0);
+        }
+    }
+
     fn nearest_monument(&self, x: i32, y: i32, radius: i32) -> Option<(i32, i32)> {
         let mut best: Option<((i32, i32), i32)> = None;
         for m in &self.monuments {
@@ -1811,6 +1868,15 @@ impl World {
         if let Some(f) = self.living.director.front.clone() {
             if self.living.director.clock >= f.ends_at {
                 self.living.director.front = None;
+                // worm#202 calm window: arm the drawn cooldown BEFORE the
+                // proposal work below, so a scheduled front can never replace
+                // one on expiry (the client's world-director.js arms the same
+                // window at expiry; the drawn value differs per RNG stream —
+                // the behavior is what mirrors).
+                let span = (FRONT_COOLDOWN_MAX_TICKS - FRONT_COOLDOWN_MIN_TICKS) as f64;
+                self.living.front_cooldown_until = self.living.director.clock
+                    + (FRONT_COOLDOWN_MIN_TICKS as f64 + self.living.rng.next_f64() * span)
+                        .round() as u64;
             }
         }
         self.living_weather_lanes();
@@ -1975,6 +2041,11 @@ impl World {
         if self.living.director.front.is_some() {
             return Vec::new();
         }
+        // worm#202: the calm window withholds scheduled fronts until it
+        // elapses (the client's force() debug seam has no server counterpart).
+        if self.living.director.clock < self.living.front_cooldown_until {
+            return Vec::new();
+        }
         let fsx = focus.0.div_euclid(SLOT_CELLS);
         let fsy = focus.1.div_euclid(SLOT_CELLS);
         let dk = Self::district_key(fsx, fsy);
@@ -2127,9 +2198,20 @@ impl World {
             sx: None,
             sy: None,
             bp: None,
-            weather: Some(weather),
+            weather: Some(weather.clone()),
             district: Some(dk),
         });
+        // worm#202 major-weather impact: a peak front's onset chips a bounded
+        // cluster of undamaged built slots around the focus (the client's
+        // coat-driver onset burst mirrors this).
+        if is_peak_weather(&weather) {
+            let budget = match weather.as_str() {
+                "HURRICANE" => PEAK_IMPACT_HURRICANE,
+                "SNOWSTORM" => PEAK_IMPACT_SNOWSTORM,
+                _ => PEAK_IMPACT_STORM,
+            };
+            self.peak_impact_burst(focus, budget);
+        }
         self.trim_history();
         true
     }
@@ -2212,7 +2294,8 @@ impl World {
             .as_ref()
             .map(|f| f.weather.clone())
             .unwrap_or_else(|| "CLEAR".to_string());
-        let shelter_weather = weather == "STORM" || weather == "HURRICANE";
+        let shelter_weather =
+            weather == "STORM" || weather == "HURRICANE" || weather == "SNOWSTORM";
         let tick = self.tick as i64;
         for i in 0..self.living.residents.len() {
             self.step_resident(i, &new_constructs, &weather, shelter_weather, tick);
@@ -2512,6 +2595,9 @@ impl World {
                 "starts_at": f.starts_at,
                 "ends_at": f.ends_at,
             })),
+            // worm#202: calm-window bookkeeping — director ticks until the
+            // next scheduled front is allowed (0 = ready now).
+            "front_cooldown_ticks": self.living.front_cooldown_until.saturating_sub(d.clock),
             "history": d.history.iter().map(|p| json!({
                 "lane": p.lane,
                 "t": p.t,
@@ -2956,6 +3042,134 @@ mod tests {
             serde_json::to_value(&a.living).unwrap(),
             serde_json::to_value(&b.living).unwrap()
         );
+    }
+
+    /// Distinct (sx, sy) slots carrying a DAMAGE write in the ledger.
+    fn damaged_slot_set(w: &World) -> std::collections::BTreeSet<(i32, i32)> {
+        let mut set = std::collections::BTreeSet::new();
+        for e in &w.living.ledger {
+            if e.kind == "DAMAGE" {
+                set.insert((e.sx, e.sy));
+            }
+        }
+        set
+    }
+
+    /// worm#202: a peak front's onset burst chips a bounded cluster of
+    /// undamaged built slots — distinct slots only, damaged slots wait for
+    /// the REPAIR lane, and an exhausted cluster chips nothing.
+    #[test]
+    fn peak_impact_burst_chips_distinct_undamaged_slots() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        let focus = w.living_focus();
+        let fsx = focus.0.div_euclid(SLOT_CELLS);
+        let fsy = focus.1.div_euclid(SLOT_CELLS);
+        // A 7-slot cluster inside the ±DIRECTOR_RADIUS_SLOTS burst window.
+        let cluster = [(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (0, 1)];
+        for &(dx, dy) in &cluster {
+            w.living_append("CONSTRUCT", fsx + dx, fsy + dy, None, 0, None, 0.0);
+        }
+        let built: u32 = w.scan_districts().values().map(|d| d.0).sum();
+        assert_eq!(built as usize, cluster.len(), "fresh world starts with only our cluster");
+        w.peak_impact_burst(focus, PEAK_IMPACT_HURRICANE);
+        let first = damaged_slot_set(&w);
+        assert_eq!(first.len(), PEAK_IMPACT_HURRICANE, "the first burst chips the budget");
+        // A second burst skips the damaged slots and chips fresh ones.
+        w.peak_impact_burst(focus, PEAK_IMPACT_HURRICANE);
+        let second = damaged_slot_set(&w);
+        assert_eq!(second.len(), cluster.len(), "the second burst chips the remaining slots");
+        // Exhausted cluster: no further chips (damaged slots are REPAIR's job).
+        w.peak_impact_burst(focus, PEAK_IMPACT_HURRICANE);
+        assert_eq!(damaged_slot_set(&w).len(), cluster.len(), "an exhausted cluster chips nothing");
+        // Every chip is mark-consistent.
+        for (sx, sy) in damaged_slot_set(&w) {
+            let m = w.living.marks.get(&format!("{},{}", sx, sy)).expect("chipped slot has a mark");
+            assert!(m.built && m.damaged, "chipped slot is a damaged structure");
+        }
+    }
+
+    /// worm#202: the calm window withholds scheduled fronts; front expiry
+    /// arms the drawn window before the proposal work of that tick.
+    #[test]
+    fn front_cooldown_gates_scheduled_fronts() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        let focus = w.living_focus();
+        // At rest, with no window and no active front, the pool is open.
+        let scan = w.scan_districts();
+        assert!(!w.front_candidates(focus, &scan).is_empty(), "fronts available at rest");
+        // Inside the window the pool is withheld.
+        w.living.front_cooldown_until = w.living.director.clock + 500;
+        let scan = w.scan_districts();
+        assert!(w.front_candidates(focus, &scan).is_empty(), "the calm window withholds fronts");
+        // Past the window the pool reopens.
+        w.living.director.clock += 500;
+        let scan = w.scan_districts();
+        assert!(!w.front_candidates(focus, &scan).is_empty(), "fronts resume after the window");
+        // An active front withholds the pool (the one-front-at-a-time contract).
+        w.living.director.front = Some(Front {
+            weather: "RAIN".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 10,
+        });
+        let scan = w.scan_districts();
+        assert!(w.front_candidates(focus, &scan).is_empty(), "an active front withholds the pool");
+        // Expiry arms the drawn window before proposal work runs.
+        w.living.director.clock = 100;
+        w.living.director.front = Some(Front {
+            weather: "RAIN".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 101,
+        });
+        w.living.director.next_at = u64::MAX; // keep this tick proposal-free
+        w.step_living_director(); // clock → 101 = ends_at ⇒ expiry
+        assert!(w.living.director.front.is_none(), "the front expired");
+        assert!(
+            w.living.front_cooldown_until >= 101 + FRONT_COOLDOWN_MIN_TICKS
+                && w.living.front_cooldown_until <= 101 + FRONT_COOLDOWN_MAX_TICKS,
+            "expiry armed a drawn calm window (got {})",
+            w.living.front_cooldown_until
+        );
+    }
+
+    /// worm#202: over a long run, fronts stay spaced — every expiry arms a
+    /// drawn window, and every successor front starts after it elapses.
+    #[test]
+    fn front_pacing_respects_the_calm_window_over_a_long_run() {
+        let mut w = World::new("CYBER", 4242, 0, 1_000);
+        let mut active = false;
+        let mut starts: Vec<u64> = Vec::new();
+        let mut windows: Vec<(u64, u64)> = Vec::new(); // (ends_at, cooldown_until)
+        for t in 1..=60_000u64 {
+            w.advance_to(t * TICK_MS);
+            let front = w.living.director.front.clone();
+            let now = front.is_some();
+            if now && !active {
+                starts.push(front.unwrap().starts_at);
+            }
+            if !now && active {
+                // Expired this tick: the window was armed in the same step.
+                windows.push((w.living.director.clock, w.living.front_cooldown_until));
+            }
+            active = now;
+        }
+        assert!(!starts.is_empty(), "a front fires over the run");
+        for (ends, until) in &windows {
+            assert!(
+                *until >= *ends + FRONT_COOLDOWN_MIN_TICKS
+                    && *until <= *ends + FRONT_COOLDOWN_MAX_TICKS,
+                "expiry armed a drawn calm window (front ended {ends}, window until {until})"
+            );
+        }
+        // Every successor front starts after the previous calm window.
+        for (i, s) in starts.iter().enumerate().skip(1) {
+            let (ends, until) = windows[i - 1];
+            assert!(
+                *s >= until,
+                "front {i} started inside the calm window (start {s}, window {ends}→{until})"
+            );
+        }
     }
 
     /// AC3: pre-#111 checkpoints (version 1, no `living` field) reset
