@@ -3,13 +3,17 @@
 // bus — so the entry mapping is unit-testable (ui/test/world-feed.test.mjs)
 // and the DOM layer (main.js) stays a thin renderer over these entries.
 //
-// Two families of entries share one feed:
+// Families of entries share one feed:
 //   • Play events (HIGH_SCORE / CRASH_SITE / STUCK_ESCAPE / LLM_SURGE) shape
 //     the world (boulevards, ruins, reclaim patches, beacons) — they are
 //     SPATIAL: clicking an entry focuses the camera on the affected slot.
 //   • GitOps history (MERGED_PR / GITOPS_COMMIT) is READ-ONLY feed data: it
 //     never spawns map geometry (no voxel obelisks — worm#109) and never
 //     focuses the camera (there is no world presence to jump to).
+//   • Landmark provenance (LANDMARK_MILESTONE, worm#178) records confirmed
+//     server-side project transitions from the bounded outcomes ring:
+//     read-only records that never focus the camera — the site is a remote
+//     project with no scene position yet (the rig art leaves own that later).
 //
 // World-day metadata: one world day = one real day (WORLD_DAY_MS) counted
 // from the chronicle epoch (the earliest recorded event timestamp). Same
@@ -41,7 +45,9 @@ export const GITOPS_KINDS = ["MERGED_PR", "GITOPS_COMMIT"];
 /**
  * Per-kind feed presentation. Adding a kind = adding it here (the generic
  * fallback keeps unmapped kinds visible until then).
- * `readOnly` marks GitOps history; `tone` picks the row accent.
+ * `readOnly` marks GitOps history; `noFocus` marks rows that never focus the
+ * camera even with a valid anchor (remote sites with no scene position);
+ * `tone` picks the row accent.
  */
 export const FEED_META = {
   HIGH_SCORE: { label: "Monument Run", glyph: "★", tone: "accent" },
@@ -71,6 +77,13 @@ export const FEED_META = {
   // crashed/damaged by the main worm so it shows in the Chronicle / Event Feed
   // with click-to-focus. Log/lore only: terrain mutations live in the ledger.
   WORM_DAMAGE: { label: "Worm Impact", glyph: "❖", tone: "warn" },
+  // Landmark project outcomes (worm#178, epic H leaf 5): one row per
+  // confirmed server transition from the bounded recent_outcomes ring. The
+  // site is a server-side project with no scene position yet, so the row is
+  // a RECORD — `noFocus` keeps it out of the camera even though it carries a
+  // deterministic anchor (never a (0,0) fallback). Log/lore only: no
+  // geometry, no worm interaction, no replay input.
+  LANDMARK_MILESTONE: { label: "Landmark", glyph: "⌂", tone: "landmark", noFocus: true },
 };
 
 const FALLBACK_META = { label: "", glyph: "•", tone: "dim" };
@@ -177,7 +190,7 @@ export function buildFeedEntries(events, opts = {}) {
       ts: Math.floor(+ev.t),
       date: formatStamp(ev.t),
       x, y,
-      spatial: !readOnly && x !== null && y !== null,
+      spatial: !readOnly && !meta.noFocus && x !== null && y !== null,
       readOnly,
       gitops,
     });

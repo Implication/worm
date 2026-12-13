@@ -779,7 +779,7 @@ function renderWorldFeed(feedEl) {
     if (!entry.spatial) row.setAttribute("aria-disabled", "true");
     row.title = entry.spatial
       ? "Focus the camera on this event"
-      : "Read-only feed entry — GitOps history never touches the map";
+      : "Read-only feed entry — history never touches the map";
     const head = document.createElement("div");
     head.className = "w-feed-head";
     const glyph = document.createElement("span");
@@ -814,7 +814,7 @@ function focusWorldEntry(id) {
   const entry = feedEntries.find((e) => e.id === id);
   if (!entry) return;
   if (entry.readOnly || !entry.spatial) {
-    showToast("Read-only feed entry — GitOps history never touches the map");
+    showToast("Read-only feed entry — history never touches the map");
     return;
   }
   if (voxel3D && voxel3D.focusCell) {
