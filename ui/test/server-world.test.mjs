@@ -94,7 +94,7 @@ function livingBlockFixture(entries = [], feed = []) {
 /** A `living.landmark` block in the exact wire shape of landmark_wire(). */
 function landmarkFixture(overrides = {}) {
   return {
-    version: 1,
+    version: 2,
     profile: "CYBER",
     site_id: `cyber:${SEED}`,
     phase: "WORKING",
@@ -110,6 +110,16 @@ function landmarkFixture(overrides = {}) {
     // before the first recorded transition); pre-#176 blocks omit it.
     recent_outcomes: [],
     crew_beat: 40,
+    // worm#177 (v2): the additive work-bay fields ride the same block. The
+    // validator type-checks only the fields it consumes and ignores the
+    // rest; the baseline here is the front-inactive shape (no affected
+    // front, no prep queue, nothing renewed yet) with the fixed bays
+    // vocabulary. Keeping them on the fixture is what caught the v1/v2
+    // wire-version drift in worm#178's live evidence.
+    bays: ["WORK_DECK", "CORE_WEST", "CORE_EAST", "BRIDGE_SPAN", "CROWN", "GLAZING"],
+    affected: null,
+    prep: null,
+    renewed_module: null,
     ...overrides,
   };
 }
@@ -455,8 +465,9 @@ test("landmark view: the supported list is explicit and site_id mirrors the Rust
   assert.equal(landmarkSupported("VOLCANO"), true);
   assert.equal(landmarkSupported("MATRIX"), false);
   assert.equal(landmarkSupported(null), false);
-  // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs.
-  assert.equal(LANDMARK_WIRE_VERSION, 1);
+  // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs
+  // (v2 since worm#177 re-cut the stage list + added the work-bay fields).
+  assert.equal(LANDMARK_WIRE_VERSION, 2);
   // site_id parity: landmark::site_id = "<theme lowercase>:<seed>".
   assert.equal(landmarkSiteId("CYBER", 1337), "cyber:1337");
   assert.equal(landmarkSiteId("GARDEN", 42), "garden:42");
@@ -476,7 +487,7 @@ test("validateLandmarkBlock accepts the real wire shape and rejects malformed bl
     [null, "null block"],
     ["nope", "not an object"],
     [[]  , "array"],
-    [landmarkFixture({ version: 2 }), "wrong wire version"],
+    [landmarkFixture({ version: 3 }), "wrong wire version"],
     [landmarkFixture({ profile: "GARDEN" }), "profile mismatch (CYBER world)"],
     [landmarkFixture({ site_id: "cyber:999" }), "world key mismatch (wrong seed)"],
     [landmarkFixture({ site_id: "teapot:1337" }), "unknown site"],
@@ -912,7 +923,7 @@ test("regressed/stale landmark snapshots are rejected; the last safe same-world 
   assert.equal(sync.state.landmark.pieces, 8);
   assert.equal(sync.state.landmarkApplied, 2);
   // Malformed block ⇒ rejected by validation, pose kept, never fabricated.
-  block = { ...landmarkFixture({ revision: 4 }), version: 2 };
+  block = { ...landmarkFixture({ revision: 4 }), version: 3 };
   await sync.syncNow();
   assert.equal(sync.state.landmarkRejected, 1);
   assert.equal(sync.state.landmark.revision, 3);

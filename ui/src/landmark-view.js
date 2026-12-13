@@ -31,8 +31,14 @@
 //     to []) and is provenance only: it never enters the ease and never
 //     gates progress.
 
-/** Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION). */
-export const LANDMARK_WIRE_VERSION = 1;
+/**
+ * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
+ * v2 = worm#177: the CYBER stage list re-cut + additive `prep`/`bays`/
+ * `renewed_module`/scar+repair `bay`+`seam` fields (the client validator
+ * type-checks the fields it consumes and ignores the rest — the extra fields
+ * are additive, the version gate is what keeps unknown shapes out).
+ */
+export const LANDMARK_WIRE_VERSION = 2;
 
 /**
  * The explicit supported-theme list (issue contract): the three art-standard
