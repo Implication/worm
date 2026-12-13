@@ -15,7 +15,9 @@ use std::time::Duration;
 mod autopilot_selftest;
 mod brains;
 /// Bounded landmark clock (worm#172): pure state + reducer for the epic H
-/// living-landmark projects. Not wired to HTTP/KV/rendering yet (H2/H3).
+/// living-landmark projects. Wired into the world checkpoint and the
+/// `living.landmark` snapshot block by worm#174 (H2); H3 (worm#175)
+/// hydrates it read-only in the client.
 pub mod landmark;
 mod weights;
 mod weights_director;
@@ -487,6 +489,20 @@ async fn save_world(key: &str, checkpoint: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Surface a failed checkpoint save on the served body (worm#174 honest
+/// persistence): the response's `persistence.kv` degrades to the error
+/// instead of claiming durability the KV store did not grant. The body was
+/// already built under the registry lock; patching the owned `Value` after
+/// the lock is released keeps the await-free lock discipline intact.
+fn mark_kv_save_failed(body: &mut serde_json::Value, err: &anyhow::Error) {
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert(
+            "persistence".to_string(),
+            serde_json::json!({ "kv": format!("error: {err}") }),
+        );
+    }
+}
+
 /// worm#112: generate one NPC World Journal entry — the local inference
 /// endpoint when it answers, the deterministic template otherwise (the
 /// fallback is an acceptance contract for an offline upstream, never an
@@ -649,15 +665,19 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
             }
         }
         let advanced = recovered_ticks;
-        let body = if stream {
+        let mut body = if stream {
             world.stream_view(since, advanced, 0, &persistence)
         } else {
             world.snapshot(advanced, &persistence)
         };
         // Checkpoint fresh and advanced worlds alike (also persists the
-        // "recovered" event of a reloaded world).
+        // "recovered" event of a reloaded world). A failed save is surfaced
+        // honestly (worm#174): the served body's persistence.kv degrades to
+        // the error instead of claiming durability.
         if let Ok(cp) = world.to_checkpoint() {
-            let _ = save_world(&key, &cp).await;
+            if let Err(e) = save_world(&key, &cp).await {
+                mark_kv_save_failed(&mut body, &e);
+            }
         }
         // Register for future requests if there is room.
         let mut reg = WORLDS.lock().unwrap();
@@ -725,7 +745,7 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
     // tight, await-free lock scope. The wall anchor is refreshed here so the
     // next request — possibly on a different instance — measures downtime
     // correctly.
-    let (body, checkpoint) = {
+    let (mut body, checkpoint) = {
         let mut reg = WORLDS.lock().unwrap();
         let w = reg.get_mut(&key).expect("registered worlds are never evicted");
         advanced_total += w.advance_to(monotonic_now_ms());
@@ -748,13 +768,27 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
         } else {
             w.snapshot(advanced_total, &persistence)
         };
-        let checkpoint = if advanced_total > 0 || journal_pushed { Some(w.to_checkpoint()?) } else { None };
+        // worm#174: landmark-only changes checkpoint explicitly. Taken
+        // unconditionally — a short-circuiting read would stick the flag
+        // across requests. (With the tick-driven elapsed design every
+        // landmark change also comes with ticks, so this is belt-and-braces
+        // keeping the condition honest; a lost flag self-heals because the
+        // landmark replays forward from the last persisted state.)
+        let landmark_changed = std::mem::take(&mut w.landmark_dirty);
+        let checkpoint = if advanced_total > 0 || journal_pushed || landmark_changed {
+            Some(w.to_checkpoint()?)
+        } else {
+            None
+        };
         (body, checkpoint)
     };
     // Persist outside the lock. A failed save degrades this world to
-    // in-memory-only until the next successful checkpoint.
+    // in-memory-only until the next successful checkpoint — and is surfaced
+    // on the response (worm#174), never silently claimed.
     if let Some(cp) = checkpoint {
-        let _ = save_world(&key, &cp).await;
+        if let Err(e) = save_world(&key, &cp).await {
+            mark_kv_save_failed(&mut body, &e);
+        }
     }
     json(200, body)
 }

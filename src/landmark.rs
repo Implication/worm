@@ -5,11 +5,13 @@
 //! within-stage work against target, a revision counter, bounded hold and
 //! repair, and one durable repair scar carried into the next cycle. This
 //! module is the whole v1 contract: pure `std` state + reducer, unit-tested
-//! on the host. No HTTP, no KV, no rendering yet — H2 (worm#174) checkpoints
-//! this onto the existing world snapshot and H3 (worm#175) reads it
+//! on the host. H2 (worm#174) wired it into the world: the Living World
+//! state checkpoints it in the existing world JSON and serves it as the
+//! bounded `living.landmark` snapshot block; H3 (worm#175) reads it
 //! read-only. Downstream tasks use *these* names and rates, not another
-//! clock. No production theme is activated here; the CYBER profile is the
-//! first (test) profile.
+//! clock. Activation is the theme-policy seam [`landmark_profile_for`]:
+//! CYBER is the first (and so far only) activated profile; every other
+//! theme returns `None` (absent landmark) until its profile lands.
 //!
 //! # Units and valid ranges
 //!
@@ -94,13 +96,16 @@ pub const FRONT_ID_RING: usize = 8;
 // ---------------------------------------------------------------------------
 
 /// Weather kinds mirrored from the world sim's `FRONT_WEATHER` pool so the
-/// future wiring can hand fronts over without translation. Wire form is the
-/// SCREAMING case used by `world_sim`/`world_journal`.
+/// wiring can hand fronts over without translation. Wire form is the
+/// SCREAMING case used by `world_sim`/`world_journal`. (worm#174: the pool
+/// has nine entries — SNOWSTORM joined at wiring time as an additive,
+/// serde-stable variant; no pre-#174 blob can contain it.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum FrontWeather {
     Rain,
     Snow,
+    Snowstorm,
     Storm,
     Hurricane,
     Petals,
@@ -110,10 +115,11 @@ pub enum FrontWeather {
 }
 
 impl FrontWeather {
-    /// Peak weather chips structures in `world_sim` (`is_peak_weather`);
-    /// v1's only front modifier is the peak damage trigger.
+    /// Peak weather chips structures in `world_sim` (`is_peak_weather`:
+    /// STORM/HURRICANE/SNOWSTORM); v1's only front modifier is the peak
+    /// damage trigger.
     pub fn is_peak(self) -> bool {
-        matches!(self, FrontWeather::Storm | FrontWeather::Hurricane)
+        matches!(self, FrontWeather::Storm | FrontWeather::Hurricane | FrontWeather::Snowstorm)
     }
 }
 
@@ -207,6 +213,45 @@ pub const fn cyber_profile() -> LandmarkProfile {
         repair_work: 360,
         crew_activity_ms: 15_000,
     }
+}
+
+/// Theme-policy seam (worm#174, epic H rollout): which themes have an
+/// activated landmark profile. CYBER is the first leaf; the other profiles
+/// (GARDEN, VOLCANO, …) slot in here as their leaves land — everything else
+/// returns `None`, which the world wiring renders as an absent (`null`)
+/// `living.landmark`. The profile name must stay in sync with the theme
+/// name: `World::from_checkpoint` validates a loaded block against this
+/// seam and drops a mismatch (non-destructive regenesis next tick).
+pub fn landmark_profile_for(theme: &str) -> Option<LandmarkProfile> {
+    match theme {
+        "CYBER" => Some(cyber_profile()),
+        // Seam for the remaining epic-H profiles — deliberately empty.
+        _ => None,
+    }
+}
+
+/// Front translation seam (worm#174): the world sim's wire weather string
+/// → [`FrontWeather`], with the front instance's stable id. The world's
+/// front pool (`FRONT_WEATHER`) is exactly mirrored here (9/9), so no
+/// production front is dropped; an unmappable string yields `None` (no
+/// signal — fail-safe; the closed pool means this never fires in
+/// production). `id` is the front instance identity (the world hands over
+/// the front's director-clock `starts_at`, unique because only one front
+/// runs at a time) — repeated ids never reapply damage (FRONT_ID_RING).
+pub fn front_signal_of(weather: &str, id: u64) -> Option<FrontSignal> {
+    let w = match weather {
+        "RAIN" => FrontWeather::Rain,
+        "SNOW" => FrontWeather::Snow,
+        "SNOWSTORM" => FrontWeather::Snowstorm,
+        "STORM" => FrontWeather::Storm,
+        "HURRICANE" => FrontWeather::Hurricane,
+        "PETALS" => FrontWeather::Petals,
+        "ASHFALL" => FrontWeather::Ashfall,
+        "WETFOG" => FrontWeather::Wetfog,
+        "LAVARAIN" => FrontWeather::Lavarain,
+        _ => return None,
+    };
+    Some(FrontSignal { id, weather: w })
 }
 
 // ---------------------------------------------------------------------------
@@ -1009,6 +1054,47 @@ mod tests {
             crew_activity_index(&s, &p),
             (15_000 * 4 + p.max_gap_ms()) / 15_000,
             "beat derives from processed elapsed only"
+        );
+    }
+
+    // -- worm#174 wiring seams -------------------------------------------------
+
+    #[test]
+    fn profile_seam_activates_cyber_only() {
+        assert_eq!(landmark_profile_for("CYBER").map(|p| p.name), Some("CYBER"));
+        // The seam stays closed for every other theme until its leaf lands.
+        for theme in ["GARDEN", "VOLCANO", "MATRIX", "ARCTIC", "DUSK", "christmas", ""] {
+            assert!(landmark_profile_for(theme).is_none(), "{theme} must stay absent");
+        }
+    }
+
+    #[test]
+    fn front_signal_seam_mirrors_the_world_pool() {
+        // The world's FRONT_WEATHER pool (world_sim.rs) maps 9/9 — no
+        // production front is dropped by the translation seam.
+        for (wire, expect) in [
+            ("RAIN", FrontWeather::Rain),
+            ("SNOW", FrontWeather::Snow),
+            ("SNOWSTORM", FrontWeather::Snowstorm),
+            ("STORM", FrontWeather::Storm),
+            ("HURRICANE", FrontWeather::Hurricane),
+            ("PETALS", FrontWeather::Petals),
+            ("ASHFALL", FrontWeather::Ashfall),
+            ("WETFOG", FrontWeather::Wetfog),
+            ("LAVARAIN", FrontWeather::Lavarain),
+        ] {
+            let f = front_signal_of(wire, 7).expect("pool weather must map");
+            assert_eq!(f.weather, expect, "{wire}");
+            assert_eq!(f.id, 7);
+        }
+        // Unmappable strings fail safe; SNOWSTORM is peak (major weather,
+        // matching the world sim's is_peak_weather).
+        assert!(front_signal_of("SUNSHINE", 1).is_none());
+        assert!(front_signal_of("SNOWSTORM", 1).unwrap().weather.is_peak());
+        // Wire form is stable for checkpoint + snapshot consumers.
+        assert_eq!(
+            serde_json::to_string(&FrontWeather::Snowstorm).unwrap(),
+            "\"SNOWSTORM\""
         );
     }
 }

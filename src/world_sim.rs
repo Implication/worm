@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{brains, world_journal};
+use crate::{brains, landmark, world_journal};
 
 /// Checkpoint schema version. Bump on any incompatible state-shape change;
 /// `World::from_checkpoint` rejects others so a stale blob degrades to a
@@ -693,6 +693,16 @@ pub struct LivingWorld {
     /// bump is needed.
     #[serde(default)]
     pub journal: world_journal::JournalState,
+    /// Bounded landmark project (worm#174, epic H leaf 2): the H1 landmark
+    /// clock state for this world, checkpointed in the existing world JSON
+    /// and served as the bounded `living.landmark` snapshot block. `None`
+    /// for themes without an activated profile (`landmark::landmark_profile_for`
+    /// — CYBER first) and for pre-#174 v2 checkpoints (additive serde(default)
+    /// field, so no CHECKPOINT_VERSION bump is needed); such worlds genesis
+    /// the project at first observation with elapsed starting from zero —
+    /// never reinitialized from time before the feature existed.
+    #[serde(default)]
+    pub landmark: Option<landmark::LandmarkState>,
 }
 
 impl LivingWorld {
@@ -724,6 +734,12 @@ impl LivingWorld {
             damage_cd: 0,
             front_cooldown_until: 0,
             journal: Default::default(),
+            // Landmark project (worm#174): genesis at world birth for
+            // activated themes — elapsed starts from zero here, so a world
+            // never carries pre-creation landmark time. Pre-#174 checkpoints
+            // (no field) parse as None and genesis lazily at first tick.
+            landmark: landmark::landmark_profile_for(theme)
+                .map(|p| landmark::genesis(&p, theme, seed)),
         }
     }
 }
@@ -903,6 +919,16 @@ pub struct World {
     /// Registry bookkeeping (eviction), runtime only.
     #[serde(skip)]
     pub last_seen_ms: u64,
+    /// Landmark changed since the last checkpoint serialization (worm#174),
+    /// runtime only. The route ORs this into the cached-path checkpoint
+    /// condition so landmark-only changes are checkpointed explicitly —
+    /// with the tick-driven elapsed design every landmark change also comes
+    /// with ticks, so this is belt-and-braces for future landmark-only
+    /// mutation paths. Taken (not read) at serialization time, same
+    /// save-failure window as `journal_pushed`; a lost flag self-heals
+    /// because the landmark replays forward from the last persisted state.
+    #[serde(skip)]
+    pub landmark_dirty: bool,
 }
 
 impl World {
@@ -927,6 +953,7 @@ impl World {
             last_tick_ms: now_ms,
             wall_ms,
             last_seen_ms: now_ms,
+            landmark_dirty: false,
         };
         w.push_event(
             "born",
@@ -959,9 +986,24 @@ impl World {
     /// Deserialize a persisted checkpoint; rejects foreign schema versions so
     /// the caller can degrade to a fresh world instead of panicking.
     pub fn from_checkpoint(text: &str) -> anyhow::Result<World> {
-        let w: World = serde_json::from_str(text)?;
+        let mut w: World = serde_json::from_str(text)?;
         if w.v != CHECKPOINT_VERSION {
             anyhow::bail!("unsupported checkpoint version {}", w.v);
+        }
+        // Landmark block validation (worm#174): the persisted project must
+        // match this world's theme-policy seam (version, profile name, site
+        // identity). A mismatched or foreign block is dropped — the project
+        // genesis-fresh at the next observed tick — while everything else
+        // (cast, ledger, journal, director) is kept: a non-destructive
+        // reset of one bounded block, never a destructive migration.
+        if let Some(lm) = &w.living.landmark {
+            let valid = lm.version == landmark::LANDMARK_VERSION
+                && landmark::landmark_profile_for(&w.theme).is_some_and(|p| p.name == lm.profile)
+                && lm.site.theme == w.theme
+                && lm.site.seed == w.seed;
+            if !valid {
+                w.living.landmark = None;
+            }
         }
         Ok(w)
     }
@@ -1076,6 +1118,10 @@ impl World {
         // Living World evolution rides the same tick — lazy catch-up included
         // (the director clock and residents advance with world time).
         self.step_living_director();
+        // Landmark project (worm#174): after the director work, so this
+        // tick's front overlap (started/expired included) is what the
+        // reducer sees.
+        self.step_living_landmark();
         self.step_resident_routines();
     }
 
@@ -1885,6 +1931,43 @@ impl World {
         }
     }
 
+    /// Landmark project step (worm#174): advance the bounded landmark clock
+    /// by this tick's elapsed (`TICK_MS`) with the front overlap observed
+    /// this tick. Tick-driven on purpose: the world's lazy advance, its two
+    /// catch-up clamps and cold recovery all funnel through `step()`, so
+    /// passive elapsed is accounted exactly once per interval on warm
+    /// requests, cold recovery and stream-first access alike — extra viewers
+    /// never add progress, and the reducer stays deterministic (no wall
+    /// clock, no RNG).
+    ///
+    /// Front capture: the director state *after* this tick's director work —
+    /// a front that started this tick is included; a front that expires this
+    /// tick is not (it was active on the earlier ticks and was charged
+    /// there). A front that starts and ends wholly between polls is
+    /// therefore captured exactly, tick by tick, during catch-up. The front
+    /// id is its director-clock `starts_at` — unique per instance because
+    /// only one front runs at a time and the clock never repeats — so
+    /// checkpoint round-trips keep front identity stable (the reducer's
+    /// applied-front ring makes replays idempotent).
+    ///
+    /// Lazy genesis: a world checkpointed before this feature (no landmark
+    /// block) genesis-fresh at the first observed tick with elapsed starting
+    /// from zero — never reinitialized from time before the feature existed.
+    fn step_living_landmark(&mut self) {
+        let Some(profile) = landmark::landmark_profile_for(&self.theme) else {
+            return; // theme-policy seam: unrelated themes stay absent
+        };
+        let state = match self.living.landmark.take() {
+            Some(s) => s,
+            None => landmark::genesis(&profile, &self.theme, self.seed),
+        };
+        let front = self.living.director.front.as_ref().and_then(|f| {
+            landmark::front_signal_of(&f.weather, f.starts_at)
+        });
+        self.living.landmark = Some(landmark::advance(&state, &profile, TICK_MS, front));
+        self.landmark_dirty = true;
+    }
+
     /// Coat + peak-damage lanes while a front is active (bounded writes —
     /// the headless mirror of the client's weather-coats driver).
     fn living_weather_lanes(&mut self) {
@@ -2615,6 +2698,62 @@ impl World {
         })
     }
 
+    /// Bounded landmark block for `living.landmark` (worm#174): O(1) wire
+    /// shape — revision, last change, scar, phase progress and the derived
+    /// crew beat — with the stage/repair targets resolved from the theme's
+    /// profile so a reader never needs the pacing config. `null` for themes
+    /// without an activated profile (the issue contract: absent on
+    /// unrelated themes).
+    fn landmark_wire(&self) -> serde_json::Value {
+        let Some(lm) = &self.living.landmark else {
+            return serde_json::Value::Null;
+        };
+        let profile = landmark::landmark_profile_for(&self.theme);
+        let stage = profile.as_ref().and_then(|p| p.stages.get(lm.stage));
+        json!({
+            "version": lm.version,
+            "profile": lm.profile,
+            "site_id": lm.site.site_id,
+            "phase": lm.phase,
+            "cycle": lm.cycle,
+            "stage": {
+                "index": lm.stage,
+                "name": stage.map(|s| s.name).unwrap_or("?"),
+                "work": lm.stage_work,
+                "target": stage.map(|s| s.target_work).unwrap_or(0),
+            },
+            "pieces": lm.pieces,
+            "revision": lm.revision,
+            "hold": {
+                "elapsed_ms": lm.hold_elapsed_ms,
+                "duration_ms": profile.as_ref().map(|p| p.hold_ms).unwrap_or(0),
+            },
+            "repair": lm.repair.map(|r| json!({
+                "work": r.work,
+                "target": profile.as_ref().map(|p| p.repair_work).unwrap_or(0),
+                "weather": r.weather,
+            })),
+            "last_scar": lm.last_scar.as_ref().map(|s| json!({
+                "id": s.id,
+                "weather": s.weather,
+                "cycle": s.cycle,
+                "revision": s.revision,
+            })),
+            "last_change": lm.last_change.as_ref().map(|c| json!({
+                "id": c.id,
+                "kind": c.kind,
+                "cycle": c.cycle,
+                "revision": c.revision,
+            })),
+            // Visual crew-activity beat (H1 contract): derived from processed
+            // elapsed only — never gates work.
+            "crew_beat": profile
+                .as_ref()
+                .map(|p| landmark::crew_activity_index(lm, p))
+                .unwrap_or(0),
+        })
+    }
+
     /// Full Living World hydration block (GET /api/world/:theme) — everything
     /// ui/src/server-world.js needs to rehydrate ledger + feed + director +
     /// residents client-side.
@@ -2642,6 +2781,8 @@ impl World {
                     "source": e.source,
                 })).collect::<Vec<_>>(),
             },
+            // worm#174: the bounded landmark project (null on unrelated themes).
+            "landmark": self.landmark_wire(),
         })
     }
 
@@ -3475,5 +3616,228 @@ mod tests {
         let parsed = World::from_checkpoint(&blob.to_string()).expect("pre-#112 v2 blob parses");
         assert_eq!(parsed.living.journal.entries.len(), 0);
         assert_eq!(parsed.living.journal.last_day, 0);
+    }
+
+    // -- worm#174: landmark checkpoint + snapshot wiring ------------------------
+
+    /// A pre-#174 v2 blob (no `landmark` key) parses with cast, ledger,
+    /// journal and director intact; the landmark block is absent (None) and
+    /// genesis-fresh at the first observed tick — elapsed starts from zero,
+    /// never backdated by the world's age before the feature existed.
+    #[test]
+    fn pre_feature_v2_blob_parses_and_landmark_genesis_fresh() {
+        // Part A — a mature blob keeps everything except the new block.
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=2_500u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let (day, facts) = w.journal_plan(world_journal::WORLD_DAY_MS * 20_001 + 7).unwrap();
+        w.push_journal_entry(world_journal::JournalEntry {
+            day,
+            wall_ms: world_journal::WORLD_DAY_MS * 20_001 + 7,
+            author: facts.author_name.clone(),
+            archetype: facts.author_archetype.clone(),
+            text: world_journal::template_entry(&facts),
+            source: "template".to_string(),
+        });
+        let mut blob: serde_json::Value =
+            serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+        let had_landmark = blob["living"].as_object().unwrap().contains_key("landmark");
+        blob["living"].as_object_mut().unwrap().remove("landmark");
+        let parsed = World::from_checkpoint(&blob.to_string()).expect("pre-#174 v2 blob parses");
+        assert!(had_landmark, "the fixture blob must carry the block we remove");
+        assert!(parsed.living.landmark.is_none());
+        // Cast, ledger, journal, director: untouched by the missing block.
+        assert_eq!(parsed.living.residents.len(), 4);
+        assert!(!parsed.living.ledger.is_empty());
+        assert_eq!(parsed.living.journal.entries.len(), 1);
+        assert_eq!(parsed.living.journal.last_day, day);
+        assert_eq!(parsed.living.director.clock, w.living.director.clock);
+
+        // Part B — lazy genesis at a young world: 20 ticks old (1_040 ms),
+        // then 5 observed ticks. Correct elapsed-from-zero gives
+        // floor(5*52/250) = 1 work unit; a backdated genesis would charge
+        // floor(25*52/250) = 5 — the discriminator. (No proposal can fire
+        // before tick 70, so no front interferes.)
+        let mut young = World::new("CYBER", 7, 0, 0);
+        for t in 1..=20u64 {
+            young.advance_to(t * TICK_MS);
+        }
+        let mut yblob: serde_json::Value =
+            serde_json::from_str(&young.to_checkpoint().unwrap()).unwrap();
+        yblob["living"].as_object_mut().unwrap().remove("landmark");
+        let mut y = World::from_checkpoint(&yblob.to_string()).unwrap();
+        assert!(y.living.landmark.is_none());
+        for _ in 0..5 {
+            y.step();
+        }
+        let lm = y.living.landmark.as_ref().expect("genesis at first tick");
+        assert_eq!(lm.phase, landmark::Phase::Working);
+        assert_eq!(lm.stage_work, 1, "elapsed must start at zero (no backdating)");
+        assert_eq!(lm.pieces, 0);
+        assert_eq!(lm.revision, 0);
+        assert!(lm.last_change.is_none());
+    }
+
+    /// Landmark state checkpoints and replays deterministically: same seed ⇒
+    /// identical evolution, the checkpoint round-trip preserves the block,
+    /// and the bounded snapshot wire carries revision / last change / scar /
+    /// phase progress.
+    #[test]
+    fn landmark_checkpoints_roundtrip_and_is_deterministic() {
+        let mut a = World::new("CYBER", 1337, 0, 1_000);
+        let mut b = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=2_500u64 {
+            a.advance_to(t * TICK_MS);
+            b.advance_to(t * TICK_MS);
+        }
+        // Determinism: identical worlds converge (landmark included).
+        assert_eq!(a.living.landmark, b.living.landmark);
+        let lm = a.living.landmark.as_ref().expect("CYBER activates the landmark");
+        assert!(a.landmark_dirty, "stepping marks the landmark dirty");
+        // Checkpoint round-trip: the block survives serialization.
+        let cp = a.to_checkpoint().unwrap();
+        assert!(cp.contains("\"landmark\""));
+        let c = World::from_checkpoint(&cp).unwrap();
+        assert_eq!(c.living.landmark, a.living.landmark);
+        // Bounded snapshot wire: revision + last change + phase progress.
+        let wire = a.landmark_wire();
+        assert_eq!(wire["version"], serde_json::json!(landmark::LANDMARK_VERSION));
+        assert_eq!(wire["profile"], serde_json::json!("CYBER"));
+        assert_eq!(wire["site_id"], serde_json::json!(landmark::site_id("CYBER", 1337)));
+        assert_eq!(wire["revision"], serde_json::json!(lm.revision));
+        assert_eq!(wire["pieces"], serde_json::json!(lm.pieces));
+        assert!(wire["phase"].is_string());
+        assert!(wire["stage"]["target"].is_number());
+        assert!(wire["hold"]["duration_ms"].is_number());
+        assert!(wire["crew_beat"].is_number());
+        // Optional blocks are null or objects — never unbounded.
+        for k in ["repair", "last_scar", "last_change"] {
+            assert!(wire[k].is_null() || wire[k].is_object(), "{k}");
+        }
+        // The snapshot exposes the same block under living.landmark.
+        let snap = a.snapshot(0, "ok");
+        assert_eq!(snap["living"]["landmark"], wire);
+    }
+
+    /// Warm vs cold: a world reloaded from a checkpoint and recovered through
+    /// downtime charges the same landmark elapsed as one advanced through the
+    /// same ticks on the warm path — passive elapsed is accounted once per
+    /// interval on both paths (no double charge, no missed charge).
+    #[test]
+    fn warm_and_cold_recovery_charge_landmark_identically() {
+        let mut a = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=2_500u64 {
+            a.advance_to(t * TICK_MS);
+        }
+        let cp = a.to_checkpoint().unwrap();
+        let base_beat = a.landmark_wire()["crew_beat"].as_u64().unwrap();
+
+        // Cold path: reload + recover through 100 ticks of downtime.
+        let mut cold = World::from_checkpoint(&cp).unwrap();
+        cold.recover(999_999, 1_000 + 100 * TICK_MS);
+
+        // Warm path: reload + advance the same 100 ticks through the lazy
+        // tick engine (the loaded monotonic anchor re-bases at 0, so the
+        // first advance_to charges exactly the 100-tick delta).
+        let mut warm = World::from_checkpoint(&cp).unwrap();
+        warm.advance_to(100 * TICK_MS);
+
+        // Full Living World convergence: the landmark hook consumes no RNG
+        // and touches no other state, so the rest of the sim is identical.
+        assert_eq!(
+            serde_json::to_value(&cold.living).unwrap(),
+            serde_json::to_value(&warm.living).unwrap()
+        );
+        let cold_beat = cold.landmark_wire()["crew_beat"].as_u64().unwrap();
+        let warm_beat = warm.landmark_wire()["crew_beat"].as_u64().unwrap();
+        assert_eq!(cold_beat, warm_beat);
+        // anchor 130_000 → beat 8; +100 ticks (5_200 ms) → beat 9. A missed
+        // charge gives +0, a double charge gives more — both fail here.
+        assert_eq!(cold_beat, base_beat + 1);
+    }
+
+    /// Extra viewers add no landmark progress: same-time reads are no-ops,
+    /// stream/snapshot interleaving does not disturb the block (the compact
+    /// stream view never carries it), and a cold reload of the same
+    /// checkpoint converges to the identical state.
+    #[test]
+    fn extra_viewers_and_same_time_reads_add_no_landmark_progress() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        for t in 1..=500u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let before = w.living.landmark.clone();
+        // Same-time read: zero ticks, zero progress.
+        assert_eq!(w.advance_to(500 * TICK_MS), 0);
+        assert_eq!(w.living.landmark, before);
+        // Interleaved stream + snapshot reads: the block is stable.
+        let snap1 = w.snapshot(0, "ok");
+        let stream = w.stream_view(0, 0, 0, "ok");
+        let snap2 = w.snapshot(0, "ok");
+        assert!(stream["living"]["landmark"].is_null());
+        assert_eq!(snap1["living"]["landmark"], snap2["living"]["landmark"]);
+        assert_eq!(snap1["living"]["landmark"], w.landmark_wire());
+        // A second viewer cold-loading the same checkpoint converges.
+        let cp = w.to_checkpoint().unwrap();
+        let viewer = World::from_checkpoint(&cp).unwrap();
+        assert_eq!(viewer.living.landmark, before);
+    }
+
+    /// A front wholly between polls: a STORM front injected at clock 0 and
+    /// expiring at clock 250 is captured by the single 400-tick catch-up —
+    /// the peak overlap opens the bounded repair exactly once (front-id
+    /// dedup), and the repair is still in flight at the 360-unit scale.
+    #[test]
+    fn front_wholly_between_polls_is_captured_once() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        // Inject before any proposal can fire (first delay ≥ 70 ticks) and
+        // before the first step observes anything. The director can never
+        // replace an active front (front_candidates gates on it), and the
+        // post-expiry calm window (≥ 1400 ticks) outlasts the catch-up.
+        w.living.director.front = Some(Front {
+            weather: "STORM".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 250,
+        });
+        // One poll interval: 400 ticks of catch-up in a single advance.
+        let advanced = w.advance_to(400 * TICK_MS);
+        assert_eq!(advanced, 400);
+        let lm = w.living.landmark.as_ref().expect("landmark active");
+        assert_eq!(lm.phase, landmark::Phase::Repairing);
+        let repair = lm.repair.as_ref().expect("peak front opened a repair");
+        assert_eq!(repair.weather, landmark::FrontWeather::Storm);
+        // 400 ticks = 20_800 ms ⇒ 83 units — charged once, far below the
+        // 360-unit completion bound (repair still in flight).
+        assert!(repair.work > 0 && repair.work < 360);
+        // No irreversible side effects yet.
+        assert_eq!(lm.pieces, 0);
+        assert_eq!(lm.revision, 0);
+        assert!(lm.last_scar.is_none());
+        assert!(lm.last_change.is_none());
+        assert_eq!(lm.stage_work, 0, "the interval was charged to the repair");
+    }
+
+    /// Unrelated themes stay absent: the theme-policy seam keeps the
+    /// landmark out of state, checkpoint and snapshot for every theme
+    /// without an activated profile, while the simulation itself runs
+    /// normally.
+    #[test]
+    fn unrelated_themes_carry_no_landmark() {
+        let mut g = World::new("GARDEN", 42, 0, 0);
+        for t in 1..=800u64 {
+            g.advance_to(t * TICK_MS);
+        }
+        assert!(g.living.landmark.is_none());
+        assert!(!g.landmark_dirty);
+        let snap = g.snapshot(0, "ok");
+        assert!(snap["living"]["landmark"].is_null());
+        // The world itself evolved normally (no landmark code path ran).
+        assert_eq!(g.living.director.clock, 800);
+        // Checkpoint round-trip keeps the block absent.
+        let cp = g.to_checkpoint().unwrap();
+        let b = World::from_checkpoint(&cp).unwrap();
+        assert!(b.living.landmark.is_none());
     }
 }
