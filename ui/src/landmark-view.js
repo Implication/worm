@@ -24,12 +24,18 @@
 // Wire parity anchors (keep in lockstep with the Rust side):
 //   * LANDMARK_WIRE_VERSION  == landmark::LANDMARK_VERSION (src/landmark.rs)
 //   * landmarkSiteId()       == landmark::site_id ("<theme lc>:<seed>")
-//   * PHASES / FRONT_WEATHERS / CHANGE_KINDS == the serde UPPERCASE enums.
+//   * PHASES / FRONT_WEATHERS / CHANGE_KINDS / PREP_KINDS == the serde
+//     UPPERCASE enums.
 //   * OUTCOME_ACTIONS        == landmark::OutcomeAction (SCREAMING_SNAKE_CASE,
 //     worm#176); LANDMARK_OUTCOME_RING_MAX == landmark::OUTCOME_RING. The
 //     ring is optional + additive (absent on pre-#176 blocks ⇒ normalized
 //     to []) and is provenance only: it never enters the ease and never
 //     gates progress.
+//   * worm#177 (consumed by worm#181): `repair.bay`, `prep`, `last_scar.bay`
+//     /`last_scar.seam`, `affected`, `bays` and `renewed_module` are the
+//     additive weather→work-bay fields already on the v2 wire; they are
+//     optional here (absent ⇒ normalized to null/[]/"" exactly like the
+//     Rust #[serde(default)]s) so pre-#177 fixtures keep validating.
 
 /**
  * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
@@ -60,6 +66,11 @@ const FRONT_WEATHERS = Object.freeze(new Set([
 ]));
 /** serde UPPERCASE enum: landmark::ChangeKind. */
 const CHANGE_KINDS = Object.freeze(new Set(["STAGE", "REPAIR", "RENEWAL"]));
+/**
+ * serde UPPERCASE enum: landmark::PrepKind (worm#177) — the bounded prep
+ * step a front queues before stage work resumes. Wire-stable UPPERCASE.
+ */
+const PREP_KINDS = Object.freeze(new Set(["THAW", "CLEAN"]));
 /**
  * serde SCREAMING_SNAKE_CASE enum: landmark::OutcomeAction (worm#176) — the
  * theme-facing action keys carried by the bounded recent-outcomes ring.
@@ -97,9 +108,13 @@ const LANDMARK_OUTCOME_RING_MAX = 4;
  * @property {number} pieces durable pieces installed (monotonic)
  * @property {number} revision major-change counter (monotonic)
  * @property {{elapsed_ms: number, duration_ms: number}} hold
- * @property {{work: number, target: number, weather: string}|null} repair
- * @property {{id: string, weather: string, cycle: number, revision: number}|null} last_scar
+ * @property {{work: number, target: number, weather: string, bay: string}|null} repair worm#177: `bay` is the named affected bay the repair works in ("" on a pre-#177 blob — additive serde-default parity)
+ * @property {{weather: string, kind: string, ms_done: number, target_ms: number}|null} prep worm#177: bounded prep step in flight (THAW for the SNOW family, CLEAN for ASHFALL/LAVARAIN); null when none
+ * @property {{id: string, weather: string, cycle: number, revision: number, bay: string, seam: string}|null} last_scar worm#177: `bay`/`seam` name the affected bay + the deterministic repair seam the durable brace sits on ("" on a pre-#177 blob)
  * @property {{id: string, kind: string, cycle: number, revision: number}|null} last_change
+ * @property {{bay: string, reason: string|null, phase: string, seam: string|null}} affected worm#177: consolidated current-impact view — the affected bay, the weather driving it (null when no front is charged to the site), the phase and the durable repair seam
+ * @property {string[]} bays worm#177: the site's fixed named-bay vocabulary (parity: cyber_profile().bays)
+ * @property {string} renewed_module worm#177: the module renewed this cycle ("" when none) — provenance for the art leaves
  * @property {LandmarkOutcome[]} recent_outcomes bounded outcome ring (oldest first; normalized to [] when the wire omits it — pre-#176 blocks)
  * @property {number} crew_beat derived visual beat (never gates work)
  */
@@ -160,35 +175,92 @@ export function validateLandmarkBlock(block, theme, seed) {
   const hold = block.hold;
   if (!hold || typeof hold !== "object" || Array.isArray(hold)) return null;
   if (!isUint(hold.elapsed_ms) || !isUint(hold.duration_ms) || hold.elapsed_ms > hold.duration_ms) return null;
-  /** @type {{work: number, target: number, weather: string}|null} */
+  /** @type {{work: number, target: number, weather: string, bay: string}|null} */
   let repair = null;
   if (block.repair != null) {
     const r = block.repair;
-    if (typeof r !== "object" || Array.isArray(r)) return null;
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
     if (!isUint(r.work) || !isUint(r.target) || r.work > r.target) return null;
     if (!FRONT_WEATHERS.has(/** @type {any} */ (r.weather))) return null;
-    repair = { work: r.work, target: r.target, weather: r.weather };
+    // worm#177: the named affected bay (additive serde-default parity —
+    // a missing bay normalizes to "" exactly like the Rust #[serde(default)]).
+    if (r.bay != null && typeof r.bay !== "string") return null;
+    repair = { work: r.work, target: r.target, weather: r.weather, bay: typeof r.bay === "string" ? r.bay : "" };
   }
-  /** @type {{id: string, weather: string, cycle: number, revision: number}|null} */
+  /** @type {{id: string, weather: string, cycle: number, revision: number, bay: string, seam: string}|null} */
   let scar = null;
   if (block.last_scar != null) {
     const sc = block.last_scar;
-    if (typeof sc !== "object" || Array.isArray(sc)) return null;
+    if (!sc || typeof sc !== "object" || Array.isArray(sc)) return null;
     if (typeof sc.id !== "string" || !sc.id) return null;
     if (!FRONT_WEATHERS.has(/** @type {any} */ (sc.weather))) return null;
     if (!isUint(sc.cycle) || sc.cycle < 1 || !isUint(sc.revision)) return null;
-    scar = { id: sc.id, weather: sc.weather, cycle: sc.cycle, revision: sc.revision };
+    if (sc.bay != null && typeof sc.bay !== "string") return null;
+    if (sc.seam != null && typeof sc.seam !== "string") return null;
+    // worm#177: the brace's named bay + deterministic repair seam (additive
+    // serde-default parity — missing strings normalize to "").
+    scar = {
+      id: sc.id, weather: sc.weather, cycle: sc.cycle, revision: sc.revision,
+      bay: typeof sc.bay === "string" ? sc.bay : "",
+      seam: typeof sc.seam === "string" ? sc.seam : "",
+    };
   }
   /** @type {{id: string, kind: string, cycle: number, revision: number}|null} */
   let change = null;
   if (block.last_change != null) {
     const ch = block.last_change;
-    if (typeof ch !== "object" || Array.isArray(ch)) return null;
+    if (!ch || typeof ch !== "object" || Array.isArray(ch)) return null;
     if (typeof ch.id !== "string" || !ch.id) return null;
     if (!CHANGE_KINDS.has(/** @type {any} */ (ch.kind))) return null;
     if (!isUint(ch.cycle) || ch.cycle < 1 || !isUint(ch.revision)) return null;
     change = { id: ch.id, kind: ch.kind, cycle: ch.cycle, revision: ch.revision };
   }
+  // worm#177 (worm#181 consumption): the bounded prep step in flight —
+  // optional + additive (absent on pre-#177 blocks ⇒ normalized to null);
+  // present ⇒ strictly bounded and typed (parity: PrepState + prep_kind).
+  /** @type {{weather: string, kind: string, ms_done: number, target_ms: number}|null} */
+  let prep = null;
+  if (block.prep != null) {
+    const p = block.prep;
+    if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+    if (!FRONT_WEATHERS.has(/** @type {any} */ (p.weather))) return null;
+    if (!PREP_KINDS.has(/** @type {any} */ (p.kind))) return null;
+    if (!isUint(p.ms_done) || !isUint(p.target_ms) || p.ms_done > p.target_ms) return null;
+    prep = { weather: p.weather, kind: p.kind, ms_done: p.ms_done, target_ms: p.target_ms };
+  }
+  // worm#177: the consolidated current-impact view (affected bay / reason /
+  // phase / seam) — optional + additive (absent ⇒ normalized to the empty
+  // view); present ⇒ strictly typed. `reason` is the Option<FrontWeather>
+  // (null when no front is charged to the site); `seam` the Option<String>.
+  /** @type {{bay: string, reason: string|null, phase: string, seam: string|null}} */
+  let affected = { bay: "", reason: null, phase: "", seam: null };
+  if (block.affected != null) {
+    const af = block.affected;
+    if (!af || typeof af !== "object" || Array.isArray(af)) return null;
+    if (typeof af.bay !== "string") return null;
+    if (af.reason != null && !FRONT_WEATHERS.has(/** @type {any} */ (af.reason))) return null;
+    if (typeof af.phase !== "string") return null;
+    if (af.seam != null && typeof af.seam !== "string") return null;
+    affected = {
+      bay: af.bay,
+      reason: af.reason == null ? null : /** @type {string} */ (af.reason),
+      phase: af.phase,
+      seam: af.seam == null ? null : /** @type {string} */ (af.seam),
+    };
+  }
+  // worm#177: the fixed named-bay vocabulary + the renewed module — both
+  // optional + additive (absent ⇒ [] / ""); present ⇒ strictly typed.
+  /** @type {string[]} */
+  let bays = [];
+  if (block.bays != null) {
+    if (!Array.isArray(block.bays)) return null;
+    for (const b of block.bays) {
+      if (typeof b !== "string" || !b) return null;
+      bays.push(b);
+    }
+  }
+  if (block.renewed_module != null && typeof block.renewed_module !== "string") return null;
+  const renewedModule = typeof block.renewed_module === "string" ? block.renewed_module : "";
   if (!isUint(block.crew_beat)) return null;
   // worm#176 outcome ring: optional + additive — absent (or null) on
   // pre-#176 blocks and normalized to []; present ⇒ strictly bounded and
@@ -238,8 +310,12 @@ export function validateLandmarkBlock(block, theme, seed) {
     revision: block.revision,
     hold: { elapsed_ms: hold.elapsed_ms, duration_ms: hold.duration_ms },
     repair,
+    prep,
     last_scar: scar,
     last_change: change,
+    affected,
+    bays,
+    renewed_module: renewedModule,
     recent_outcomes: outcomes,
     crew_beat: block.crew_beat,
   };
@@ -259,15 +335,24 @@ export function freezeLandmarkPose(pose) {
     stage: pose.stage ? { ...pose.stage } : pose.stage,
     hold: pose.hold ? { ...pose.hold } : pose.hold,
     repair: pose.repair ? { ...pose.repair } : null,
+    prep: pose.prep ? { ...pose.prep } : null,
     last_scar: pose.last_scar ? { ...pose.last_scar } : null,
     last_change: pose.last_change ? { ...pose.last_change } : null,
+    // worm#177 additive fields (worm#181 consumption): deep-copied so the
+    // frozen pose is read-only at EVERY level, like the rest of the shape.
+    affected: pose.affected ? { ...pose.affected } : { bay: "", reason: null, phase: "", seam: null },
+    bays: Array.isArray(pose.bays) ? [...pose.bays] : [],
+    renewed_module: typeof pose.renewed_module === "string" ? pose.renewed_module : "",
     recent_outcomes: (pose.recent_outcomes || []).map((o) => ({ ...o })),
   };
   if (copy.stage) Object.freeze(copy.stage);
   if (copy.hold) Object.freeze(copy.hold);
   if (copy.repair) Object.freeze(copy.repair);
+  if (copy.prep) Object.freeze(copy.prep);
   if (copy.last_scar) Object.freeze(copy.last_scar);
   if (copy.last_change) Object.freeze(copy.last_change);
+  Object.freeze(copy.affected);
+  Object.freeze(copy.bays);
   copy.recent_outcomes.forEach((/** @type {any} */ o) => Object.freeze(o));
   Object.freeze(copy.recent_outcomes);
   return Object.freeze(copy);
