@@ -703,6 +703,34 @@ pub struct LivingWorld {
     /// never reinitialized from time before the feature existed.
     #[serde(default)]
     pub landmark: Option<landmark::LandmarkState>,
+    /// Stable work rotation (worm#176, epic H leaf 4): how many landmark
+    /// outcomes this world has recorded. The on-duty resident is the cast
+    /// scanned forward from `work_rotation % len` for the first eligible
+    /// one — deterministic, off the existing resident state, never from
+    /// worm proximity and never a new RNG draw. Additive serde(default):
+    /// pre-#176 v2 checkpoints parse with 0 (rotation starts at the cast
+    /// head), so no CHECKPOINT_VERSION bump is needed.
+    #[serde(default)]
+    pub work_rotation: u64,
+    /// Ticks left in a capped VILLAIN diversion delay (worm#176): while
+    /// nonzero, each tick withholds the landmark's elapsed (the reducer's
+    /// zero-elapsed no-op freezes the site for a bounded window). Bounded
+    /// by `LANDMARK_DIVERSION_DELAY_TICKS` and armed at most once per
+    /// cycle, so progress always resumes — no repeated-delay deadlock.
+    /// Additive serde(default) field; pre-#176 blobs parse with 0.
+    #[serde(default)]
+    pub landmark_delay_ticks: u64,
+    /// Cycle at which the last VILLAIN shipment diversion landed (worm#176):
+    /// at most one diversion per cycle (`0` = never). The once-per-cycle
+    /// gate is what bounds the delay and keeps a diverted site causal.
+    /// Additive serde(default) field; pre-#176 blobs parse with 0.
+    #[serde(default)]
+    pub diverted_cycle: u64,
+    /// Cycle at which the last ANOMALY odd detail landed (worm#176): at most
+    /// one harmless oddity per cycle (`0` = never). Additive serde(default)
+    /// field; pre-#176 blobs parse with 0.
+    #[serde(default)]
+    pub odd_detail_cycle: u64,
 }
 
 impl LivingWorld {
@@ -740,6 +768,12 @@ impl LivingWorld {
             // (no field) parse as None and genesis lazily at first tick.
             landmark: landmark::landmark_profile_for(theme)
                 .map(|p| landmark::genesis(&p, theme, seed)),
+            // Work-record bookkeeping (worm#176): rotation starts at the
+            // cast head; no diversion or odd detail has landed yet.
+            work_rotation: 0,
+            landmark_delay_ticks: 0,
+            diverted_cycle: 0,
+            odd_detail_cycle: 0,
         }
     }
 }
@@ -767,6 +801,66 @@ fn archetype_index(archetype: &str) -> usize {
         .iter()
         .position(|a| *a == archetype)
         .unwrap_or(0)
+}
+
+/// Capped VILLAIN diversion delay (worm#176): ticks whose landmark elapsed
+/// is withheld after a decorative shipment is diverted — a bounded pause on
+/// the site (4 ticks × 52 ms ≈ 208 ms of work). Armed at most once per
+/// cycle (`diverted_cycle` gate), so a diverted site always resumes
+/// progress — no repeated-delay deadlock.
+const LANDMARK_DIVERSION_DELAY_TICKS: u64 = 4;
+
+/// The ANOMALY's odd harmless details (worm#176): site-local scenery
+/// curiosities it occasionally leaves behind. Picked deterministically from
+/// the transition's own identity (cycle + revision) — no RNG draw, never
+/// terrain, never a wander-path input. "Harmless" is the contract: nothing
+/// here delays, damages, or blames.
+const ODD_DETAILS: [&str; 4] = [
+    "left a bolt facing the wrong way, and it looks right that way",
+    "painted one brick the color of tomorrow",
+    "hung a doorknob on the outside, for the view",
+    "angled a shadow to point at something not there yet",
+];
+
+/// Whether a resident can be assigned site work (worm#176). Sheltered
+/// residents are excluded — no credit while the weather is out — and
+/// residents mid-task (INVESTIGATE/VISIT) or mid-shelter (SHELTER) are
+/// unavailable; IDLE and WANDER are available. Work is assigned off the
+/// existing resident state, never from worm proximity.
+fn resident_available(r: &Resident) -> bool {
+    !r.sheltered && matches!(r.state.as_str(), "IDLE" | "WANDER")
+}
+
+/// Stable rotation (worm#176): scan the cast forward from `start` (bounded
+/// by the cast length) and return the first eligible resident's index.
+/// Deterministic — no RNG, no worm proximity, no tick timing. `None` when
+/// nobody is eligible: the transition proceeds ordinarily and no actor is
+/// fabricated.
+fn pick_work_actor(residents: &[Resident], start: u64) -> Option<usize> {
+    let n = residents.len();
+    if n == 0 {
+        return None;
+    }
+    let offset = (start as usize) % n;
+    (0..n)
+        .map(|i| (offset + i) % n)
+        .find(|idx| resident_available(&residents[*idx]))
+}
+
+/// Which real project transition a work outcome is recorded against
+/// (worm#176). Derived from the reducer's own state delta — never from
+/// time alone, so pure elapsed catch-up can never invent a trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkTrigger {
+    /// Cycle work complete — the quiet occupied hold begins.
+    Hold,
+    /// A bounded storm repair finished (scar provenance stays on the
+    /// scar; a repair is never credited to villainy).
+    Repair,
+    /// A mid-cycle stage target was met.
+    Stage,
+    /// The site renewed for a new cycle.
+    Renew,
 }
 
 /// FNV-1a(theme) — mirrors `default_seed` in lib.rs (kept local so world_sim
@@ -1931,6 +2025,92 @@ impl World {
         }
     }
 
+    /// Record one bounded assignment/outcome against a real project
+    /// transition (worm#176). The on-duty resident comes from a stable
+    /// rotation over the existing cast, checked for shelter and current
+    /// availability — never from worm proximity, and residents are never
+    /// mutated (the visible crew keeps its routine and role cues). No
+    /// eligible resident means no outcome and ordinary progress: the
+    /// transition already happened and the reducer owns progress.
+    ///
+    /// Role consequences (theme-facing action keys): the hold trigger
+    /// secures a hold, a finished repair is credited as a repair, the
+    /// VILLAIN may divert one decorative shipment per cycle with a capped
+    /// delay (active work windows only — a storm repair is never a
+    /// diversion, so no storm is blamed on a villain), and the ANOMALY may
+    /// leave one harmless odd detail per cycle.
+    fn record_landmark_outcome(&mut self, trigger: WorkTrigger, change: &landmark::Change) {
+        let Some(idx) = pick_work_actor(&self.living.residents, self.living.work_rotation) else {
+            return; // No eligible cast: ordinary progress, no fabricated actor.
+        };
+        // The transition identity, read from the landmark state this tick
+        // produced (assigned before this call) — deterministic, no clock.
+        let (cycle, revision, at_ms) = match self.living.landmark.as_ref() {
+            Some(lm) => (lm.cycle, lm.revision, landmark::processed_elapsed_ms(lm)),
+            None => return,
+        };
+        // What this transition actually is (the role-neutral base).
+        let mut action = match trigger {
+            WorkTrigger::Hold => landmark::OutcomeAction::SecuredHold,
+            WorkTrigger::Repair => landmark::OutcomeAction::CompletedRepair,
+            WorkTrigger::Stage => landmark::OutcomeAction::StageComplete,
+            WorkTrigger::Renew => landmark::OutcomeAction::RenewedSite,
+        };
+        let mut detail = match trigger {
+            WorkTrigger::Hold => "secures a hold over the finished work".to_string(),
+            WorkTrigger::Repair => "completes the bounded repair".to_string(),
+            WorkTrigger::Stage => "sees the stage through to its target".to_string(),
+            WorkTrigger::Renew => "renews the site for a new cycle".to_string(),
+        };
+        let mut delay_ms = 0u64;
+        match self.living.residents[idx].archetype.as_str() {
+            // VILLAIN: divert one decorative shipment — capped delay, at
+            // most once per cycle. Never during a storm repair (the damage
+            // belongs to the weather; the repair is credited as care) and
+            // never during the quiet hold.
+            "VILLAIN"
+                if matches!(trigger, WorkTrigger::Stage | WorkTrigger::Renew)
+                    && self.living.diverted_cycle != cycle =>
+            {
+                action = landmark::OutcomeAction::DivertedShipment;
+                detail = "diverts one decorative shipment".to_string();
+                delay_ms = LANDMARK_DIVERSION_DELAY_TICKS * TICK_MS;
+                self.living.diverted_cycle = cycle;
+                self.living.landmark_delay_ticks = LANDMARK_DIVERSION_DELAY_TICKS;
+            }
+            // ANOMALY: occasionally leave an odd harmless detail — any
+            // trigger, at most once per cycle, deterministic from the
+            // transition's own identity (no RNG draw).
+            "ANOMALY" if self.living.odd_detail_cycle != cycle => {
+                action = landmark::OutcomeAction::OddDetail;
+                let pick = (cycle + revision) as usize % ODD_DETAILS.len();
+                detail = ODD_DETAILS[pick].to_string();
+                self.living.odd_detail_cycle = cycle;
+            }
+            _ => {}
+        }
+        let r = &self.living.residents[idx];
+        let outcome = landmark::Outcome {
+            id: format!("out:{}:{}", cycle, revision),
+            action,
+            detail,
+            resident_id: r.id,
+            resident_name: r.name.clone(),
+            archetype: r.archetype.clone(),
+            change_id: change.id.clone(),
+            cycle,
+            revision,
+            at_ms,
+            delay_ms,
+        };
+        if let Some(lm) = self.living.landmark.as_mut() {
+            *lm = landmark::record_outcome(lm, outcome);
+        }
+        // The rotation advances only when an outcome is recorded — an
+        // unavailable cast never burns a resident's turn.
+        self.living.work_rotation = self.living.work_rotation.wrapping_add(1);
+    }
+
     /// Landmark project step (worm#174): advance the bounded landmark clock
     /// by this tick's elapsed (`TICK_MS`) with the front overlap observed
     /// this tick. Tick-driven on purpose: the world's lazy advance, its two
@@ -1953,19 +2133,65 @@ impl World {
     /// Lazy genesis: a world checkpointed before this feature (no landmark
     /// block) genesis-fresh at the first observed tick with elapsed starting
     /// from zero — never reinitialized from time before the feature existed.
+    ///
+    /// Work recording (worm#176): after the advance, a revision bump in the
+    /// reducer's own delta is a real project transition — one bounded
+    /// assignment/outcome is recorded against it (stable rotation, shelter
+    /// and availability checks). Pure elapsed catch-up with no transition
+    /// (zero-elapsed replays, capped-gap discards, quiet work inside a
+    /// stage) records no actor, and the capped VILLAIN diversion delay
+    /// withholds elapsed for a bounded window (the reducer's zero-elapsed
+    /// no-op freezes the site; fronts observed inside the window are
+    /// captured on the first resumed tick — fronts live ≫ the cap and the
+    /// applied-front ring keeps identity, so nothing is lost or doubled).
     fn step_living_landmark(&mut self) {
         let Some(profile) = landmark::landmark_profile_for(&self.theme) else {
             return; // theme-policy seam: unrelated themes stay absent
         };
-        let state = match self.living.landmark.take() {
+        let before = match self.living.landmark.take() {
             Some(s) => s,
             None => landmark::genesis(&profile, &self.theme, self.seed),
+        };
+        let elapsed = if self.living.landmark_delay_ticks > 0 {
+            self.living.landmark_delay_ticks -= 1;
+            0 // diversion window: withhold this tick's elapsed (bounded).
+        } else {
+            TICK_MS
         };
         let front = self.living.director.front.as_ref().and_then(|f| {
             landmark::front_signal_of(&f.weather, f.starts_at)
         });
-        self.living.landmark = Some(landmark::advance(&state, &profile, TICK_MS, front));
+        let after = landmark::advance(&before, &profile, elapsed, front);
+
+        // Work opportunity: a real project transition — the reducer bumped
+        // a revision this tick (last_change ids are deterministic and
+        // monotonic, so a reloaded world sees the persisted id and never
+        // re-records the same transition).
+        let transition = match (&before.last_change, &after.last_change) {
+            (b, a) if b.as_ref().map(|c| &c.id) != a.as_ref().map(|c| &c.id) => a.clone(),
+            _ => None,
+        };
+        let trigger = transition.as_ref().map(|change| {
+            if change.kind == landmark::ChangeKind::Repair {
+                WorkTrigger::Repair
+            } else if change.kind == landmark::ChangeKind::Renewal {
+                WorkTrigger::Renew
+            } else if after.phase == landmark::Phase::Holding {
+                // Cycle-complete stage bump: the quiet occupied hold begins.
+                WorkTrigger::Hold
+            } else {
+                WorkTrigger::Stage
+            }
+        });
+        self.living.landmark = Some(after);
         self.landmark_dirty = true;
+        // Record after the state is in place: the bounded ring lives inside
+        // the landmark itself, so the outcome must ride the state that is
+        // actually being kept (the rotation and cycle gates live on the
+        // living world alongside it).
+        if let (Some(change), Some(trigger)) = (transition, trigger) {
+            self.record_landmark_outcome(trigger, &change);
+        }
     }
 
     /// Coat + peak-damage lanes while a front is active (bounded writes —
@@ -2745,6 +2971,24 @@ impl World {
                 "cycle": c.cycle,
                 "revision": c.revision,
             })),
+            // worm#176: who changed the project and what they actually did —
+            // the tiny bounded recent-outcomes ring (latest ≤ OUTCOME_RING,
+            // oldest first), each outcome carrying the theme-facing action
+            // key, the actual server resident identity and the transition's
+            // stable change id. Empty before the first recorded transition.
+            "recent_outcomes": lm.recent_outcomes.iter().map(|o| json!({
+                "id": o.id,
+                "action": o.action,
+                "detail": o.detail,
+                "resident_id": o.resident_id,
+                "resident_name": o.resident_name,
+                "archetype": o.archetype,
+                "change_id": o.change_id,
+                "cycle": o.cycle,
+                "revision": o.revision,
+                "at_ms": o.at_ms,
+                "delay_ms": o.delay_ms,
+            })).collect::<Vec<_>>(),
             // Visual crew-activity beat (H1 contract): derived from processed
             // elapsed only — never gates work.
             "crew_beat": profile
@@ -3839,5 +4083,565 @@ mod tests {
         let cp = g.to_checkpoint().unwrap();
         let b = World::from_checkpoint(&cp).unwrap();
         assert!(b.living.landmark.is_none());
+    }
+
+    // -- worm#176: who changed the project and what they actually did ---------
+    //
+    // Deterministic native fixtures with explicit clock inputs: each test
+    // repositions the landmark clock with pure `landmark::advance` calls
+    // (no wall time), makes the cast's availability explicit, then lets the
+    // world's own tick cross the boundary. What is proven by tests: the
+    // trigger detection, rotation, eligibility, role consequences, the
+    // capped delay, reload safety and the wire shape. What is NOT proven
+    // here: a real KV read (the checkpoint round-trip below uses the same
+    // serde path the route uses, but the live Spin KV is deploy-side).
+
+    /// Deterministic clock fixture: place the landmark one work unit short
+    /// of a cumulative stage boundary (`units` × WORK_DEN − TICK_MS always
+    /// lands remainder 198, so the next tick delivers exactly the last
+    /// unit and the boundary is crossed in one step). Recorded outcomes
+    /// ride along — the fixture repositions the clock, never the history.
+    fn place_one_unit_before_boundary(w: &mut World, units: u64) {
+        let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+        let mut s = landmark::advance(
+            &landmark::genesis(&profile, "CYBER", w.seed),
+            &profile,
+            units.saturating_mul(landmark::WORK_DEN).saturating_sub(TICK_MS),
+            None,
+        );
+        let ring = w
+            .living
+            .landmark
+            .as_ref()
+            .map(|old| old.recent_outcomes.clone())
+            .unwrap_or_default();
+        s.recent_outcomes = ring;
+        w.living.landmark = Some(s);
+    }
+
+    /// Deterministic clock fixture: cycle complete (quiet hold armed to end
+    /// on the next tick), so one step renews the site.
+    fn place_at_hold_end(w: &mut World) {
+        let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+        let cycle_work_ms = profile.cycle_work_ms();
+        let mut s = landmark::advance(
+            &landmark::genesis(&profile, "CYBER", w.seed),
+            &profile,
+            cycle_work_ms,
+            None,
+        );
+        assert_eq!(s.phase, landmark::Phase::Holding);
+        s.hold_elapsed_ms = profile.hold_ms - TICK_MS;
+        let ring = w
+            .living
+            .landmark
+            .as_ref()
+            .map(|old| old.recent_outcomes.clone())
+            .unwrap_or_default();
+        s.recent_outcomes = ring;
+        w.living.landmark = Some(s);
+    }
+
+    /// Fixture: the whole cast is available for work (fresh IDLE, not
+    /// sheltered). Work is assigned off the existing resident state, so the
+    /// test states that state explicitly.
+    fn make_cast_available(w: &mut World) {
+        for r in w.living.residents.iter_mut() {
+            r.state = "IDLE".to_string();
+            r.sheltered = false;
+            r.target = None;
+            r.target_kind = None;
+        }
+    }
+
+    /// Fixture: the whole cast is unavailable — sheltered from a peak front
+    /// except the ANOMALY, which the test then also marks mid-task.
+    fn make_cast_sheltered(w: &mut World) {
+        for (i, r) in w.living.residents.iter_mut().enumerate() {
+            r.sheltered = CAST_SHELTERS[i];
+            r.state = if r.sheltered { "SHELTER" } else { "INVESTIGATE" }.to_string();
+            r.target = None;
+            r.target_kind = None;
+        }
+    }
+
+    /// A real stage transition records one bounded outcome against it: the
+    /// rotation head (cast order HERO first) is on duty with its actual
+    /// server id/name/archetype, the theme-facing action key describes the
+    /// transition, and the residents themselves are never mutated.
+    #[test]
+    fn landmark_stage_transition_records_rotation_actor() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut w, 1440); // Foundation boundary.
+        make_cast_available(&mut w);
+        w.step(); // crosses the boundary → revision bump → outcome.
+        let lm = w.living.landmark.as_ref().expect("CYBER landmark");
+        assert_eq!(lm.revision, 1);
+        assert_eq!(lm.stage, 1, "mid-cycle stage bump stays Working");
+        assert_eq!(lm.phase, landmark::Phase::Working);
+        assert_eq!(lm.recent_outcomes.len(), 1);
+        let o = &lm.recent_outcomes[0];
+        assert_eq!(o.action, landmark::OutcomeAction::StageComplete);
+        assert_eq!(o.archetype, "HERO", "rotation 0 → the cast head");
+        assert_eq!(o.resident_id, w.living.residents[0].id);
+        assert_eq!(o.resident_name, w.living.residents[0].name);
+        assert_eq!(o.change_id, "chg:1:1:stage");
+        assert_eq!(o.id, "out:1:1");
+        assert_eq!(o.cycle, 1);
+        assert_eq!(o.revision, 1);
+        assert_eq!(o.delay_ms, 0, "a stage completion imposes no delay");
+        assert!(!o.detail.is_empty());
+        assert_eq!(o.at_ms, landmark::processed_elapsed_ms(lm));
+        assert_eq!(w.living.work_rotation, 1, "the rotation advanced once");
+        // The visible crew keeps its own routine: the assignment invented
+        // no work state and sheltered nobody (no front is out on this tick).
+        assert!(w.living.residents.iter().all(|r| {
+            matches!(r.state.as_str(), "IDLE" | "WANDER" | "INVESTIGATE" | "VISIT" | "SHELTER")
+                && !r.sheltered
+        }));
+    }
+
+    /// The cycle-complete stage bump is the hold trigger: the occupied hold
+    /// is secured (SECURED_HOLD), not a plain stage completion.
+    #[test]
+    fn landmark_hold_transition_secures_the_hold() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut w, 5760); // cycle work complete.
+        make_cast_available(&mut w);
+        w.step();
+        let lm = w.living.landmark.as_ref().expect("CYBER landmark");
+        assert_eq!(lm.phase, landmark::Phase::Holding);
+        assert_eq!(lm.revision, 3, "foundation + frame + fitout bumps");
+        let o = lm.recent_outcomes.last().expect("one outcome");
+        assert_eq!(o.action, landmark::OutcomeAction::SecuredHold);
+        assert_eq!(o.change_id, "chg:1:3:stage");
+        assert_eq!(o.id, "out:1:3");
+        assert_eq!(o.delay_ms, 0);
+    }
+
+    /// A finished storm repair is credited as care — even with the VILLAIN
+    /// on duty. The storm is never blamed on a villain: no diversion, no
+    /// delay, and the scar keeps its weather provenance.
+    #[test]
+    fn landmark_repair_completion_is_never_blamed_on_a_villain() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+        // Explicit clock + weather fixture: mid-repair, one unit from
+        // completion, caused by a STORM front (provenance on the state).
+        let mut s = landmark::advance(
+            &landmark::genesis(&profile, "CYBER", w.seed),
+            &profile,
+            50_000,
+            None,
+        );
+        s.phase = landmark::Phase::Repairing;
+        s.repair = Some(landmark::RepairState {
+            work: profile.repair_work - 1,
+            weather: landmark::FrontWeather::Storm,
+        });
+        w.living.landmark = Some(s);
+        w.living.work_rotation = 1; // cast order: VILLAIN is next on duty.
+        make_cast_available(&mut w);
+        // The repair finishes within a few ticks (360-unit target, 1 unit
+        // short): bounded loop, never an unbounded wait.
+        let mut steps = 0;
+        while w
+            .living
+            .landmark
+            .as_ref()
+            .expect("landmark")
+            .phase
+            == landmark::Phase::Repairing
+            && steps < 100
+        {
+            w.step();
+            steps += 1;
+        }
+        let lm = w.living.landmark.as_ref().expect("CYBER landmark");
+        assert_ne!(lm.phase, landmark::Phase::Repairing, "repair completed");
+        assert!(steps <= 100);
+        let o = lm.recent_outcomes.last().expect("one outcome");
+        assert_eq!(o.action, landmark::OutcomeAction::CompletedRepair);
+        assert_eq!(o.archetype, "VILLAIN", "on duty — but never the blame");
+        assert_eq!(o.change_id, "chg:1:1:repair");
+        assert_eq!(o.delay_ms, 0, "a repair imposes no diversion delay");
+        assert_eq!(
+            lm.last_scar.as_ref().expect("scar").weather,
+            landmark::FrontWeather::Storm,
+            "the storm's provenance stays on the scar"
+        );
+        assert_eq!(w.living.landmark_delay_ticks, 0);
+        assert_eq!(w.living.diverted_cycle, 0, "no diversion was armed");
+    }
+
+    /// The VILLAIN diverts one decorative shipment with a capped delay:
+    /// timing measurably differs from a no-actor control (the site freezes
+    /// for exactly the bounded window, then resumes — no deadlock), the
+    /// diversion lands at most once per cycle, and a new cycle re-arms it.
+    #[test]
+    fn villain_diversion_delays_bounded_once_per_cycle() {
+        let delay_ms = LANDMARK_DIVERSION_DELAY_TICKS * TICK_MS;
+        // Actor world: VILLAIN on duty at the Foundation boundary.
+        let mut actor = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut actor, 1440);
+        actor.living.work_rotation = 1; // VILLAIN.
+        make_cast_available(&mut actor);
+        actor.step();
+        let o = actor
+            .living
+            .landmark
+            .as_ref()
+            .expect("landmark")
+            .recent_outcomes
+            .last()
+            .expect("diversion outcome")
+            .clone();
+        assert_eq!(o.action, landmark::OutcomeAction::DivertedShipment);
+        assert_eq!(o.archetype, "VILLAIN");
+        assert_eq!(o.delay_ms, delay_ms, "the capped delay rides the outcome");
+        assert_eq!(actor.living.diverted_cycle, 1);
+        assert_eq!(
+            actor.living.landmark_delay_ticks,
+            LANDMARK_DIVERSION_DELAY_TICKS,
+            "the delay window is armed"
+        );
+
+        // No-actor control: identical world, cast unavailable.
+        let mut control = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut control, 1440);
+        make_cast_sheltered(&mut control);
+        control.step();
+        assert!(control
+            .living
+            .landmark
+            .as_ref()
+            .expect("landmark")
+            .recent_outcomes
+            .is_empty());
+
+        // The transition itself happened in BOTH worlds (the reducer owns
+        // progress — the actor never gates it).
+        assert_eq!(actor.living.landmark.as_ref().unwrap().revision, 1);
+        assert_eq!(control.living.landmark.as_ref().unwrap().revision, 1);
+
+        // Timing differs from the control for exactly the capped window:
+        // the same number of steps, but the actor's delay ticks charge
+        // nothing while the control keeps accruing.
+        for _ in 0..LANDMARK_DIVERSION_DELAY_TICKS {
+            actor.step();
+            control.step();
+        }
+        let a_ms = landmark::processed_elapsed_ms(actor.living.landmark.as_ref().unwrap());
+        let c_ms = landmark::processed_elapsed_ms(control.living.landmark.as_ref().unwrap());
+        assert_eq!(c_ms - a_ms, delay_ms, "the diversion froze exactly its cap");
+        assert_eq!(actor.living.landmark_delay_ticks, 0);
+
+        // Progress resumes after the window (no repeated-delay deadlock).
+        let before = landmark::processed_elapsed_ms(actor.living.landmark.as_ref().unwrap());
+        actor.step();
+        let after = landmark::processed_elapsed_ms(actor.living.landmark.as_ref().unwrap());
+        assert_eq!(after - before, TICK_MS, "the clock resumes after the cap");
+
+        // Once per cycle: the same VILLAIN at the next boundary in the same
+        // cycle falls back to the plain stage action — no second delay.
+        actor.living.work_rotation = 1; // force VILLAIN on duty again.
+        place_one_unit_before_boundary(&mut actor, 3600); // Frame boundary.
+        make_cast_available(&mut actor);
+        actor.step();
+        let lm = actor.living.landmark.as_ref().unwrap();
+        let o2 = lm.recent_outcomes.last().expect("second outcome");
+        assert_eq!(o2.action, landmark::OutcomeAction::StageComplete);
+        assert_eq!(o2.delay_ms, 0);
+        assert_eq!(lm.revision, 2);
+        assert_eq!(actor.living.landmark_delay_ticks, 0);
+
+        // A new cycle re-arms the diversion (the gate is per cycle).
+        place_at_hold_end(&mut actor);
+        actor.living.work_rotation = 1; // VILLAIN again.
+        make_cast_available(&mut actor);
+        actor.step(); // renewal → cycle 2.
+        let lm = actor.living.landmark.as_ref().unwrap();
+        let o3 = lm.recent_outcomes.last().expect("renewal outcome");
+        assert_eq!(o3.action, landmark::OutcomeAction::DivertedShipment);
+        assert_eq!(lm.cycle, 2);
+        assert_eq!(actor.living.diverted_cycle, 2);
+    }
+
+    /// The ANOMALY occasionally leaves an odd harmless detail: deterministic
+    /// from the transition's own identity, zero delay, at most one per cycle.
+    #[test]
+    fn anomaly_leaves_one_harmless_odd_detail_per_cycle() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut w, 1440);
+        w.living.work_rotation = 3; // ANOMALY (cast order index 3).
+        make_cast_available(&mut w);
+        w.step();
+        let lm = w.living.landmark.as_ref().expect("CYBER landmark");
+        let o = lm.recent_outcomes.last().expect("odd detail outcome");
+        assert_eq!(o.action, landmark::OutcomeAction::OddDetail);
+        assert_eq!(o.archetype, "ANOMALY");
+        assert!(
+            ODD_DETAILS.contains(&o.detail.as_str()),
+            "the detail is one of the fixed harmless oddities: {}",
+            o.detail
+        );
+        // (cycle 1 + revision 1) % 4 picks the deterministic oddity.
+        assert_eq!(o.detail, ODD_DETAILS[(1 + 1) % ODD_DETAILS.len()]);
+        assert_eq!(o.delay_ms, 0, "harmless: no delay");
+        assert_eq!(w.living.landmark_delay_ticks, 0);
+        assert_eq!(w.living.odd_detail_cycle, 1);
+
+        // Same cycle, ANOMALY on duty again: no second detail — the plain
+        // stage action stands (occasional, not per-event).
+        w.living.work_rotation = 3;
+        place_one_unit_before_boundary(&mut w, 3600);
+        make_cast_available(&mut w);
+        w.step();
+        let lm = w.living.landmark.as_ref().unwrap();
+        let o2 = lm.recent_outcomes.last().expect("second outcome");
+        assert_eq!(o2.action, landmark::OutcomeAction::StageComplete);
+        assert_eq!(w.living.odd_detail_cycle, 1);
+        assert_eq!(lm.revision, 2);
+    }
+
+    /// No credit to a sheltered/busy cast, and ordinary progress regardless:
+    /// with nobody eligible the ring stays empty and the landmark evolves
+    /// exactly like the all-available world minus its (non-gating) record.
+    #[test]
+    fn sheltered_or_busy_cast_records_nothing_and_progress_is_ordinary() {
+        let mut none = World::new("CYBER", 1337, 0, 1_000);
+        let mut all = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut none, 1440);
+        place_one_unit_before_boundary(&mut all, 1440);
+        make_cast_sheltered(&mut none); // SHELTER×3 + mid-task ANOMALY.
+        make_cast_available(&mut all);
+        // The fixture's unavailability is real: nobody on the `none` cast
+        // is eligible (checked before the tick — the routine owns motion).
+        assert!(none.living.residents.iter().all(|r| !resident_available(r)));
+        none.step();
+        all.step();
+        let nl = none.living.landmark.as_ref().unwrap();
+        let al = all.living.landmark.as_ref().unwrap();
+        assert!(nl.recent_outcomes.is_empty(), "no eligible cast → no actor");
+        assert_eq!(nl.revision, al.revision, "progress is never gated");
+        assert_eq!(nl.pieces, al.pieces);
+        assert_eq!(nl.stage_work, al.stage_work);
+        assert_eq!(nl.phase, al.phase);
+        assert_eq!(nl.revision, 1);
+        assert_eq!(al.recent_outcomes.len(), 1);
+    }
+
+    /// The rotation skips unavailable residents and never credits a
+    /// sheltered one: three sheltered + one available lands on the
+    /// available ANOMALY.
+    #[test]
+    fn rotation_skips_unavailable_residents_never_credits_sheltered() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut w, 1440);
+        make_cast_sheltered(&mut w);
+        // Un-shelter the ANOMALY (the one resident that never shelters).
+        w.living.residents[3].sheltered = false;
+        w.living.residents[3].state = "IDLE".to_string();
+        w.step();
+        let o = w
+            .living
+            .landmark
+            .as_ref()
+            .unwrap()
+            .recent_outcomes
+            .last()
+            .expect("outcome")
+            .clone();
+        assert_eq!(o.resident_id, 3, "the rotation skipped to the only eligible resident");
+        assert_eq!(o.archetype, "ANOMALY");
+        assert_eq!(o.action, landmark::OutcomeAction::OddDetail);
+    }
+
+    /// No duplicate outcome after reload: the checkpoint round-trip carries
+    /// the ring and the persisted last_change id, so the reloaded world's
+    /// delta detection sees no new transition and records nothing twice.
+    #[test]
+    fn outcome_is_not_duplicated_after_reload() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut w, 1440);
+        make_cast_available(&mut w);
+        w.step();
+        let before = w.living.landmark.clone().unwrap();
+        assert_eq!(before.recent_outcomes.len(), 1);
+        let cp = w.to_checkpoint().unwrap();
+        assert!(cp.contains("recent_outcomes"), "the ring is checkpointed");
+        let mut re = World::from_checkpoint(&cp).unwrap();
+        assert_eq!(re.living.landmark.as_ref().unwrap().recent_outcomes.len(), 1);
+        // Keep stepping well past the same transition window: the persisted
+        // last_change id means no re-record, and no new transition lands
+        // (Frame needs 2160 units; 50 ticks deliver ~10).
+        for _ in 0..50 {
+            re.step();
+        }
+        let lm = re.living.landmark.as_ref().unwrap();
+        assert_eq!(lm.recent_outcomes.len(), 1, "no duplicate outcome after reload");
+        assert_eq!(lm.recent_outcomes[0].id, "out:1:1");
+        assert_eq!(lm.last_change.as_ref().unwrap().id, "chg:1:1:stage");
+        // The reloaded world keeps progressing ordinarily.
+        assert!(lm.stage_work > 0);
+    }
+
+    /// Pure elapsed catch-up records no actor: quiet work inside a stage
+    /// (elapsed charged, no transition) and same-timestamp replays (zero
+    /// elapsed) both leave the ring empty.
+    #[test]
+    fn pure_elapsed_catchup_records_no_actor() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+        // Mid-stage fixture: 100 s elapsed → 400 units, far from any
+        // boundary (Foundation needs 1440).
+        let s = landmark::advance(
+            &landmark::genesis(&profile, "CYBER", w.seed),
+            &profile,
+            100_000,
+            None,
+        );
+        assert_eq!(s.stage_work, 400);
+        w.living.landmark = Some(s);
+        // No director fronts can interfere inside the test window.
+        w.living.director.next_at = u64::MAX / 2;
+        make_cast_available(&mut w);
+        for _ in 0..500 {
+            w.step(); // +26 s total: 504 units — still quiet work.
+        }
+        let lm = w.living.landmark.as_ref().unwrap();
+        assert_eq!(lm.stage_work, 504);
+        assert_eq!(lm.revision, 0, "no transition → no outcome");
+        assert!(lm.recent_outcomes.is_empty(), "no actor for pure elapsed");
+        // Same-timestamp replay: zero elapsed is a strict no-op here too.
+        let snap_before = lm.recent_outcomes.len();
+        w.advance_to(w.last_tick_ms); // delta 0 → no ticks.
+        assert_eq!(w.living.landmark.as_ref().unwrap().recent_outcomes.len(), snap_before);
+    }
+
+    /// The bounded snapshot wire carries the ring with theme-facing action
+    /// keys, the actual server resident identity and the transition's stable
+    /// change id — alongside the last-change id, bounded by OUTCOME_RING.
+    #[test]
+    fn landmark_wire_carries_outcomes_with_action_keys() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        place_one_unit_before_boundary(&mut w, 1440);
+        make_cast_available(&mut w);
+        w.step();
+        let wire = w.landmark_wire();
+        let arr = wire["recent_outcomes"].as_array().expect("ring on the wire");
+        assert_eq!(arr.len(), 1);
+        assert!(arr.len() <= landmark::OUTCOME_RING, "bounded");
+        assert_eq!(arr[0]["action"], serde_json::json!("STAGE_COMPLETE"));
+        assert_eq!(
+            arr[0]["resident_name"],
+            serde_json::json!(w.living.residents[0].name)
+        );
+        assert_eq!(arr[0]["archetype"], serde_json::json!("HERO"));
+        assert_eq!(arr[0]["change_id"], serde_json::json!("chg:1:1:stage"));
+        assert_eq!(arr[0]["id"], serde_json::json!("out:1:1"));
+        assert!(arr[0]["at_ms"].is_number());
+        assert_eq!(arr[0]["delay_ms"], serde_json::json!(0));
+        // The last-change id rides next to it.
+        assert_eq!(wire["last_change"]["id"], serde_json::json!("chg:1:1:stage"));
+        // The snapshot exposes the same bounded block.
+        let snap = w.snapshot(0, "ok");
+        assert_eq!(snap["living"]["landmark"], wire);
+    }
+
+    /// A pre-#176 v2 blob (no work-record fields) parses with the additive
+    /// defaults — rotation at the cast head, no delay armed, no cycle gates
+    /// fired — and the world keeps working from it. No CHECKPOINT_VERSION
+    /// bump.
+    #[test]
+    fn pre_176_v2_blob_parses_with_work_record_defaults() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        w.living.director.next_at = u64::MAX / 2; // no fronts interfere.
+        for t in 1..=200u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let mut blob: serde_json::Value =
+            serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+        let living = blob["living"].as_object_mut().unwrap();
+        living.remove("work_rotation");
+        living.remove("landmark_delay_ticks");
+        living.remove("diverted_cycle");
+        living.remove("odd_detail_cycle");
+        if let Some(lm) = living.get_mut("landmark").and_then(|v| v.as_object_mut()) {
+            lm.remove("recent_outcomes");
+        }
+        let mut parsed = World::from_checkpoint(&blob.to_string()).expect("pre-#176 v2 blob parses");
+        assert_eq!(parsed.living.work_rotation, 0);
+        assert_eq!(parsed.living.landmark_delay_ticks, 0);
+        assert_eq!(parsed.living.diverted_cycle, 0);
+        assert_eq!(parsed.living.odd_detail_cycle, 0);
+        assert!(parsed.living.landmark.as_ref().unwrap().recent_outcomes.is_empty());
+        // The parsed world evolves normally (the landmark kept its clock).
+        let rev_before = parsed.living.landmark.as_ref().unwrap().revision;
+        for _ in 0..50 {
+            parsed.step();
+        }
+        let lm = parsed.living.landmark.as_ref().unwrap();
+        assert_eq!(lm.revision, rev_before, "quiet work inside a stage");
+        assert!(lm.recent_outcomes.is_empty());
+    }
+
+    /// Stable rotation cycles the cast across successive transitions — and
+    /// each role's consequence is observable: HERO sees the stage through,
+    /// VILLAIN diverts with the capped delay, KEEPER's hold trigger secures
+    /// the hold, ANOMALY leaves its odd detail. All four differ from the
+    /// no-actor control (empty ring, identical progress).
+    #[test]
+    fn stable_rotation_cycles_the_cast_across_transitions() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        make_cast_available(&mut w);
+        // 1) Foundation boundary — HERO (rotation 0).
+        place_one_unit_before_boundary(&mut w, 1440);
+        w.step();
+        // 2) VILLAIN on duty — drain its delay window first, then the Frame
+        //    boundary.
+        w.living.work_rotation = 1;
+        place_one_unit_before_boundary(&mut w, 3600);
+        w.step(); // DIVERTED_SHIPMENT arms the delay.
+        for _ in 0..LANDMARK_DIVERSION_DELAY_TICKS {
+            w.step(); // bounded window drains.
+        }
+        // 3) Cycle-complete (Hold trigger) — KEEPER (rotation 2 after the
+        //    first two outcomes).
+        place_one_unit_before_boundary(&mut w, 5760);
+        w.step();
+        // 4) Renewal — ANOMALY (rotation 3).
+        place_at_hold_end(&mut w);
+        w.step();
+
+        let lm = w.living.landmark.as_ref().unwrap();
+        let actions: Vec<_> = lm
+            .recent_outcomes
+            .iter()
+            .map(|o| (o.archetype.clone(), o.action))
+            .collect();
+        assert_eq!(
+            actions,
+            vec![
+                ("HERO".to_string(), landmark::OutcomeAction::StageComplete),
+                ("VILLAIN".to_string(), landmark::OutcomeAction::DivertedShipment),
+                ("KEEPER".to_string(), landmark::OutcomeAction::SecuredHold),
+                ("ANOMALY".to_string(), landmark::OutcomeAction::OddDetail),
+            ],
+            "the stable rotation gives every role its turn, in cast order"
+        );
+        // Every outcome names an actual server resident (never a fabricated
+        // actor, never a client-cast name assumption).
+        for o in &lm.recent_outcomes {
+            let r = &w.living.residents[o.resident_id as usize];
+            assert_eq!(r.name, o.resident_name);
+            assert_eq!(r.archetype, o.archetype);
+        }
+        // The ring is bounded and full at the cap.
+        assert_eq!(lm.recent_outcomes.len(), landmark::OUTCOME_RING);
+        // Progress ran on regardless (the reducer owns it): cycle 2 after
+        // the renewal.
+        assert_eq!(lm.cycle, 2);
+        assert_eq!(lm.revision, 4);
     }
 }

@@ -49,6 +49,17 @@
 //! - No RNG draws, no system time, no floats. Identical inputs produce
 //!   byte-identical state (serde round-trip stable).
 //!
+//! # Outcomes (worm#176, epic H leaf 4)
+//!
+//! The world wiring records **who changed the project and what they
+//! actually did** against real project transitions: one bounded
+//! [`Outcome`] per revision bump, carried in the tiny [`OUTCOME_RING`]-sized
+//! `recent_outcomes` ring ([`record_outcome`]). The reducer stays pure —
+//! outcomes never gate work, phases or the irreversible counters, and an
+//! absent or ineligible cast simply records nothing (ordinary progress).
+//! The ring is additive `serde(default)`: pre-#176 blocks parse empty and
+//! [`LANDMARK_VERSION`] stays 1.
+//!
 //! # CYBER pacing (v1 profile — targets from worm#172, measured in tests)
 //!
 //! | Cadence                        | Target      | CYBER v1            |
@@ -90,6 +101,12 @@ pub const WORK_DEN: u64 = 250;
 /// the world sim's front succession (one front at a time, ~11–25 s each)
 /// while keeping the serialized state O(1).
 pub const FRONT_ID_RING: usize = 8;
+
+/// Bound on the recent-outcomes ring (worm#176): the tiny, O(1)-serialized
+/// history of who changed the project and what they actually did. Older
+/// outcomes are evicted as new ones land — the ring is a window, never an
+/// unbounded log (the feed keeps ordinary history; this never evicts it).
+pub const OUTCOME_RING: usize = 4;
 
 // ---------------------------------------------------------------------------
 // Weather fronts — explicit simulated input
@@ -326,6 +343,62 @@ pub struct Change {
     pub revision: u64,
 }
 
+/// Theme-facing action keys (worm#176): what the on-duty resident actually
+/// did at a project transition. Wire form is SCREAMING_SNAKE; themes and the
+/// feed lane map these to display text — the server never renders them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum OutcomeAction {
+    /// The occupied hold was secured (cycle complete → quiet hold).
+    SecuredHold,
+    /// The bounded storm repair was completed (scar provenance stays on the
+    /// scar — a repair is never attributed to a villain).
+    CompletedRepair,
+    /// A stage target was met and its work installed.
+    StageComplete,
+    /// The site renewed for a new cycle.
+    RenewedSite,
+    /// One decorative shipment was diverted (capped delay; at most one per
+    /// cycle — never during a storm repair).
+    DivertedShipment,
+    /// An odd, harmless detail was left at the site (ANOMALY's signature;
+    /// scenery only, never terrain).
+    OddDetail,
+}
+
+/// One bounded assignment/outcome recorded against a project transition
+/// (worm#176): who changed the project (actual server resident identity —
+/// client cast names are never assumed to match) and what they did (the
+/// theme-facing action key + a site-local detail). Recorded by the world
+/// wiring at a real transition; never fabricated for elapsed catch-up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    /// `out:<cycle>:<revision>` — deterministic, checkpoint-stable, unique
+    /// per transition (one outcome per revision bump).
+    pub id: String,
+    /// Theme-facing action key.
+    pub action: OutcomeAction,
+    /// Site-local, harmless detail (e.g. the ANOMALY's oddity). Never
+    /// terrain, never a wander-path or RNG input.
+    pub detail: String,
+    /// Server cast identity (the witness cast, not the client's themed one).
+    pub resident_id: u8,
+    pub resident_name: String,
+    /// HERO | VILLAIN | KEEPER | ANOMALY (server cast).
+    pub archetype: String,
+    /// The transition's stable change id (`chg:<cycle>:<revision>:<kind>`).
+    pub change_id: String,
+    pub cycle: u64,
+    pub revision: u64,
+    /// Processed elapsed (`anchor_ms`) at record time — the deterministic
+    /// stamp: no wall clock, no tick counter, stable across reloads.
+    pub at_ms: u64,
+    /// Capped delay (ms) this outcome imposed on the site — nonzero only
+    /// for [`OutcomeAction::DivertedShipment`]. Bounded by the wiring's
+    /// diversion cap; progress always resumes (no repeated-delay deadlock).
+    pub delay_ms: u64,
+}
+
 /// Bounded repair progress (`work <= profile.repair_work`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepairState {
@@ -335,8 +408,9 @@ pub struct RepairState {
 }
 
 /// One landmark project's full state. Serialize-stable and O(1)-sized: no
-/// unbounded collections (only the fixed front-id ring), so the serialized
-/// form stays bounded across arbitrarily many cycles.
+/// unbounded collections (only the fixed front-id ring and the bounded
+/// outcomes ring), so the serialized form stays bounded across arbitrarily
+/// many cycles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LandmarkState {
     pub version: u8,
@@ -362,6 +436,12 @@ pub struct LandmarkState {
     pub last_scar: Option<Scar>,
     /// The last major change (None only before the first event).
     pub last_change: Option<Change>,
+    /// Tiny bounded recent-outcomes ring (worm#176): the latest
+    /// ≤ [`OUTCOME_RING`] assignment/outcomes recorded against project
+    /// transitions, oldest first. Additive `serde(default)` — pre-#176
+    /// blocks parse with an empty ring, so [`LANDMARK_VERSION`] stays 1.
+    #[serde(default)]
+    pub recent_outcomes: Vec<Outcome>,
 
     // -- internal: elapsed anchor, work remainder, applied-front identity --
     /// Total ms actually processed (capped excess discarded). Drives the
@@ -420,6 +500,7 @@ pub fn genesis(profile: &LandmarkProfile, theme: &str, seed: i32) -> LandmarkSta
         repair: None,
         last_scar: None,
         last_change: None,
+        recent_outcomes: Vec::new(),
         anchor_ms: 0,
         work_remainder: 0,
         applied_fronts: Vec::new(),
@@ -583,6 +664,30 @@ impl LandmarkState {
     }
 }
 
+/// Record one bounded assignment/outcome against the project (worm#176):
+/// append to the recent-outcomes ring, evicting the oldest beyond
+/// [`OUTCOME_RING`]. Pure — no RNG, no clock, no wall time; the caller owns
+/// the outcome's identity (the transition's stable `change_id` makes ids
+/// deterministic and checkpoint-stable). The ring never touches work,
+/// phases or the irreversible counters: outcomes are a record of who did
+/// what, never a gate on progress.
+pub fn record_outcome(state: &LandmarkState, outcome: Outcome) -> LandmarkState {
+    let mut s = state.clone();
+    s.recent_outcomes.push(outcome);
+    if s.recent_outcomes.len() > OUTCOME_RING {
+        let excess = s.recent_outcomes.len() - OUTCOME_RING;
+        s.recent_outcomes.drain(0..excess);
+    }
+    s
+}
+
+/// Processed elapsed (`anchor_ms`) — the deterministic stamp work outcomes
+/// are recorded against (worm#176). Read-only exposure of the internal
+/// pacing anchor for the work-record lane; never a wall clock.
+pub fn processed_elapsed_ms(state: &LandmarkState) -> u64 {
+    state.anchor_ms
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,6 +742,7 @@ mod tests {
         assert_eq!(s.anchor_ms, 0);
         assert_eq!(s.work_remainder, 0);
         assert!(s.applied_fronts.is_empty());
+        assert!(s.recent_outcomes.is_empty(), "worm#176: ring starts empty");
         // Profile-derived pacing math (documented in the PR):
         // piece 3 min, cycle 24 min, hold 15 min, cap 39 min, beat 15 s.
         let p = profile();
@@ -1096,5 +1202,108 @@ mod tests {
             serde_json::to_string(&FrontWeather::Snowstorm).unwrap(),
             "\"SNOWSTORM\""
         );
+    }
+
+    // -- worm#176: bounded recent-outcomes ring --------------------------------
+
+    fn outcome(cycle: u64, revision: u64, action: OutcomeAction) -> Outcome {
+        Outcome {
+            id: format!("out:{cycle}:{revision}"),
+            action,
+            detail: "deterministic test detail".to_string(),
+            resident_id: 1,
+            resident_name: "Test Resident".to_string(),
+            archetype: "HERO".to_string(),
+            change_id: format!("chg:{cycle}:{revision}:stage"),
+            cycle,
+            revision,
+            at_ms: revision * 1_000,
+            delay_ms: 0,
+        }
+    }
+
+    #[test]
+    fn outcome_ring_is_bounded_and_evicts_oldest() {
+        let mut s = genesis();
+        // Fill to exactly the bound, then overflow by two.
+        for i in 0..(OUTCOME_RING + 2) as u64 {
+            s = record_outcome(&s, outcome(1, i, OutcomeAction::StageComplete));
+        }
+        assert_eq!(
+            s.recent_outcomes.len(),
+            OUTCOME_RING,
+            "the ring is tiny and bounded — never an unbounded log"
+        );
+        // Oldest evicted first; the newest outcome is retained last.
+        assert_eq!(s.recent_outcomes[0].revision, 2);
+        assert_eq!(
+            s.recent_outcomes[OUTCOME_RING - 1].revision,
+            OUTCOME_RING as u64 + 1
+        );
+        // Recording never disturbs the reducer's state or counters.
+        let g = genesis();
+        assert_eq!(s.phase, g.phase);
+        assert_eq!(s.pieces, g.pieces);
+        assert_eq!(s.revision, g.revision);
+        assert_eq!(s.stage_work, g.stage_work);
+        assert_eq!(s.last_change, g.last_change);
+        assert_eq!(s.anchor_ms, g.anchor_ms);
+    }
+
+    #[test]
+    fn record_outcome_is_pure_and_input_stays_untouched() {
+        let s = adv(&genesis(), 60_000);
+        let before = json(&s);
+        let _ = record_outcome(&s, outcome(1, 1, OutcomeAction::SecuredHold));
+        assert_eq!(before, json(&s), "record_outcome must be a pure function");
+    }
+
+    #[test]
+    fn outcome_action_wire_form_is_screaming_snake() {
+        for (action, wire) in [
+            (OutcomeAction::SecuredHold, "\"SECURED_HOLD\""),
+            (OutcomeAction::CompletedRepair, "\"COMPLETED_REPAIR\""),
+            (OutcomeAction::StageComplete, "\"STAGE_COMPLETE\""),
+            (OutcomeAction::RenewedSite, "\"RENEWED_SITE\""),
+            (OutcomeAction::DivertedShipment, "\"DIVERTED_SHIPMENT\""),
+            (OutcomeAction::OddDetail, "\"ODD_DETAIL\""),
+        ] {
+            assert_eq!(serde_json::to_string(&action).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_str::<OutcomeAction>(wire).unwrap(),
+                action,
+                "round-trip"
+            );
+        }
+    }
+
+    #[test]
+    fn outcomes_roundtrip_and_pre_176_blocks_parse_empty() {
+        let mut s = genesis();
+        for i in 0..3 {
+            s = record_outcome(&s, outcome(1, i, OutcomeAction::StageComplete));
+        }
+        s = record_outcome(&s, outcome(1, 3, OutcomeAction::DivertedShipment));
+        // Full round-trip stability (byte-identical, ring included).
+        let text = json(&s);
+        let back: LandmarkState = serde_json::from_str(&text).unwrap();
+        assert_eq!(json(&back), text);
+        assert_eq!(
+            back.recent_outcomes.len(),
+            OUTCOME_RING,
+            "ring capped at OUTCOME_RING"
+        );
+
+        // A pre-#176 block (no recent_outcomes key) parses with an empty
+        // ring — additive serde(default), so LANDMARK_VERSION stays 1.
+        let mut blob: serde_json::Value = serde_json::from_str(&text).unwrap();
+        blob.as_object_mut().unwrap().remove("recent_outcomes");
+        let old: LandmarkState = serde_json::from_value(blob).unwrap();
+        assert_eq!(old.version, LANDMARK_VERSION);
+        assert!(old.recent_outcomes.is_empty());
+        // Everything else survives the missing field.
+        let mut kept = old;
+        kept.recent_outcomes = back.recent_outcomes.clone();
+        assert_eq!(json(&kept), text);
     }
 }
