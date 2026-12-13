@@ -833,6 +833,18 @@ async function takeoverLane(page, entry, lanes, segStartWall) {
   const series = velocitySeries(burst);
   rec.snapback = checkNoSnapback(series, SNAPBACK_CEILING_UPS, "takeover-re-ease");
   rec.speed = summarizeSpeed(series);
+  // Raw pose series (target + orbit) so a snap-back spike is ATTRIBUTABLE:
+  // target translation (a respawn re-target — the camera correctly following a
+  // teleported worm) vs an orbit swing (az/el/dist changing — a real re-ease
+  // snap). cameraPosition folds the target in, so absolute speed alone cannot
+  // tell these apart; this series can.
+  rec.burst = burst.map((s) => ({
+    t: Math.round(s.t),
+    target: s.pose && s.pose.target ? [+s.pose.target.x.toFixed(2), +s.pose.target.y.toFixed(2), +s.pose.target.z.toFixed(2)] : null,
+    az: s.pose ? +s.pose.az.toFixed(4) : null,
+    el: s.pose ? +s.pose.el.toFixed(4) : null,
+    dist: s.pose ? +s.pose.dist.toFixed(3) : null,
+  }));
   const after = await page.evaluate(() => {
     const d = window.__voxelDebug();
     return { observeActive: d.observe ? d.observe.active : null, owner: d.cameraOwnerState ? d.cameraOwnerState.owner : null };
@@ -853,6 +865,24 @@ async function deathLane(page, entry, lanes, segStartWall) {
   const rec = { name: "death-cycle", method: "always-straight pilotOverride (worm#64 seam) → lethal bounds → AI auto-respawn" };
   const baseline = await page.evaluate(() => window.__sandboxState().score);
   rec.baselineScore = baseline;
+  // Diagnostic: an in-page score/head sampler so a MISSED driven death is
+  // distinguishable from a natural-death race. Flat score + null head = the
+  // override never took hold (worm dead/respawning); moving head + flat score
+  // = the worm is steered but not reaching lethal bounds; a score dip that the
+  // waitForFunction missed = a detection race.
+  await page.evaluate((base) => {
+    window.__deathDiag = { baseline: base, timeline: [] };
+    const t0 = performance.now();
+    window.__deathDiagTimer = setInterval(() => {
+      const s = window.__sandboxState();
+      const d = window.__voxelDebug();
+      window.__deathDiag.timeline.push({
+        t: Math.round(performance.now() - t0),
+        score: s && Number.isFinite(s.score) ? s.score : null,
+        head: d ? d.headPos : null,
+      });
+    }, 250);
+  }, baseline);
   await page.evaluate(() => {
     window.__pilotOverride({
       sensors: () => new Array(12).fill(0),
@@ -865,6 +895,7 @@ async function deathLane(page, entry, lanes, segStartWall) {
   }, baseline, { polling: 100, timeout: lanes.deathDetectMs }).then(() => true).catch(() => false);
   // Remove the override immediately — the trained pilot resumes steering.
   await page.evaluate(() => window.__pilotOverride(null));
+  rec.deathDiag = await page.evaluate(() => { clearInterval(window.__deathDiagTimer); return window.__deathDiag; });
   rec.deathDetected = died;
   if (!died) {
     rec.violation = `no score reset (death) within ${lanes.deathDetectMs} ms of the always-straight override`;
