@@ -1121,6 +1121,10 @@ window.__voxelDebug = () => ({
   // worm#122: read-only Observe probe — active/owner/lastEvent/events trace +
   // planner state (shotId/phase/targetId/motion/internalT) + live pose.
   observe: voxel3D && voxel3D.observeDebug ? voxel3D.observeDebug() : null,
+  // worm#124: read-only signature-shot probe — last collected bounded
+  // candidates (id/generation/kind/coords/radius/expiry/frame) + anchor
+  // generation. Null-safe when the renderer is not ready.
+  signature: voxel3D && voxel3D.signatureDebug ? voxel3D.signatureDebug() : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,

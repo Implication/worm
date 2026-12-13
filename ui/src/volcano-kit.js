@@ -14,6 +14,21 @@ const capacities = {
   lanes: 32,
 };
 
+/**
+ * Anchor API for the volcano kit and the arena volcano decor. Pools hang off
+ * the object by name (vents, paths, waters, …) — the index signature keeps
+ * that dynamic attachment type-visible to consumers (worm#124 signature shots
+ * read `.vents` / `.paths` through it).
+ * @typedef {{
+ *   gen: number,
+ *   reset(): void,
+ *   saveTerrain(): void,
+ *   restoreTerrain(): void,
+ *   add(name: string, x: number, y: number, z: number, sx?: number, sy?: number, sz?: number, kind?: string, color?: number, yaw?: number, phase?: number): void,
+ *   [pool: string]: any,
+ * }} VolcanoAnchorApi
+ */
+
 /** Rebuilds reuse records. A cutaway changes the buildings, not the shoreline. */
 export function makeVolcanoAnchors() {
   const pools = Object.keys(capacities).map((name) =>
@@ -33,7 +48,7 @@ export function makeVolcanoAnchors() {
       { name, n: 0, terrain: 0 },
     ),
   );
-  const a = {
+  const a = /** @type {VolcanoAnchorApi} */ ({
     gen: 0,
     reset() {
       for (let i = 0; i < pools.length; i++) pools[i].n = pools[i].terrain = 0;
@@ -61,7 +76,7 @@ export function makeVolcanoAnchors() {
       r.yaw = yaw;
       r.phase = phase ?? (hashCell(71, Math.round(x * 32), Math.round(z * 32)) & 65535) * 0.00009587;
     },
-  };
+  });
   for (const p of pools) a[p.name] = p;
   return a;
 }
@@ -374,7 +389,9 @@ export function createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: a 
         } else {
           const pier = center + depth / 2 + 0.19;
           part(masonry, x, floor, pier, width + 0.31, 0.14, 0.46, wood);
-          a.add("paths", x, floor + 0.07, pier, width * 0.37, 0, 0);
+          // worm#124: kind "pier" tags the harbor anchor for the signature-shot
+          // collector (metadata only — no geometry/render change).
+          a.add("paths", x, floor + 0.07, pier, width * 0.37, 0, 0, "pier");
         }
       }
     }

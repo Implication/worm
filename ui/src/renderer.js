@@ -23,6 +23,7 @@ import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
+import { collectSignatureCandidates } from './signature-shots.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -745,6 +746,10 @@ import { MOTION } from './shot-planner.js';
         if (volcanoKitOn) volcanoKit.terrain(game.seed, x0, y0, sandBandBuf, sandSolidBuf, sandOvBuf, strata);
         else volcanoKit.hide();
         sandOX = hx; sandOY = hy;
+        // worm#124: the streamed window was just rebuilt around a new origin —
+        // stamp the new anchor-pool identity so signature candidates collected
+        // against the old window are provably stale.
+        sigGeneration += 1;
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
@@ -3656,6 +3661,46 @@ import { MOTION } from './shot-planner.js';
       // (±SAND_HALF around the camera focus) by construction: wide shots
       // never frame unloaded chunks. The arena anchor is the board centre,
       // always loaded.
+      // worm#124: anchor-identity generation — bumped whenever the anchor pools
+      // are rebuilt (streamed-window rebuild, sandbox visibility toggle, arena
+      // decor rebuild/theme change), so signature candidates are stamped with
+      // the identity of the decor they describe. The collector suppresses
+      // stale-generation and expired records.
+      let sigGeneration = 0;
+      let lastSigCandidates = Object.freeze([]);
+      function signatureCandidates() {
+        // Read-only value copies, collected each frame the Observe session
+        // consumes them — bounded pool scans (≤128 records per pool), never a
+        // scene traversal.
+        const theme = game.env.theme;
+        const sandbox = game.sandbox === true;
+        const obs = game.env.obstacles;
+        const head = segPos[0];
+        // The volcano anchor API attaches its pools by name; the collector
+        // frames from the two it reads — caldera vents + harbor pier paths.
+        const vulc = sandbox ? volcanoAnchors : arenaVolcanoAnchors;
+        const input = {
+          theme,
+          sandbox,
+          now: performance.now() / 1000,
+          generation: sigGeneration,
+          subject: head ? { x: head.x, y: head.y, z: head.z } : null,
+          focus: { x: cam.target.x, z: cam.target.z },
+          cx,
+          cz,
+          window: sandbox ? { ox: sandOX, oy: sandOY, half: SAND_HALF } : null,
+          // CYBER sandbox trains stream exactly under these gates (the same
+          // conditions updateSandTrains() enforces per frame); arena trains are
+          // the citylife rig, on exactly when the arena theme is CYBER.
+          cyber: sandbox
+            ? { live: hasCyberCityLife() && avenueStep(obs) > 0 && districtActive(obs), avenueStep: avenueStep(obs) }
+            : { live: theme === "CYBER", avenueStep: 0 },
+          garden: sandbox ? gardenAnchors : arenaGardenAnchors,
+          volcano: { vents: vulc.vents, paths: vulc.paths },
+        };
+        lastSigCandidates = collectSignatureCandidates(input);
+        return lastSigCandidates;
+      }
       function observeCandidates() {
         const out = [];
         const head = segPos[0];
@@ -3666,6 +3711,12 @@ import { MOTION } from './shot-planner.js';
           if (head) out.push({ id: "wide", x: head.x + 10, y: 0.4, z: head.z - 10 });
         } else {
           out.push({ id: "center", x: 0, y: 0.4, z: 0 });
+        }
+        // worm#124: the authored-world signature candidate (at most one,
+        // frozen, bounded). Missing/evicted anchors yield [] — the planner
+        // keeps its generic worm/wide fallback. Never fabricates a target.
+        for (const c of signatureCandidates()) {
+          out.push({ id: c.id, x: c.x, y: c.y, z: c.z, frame: c.frame });
         }
         return out;
       }
@@ -4035,6 +4086,10 @@ import { MOTION } from './shot-planner.js';
         arenaGardenAnchors.waters.n = 0; arenaGardenAnchors.bridges.n = 0;
         arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
+        // worm#124: the arena anchor pools were just reset — stamp the new
+        // identity so signature candidates collected before this rebuild are
+        // provably stale (generation mismatch suppresses them).
+        sigGeneration += 1;
         buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors });
       }
 
@@ -5240,6 +5295,18 @@ import { MOTION } from './shot-planner.js';
               az: cam.az, el: cam.el, dist: cam.dist,
               target: Object.freeze({ x: cam.target.x, y: cam.target.y, z: cam.target.z }),
             }),
+          });
+        },
+        // worm#124: read-only signature-shot probe — the last collected bounded
+        // candidates (frozen value copies: id/generation/theme/kind/coords/
+        // radius/expiresAt/frame) plus the anchor generation they were stamped
+        // with. Reflects the most recent Observe collection; `[]` when no
+        // signature candidate is live (generic fallback territory).
+        signatureDebug() {
+          return Object.freeze({
+            active: observeSession.snapshot().active,
+            generation: sigGeneration,
+            candidates: lastSigCandidates,
           });
         },
         // worm#120: synchronous theme-hop hook. applyWorld() calls this the

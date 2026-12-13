@@ -42,12 +42,27 @@
 // arcs and the opening hold never re-select the same candidate when another
 // qualifies, while quiet phases intentionally inherit the subject the
 // preceding arc revealed (continuity, not repetition).
+//
+// worm#124 (A5 signature shots): candidates may carry an optional `frame`
+// hint (composed per authored world by ui/src/signature-shots.js). A HOLD or
+// FOLLOW that frames a hinted subject eases its azimuth/elevation/distance
+// toward the preferred values over a bounded smoothstep — lead room, horizon
+// and foreground without new geometry. Arcs keep the seeded sweep; the quiet
+// phase that always follows an arc settles the composition on the inherited
+// subject. Bias rates are constructed inside the same speed caps (a convex
+// blend of two capped rates is capped), the feedback pose stays exact for
+// takeover detection, reduced motion ignores hints, and frameless candidates
+// behave byte-identically to the pre-#124 schedule.
 
 import { createRng } from "./rng.js";
 
 /**
  * @typedef {"hold" | "arc" | "follow" | "fallback"} ShotPhase
- * @typedef {{ id: string, x: number, y?: number, z: number }} CandidateInput
+ * // worm#124: optional per-candidate framing hint. Each axis is an absolute
+ * // preferred pose value; only the axes present are eased toward, and only
+ * // on HOLD/FOLLOW entries. Absent frame ⇒ untouched schedule.
+ * @typedef {{ az?: number, el?: number, dist?: number }} FrameHint
+ * @typedef {{ id: string, x: number, y?: number, z: number, frame?: FrameHint }} CandidateInput
  * @typedef {{ azimuth: number, elevation: number, distance: number, target: { x: number, y?: number, z: number } }} PoseInput
  * @typedef {{ shotId: string, phase: ShotPhase, targetId: string | null, target: { x: number, y: number, z: number }, azimuth: number, elevation: number, distance: number }} Shot
  * @typedef {{ version: number, internalT: number, wallT: number, shotId: string | null, phase: ShotPhase | null, motion: string, targetId: string | null, attempts: number, lastSelectedId: string | null, trackedId: string | null }} PlannerSnapshot
@@ -180,6 +195,10 @@ function clampMag(v, cap) {
   return Math.max(-cap, Math.min(cap, v));
 }
 
+// worm#124: a composed framing bias never eases inside a span shorter than
+// this, so even a tiny preference reads as a deliberate settle, not jitter.
+const FRAME_EASE_MIN_S = 2;
+
 function freeze(o) {
   if (o && o.target && typeof o.target === "object") Object.freeze(o.target);
   return Object.freeze(o);
@@ -214,6 +233,19 @@ export function createShotPlanner(opts = {}) {
   let shotCounter = 0;
   let internalT = 0;
   let lastWallT = null;
+  // worm#124: aspect of the last emitted frame (step 8). The feedback pose is
+  // the display-space shot the renderer applied verbatim at that aspect —
+  // takeover comparisons must un-widen it at cmdAspect, not the current one
+  // (see step 6).
+  let cmdAspect = null;
+  // worm#124: the last emitted shot — the pose the renderer applied verbatim
+  // and therefore what the next frame's feedback pose reflects (plus any user
+  // delta). The takeover baseline: comparing against the NEW command instead
+  // folds the planner's own per-frame motion into the "deviation" — with a
+  // stall-clamped dt (resumeClampS = 0.25 s) and the bias easing at peak rate
+  // (maxAzSpeed × 0.25 = 0.075 rad) that alone crosses takeoverAzRad (0.05)
+  // and false-triggers a takeover on every frame gap (e.g. a resize stall).
+  let lastCmd = null;
   let attempts = 0; // stream position: schedule attempts made (draws are fixed per attempt)
   let lastEntry = null; // last activated scheduled entry (phase walk)
   let current = null; // active descriptor
@@ -267,6 +299,20 @@ export function createShotPlanner(opts = {}) {
     return { azimuth: az, elevation: el, distance: dist, target: { x, y, z } };
   }
 
+  // worm#124: per-candidate framing hint. Only true finite numbers qualify
+  // (never coerced); az wraps to the shortest representation and el/dist clamp
+  // into the planner's own bounds, so a hint can never command an
+  // out-of-range pose. An object with no valid axis is no hint at all.
+  function sanitizeFrame(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const f = {};
+    if (typeof raw.az === "number" && Number.isFinite(raw.az)) f.az = wrapAngle(raw.az);
+    if (typeof raw.el === "number" && Number.isFinite(raw.el)) f.el = clamp(raw.el, EL_MIN, EL_MAX);
+    if (typeof raw.dist === "number" && Number.isFinite(raw.dist)) f.dist = clamp(raw.dist, D.distMin, D.finalDistMax);
+    if (f.az === undefined && f.el === undefined && f.dist === undefined) return null;
+    return f;
+  }
+
   function sanitizeCandidates(raw) {
     if (!Array.isArray(raw)) return [];
     const out = [];
@@ -286,7 +332,10 @@ export function createShotPlanner(opts = {}) {
       const yRaw = c.y;
       const y = typeof yRaw === "number" && Number.isFinite(yRaw) ? clamp(yRaw, D.targetYMin, D.targetYMax) : D.targetYDefault;
       seen.add(key);
-      out.push({ id: key, x, y, z });
+      // worm#124: carry an optional framing hint (validated per axis; absent
+      // axes stay absent so the schedule is untouched).
+      const frame = sanitizeFrame(c.frame);
+      out.push(frame ? { id: key, x, y, z, frame } : { id: key, x, y, z });
     }
     // Deterministic order: sorted by string id. Selection is order-driven,
     // so caller array order must never influence the stream.
@@ -390,7 +439,39 @@ export function createShotPlanner(opts = {}) {
         dDist: (distDraw - 0.5) * 2 * D.distSweepMax,
       };
     }
+    // worm#124: signature framing. A HOLD/FOLLOW whose subject carries a frame
+    // hint eases its az/el/dist toward the composed preference over a bounded
+    // span; arcs keep the seeded sweep untouched (the quiet phase that always
+    // follows an arc inherits the subject and settles the composition there).
+    if (entry.phase !== SHOT_PHASE.ARC && entry.targetId !== null && valid.length) {
+      const cand = posOf(valid, entry.targetId);
+      const hint = cand && cand.frame;
+      if (hint) entry.bias = makeBias(entry.from, hint);
+    }
     return entry;
+  }
+
+  /**
+   * worm#124: the composed framing bias for a hinted entry. Goals are the
+   * hint's absolute preferences (already clamped by sanitizeFrame); the ease
+   * span keeps the smoothstep's 1.5× peak rate inside the same speed caps the
+   * arcs are bounded by, so blending the bias over the scheduled pose can
+   * never exceed them — a convex combination of two capped rates is capped.
+   * @param {{ azimuth: number, elevation: number, distance: number }} from
+   * @param {FrameHint} hint
+   */
+  function makeBias(from, hint) {
+    const azGoal = hint.az !== undefined ? hint.az : from.azimuth;
+    const elGoal = hint.el !== undefined ? clamp(hint.el, EL_MIN, EL_MAX) : from.elevation;
+    const distGoal = hint.dist !== undefined ? clamp(hint.dist, D.distMin, D.finalDistMax) : from.distance;
+    let easeDur = FRAME_EASE_MIN_S;
+    if (hint.az !== undefined)
+      easeDur = Math.max(easeDur, (1.5 * Math.abs(shortestAngleDelta(from.azimuth, azGoal))) / D.maxAzSpeed);
+    if (hint.el !== undefined)
+      easeDur = Math.max(easeDur, (1.5 * Math.abs(elGoal - from.elevation)) / D.maxElSpeed);
+    if (hint.dist !== undefined)
+      easeDur = Math.max(easeDur, (1.5 * Math.abs(distGoal - from.distance)) / D.maxDistSpeed);
+    return { az: azGoal, el: elGoal, dist: distGoal, easeDur, hint };
   }
 
   /** Duration needed so peak eased rates (1.5× mean) stay within bounds. */
@@ -424,6 +505,9 @@ export function createShotPlanner(opts = {}) {
       entry.deltas.dEl = clampMag(entry.deltas.dEl, (D.maxElSpeed * entry.durS) / 1.5);
       entry.deltas.dDist = clampMag(entry.deltas.dDist, (D.maxDistSpeed * entry.durS) / 1.5);
     }
+    // worm#124: the composed framing ease is part of the shot — extend the
+    // span to cover it (never cut), exactly like the speed bound above.
+    if (entry.bias) entry.durS = Math.max(entry.durS, entry.bias.easeDur);
     // Logical anchoring: a chained shot starts at the previous shot's
     // logical end, not at the observed sample time. The boundary timeline
     // is then a pure function of the seed — identical at every frame rate —
@@ -565,6 +649,14 @@ export function createShotPlanner(opts = {}) {
         e.deltas.dEl = clampMag(e.deltas.dEl, (D.maxElSpeed * e.durS) / 1.5);
         e.deltas.dDist = clampMag(e.deltas.dDist, (D.maxDistSpeed * e.durS) / 1.5);
       }
+      // worm#124: the adopted pose replaced `from` — re-bound the framing
+      // bias against it (the goals are absolute preferences and still hold;
+      // only the required ease span changes), extending durS when the
+      // adopted pose sits farther from the composition.
+      if (e.bias) {
+        e.bias.easeDur = makeBias(e.from, e.bias.hint).easeDur;
+        e.durS = Math.max(e.durS, e.bias.easeDur);
+      }
       e.startT = internalT;
       e.endT = internalT + e.durS;
       current = { kind: "entry", entry: e };
@@ -611,6 +703,26 @@ export function createShotPlanner(opts = {}) {
     return { ...c.pose, target: { ...c.pose.target } };
   }
 
+  /**
+   * worm#124: blend a scheduled hold/follow pose toward the composed framing
+   * bias over the bias's bounded ease span. Only hinted axes move; the blend
+   * is a pure function of (entry, t), so the feedback pose stays in lockstep
+   * with the commanded pose (takeover detection exact) and 30/60 Hz runs
+   * agree. Arcs never carry a bias, so their seeded sweep is untouched.
+   */
+  function applyBias(e, base, t) {
+    const b = e.bias;
+    if (!b) return base;
+    const p = b.easeDur > 0 ? smooth01(clamp01((t - e.startT) / b.easeDur)) : 1;
+    const hint = b.hint;
+    return {
+      azimuth: hint.az !== undefined ? base.azimuth + shortestAngleDelta(base.azimuth, b.az) * p : base.azimuth,
+      elevation: hint.el !== undefined ? lerp(base.elevation, b.el, p) : base.elevation,
+      distance: hint.dist !== undefined ? lerp(base.distance, b.dist, p) : base.distance,
+      target: base.target,
+    };
+  }
+
   function entryPose(e, valid, t) {
     const live = e.targetId !== null ? posOf(valid, e.targetId) : null;
     const target = live ? { x: live.x, y: live.y, z: live.z } : { ...e.from.target };
@@ -630,14 +742,14 @@ export function createShotPlanner(opts = {}) {
     if (e.widenIn) {
       const w = e.widenIn;
       const p = w.easeDur > 0 ? smooth01(clamp01((t - e.startT) / w.easeDur)) : 1;
-      return {
+      return applyBias(e, {
         azimuth: e.from.azimuth,
         elevation: clamp(e.from.elevation, EL_MIN, EL_MAX),
         distance: lerp(w.distFrom, w.distGoal, p),
         target: live ? lerp3(w.targetFrom, live, p) : { ...w.targetFrom },
-      };
+      }, t);
     }
-    return { azimuth: e.from.azimuth, elevation: e.from.elevation, distance: e.from.distance, target };
+    return applyBias(e, { azimuth: e.from.azimuth, elevation: e.from.elevation, distance: e.from.distance, target }, t);
   }
 
   function goalPose(e, valid) {
@@ -653,12 +765,15 @@ export function createShotPlanner(opts = {}) {
     }
     // worm#122: a pullback entry chains on at its eased wide distance, so the
     // opening hold's pullback is never undone by the next shot's start pose.
-    return {
+    // worm#124: the goal carries the same bias blend at the entry's end (the
+    // span extension in startEntry guarantees p === 1 there), so chained
+    // entries start from the composed framing and never step.
+    return applyBias(e, {
       azimuth: e.from.azimuth,
       elevation: clamp(e.from.elevation, EL_MIN, EL_MAX),
       distance: e.widenIn ? e.widenIn.distGoal : e.from.distance,
       target,
-    };
+    }, e.endT);
   }
 
   // ---- output -------------------------------------------------------------
@@ -922,7 +1037,12 @@ export function createShotPlanner(opts = {}) {
     motionNow = reducedWanted ? MOTION.REDUCED : MOTION.FULL;
 
     // 3. Reduced motion: static framing only.
-    if (reduced) return reducedShot(valid, aspect);
+    if (reduced) {
+      const shot = reducedShot(valid, aspect);
+      lastCmd = shot; // applied verbatim — the next frame's feedback baseline
+      cmdAspect = aspect;
+      return shot;
+    }
 
     // 4. Ensure a current shot exists.
     if (!current) {
@@ -949,6 +1069,19 @@ export function createShotPlanner(opts = {}) {
             targetFrom: { x: from.target.x, y: from.target.y, z: from.target.z },
             easeDur: Math.max(D.reframeMoveS, (1.5 * dDist) / D.maxDistSpeed, (1.5 * dTgt) / D.maxTargetSpeed),
           };
+          // worm#124: when the opening hold frames a hinted subject, the
+          // pullback IS the composition — the distance goal becomes the
+          // preferred distance and both eases share one span (the blend then
+          // collapses algebraically to a single bounded ease from the viewer's
+          // distance to the composed one), and the hold extends to cover it.
+          if (e.bias && e.bias.hint.dist !== undefined) {
+            const wEase = Math.max(e.widenIn.easeDur, e.bias.easeDur);
+            e.widenIn.easeDur = wEase;
+            e.bias.easeDur = wEase;
+            e.widenIn.distGoal = e.bias.dist;
+            e.durS = Math.max(e.durS, wEase);
+            e.endT = e.startT + e.durS; // endT gates the chain (step 7)
+          }
           version += 1;
         }
       } else {
@@ -969,35 +1102,49 @@ export function createShotPlanner(opts = {}) {
     }
 
     // 5. Subject integrity: a vanished/teleported subject reframes, never cuts.
+    //    worm#124: every transition here eases from the VIEWER'S ACTUAL
+    //    FRAMING — the fed-back pose (un-widened at the aspect it was
+    //    commanded at), exactly like the 4b forced reframe. currentPose()
+    //    reads the live candidate position through the entry output, so a
+    //    teleported subject or a vanished pool would otherwise seed the ease
+    //    FROM the jump itself (targetFrom = post-teleport live position) and
+    //    the "bounded" reframe would cut on its first frame. With the
+    //    worm#124 takeover baseline (lastCmd), the old accidental adopt that
+    //    masked this no longer fires on planner-side jumps, so the ease must
+    //    be genuinely anchored on the feedback pose.
+    const fbPose = () => (pose
+      ? poseToLogical(pose, cmdAspect === null ? aspect : cmdAspect)
+      : currentPose(valid));
     if (current.kind === "entry") {
       const e = current.entry;
       if (!valid.length) {
-        startFallback(currentPose(valid));
+        startFallback(fbPose());
       } else if (!hasId(valid, e.targetId)) {
         const pick = selectDeterministic(valid);
-        if (pick) startReframe(currentPose(valid), pick, valid);
-        else startFallback(currentPose(valid));
+        if (pick) startReframe(fbPose(), pick, valid);
+        else startFallback(fbPose());
       } else {
         const live = posOf(valid, e.targetId);
         if (lastTracked && lastTracked.id === e.targetId
           && Math.hypot(live.x - lastTracked.x, live.z - lastTracked.z) > D.teleportUnits) {
-          startReframe(currentPose(valid), e.targetId, valid); // teleported: same subject, new place
+          startReframe(fbPose(), e.targetId, valid); // teleported: same subject, new place
         }
         lastTracked = { id: e.targetId, x: live.x, z: live.z };
       }
     } else if (current.kind === "reframe") {
       const d = current;
       if (!valid.length) {
-        startFallback(currentPose(valid));
+        startFallback(fbPose());
       } else if (!hasId(valid, d.targetId)) {
         const pick = selectDeterministic(valid);
-        if (pick) startReframe(currentPose(valid), pick, valid);
-        else startFallback(currentPose(valid));
+        if (pick) startReframe(fbPose(), pick, valid);
+        else startFallback(fbPose());
       } else {
         const live = posOf(valid, d.targetId);
         if (d.lastLive && Math.hypot(live.x - d.lastLive.x, live.z - d.lastLive.z) > D.teleportUnits) {
-          // Teleport mid-reframe: restart the bounded ease from here.
-          const poseNow = currentPose(valid);
+          // Teleport mid-reframe: restart the bounded ease from the viewer's
+          // current framing (the feedback pose), not the jumped position.
+          const poseNow = fbPose();
           d.targetFrom = { ...poseNow.target };
           d.startT = internalT;
           d.easeDur = Math.max(D.reframeMoveS, (1.5 * Math.hypot(live.x - poseNow.target.x, live.z - poseNow.target.z)) / D.maxTargetSpeed);
@@ -1010,9 +1157,20 @@ export function createShotPlanner(opts = {}) {
     }
 
     // 6. User takeover (drag/wheel): adopt the input pose verbatim for a beat.
-    if (pose && current) {
-      const cmd = shotOf(current, valid, aspect);
-      if (deviates(cmd, pose)) startAdopt(pose, aspect);
+    if (pose && current && lastCmd) {
+      // worm#124: the baseline is lastCmd — the shot the renderer applied
+      // verbatim, so the feedback pose reflects lastCmd plus any user delta
+      // and nothing else. Comparing against the NEW command instead folded
+      // two planner-side motions into the "deviation": (a) the stall-clamped
+      // dt moves it up to maxRate × resumeClampS (az: 0.075 rad >
+      // takeoverAzRad 0.05), reading the planner's own motion as a user grab
+      // on every frame gap (e.g. a resize stall); (b) an aspect change
+      // rescales it (base × ΔwidenOf ≈ 8.8 units across the 947/759 →
+      // 1280/800 dock transition — #195 idle-hide resizes the canvas), far
+      // past takeoverDistUnits. The feedback pose (cam.*) is aspect-independent
+      // under Observe — the renderer never rewrites it on resize — so against
+      // lastCmd the plain display-space comparison is exact on both axes.
+      if (deviates(lastCmd, pose)) startAdopt(pose, cmdAspect === null ? aspect : cmdAspect);
     }
 
     // 7. Lifecycle expirations (fixed order; each transition lands in the
@@ -1036,6 +1194,8 @@ export function createShotPlanner(opts = {}) {
     if (shot.targetId !== null) {
       lastValidTarget = { x: shot.target.x, y: shot.target.y, z: shot.target.z };
     }
+    lastCmd = shot; // the takeover baseline for the next frame's feedback
+    cmdAspect = aspect; // the feedback pose will be commanded at this aspect
     return shot;
   }
 
