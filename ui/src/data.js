@@ -520,6 +520,7 @@ const WEATHER_REGISTRY = {
 const METEOR_STYLES = Object.freeze({
   CYBER: Object.freeze({
     id: "cyber-neon",
+    natural: false,
     rockEmissive: 0x1e1938, rockEmissiveI: 0.30, rock: 0x36364a,
     holoA: 0x22d3ee, holoB: 0xec4899, shell: 0xec4899,
     rings: Object.freeze([0x22d3ee, 0xec4899, 0x22d3ee, 0xec4899]), ringInnerMul: 0.78,
@@ -536,7 +537,9 @@ const METEOR_STYLES = Object.freeze({
   }),
   GARDEN: Object.freeze({
     id: "garden-jade",
-    rockEmissive: 0x0c3527, rockEmissiveI: 0.34, rock: 0x2f4a3c,
+    natural: true,
+    rockEmissive: 0x092e1f, rockEmissiveI: 0.24, rock: 0x454f47,
+    rockPal: Object.freeze([0x475049, 0x39423c, 0x576158, 0x2d3832]),
     holoA: 0x34d399, holoB: 0xa7f3d0, shell: 0x6ee7b7,
     rings: Object.freeze([0x34d399, 0xa7f3d0, 0x34d399, 0x10b981]), ringInnerMul: 0.8,
     trailCore: 0xd1fae5, trailA: 0x34d399, trailB: 0x059669, trailParity: true,
@@ -552,6 +555,7 @@ const METEOR_STYLES = Object.freeze({
   }),
   DEFAULT: Object.freeze({
     id: "molten",
+    natural: false,
     rockEmissive: 0x5c180a, rockEmissiveI: 0.36, rock: 0x453b42,
     holoA: 0xff6a2a, holoB: 0xff6a2a, shell: 0xfb923c,
     rings: Object.freeze([0xff7a2f, 0xfde047, 0xff7a2f, 0xff5a1f]), ringInnerMul: 1.0,

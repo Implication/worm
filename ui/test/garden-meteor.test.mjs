@@ -95,6 +95,10 @@ test("meteorStyle resolves the theme-native palette with no bleed (worm#220)", (
   // The style table is frozen (a render loop can never mutate a palette).
   assert.ok(Object.isFrozen(METEOR_STYLES));
   assert.ok(Object.isFrozen(garden));
+  assert.equal(garden.natural, true, "GARDEN uses natural craggy stone meteors + green aura");
+  assert.ok(Array.isArray(garden.rockPal) && Object.isFrozen(garden.rockPal));
+  assert.equal(cyber.natural, false, "CYBER keeps holographic cyber-voxel meteors");
+  assert.equal(volcano.natural, false);
 });
 
 // ---- (3) real-time impact damage writes in a GARDEN world ---------------------
