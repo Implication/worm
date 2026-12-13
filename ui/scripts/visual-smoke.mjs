@@ -57,7 +57,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { cpus, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePNG, pngStats, pngDiff } from "./visual-png.mjs";
@@ -171,11 +171,13 @@ const BROWSER_ARGS = [
 
 // ---- CLI -------------------------------------------------------------------
 function parseArgs(argv) {
+  const defaultConc = Math.min(4, Math.max(2, cpus().length));
   const opts = {
     baseUrl: process.env.WORM_SMOKE_BASE_URL || "http://127.0.0.1:3000",
     out: null,
     cases: null,
     compare: null,
+    concurrency: Number(process.env.WORM_SMOKE_CONCURRENCY || defaultConc),
     forceFallback: process.env.WORM_SMOKE_FORCE_FALLBACK === "1",
     blank: process.env.WORM_SMOKE_BLANK === "1",
     injectError: process.env.WORM_SMOKE_INJECT_ERROR === "1",
@@ -186,11 +188,15 @@ function parseArgs(argv) {
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--cases") opts.cases = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--compare") { opts.compare = [argv[++i], argv[++i]]; }
+    else if (a === "--concurrency") opts.concurrency = Number(argv[++i]);
     else if (a === "--force-fallback") opts.forceFallback = true;
     else if (a === "--blank") opts.blank = true;
     else if (a === "--inject-error") opts.injectError = true;
     else if (a === "--help" || a === "-h") { printUsage(); process.exit(0); }
     else throw new UsageError(`unknown argument: ${a}`);
+  }
+  if (!Number.isInteger(opts.concurrency) || opts.concurrency < 1) {
+    throw new UsageError("--concurrency must be a positive integer");
   }
   if (opts.compare && (opts.compare.length !== 2 || !opts.compare[0] || !opts.compare[1])) {
     throw new UsageError("--compare needs two directories");
@@ -857,42 +863,46 @@ async function main() {
   console.log(`bundle sha256: ${bundle.localSha256.slice(0, 16)}… (served == built)`);
 
   const started = Date.now();
-  /** @type {any[]} */
-  const entries = [];
-  for (const spec of cases) {
-    const runSpec = opts.blank ? { ...spec, skipRenderPump: true } : spec;
-    process.stdout.write(`  case ${spec.name} … `);
-    const entry = await runCase(browser, runSpec, opts, outDir);
-    entries.push(entry);
-    console.log(entry.failures.length ? `FAIL (${entry.failures.length})` : "ok");
-  }
-  // Blank-proof mode: the six theme cases already prove the blank-canvas and
-  // draw contracts; the round trip and noise floor would only produce
-  // blank-vs-blank diffs.
   const wantRoundTrip = !opts.blank && (!wanted || wanted.has(ROUNDTRIP.name));
+  const wantNoiseFloor = !opts.blank && (!wanted || wanted.has(NOISE_FLOOR.name));
+
+  /** @type {{ label: string, run: () => Promise<any> }[]} */
+  const tasks = cases.map((spec) => {
+    const runSpec = opts.blank ? { ...spec, skipRenderPump: true } : spec;
+    return { label: spec.name, run: () => runCase(browser, runSpec, opts, outDir) };
+  });
   if (wantRoundTrip) {
-    process.stdout.write(`  case ${ROUNDTRIP.name} (A→B→A) … `);
-    const entry = await runRoundTrip(browser, opts, outDir);
-    entries.push(entry);
-    console.log(entry.failures.length ? `FAIL (${entry.failures.length})` : "ok");
-    if (entry.roundTripPixelNoise) {
-      console.log(`    round-trip pixel noise: ${entry.roundTripPixelNoise.differingPct}% differ, meanΔ=${entry.roundTripPixelNoise.meanAbsDelta}`);
-    }
+    tasks.push({ label: `${ROUNDTRIP.name} (A→B→A)`, run: () => runRoundTrip(browser, opts, outDir) });
   } else if (opts.blank) {
     console.log(`  case ${ROUNDTRIP.name} (A→B→A) … skipped (blank-proof mode)`);
   }
-  const wantNoiseFloor = !opts.blank && (!wanted || wanted.has(NOISE_FLOOR.name));
   if (wantNoiseFloor) {
-    process.stdout.write(`  case ${NOISE_FLOOR.name} (in-session drift meter) … `);
-    const entry = await runNoiseFloor(browser, opts, outDir);
-    entries.push(entry);
-    console.log(entry.failures.length ? `FAIL (${entry.failures.length})` : "ok");
-    if (entry.noiseFloorDiff) {
-      console.log(`    noise floor: ${entry.noiseFloorDiff.differingPct}% drift over ${RENDER_FRAMES} frames, meanΔ=${entry.noiseFloorDiff.meanAbsDelta}`);
-    }
+    tasks.push({ label: `${NOISE_FLOOR.name} (in-session drift meter)`, run: () => runNoiseFloor(browser, opts, outDir) });
   } else if (opts.blank) {
     console.log(`  case ${NOISE_FLOOR.name} … skipped (blank-proof mode)`);
   }
+
+  const workers = Math.min(opts.concurrency, Math.max(1, tasks.length));
+  console.log(`running ${tasks.length} capture(s) with concurrency=${workers}`);
+  /** @type {any[]} */
+  const entries = new Array(tasks.length);
+  let nextIdx = 0;
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (nextIdx < tasks.length) {
+      const idx = nextIdx++;
+      const task = tasks[idx];
+      const entry = await task.run();
+      entries[idx] = entry;
+      const status = entry.failures.length ? `FAIL (${entry.failures.length})` : "ok";
+      console.log(`  case ${task.label} … ${status}`);
+      if (entry.roundTripPixelNoise) {
+        console.log(`    round-trip pixel noise: ${entry.roundTripPixelNoise.differingPct}% differ, meanΔ=${entry.roundTripPixelNoise.meanAbsDelta}`);
+      }
+      if (entry.noiseFloorDiff) {
+        console.log(`    noise floor: ${entry.noiseFloorDiff.differingPct}% drift over ${RENDER_FRAMES} frames, meanΔ=${entry.noiseFloorDiff.meanAbsDelta}`);
+      }
+    }
+  }));
 
   const sheetPath = await buildContactSheet(browser, entries, outDir).catch((e) => {
     console.error(`contact sheet failed: ${e.message}`);
