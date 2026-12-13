@@ -51,11 +51,15 @@ const TRACE_MAX = 8;
 /**
  * Create an Observe session.
  *
- * @param {object} [opts] Finite numeric overrides forwarded to
+ * @param {object | (() => object)} [opts] Finite numeric overrides forwarded to
  * createShotPlanner on every enter (e.g. seed, elMin/elMax — the renderer
  * bounds elevation to its user orbit band so a commanded pose can never dip
  * below the sightline floor). Keys the planner does not know are ignored by
- * the planner's own finite-number filter.
+ * the planner's own finite-number filter. worm#203: may also be a function,
+ * resolved fresh at each enter() — the renderer uses it to merge the active
+ * theme's Observe framing profile (ui/src/observe-framing.js) into the shared
+ * bounds per watch, so CYBER is framed by its own profile and every other
+ * theme keeps the shared framing byte-identically.
  * @returns {{
  *   active: boolean,
  *   enter: (now: number) => boolean,
@@ -92,7 +96,10 @@ export function createObserveSession(opts = {}) {
      */
     enter(now) {
       if (active) return false;
-      planner = createShotPlanner(opts);
+      // worm#203: opts resolve per watch — a function form (theme framing
+      // profile) is read fresh at every enter(), an object form still works
+      // unchanged (the shared-bounds callers and the tests rely on it).
+      planner = createShotPlanner(typeof opts === "function" ? opts() : opts);
       active = true;
       record(OBSERVE_EVENT.ENTER, now);
       return true;
