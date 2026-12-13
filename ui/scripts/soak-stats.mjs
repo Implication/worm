@@ -411,6 +411,55 @@ export function checkDeathCycle(rec, opts = {}) {
   return { ok: violations.length === 0, reacquiredMs: rec.reacquiredMs, violations };
 }
 
+// ---- Death-lane failure attribution (worm#206) -------------------------------
+//
+// The always-straight override can fail to drive a death for exactly three
+// distinct reasons, and each needs a different fix — so the lane reports WHICH
+// one it hit instead of failing with a bare "no score reset". This is the
+// issue's "clearly report why it cannot" requirement, kept pure (no page
+// access) so the attribution itself is unit-tested.
+//
+//  - the seam never took hold (override not installed) — a harness/seam bug;
+//  - the arena has no lethal bounds to drive into: walls WRAP teleport the
+//    head at the edges, so "straight into the bounds" silently laps the
+//    torus while the worm keeps eating (the worm#206 setup bug);
+//  - the stuck guard's escape steering owns the heading instead of the
+//    override — its wedge clocks mature only because the drive never reaches
+//    bounds, so the hijack and the WRAP setup are the same defect seen twice.
+//
+// `wallsLethal` is `walls !== "WRAP"`: WRAP wraps at the edges (never
+// lethal); SOLID/other clamp the raw step so the bounds check kills.
+
+export function attributeDeathLaneFailure({ died, overrideInstalled, wallsLethal, guardEscapeCount }) {
+  if (died) return null;
+  if (!overrideInstalled) {
+    return "pilot override never took hold (the seam did not install the always-straight policy)";
+  }
+  if (!wallsLethal) {
+    return "override held straight but the arena walls are WRAP (non-lethal) — the straight drive cannot reach lethal bounds; pin walls=SOLID";
+  }
+  if ((guardEscapeCount || 0) > 0) {
+    return `override installed on lethal bounds but the stuck guard forced ${guardEscapeCount} escape steer(s) during the drive — the guard owns the heading, not the override`;
+  }
+  return "override installed on lethal bounds with no guard escapes, yet no death — the straight drive did not reach the bounds (unexpected)";
+}
+
+// Count stuck-guard escape episodes (false→true edges) across a sampled
+// timeline. The 250 ms sampler can miss a single-tick escape that starts and
+// ends between samples; that is acceptable — the count is attribution
+// evidence, not the pass/fail signal (the score reset is).
+export function countEscapeTransitions(timeline) {
+  if (!Array.isArray(timeline)) return 0;
+  let n = 0;
+  let prev = false;
+  for (const s of timeline) {
+    const esc = !!(s && s.escaping);
+    if (esc && !prev) n++;
+    prev = esc;
+  }
+  return n;
+}
+
 // ---- Drift (first visit vs last visit, equivalent shots) --------------------------
 
 /**
