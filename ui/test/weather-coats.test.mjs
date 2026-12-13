@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   createWeatherCoatDriver, WEATHER_COAT_PLANS,
   COAT_SUSTAIN_TICKS, MAX_COAT_APPENDS, STORM_DAMAGE_COOLDOWN,
+  PEAK_IMPACT_HURRICANE, PEAK_IMPACT_SNOWSTORM, PEAK_IMPACT_STORM,
 } from "../src/weather-coats.js";
 import {
   createWorldLedger, makeMutation, resolveSlotState,
@@ -62,9 +63,11 @@ test("plan vocabulary covers the issue's weather → surface mapping", () => {
   assert.equal(WEATHER_COAT_PLANS.PETALS.surface, "petals");
   assert.equal(WEATHER_COAT_PLANS.ASHFALL.surface, "ash");
   assert.equal(WEATHER_COAT_PLANS.LAVARAIN.surface, "scorch");
-  // Storm-damage eligibility: HURRICANE always, STORM at peak.
+  // Storm-damage eligibility: HURRICANE/SNOWSTORM always, STORM at peak
+  // (worm#202: blizzards are major weather and chip structures too).
   assert.ok(WEATHER_COAT_PLANS.HURRICANE.peak);
   assert.ok(WEATHER_COAT_PLANS.STORM.peak);
+  assert.ok(WEATHER_COAT_PLANS.SNOWSTORM.peak);
   // Fair/masked weather leaves no plan → the decay lane owns them.
   assert.equal(WEATHER_COAT_PLANS.CLEAR, undefined);
   assert.equal(WEATHER_COAT_PLANS.FOG, undefined);
@@ -193,6 +196,40 @@ test("HURRICANE chips rare bounded DAMAGE with per-slot cooldown", () => {
     bySlot.set(k, m.t);
   }
   assert.ok(results.some((r) => r.damaged === 1));
+});
+
+test("major-weather onset (worm#202): a peak front chips a bounded cluster at once", () => {
+  const led = recordingLedger();
+  const driver = createWeatherCoatDriver({ ledger: led });
+  const r1 = driver.step({ seed: SEED, themeId: "CYBER", weather: "HURRICANE", focus: FOCUS, arch: CYBER });
+  assert.ok(r1.damaged >= 1, "the onset burst chips structures on the first peak tick");
+  assert.ok(r1.damaged <= PEAK_IMPACT_HURRICANE, `burst stays bounded (got ${r1.damaged})`);
+  const damages = damagesOf(led);
+  assert.equal(damages.length, r1.damaged, "one DAMAGE write per chipped slot");
+  const slots = new Set(damages.map((m) => m.sx + "," + m.sy));
+  assert.equal(slots.size, damages.length, "the burst never re-chips a slot");
+  for (const m of damages) assert.equal(m.data.amount, 1);
+  // The burst fires once: sustained ticks only trickle (no second burst).
+  const r2 = driver.step({ seed: SEED, themeId: "CYBER", weather: "HURRICANE", focus: FOCUS, arch: CYBER });
+  assert.ok(r2.damaged <= 1, "sustained ticks only trickle (no second burst)");
+});
+
+test("SNOWSTORM is major weather (worm#202): snow coats plus an onset burst", () => {
+  const led = recordingLedger();
+  const driver = createWeatherCoatDriver({ ledger: led });
+  const r1 = driver.step({ seed: SEED, themeId: "CYBER", weather: "SNOWSTORM", focus: FOCUS, arch: CYBER });
+  assert.ok(r1.damaged >= 1, "a blizzard onset chips structures");
+  assert.ok(r1.damaged <= PEAK_IMPACT_SNOWSTORM, "blizzard burst stays bounded");
+  // Snow coats accumulate under the sustained blizzard.
+  run(driver, "SNOWSTORM", 60);
+  const coats = coatsOf(led);
+  assert.ok(coats.length > 0, "sustained blizzards deposit coats");
+  assert.ok(coats.every((m) => m.data.surface === "snow"));
+  // Calm weather never bursts: RAIN onsets chip nothing.
+  const cLed = recordingLedger();
+  const cDriver = createWeatherCoatDriver({ ledger: cLed });
+  const c1 = cDriver.step({ seed: SEED, themeId: "CYBER", weather: "RAIN", focus: FOCUS, arch: CYBER });
+  assert.equal(c1.damaged, 0, "calm weather never chips structures");
 });
 
 test("flood plans rate WATER-band (low) cells above dry cells", () => {
