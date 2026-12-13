@@ -21,6 +21,7 @@ import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
+import { createCameraShake, SHAKE } from './camera-shake.js';
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
 import { observeFrameOpts } from './observe-framing.js';
@@ -3620,8 +3621,12 @@ import { createStoryFollow } from './story-follow.js';
       // the worm head, decaying shake on death, drag to orbit, dbl-click reset.
       const cam = {
         az: THREE.MathUtils.degToRad(38), el: THREE.MathUtils.degToRad(41),
-        dist: 23, target: new THREE.Vector3(0, 0.4, 0), shake: 0, headYaw: Math.PI / 2,
+        dist: 23, target: new THREE.Vector3(0, 0.4, 0), headYaw: Math.PI / 2,
       };
+      // worm#199: damped band-limited shake (ui/src/camera-shake.js) replaces
+      // the old per-frame white-noise cam.shake. Strictly visual — the sim
+      // never sees it; reduced motion is gated per frame in applyCameraPose.
+      const camShake = createCameraShake();
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
       // User orbit elevation band (rad). One source of truth: the pointer
       // handler clamps into it and the Observe shot planner is constructed
@@ -3886,21 +3891,23 @@ import { createStoryFollow } from './story-follow.js';
       // this is the only place camera position/lookAt are written — one pose
       // per frame, including death shake and the narrow-viewport perspective
       // widening.
-      function applyCameraPose(dt, widen = true) {
-        cam.shake *= Math.exp(-dt * 5.0);
-        const shX = (Math.random() - 0.5) * cam.shake * 0.9;
-        const shY = (Math.random() - 0.5) * cam.shake * 0.6;
-        const shZ = (Math.random() - 0.5) * cam.shake * 0.9;
+      function applyCameraPose(dt, widen = true, shakeScale = 1) {
+        // worm#199: subtle damped recoil instead of per-frame white noise.
+        // Reduced motion is a hard gate, re-read every frame so an OS toggle
+        // mid-shake lands immediately; the caller damps further (shakeScale)
+        // while Observe's shot planner owns the framing.
+        camShake.setReducedMotion(!!(reducedMql && reducedMql.matches));
+        const sh = camShake.update(dt, shakeScale);
         // worm#122: the Observe shot planner already widens distance for narrow
         // viewports and caps it at finalDistMax, so the renderer must not widen
         // a second time or portrait frames land roughly twice as far as intended.
         // Every other owner keeps the renderer's widen.
         const dist = cam.dist * (widen ? Math.max(1, 1.45 / Math.max(0.4, camera.aspect)) : 1);
         camera.position.set(
-          cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + shX,
-          cam.target.y + Math.sin(cam.el) * dist + shY,
-          cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + shZ);
-        camera.lookAt(cam.target.x + shX * 0.5, cam.target.y + shY * 0.5, cam.target.z + shZ * 0.5);
+          cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + sh.x,
+          cam.target.y + Math.sin(cam.el) * dist + sh.y,
+          cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + sh.z);
+        camera.lookAt(cam.target.x + sh.x * 0.5, cam.target.y + sh.y * 0.5, cam.target.z + sh.z * 0.5);
       }
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
@@ -4284,7 +4291,8 @@ import { createStoryFollow } from './story-follow.js';
         burst(seg.x, seg.y, pal.body, 12, 1.2);
         // Layer C (worm#60): chunky tumbling debris voxels at the death site.
         weatherFx.debrisBurst(seg.x - cx, seg.y - cz, pal.body, 8);
-        cam.shake = 0.9;
+        // worm#199: capped damped recoil (was cam.shake = 0.9 white noise).
+        camShake.trigger(SHAKE.DEATH);
         deadUntil = performance.now() + 1100;
         // worm#122: trace the death for the observe probe; reacquisition is
         // the shot planner's bounded-reframe contract (the respawned head is
@@ -5319,7 +5327,10 @@ import { createStoryFollow } from './story-follow.js';
         // perspective widening, position and lookAt all live in there.
         // worm#122: Observe owns aspect widening (the planner widens and caps
         // distance), so the renderer widen is skipped while it steers.
-        applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE);
+        // worm#199: Observe also gets half-scale shake so a death never
+        // destabilizes cinematic framing (reduced motion zeroes it entirely).
+        applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE,
+          camOwnerNow === CAMERA_OWNER.OBSERVE ? 0.5 : 1);
 
         // Post-processing (worm#60): weather/mood grading sync + composed
         // render. Bypasses to a plain renderer.render under software GL /
@@ -5367,7 +5378,7 @@ import { createStoryFollow } from './story-follow.js';
         render, resize, burst, death, chew, dispose,
         snapSegments: () => { segPos.length = 0; },
         get fps() { return fps; },
-        get shake() { return cam.shake; },
+        get shake() { return camShake.amplitude; },
         get freeCam() { return camOwner.free; },
         // worm#122: Free Cam and Observe are mutually exclusive camera states
         // — taking Free Cam while Observe runs ends the cinematic session
