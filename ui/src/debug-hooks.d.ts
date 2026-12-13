@@ -51,6 +51,9 @@ interface Window {
   __directorToggle?: (on?: boolean) => any;
   __directorSpeed?: (mult: number) => any;
   __directorReset?: () => any;
+  // Worm contact lane (worm#204): read-only scrape-lane snapshot — lane tick,
+  // cumulative chips, tracked cooldown slots, tuning bounds.
+  __wormScrapes?: () => any;
   __speciesSet?: (id: string | null) => any;
   __speciesCycle?: (dir?: number) => any;
   __speciesState?: () => any;

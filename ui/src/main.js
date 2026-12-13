@@ -1365,6 +1365,10 @@ window.__directorSpeed = (mult) => {
 };
 window.__directorReset = () => resetDirector();
 
+// Worm contact lane hook (worm#204): read-only scrape-lane snapshot — lane
+// tick, cumulative chips, tracked cooldown slots, tuning bounds.
+window.__wormScrapes = () => (game.wormScrapes ? game.wormScrapes.snapshot() : null);
+
 // Species / brain hooks (decoupled from dreams and NPC ecosystem).
 window.__speciesSet = (id) => { const r = setSpecies(id); syncEcoControls(); return r; };
 window.__speciesCycle = (dir) => { const r = cycleSpecies(dir == null ? 1 : dir); syncEcoControls(); return r; };

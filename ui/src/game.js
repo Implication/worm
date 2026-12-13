@@ -22,6 +22,7 @@ import { resolveArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
 import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
 import { createWeatherCoatDriver } from './weather-coats.js';
+import { createWormScrapeDriver } from './worm-scrapes.js';
 import { createWorldDirector } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
@@ -132,6 +133,12 @@ const game = {
   // them back to clean ground. Initialized right after the object (it needs
   // the ledger reference); see the init line below.
   weatherCoats: /** @type {any} */ (null),
+  // Worm contact lane (worm#204): while the main worm's head moves through a
+  // structure's footprint, a seeded, bounded, cooldown-gated draw chips the
+  // slot with a ledger DAMAGE — the worm occasionally physically interacts
+  // with the buildings it phases through. Initialized right after the object
+  // (it needs the ledger reference); see the init line below.
+  wormScrapes: /** @type {any} */ (null),
   // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
   // (bounded), baked into the HIGH_SCORE event when a new best run ends.
   trail: /** @type {{x:number, y:number}[]} */ ([]),
@@ -193,6 +200,14 @@ const game = {
 // a normal ledger mutation. Sandbox-only in practice: the ledger targets
 // streamed architecture slots (same gate as the death mutations below).
 game.weatherCoats = createWeatherCoatDriver({ ledger: game.ledger });
+
+// Worm contact lane (worm#204): built once against the persistent ledger —
+// it owns only derived state (per-slot scrape cooldowns); every mark is a
+// normal ledger DAMAGE mutation. Sandbox-only in practice: the ledger targets
+// streamed architecture slots (same gate as the weather coats above). DAMAGE
+// never changes terrain solidity, so sensors/collision/replay are untouched;
+// the World Director's REPAIR lane heals what the worm chips.
+game.wormScrapes = createWormScrapeDriver({ ledger: game.ledger });
 
 // World Director (worm#108): the autonomous evolution clock — constructs,
 // repairs, weather fronts, district maturation, with no player-death trigger.
@@ -1151,9 +1166,11 @@ function moveHead(cell) {
 // Non-endless manual play keeps the full death semantics via sim.stepWorld.
 // Telemetry (phases/holds) stays LLM-only: endless manual runs never touch
 // llmDriveStats, so the worm#72 counters keep their meaning.
+// Returns true when the head actually moved this tick (the worm#204 contact
+// lane keys off it: a held/boxed worm never grinds a building).
 function degradeLethalStep() {
   const next = nextPos(game.worm[0], game.dirIdx);
-  if (!isLethal(next)) { moveHead(next); return; }
+  if (!isLethal(next)) { moveHead(next); return true; }
   const head = game.worm[0];
   const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
   // Bounds only exist in the arena — the sandbox is an infinite world where
@@ -1164,21 +1181,23 @@ function degradeLethalStep() {
   if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
     if (game.llmDrive) game.llmDriveStats.phases += 1;
     moveHead(next);
+    return true;
   } else {
     let slid = false;
     for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
       const alt = nextPos(head, d);
       if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
     }
-    if (slid) { /* grazed rock/bounds: slid along, solidity preserved */ }
+    if (slid) { return true; /* grazed rock/bounds: slid along, solidity preserved */ }
     else if (onRock && !outOfBounds) {
       // Fully boxed against stone: the boulder yields — the drive phases
       // through it rather than freeze.
       if (game.llmDrive) game.llmDriveStats.phases += 1;
       moveHead(next);
+      return true;
     } else {
       if (game.llmDrive) game.llmDriveStats.holds += 1;
-      return; // boxed against a SOLID wall: hold — never a game-over
+      return false; // boxed against a SOLID wall: hold — never a game-over
     }
   }
 }
@@ -1387,6 +1406,10 @@ function stepGame() {
   // AI auto-respawn) — worm#64's sensors read the same isLethal predicate.
   game.replay.recordTick(game.dirIdx);
 
+  // worm#204: did the head actually move this tick? Both movement paths
+  // report it — the contact lane below keys off it (fail-closed).
+  let movedThisTick = false;
+
   if (game.llmDrive || game.endless) {
     // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 ----
     // Under LLM drive — and under the endless flag in ANY mode — the worm
@@ -1396,7 +1419,7 @@ function stepGame() {
     // Scribe run-end events (acceptable: there are no runs to record).
     // Manual play (no LLM, no endless) keeps the full death semantics via
     // sim.stepWorld below, unchanged.
-    degradeLethalStep();
+    movedThisTick = degradeLethalStep();
   } else {
     // Capture pre-step stats for the World Scribe run-end emitters:
     // sim.stepWorld resets the field on AI auto-respawn, so record
@@ -1408,6 +1431,7 @@ function stepGame() {
     // seeded, chronicle-aware sensors). It owns sandbox food re-homing,
     // movement collision (LETHAL domain), eating, growth and AI auto-respawn.
     const outcome = sim.stepWorld(game, config, game.dirIdx);
+    movedThisTick = outcome.moved;
 
     if (outcome.ate) {
       const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
@@ -1456,6 +1480,24 @@ function stepGame() {
       game.trailStep++;
       appendTrailSample(game.trail, game.worm[0], game.trailStep);
     }
+  }
+
+  // Worm-to-structure contact (worm#204): while the head travels through a
+  // structure's footprint, the contact lane draws a seeded, bounded,
+  // cooldown-gated chip — a ledger DAMAGE on the slot the worm is grazing,
+  // the same mutation vocabulary as the death (#106) and weather (#107/#202)
+  // lanes, so the renderer's damaged-state dimming and the Director's REPAIR
+  // lane come for free. Sandbox-only, like the lanes above. DAMAGE never
+  // changes terrain solidity (world-ledger.js floors at 1 tier / 60% height),
+  // so sensors, collision and food placement — and therefore replay
+  // determinism — read exactly the same world with or without chips.
+  if (game.sandbox && game.wormScrapes && movedThisTick && game.worm.length) {
+    game.wormScrapes.step({
+      seed: game.seed,
+      arch: game.arch,
+      head: game.worm[0],
+      moved: true,
+    });
   }
 
   // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
