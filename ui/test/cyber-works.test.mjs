@@ -1,0 +1,270 @@
+// worm#179 (I3) — CYBER worksite sequence rig: integration contract.
+// The rig must be pose-driven only (no worm input), self-gating on theme +
+// arena + a confirmed pose, and must hand the site over cleanly between the
+// static I1 art and the animated sequence — exactly one span, one cable, one
+// hook on screen at any time. Poses carry the REAL H3 wire shape
+// (stage {index,name,work,target}; seating derived from work fraction).
+// Run: node ui/test/cyber-works.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { createCyberWorksRig } from "../src/rigs/cyber-works.js";
+import { WORKS_STAGE_NAMES } from "../src/works-sequence.js";
+import { cityWorks } from "../src/decor/cyber.js";
+
+// ---- Stub THREE (same discipline as cyber-arena.test.mjs) -----------------
+const vec3 = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } });
+class FakeGroup {
+  constructor() {
+    this.children = [];
+    this.name = "";
+    this.visible = true;
+    this.position = vec3();
+    this.rotation = vec3();
+    this.scale = { x: 1, y: 1, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, setScalar(s) { this.x = s; this.y = s; this.z = s; } };
+  }
+  add(child) { this.children.push(child); return this; }
+}
+const THREE = {
+  Group: FakeGroup,
+  DynamicDrawUsage: 35048,
+  AdditiveBlending: 2,
+  Mesh: class {
+    constructor(geo, material) {
+      this.material = material;
+      this.scale = { x: 1, y: 1, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, setScalar(s) { this.x = s; this.y = s; this.z = s; } };
+      this.position = vec3();
+      this.rotation = vec3();
+      this.visible = true;
+      this.frustumCulled = true;
+    }
+  },
+  InstancedMesh: class {
+    constructor(geo, material, count) {
+      this.material = material;
+      this.count = count;
+      this.frustumCulled = true;
+      this.instanceMatrix = { setUsage() {}, needsUpdate: false };
+      this.instanceColor = null;
+    }
+    setColorAt() { if (!this.instanceColor) this.instanceColor = { needsUpdate: false }; }
+    setMatrixAt() {}
+  },
+  MeshStandardMaterial: class { constructor(o) { Object.assign(this, o); } },
+  MeshBasicMaterial: class { constructor(o) { Object.assign(this, o); } },
+};
+
+const dummy = {
+  position: vec3(),
+  rotation: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
+  scale: { x: 1, y: 1, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, setScalar(s) { this.x = s; this.y = s; this.z = s; } },
+  updateMatrix() {},
+  matrix: {},
+};
+const tmpColor = { set() { return this; } };
+
+// ---- The art contract, exactly as decor/cyber.js exports it ----------------
+const ART = Object.freeze({
+  hookRest: Object.freeze({ x: 16.6, y: 6.82, z: -0.5 }),
+  yard: Object.freeze({ x: 18.8, y: 0.16, z: 1.4 }),
+  seat: Object.freeze({ x: 16.125, y: 4.36, z: -0.5 }),
+  hoverY: 4.86,
+  girderH: 0.32,
+  spanLen: 4.26,
+  cableTopY: 7.5,
+  liftGap: 0.6,
+  tiltMax: 0.055,
+  coreBase: -0.5,
+  coreHeights: [[2.4, 2.9], [3.2, 3.8], [5.9, 6.8]],
+  glazeH: 4.75,
+  deckTopY: 2.3,
+  cores: [
+    Object.freeze({ x: 14.1, z: -0.35, w: 1.1, d: 1.1 }),
+    Object.freeze({ x: 18.15, z: -0.65, w: 1.2, d: 1.2 }),
+  ],
+});
+cityWorks.art = ART;
+cityWorks.built = true;
+const staticMeshes = [];
+for (let i = 0; i < 6; i++) {
+  const m = { visible: true };
+  staticMeshes.push(m);
+  cityWorks.meshes.push(m);
+}
+
+// ---- Real H3 wire pose shape (landmark-view.js validated pose) ------------
+const stage = (index, work, target) => ({ index, name: WORKS_STAGE_NAMES[index], work, target });
+const pose = (over) => ({
+  version: 2,
+  profile: "CYBER",
+  site_id: "cyber:1337",
+  phase: "WORKING",
+  cycle: 1,
+  stage: stage(0, 0, 1440),
+  pieces: 0,
+  revision: 0,
+  hold: { elapsed_ms: 0, duration_ms: 900_000 },
+  repair: null,
+  last_scar: null,
+  last_change: null,
+  recent_outcomes: [],
+  crew_beat: 15_000,
+  ...over,
+});
+
+function makeCtx(gameOverrides) {
+  // Clean slate: the cityWorks singleton is shared across tests — restore
+  // the static meshes' visibility before each rig takes the stage.
+  for (const m of staticMeshes) m.visible = true;
+  const sceneGroups = [];
+  const game = {
+    env: { theme: "CYBER" },
+    sandbox: false,
+    seed: 1337,
+    landmarkView: null,
+    ...gameOverrides,
+  };
+  const ctx = {
+    box: {},
+    dummy,
+    scene: { add(g) { sceneGroups.push(g); } },
+    game,
+    tmpColor,
+    reducedMotion: () => false,
+  };
+  const rig = createCyberWorksRig(THREE, ctx);
+  return { rig, game, sceneGroups };
+}
+
+test("idle without a pose: rig inactive, static I1 look stays on screen", () => {
+  const { rig } = makeCtx();
+  rig.update(0, 1000);
+  assert.equal(rig.debug().active, false);
+  assert.equal(rig.group.visible, false);
+  assert.equal(rig.debug().staticHidden, false);
+  for (const m of staticMeshes) assert.equal(m.visible, true);
+});
+
+test("confirmed pose hands the site over: one span, one cable, one hook", () => {
+  const { rig, game } = makeCtx({ landmarkView: { pose: () => pose({ stage: stage(1, 800, 1440), pieces: 2 }) } });
+  rig.update(0, 1000);
+  const d = rig.debug();
+  assert.equal(d.active, true);
+  assert.equal(d.groupVisible, true);
+  assert.equal(d.staticHidden, true);
+  // Every static worksite mesh (incl. the crane hook cable + light) is
+  // hidden while the sequence runs — the animated parts are the only ones.
+  for (const m of staticMeshes) assert.equal(m.visible, false);
+  assert.ok(d.partCount > 0, "animated parts exist");
+  // Exactly one cable and one hook in the animated group (the static ones
+  // are hidden above — no second truss/hook can be on screen).
+  const named = (n) => rig.group.children.filter((c) => c.name === n).length;
+  assert.equal(named("works-cable"), 1);
+  assert.equal(named("works-hook"), 1);
+  assert.equal(named("works-span"), 1);
+});
+
+test("theme retirement restores the static look and drops sequence state", () => {
+  const { rig, game } = makeCtx({ landmarkView: { pose: () => pose({ stage: stage(1, 800, 1440), pieces: 2 }) } });
+  rig.update(0, 1000);
+  rig.update(0, 1200);
+  assert.equal(rig.debug().active, true);
+  game.env.theme = "EERIE";
+  rig.update(0, 1300);
+  const d = rig.debug();
+  assert.equal(d.active, false);
+  assert.equal(d.staticHidden, false);
+  for (const m of staticMeshes) assert.equal(m.visible, true);
+  assert.equal(rig.group.visible, false);
+  assert.equal(d.seq, null, "sequence state dropped on retirement");
+  // Re-entry starts fresh (snaps to the first pose, no stale motion).
+  game.env.theme = "CYBER";
+  rig.update(0, 2000);
+  const d2 = rig.debug();
+  assert.equal(d2.active, true);
+  assert.equal(d2.seq.phase, "WORKING");
+  assert.equal(d2.seq.stageIdx, 1);
+});
+
+test("sandbox never drives the sequence even with a pose present", () => {
+  const { rig } = makeCtx({
+    sandbox: true,
+    landmarkView: { pose: () => pose({ stage: stage(2, 400, 720), pieces: 4 }) },
+  });
+  rig.update(0, 1000);
+  assert.equal(rig.debug().active, false);
+  for (const m of staticMeshes) assert.equal(m.visible, true);
+});
+
+test("the full hoist plays through the rig: lift -> seat -> sweep, seated stays", () => {
+  let p = pose();
+  const { rig, game } = makeCtx({ landmarkView: { pose: () => p } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+
+  step();
+  assert.equal(rig.debug().active, true);
+  assert.equal(rig.debug().seq.phase, "WORKING");
+
+  // The lift stage arrives: the crew signals, the cable pays out, the load
+  // leaves the yard staging and traverses over the seats.
+  p = pose({ stage: stage(2, 60, 720), pieces: 4, revision: 1 });
+  for (let i = 0; i < 5; i++) step();
+  let d = rig.debug();
+  assert.equal(d.seq.crewMode, "lift", "crew on the hoist during the lift stage");
+  p = pose({ stage: stage(2, 400, 720), pieces: 4, revision: 1 });
+  for (let i = 0; i < 10; i++) step();
+  d = rig.debug();
+  assert.ok(d.seq.targets.span.y > ART.yard.y, `load rises off the yard staging (y=${d.seq.targets.span.y})`);
+  assert.ok(d.seq.targets.span.x < ART.yard.x, "load traverses toward the gap");
+  assert.ok(!d.seq.seatConfirmed, "not seated before the descent beat");
+
+  // Descent past the seat line: the load meets both supports, the cable
+  // stays taut through the lock beat, and the inspection sweep fires once.
+  p = pose({ stage: stage(2, 620, 720), pieces: 4, revision: 1 });
+  for (let i = 0; i < 10; i++) step();
+  d = rig.debug();
+  assert.equal(d.seq.seatConfirmed, true);
+  assert.equal(d.seq.seatedOnBoth, true, "the load meets both supports");
+  assert.equal(d.seq.sweepFired, true);
+  assert.equal(d.seq.sweepMode, "travel");
+
+  // Lock + retract: the cable slackens home to the jib rest, the sweep
+  // completes, and the span stays seated.
+  p = pose({ stage: stage(2, 720, 720), pieces: 4, revision: 1 });
+  for (let i = 0; i < 30; i++) step();
+  d = rig.debug();
+  assert.ok(Math.abs(d.seq.targets.cableBottom - ART.hookRest.y) < 1e-6, `cable retracted to rest (y=${d.seq.targets.cableBottom})`);
+  assert.equal(d.seq.sweepProgress, 1, "the inspection run completed");
+  assert.equal(d.seq.seatedOnBoth, true, "no snap back after the cable retracts");
+
+  // Glazing + crown grow from confirmed work; the floor above stays open.
+  p = pose({ stage: stage(3, 1440, 1440), pieces: 6, revision: 2 });
+  for (let i = 0; i < 10; i++) step();
+  p = pose({ stage: stage(4, 720, 720), pieces: 8, revision: 3 });
+  for (let i = 0; i < 10; i++) step();
+  d = rig.debug();
+  assert.equal(d.seq.targets.glaze, 1);
+  assert.equal(d.seq.targets.crown, 1);
+
+  // The occupied hold: crew off, deck retired, span still seated.
+  p = pose({ phase: "HOLDING", stage: stage(4, 720, 720), pieces: 8, revision: 3 });
+  for (let i = 0; i < 20; i++) step();
+  d = rig.debug();
+  assert.equal(d.seq.crewMode, "off");
+  assert.equal(d.seq.targets.deck, 0);
+  assert.equal(d.seq.seatedOnBoth, true);
+  assert.equal(d.seq.sweepFired, true);
+});
+
+test("a duplicate pose reference costs nothing: state is stable frame to frame", () => {
+  const p = pose({ stage: stage(2, 400, 720), pieces: 4 });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p } });
+  rig.update(0, 1000);
+  rig.update(0, 1016);
+  const a = rig.debug().seq;
+  rig.update(0, 1033);
+  const b = rig.debug().seq;
+  assert.equal(a.phase, b.phase);
+  assert.equal(a.stageFrac, b.stageFrac);
+});

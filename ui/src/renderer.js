@@ -11,6 +11,7 @@ import { sfx } from './audio.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
 import { createCyberRig } from './rigs/cyber.js';
+import { createCyberWorksRig } from './rigs/cyber-works.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
@@ -4130,6 +4131,11 @@ import { createStoryFollow } from './story-follow.js';
       // Meshes and per-frame animation for CYBER live in modules; the renderer
       // owns the shared box/dummy/tmpColor and passes them in as ctx.
       const cyberRig = createCyberRig(THREE, { box, dummy, scene, game, cx, cz, head, BODY_MAX });
+      // worm#179 (I3): CYBER east worksite sequence — the night crew's
+      // skybridge hoist, driven only by the confirmed landmark pose through
+      // the read-only lane. Self-gating (theme + arena + pose); thin binding.
+      const cyberWorksRig = createCyberWorksRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
@@ -5016,6 +5022,7 @@ import { createStoryFollow } from './story-follow.js';
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
         cyberRig.update(dt, ts);
+        cyberWorksRig.update(dt, ts);   // worm#179: worksite sequence (self-gating)
 
         // Storm lightning: brief global intensity spike on a random timer,
         // synced with a voxel bolt strike (weatherfx.fireBolt) so the
@@ -5356,7 +5363,7 @@ import { createStoryFollow } from './story-follow.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cityLife.mats, ...gardenRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();
@@ -5608,6 +5615,9 @@ import { createStoryFollow } from './story-follow.js';
         fxJolt: (s) => { postfx.jolt(s || 0.6); },
         // EERIE broken-city probe: windows dropping/surging + signs dead.
         cityFxDebug: () => cityLife.debug(),
+        // worm#179 worksite-sequence probe: animated hoist state + the
+        // confirmed-pose digest it renders (null seq before first hydration).
+        cyberWorksDebug: () => cyberWorksRig.debug(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
         volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),

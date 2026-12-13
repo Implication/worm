@@ -1,0 +1,434 @@
+// CYBER east worksite sequence rig (worm#179 / epic-I leaf 3, I3).
+//
+// The night crew's skybridge hoist, driven EXCLUSIVELY by the server-owned
+// landmark wire through the read-only H3 lane (game.landmarkView.pose()).
+// The pure state machine (src/works-sequence.js) maps confirmed poses to
+// bounded hoist beats; this rig only renders that state — it never decides
+// progress. SCENERY ONLY: no worm interaction in either direction (no
+// collision, sensor, path, scoring, hazard, terrain or progress input).
+//
+// Lifecycle:
+//   * Arena + CYBER + a confirmed pose present  -> animate; hide the static
+//     per-stage worksite meshes (cityWorks.meshes) so the sequence's own
+//     span/cable/hook are the ONLY ones on site (no second truss or hook).
+//   * No pose / theme retired / sandbox          -> static I1 look stays;
+//     sequence state is dropped and the static meshes are restored.
+//   * Animated parts live in their own group, separate from the static
+//     batches; the renderer binding is a thin construction + update call.
+//
+// Clock discipline: every timestamp is the renderer's injected `ts` — a
+// paused worm is never the project clock. Ambient motion is seeded (the
+// sequence module owns the hashes); no system RNG here either.
+import { createWorksSequence } from "../works-sequence.js";
+import { cityWorks } from "../decor/cyber.js";
+
+// Palette parity with the I1 worksite art (decor/cyber.js).
+const WSTEEL = "#1a2340", WSTEEL2 = "#232c4e";
+const WARM = "#f59e0b", WARM2 = "#fbbf24";
+const CY = "#22d3ee", PK = "#ec4899";
+const DARKER = "#0e1530";
+const CREW_BODY = "#2b3557";
+
+/** Deterministic [0,1) rank for pane reveal order (splitmix64-style mix). */
+function paneRankOf(seed, i) {
+  let z = (Math.imul(i + 1, 0x9e3779b9) ^ Math.imul(seed | 0, 2654435761)) | 0;
+  z = Math.imul(z ^ (z >>> 16), 0x85ebca6b);
+  z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35);
+  return ((z ^ (z >>> 16)) >>> 0) / 4294967296;
+}
+
+export function createCyberWorksRig(THREE, ctx) {
+  const { box, dummy, scene, game, tmpColor, reducedMotion } = ctx;
+
+  const group = new THREE.Group();
+  group.name = "cyber-works";
+  group.visible = false;
+  scene.add(group);
+  const mats = [];
+  const mat = (m) => { mats.push(m); return m; };
+
+  // ---- Materials (shared across the animated parts; disposed by the
+  // renderer's teardown list — thin binding, theme-local geometry) --------
+  const matSteel = mat(new THREE.MeshStandardMaterial({ color: WSTEEL, roughness: 0.85, metalness:0.02, fog: false }));
+  const matSteel2 = mat(new THREE.MeshStandardMaterial({ color: WSTEEL2, roughness: 0.8, metalness: 0.02, fog: false }));
+  const matPane = mat(new THREE.MeshBasicMaterial({ fog: false }));
+  const matWarm = mat(new THREE.MeshStandardMaterial({ color: WARM, emissive: WARM, emissiveIntensity: 1.8, roughness: 0.6, fog: false }));
+  const matCyan = mat(new THREE.MeshStandardMaterial({ color: CY, emissive: CY, emissiveIntensity: 0.5, roughness: 0.6, fog: false }));
+  const matPk = mat(new THREE.MeshStandardMaterial({ color: PK, emissive: PK, emissiveIntensity: 1.8, roughness: 0.5, fog: false }));
+  const matDarker = mat(new THREE.MeshStandardMaterial({ color: DARKER, roughness: 0.9, metalness: 0.02, fog: false }));
+  const matCrownTip = mat(new THREE.MeshStandardMaterial({ color: CY, emissive: CY, emissiveIntensity: 1.4, roughness: 0.5, fog: false }));
+  const matSweep = mat(new THREE.MeshBasicMaterial({ color: WARM2, fog: false, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const matGlint = mat(new THREE.MeshStandardMaterial({ color: WARM2, emissive: WARM2, emissiveIntensity: 2.2, roughness: 0.4, fog: false }));
+  const matCrew = mat(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.8, metalness: 0.02, fog: false }));
+
+  // ---- State -------------------------------------------------------------
+  let seq = null;          // pure state machine (lazy: needs art + seed)
+  let built = false;       // animated art constructed from cityWorks.art
+  let staticHidden = false;
+  let wasActive = false;
+  let paneSpots = null, paneRank = null;
+  let parts = null;        // mesh handles (lazy)
+
+  const addMesh = (parent, m, sx, sy, sz, x, y, z) => {
+    const mesh = new THREE.Mesh(box, m);
+    mesh.scale.set(sx, sy, sz);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
+
+  /** One-time construction of every animated mesh from the art contract. */
+  function buildArt(ART) {
+    const cA = ART.cores[0], cB = ART.cores[1];
+    const P = {};
+
+    // Cores: growing shafts + cap rings (animated stand-in for the static
+    // per-stage steel frame, which is hidden while the sequence runs).
+    P.shaftW = addMesh(group, matSteel, cA.w, 1, cA.d, cA.x, 0, cA.z);
+    P.shaftE = addMesh(group, matSteel, cB.w, 1, cB.d, cB.x, 0, cB.z);
+    P.capW = addMesh(group, matSteel2, cA.w + 0.06, 0.08, cA.d + 0.06, cA.x, 0, cA.z);
+    P.capE = addMesh(group, matSteel2, cB.w + 0.06, 0.08, cB.d + 0.06, cB.x, 0, cB.z);
+
+    // Panes: rank-gated instanced window pool on both core faces (the
+    // progressive "panes from confirmed work" reveal; patchy, never a slab).
+    const PANE_MAX = 160;
+    P.panes = new THREE.InstancedMesh(box, matPane, PANE_MAX);
+    P.panes.frustumCulled = false;
+    P.panes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(P.panes);
+    paneSpots = [];
+    paneRank = [];
+    const seed = game.seed | 0;
+    for (let ci = 0; ci < 2; ci++) {
+      const core = ART.cores[ci];
+      const gx = core.w - 0.16, gz = core.d - 0.16;
+      const rows = Math.max(1, Math.floor((ART.glazeH - 0.3) / 0.62));
+      const faceSgn = [1, -1, -1, 1], faceIsZ = [true, true, false, false]; // +z,-z,-x,+x
+      for (let r = 0; r < rows && paneSpots.length < PANE_MAX; r++) {
+        const wy = -0.28 + r * 0.62;
+        for (let fi = 0; fi < 4; fi++) {
+          const sgn = faceSgn[fi], isZ = faceIsZ[fi];
+          const along = isZ ? gx : gz;
+          const cols = Math.max(1, Math.floor(along / 0.44));
+          for (let c = 0; c < cols && paneSpots.length < PANE_MAX; c++) {
+            const lat = (c - (cols - 1) / 2) * 0.44;
+            const wx = isZ ? core.x + lat : core.x + sgn * (gx / 2 + 0.02);
+            const wz = isZ ? core.z + sgn * (gz / 2 + 0.02) : core.z + lat;
+            const i = paneSpots.length;
+            paneSpots.push({ x: wx, y: wy, z: wz });
+            paneRank.push(paneRankOf(seed, i));
+            P.panes.setColorAt(i, tmpColor.set((c + r + fi) % 4 === 0 ? WARM2 : WARM));
+          }
+        }
+      }
+    }
+    if (P.panes.instanceColor) P.panes.instanceColor.needsUpdate = true;
+    P.panes.count = 0;
+
+    // Crown: rebar stubs + ring beam + tip light, grown out of the east core
+    // top with confirmed crown work (I1 crown geometry, animated).
+    P.crown = new THREE.Group();
+    P.crown.name = "works-crown";
+    group.add(P.crown);
+    const stubs = [[-1, -1, 0.55], [1, -1, 0.4], [-1, 1, 0.45], [1, 1, 0.6], [0, 0, 0.35]];
+    for (const [ox, oz, hh] of stubs)
+      addMesh(P.crown, matSteel2, 0.07, hh, 0.07, ox * (cB.w / 2 - 0.12), hh / 2, oz * (cB.d / 2 - 0.12));
+    addMesh(P.crown, matSteel2, cB.w * 0.7, 0.06, 0.06, 0, 0.33, -cB.d / 2 + 0.1);
+    P.crownTip = addMesh(P.crown, matCrownTip, 0.1, 0.1, 0.1, 0, 0.67, 0);
+    P.crown.visible = false;
+
+    // Span: ONE girder group (girder + flange + amber strip + cyan edges),
+    // posed by the sequence. Local origin = girder centre; I1 offsets.
+    P.span = new THREE.Group();
+    P.span.name = "works-span";
+    group.add(P.span);
+    addMesh(P.span, matSteel, ART.spanLen, ART.girderH, 0.5, 0, 0, 0);
+    addMesh(P.span, matSteel2, ART.spanLen, 0.1, 0.62, 0, ART.girderH / 2 + 0.05, 0);
+    addMesh(P.span, matWarm, ART.spanLen, 0.09, 0.22, 0, ART.girderH / 2 + 0.145, 0);
+    for (const sz of [1, -1])
+      addMesh(P.span, matCyan, ART.spanLen, 0.04, 0.04, 0, ART.girderH / 2 + 0.04, sz * 0.29);
+    P.span.visible = false;
+
+    // Cable + hook block + hook light: the sequence's ONLY cable/hook (the
+    // static crane hook meshes are hidden while active). Named for the
+    // "exactly one cable / one hook on site" census.
+    P.cable = addMesh(group, matDarker, 0.05, 1, 0.05, 0, 0, 0);
+    P.cable.name = "works-cable";
+    P.hookBlock = addMesh(group, matDarker, 0.18, 0.14, 0.18, 0, 0, 0);
+    P.hookBlock.name = "works-hook";
+    P.hookLight = addMesh(group, matPk, 0.16, 0.16, 0.16, 0, 0, 0);
+    P.hookLight.name = "works-hook-light";
+
+    // Crew: three figures (body + head instances), mode-driven placement.
+    P.crew = new THREE.InstancedMesh(box, matCrew, 6);
+    P.crew.name = "works-crew";
+    P.crew.frustumCulled = false;
+    P.crew.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < 3; i++) {
+      P.crew.setColorAt(i * 2, tmpColor.set(CREW_BODY));
+      P.crew.setColorAt(i * 2 + 1, tmpColor.set(WARM2));
+    }
+    if (P.crew.instanceColor) P.crew.instanceColor.needsUpdate = true;
+    group.add(P.crew);
+    P.crew.visible = false;
+
+    // Welding glint (one light, rides the current stage's home bay) and the
+    // one-shot warm inspection sweep (additive glow, no THREE.Light cost).
+    P.glint = addMesh(group, matGlint, 0.12, 0.12, 0.12, 0, 0, 0);
+    P.glint.visible = false;
+    P.sweep = addMesh(group, matSweep, 0.34, 0.14, 0.34, 0, 0, 0);
+    P.sweep.visible = false;
+
+    // Work deck: the early-era scaffold platform (animated, eased with the
+    // confirmed piece count; retires for the occupied hold).
+    P.deck = new THREE.Group();
+    P.deck.name = "works-deck";
+    P.deck.position.set(0, ART.deckTopY, 0);
+    group.add(P.deck);
+    addMesh(P.deck, matSteel2, 1.4, 0.1, 0.85, cA.x + 0.35, -0.05, cA.z);
+    addMesh(P.deck, matWarm, 0.34, 0.3, 0.12, cA.x + 0.85, 0.15, cA.z + 0.12);
+    P.deck.visible = false;
+
+    parts = P;
+  }
+
+  // ---- Static-mesh handoff -------------------------------------------------
+  function applyStaticHiding(hide) {
+    if (staticHidden === hide) return;
+    staticHidden = hide;
+    const list = cityWorks.meshes;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (m && typeof m.visible === "boolean") m.visible = !hide;
+    }
+  }
+
+  function retire() {
+    if (!wasActive) return;
+    wasActive = false;
+    if (seq) { seq.reset(); seq = null; }   // drop ALL sequence state
+    applyStaticHiding(false);
+    group.visible = false;
+    if (parts) {
+      parts.span.visible = false;
+      parts.crew.visible = false;
+      parts.glint.visible = false;
+      parts.sweep.visible = false;
+      parts.crown.visible = false;
+      parts.deck.visible = false;
+      if (parts.panes) parts.panes.count = 0;
+    }
+  }
+
+  // ---- Crew placement (grounded always: deck, ground or the girder top —
+  // never inside an occupied floor) ------------------------------------------
+  function crewSpots(s, ART) {
+    if (s.crewMode === "off") return null;
+    const spots = [];
+    if (s.crewMode === "shelter") {
+      for (let i = 0; i < 3; i++)
+        spots.push({ x: ART.cores[0].x - 0.75 + i * 0.28, y: ART.coreBase, z: ART.cores[0].z + 0.55, crouch: true, wave: false });
+      return spots;
+    }
+    if (s.crewMode === "lift") {
+      // Signaller at the landing (staging yard); guides ride the girder top
+      // and pull the load level through the traverse.
+      spots.push({ x: ART.yard.x - 0.55, y: ART.coreBase, z: ART.yard.z + 0.15, crouch: false, wave: true });
+      spots.push({ x: s.span.x - 0.55, y: s.span.y + ART.girderH / 2, z: s.span.z, crouch: false, wave: false });
+      spots.push({ x: s.span.x + 0.55, y: s.span.y + ART.girderH / 2, z: s.span.z, crouch: false, wave: false });
+      return spots;
+    }
+    // work: two on the deck (or the ground by the west core when the deck is
+    // retired); with the span seated, a third walks the girder top.
+    const baseY = s.deck > 0.5 ? ART.deckTopY : ART.coreBase;
+    spots.push({ x: ART.cores[0].x + 0.15, y: baseY, z: ART.cores[0].z + 0.1, crouch: false, wave: false });
+    spots.push({ x: ART.cores[0].x + 0.62, y: baseY, z: ART.cores[0].z - 0.18, crouch: false, wave: false });
+    if (s.seatConfirmed) {
+      spots.push({
+        x: s.span.x + Math.sin(s.beatPhase * Math.PI * 2) * ART.spanLen * 0.3,
+        y: s.span.y + ART.girderH / 2, z: s.span.z, crouch: false, wave: false,
+      });
+    } else {
+      spots.push({ x: ART.yard.x - 0.3, y: ART.coreBase, z: ART.yard.z - 0.35, crouch: false, wave: false });
+    }
+    return spots;
+  }
+
+  function glintPos(bay, s, ART) {
+    const hA = s.coreH.a, hB = s.coreH.b;
+    const cA = ART.cores[0], cB = ART.cores[1];
+    switch (bay) {
+      case "CORE_WEST": return [cA.x, ART.coreBase + hA + 0.15, cA.z];
+      case "CORE_EAST": return [cB.x, ART.coreBase + hB + 0.15, cB.z];
+      case "BRIDGE_SPAN": return [s.span.x, s.span.y + 0.3, s.span.z];
+      case "GLAZING": return [cA.x + cA.w / 2 + 0.05, ART.coreBase + ART.glazeH * 0.6, cA.z];
+      case "CROWN": return [cB.x, ART.coreBase + hB + 0.75, cB.z];
+      default: return null;
+    }
+  }
+
+  // ---- Per-frame application ------------------------------------------------
+  function applySample(s, ART) {
+    const P = parts;
+    const cA = ART.cores[0], cB = ART.cores[1];
+
+    // Cores + caps.
+    const hA = s.coreH.a, hB = s.coreH.b;
+    P.shaftW.visible = hA > 0.05; P.capW.visible = P.shaftW.visible;
+    P.shaftE.visible = hB > 0.05; P.capE.visible = P.shaftE.visible;
+    if (P.shaftW.visible) {
+      P.shaftW.scale.set(cA.w, hA, cA.d); P.shaftW.position.set(cA.x, ART.coreBase + hA / 2, cA.z);
+      P.capW.position.set(cA.x, ART.coreBase + hA + 0.04, cA.z);
+    }
+    if (P.shaftE.visible) {
+      P.shaftE.scale.set(cB.w, hB, cB.d); P.shaftE.position.set(cB.x, ART.coreBase + hB / 2, cB.z);
+      P.capE.position.set(cB.x, ART.coreBase + hB + 0.04, cB.z);
+    }
+
+    // Panes: reveal in seeded rank order as the confirmed glazing grows.
+    let pi = 0;
+    for (let i = 0; i < paneSpots.length; i++) {
+      if (paneRank[i] >= s.glaze) continue;
+      const p = paneSpots[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(0.16);
+      dummy.updateMatrix();
+      P.panes.setMatrixAt(pi++, dummy.matrix);
+    }
+    P.panes.count = pi;
+    P.panes.instanceMatrix.needsUpdate = true;
+
+    // Crown: grown out of the east core top with confirmed crown work.
+    P.crown.visible = s.crown > 0.02;
+    if (P.crown.visible) {
+      P.crown.position.set(cB.x, ART.coreBase + hB, cB.z);
+      P.crown.scale.set(1, Math.max(0.001, s.crown), 1);
+      matCrownTip.emissiveIntensity = 1.4 * (0.75 + 0.25 * Math.sin(s.sparkPhase * Math.PI * 2));
+    }
+
+    // Span: one truss, posed by the sequence (yard-staged until the lift
+    // cycle, seated once confirmed, persistent across renewals).
+    P.span.visible = s.stageIdx >= 2 || s.seatConfirmed;
+    if (P.span.visible) {
+      P.span.position.set(s.span.x, s.span.y, s.span.z);
+      P.span.rotation.z = s.span.tilt;
+    }
+
+    // Cable + hook: the trolley follows the load; the retract blends back to
+    // the jib rest point. A gentle seeded sway once detached.
+    const k = s.slack;
+    const cabX = s.span.x + (ART.hookRest.x - s.span.x) * k;
+    const cabZ = s.span.z + (ART.hookRest.z - s.span.z) * k;
+    const len = Math.max(0.06, ART.cableTopY - s.cableBottom);
+    P.cable.scale.set(0.05, len, 0.05);
+    P.cable.position.set(cabX, ART.cableTopY - len / 2, cabZ);
+    const sway = k > 0.5 ? 0.02 * Math.sin(s.swayPhase * Math.PI * 2) : 0;
+    P.hookBlock.position.set(cabX + sway, s.cableBottom - 0.07, cabZ);
+    P.hookLight.position.set(cabX + sway, s.cableBottom - 0.17, cabZ);
+    matPk.emissiveIntensity = 0.7 + 1.3 * s.hookLight;
+
+    // Crew.
+    const spots = crewSpots(s, ART);
+    P.crew.visible = Boolean(spots);
+    if (spots) {
+      for (let i = 0; i < 3; i++) {
+        const p = spots[i];
+        const bob = p.crouch ? 0 : 0.02 * Math.sin((s.beatPhase + i * 0.33) * Math.PI * 2);
+        const bodyH = p.crouch ? 0.2 : 0.34;
+        dummy.position.set(p.x, p.y + bodyH / 2 + bob * 0.5, p.z);
+        dummy.rotation.set(0, p.wave ? 0.3 * Math.sin(s.beatPhase * Math.PI * 4) : 0,
+          p.wave ? 0.22 * Math.sin(s.beatPhase * Math.PI * 4) : 0);
+        dummy.scale.set(0.14, bodyH, 0.14);
+        dummy.updateMatrix();
+        P.crew.setMatrixAt(i * 2, dummy.matrix);
+        dummy.position.set(p.x, p.y + bodyH + 0.06 + bob, p.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(0.11);
+        dummy.updateMatrix();
+        P.crew.setMatrixAt(i * 2 + 1, dummy.matrix);
+      }
+      P.crew.instanceMatrix.needsUpdate = true;
+    }
+
+    // Welding glint: one light on the current stage's home bay while working.
+    if (s.glintBay && s.phase === "WORKING") {
+      const gp = glintPos(s.glintBay, s, ART);
+      if (gp) {
+        P.glint.visible = true;
+        P.glint.position.set(gp[0], gp[1], gp[2]);
+        const fl = 0.5 + 0.5 * Math.sin(s.sparkPhase * Math.PI * 6);
+        matGlint.emissiveIntensity = 1.2 + 1.6 * fl;
+        P.glint.scale.setScalar(0.09 + 0.06 * fl);
+      } else P.glint.visible = false;
+    } else P.glint.visible = false;
+
+    // Inspection sweep: the one-shot warm run across the seated span. A
+    // completed travel run parks as installed lighting; reduced motion gets
+    // a steady static glow (the sequence module decides the mode).
+    if (s.sweep.fired) {
+      P.sweep.visible = true;
+      P.sweep.position.set(s.span.x, s.span.y + ART.girderH / 2 + 0.22, s.span.z);
+      if (s.sweep.mode === "static") {
+        matSweep.opacity = 0.55;
+      } else if (s.sweep.progress >= 1) {
+        matSweep.opacity = 0.35;   // parked installed light
+      } else {
+        matSweep.opacity = 0.9;
+        const half = ART.spanLen / 2;
+        P.sweep.position.x = s.span.x - half + 2 * half * s.sweep.progress;
+      }
+    } else P.sweep.visible = false;
+
+    // Work deck.
+    P.deck.visible = s.deck > 0.02;
+    if (P.deck.visible) P.deck.scale.set(1, Math.max(0.001, s.deck), 1);
+  }
+
+  // ---- Public surface -------------------------------------------------------
+  function update(dt, ts) {
+    const lv = game.landmarkView;
+    const on = Boolean(game.env && game.env.theme === "CYBER" && !game.sandbox && lv && typeof lv.pose === "function");
+    const pose = on ? lv.pose() : null;
+    if (!on || !pose) { retire(); return; }
+    if (!built) {
+      if (!cityWorks.art) { retire(); return; }   // decor not built yet
+      buildArt(cityWorks.art);
+      built = true;
+    }
+    if (!seq) {
+      seq = createWorksSequence({
+        seed: game.seed | 0,
+        geometry: cityWorks.art,
+        reducedMotion: reducedMotion || (() => false),
+      });
+    }
+    wasActive = true;
+    seq.observe(pose, ts);
+    const s = seq.sample(ts);
+    applyStaticHiding(true);
+    group.visible = true;
+    applySample(s, cityWorks.art);
+  }
+
+  /** Drop all animated state (theme/mode retirement, or a world switch). */
+  function reset() {
+    wasActive = true;   // force the retire path regardless of the guard
+    retire();
+    wasActive = false;
+  }
+
+  function debug() {
+    return {
+      active: wasActive,
+      groupVisible: group.visible,
+      staticHidden,
+      built,
+      partCount: parts ? group.children.length : 0,
+      paneCount: parts ? parts.panes.count : 0,
+      seq: seq ? seq.debug() : null,
+    };
+  }
+
+  return { group, mats, update, reset, debug };
+}

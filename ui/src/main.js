@@ -1211,6 +1211,9 @@ window.__voxelDebug = () => ({
   // provenance meta + eased install state + lane counters (applied /
   // rejected / stale / staleDrops). Null-safe before the first hydration.
   landmark: serverWorldSync.landmarkDebug(),
+  // worm#179: CYBER worksite sequence probe — what the animated hoist is
+  // rendering from the confirmed pose (active/staticHidden/seq digest).
+  works: voxel3D && voxel3D.cyberWorksDebug ? voxel3D.cyberWorksDebug() : null,
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
