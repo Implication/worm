@@ -62,6 +62,24 @@ interface Window {
     pill: string | null;
     menuSelection: string | null;
   };
+  // Theme-native meteor palette readback (worm#220): which style the live
+  // theme resolves to, with the key colors as hex strings. Read-only.
+  __meteorStyle?: () => {
+    theme: string;
+    id: string;
+    flash: string;
+    sparkA: string;
+    sparkB: string;
+    sheet: string;
+    rock: string;
+    holoA: string;
+    holoB: string;
+    trailCore: string;
+    trailA: string;
+    trailB: string;
+    loomL: string;
+    loomR: string;
+  };
   __speciesSet?: (id: string | null) => any;
   __speciesCycle?: (dir?: number) => any;
   __speciesState?: () => any;

@@ -208,22 +208,22 @@ function themeHop(theme, weatherTouched = false) {
 }
 
 test("worm#217: METEORS front survives CYBER→GARDEN→VOLCANO→CYBER with HUD in sync", () => {
-  // Seed 2120 deterministically rolls METEORS in CYBER (theme-gated off
-  // GARDEN and VOLCANO). resetDirector gives a clean front store so the
-  // test is order-independent.
+  // Seed 2120 deterministically rolls METEORS in CYBER (VOLCANO gates it;
+  // worm#220 made GARDEN a native supporter). resetDirector gives a clean
+  // front store so the test is order-independent.
   resetDirector();
   scenario(2120, "CYBER", "CLEAR");
   const r = forceDirector("WEATHER_FRONT");
   assert.equal(r.ok, true);
   assert.equal(r.fired.weather, "METEORS", "the front rolled METEORS as pinned");
   assert.equal(game.env.weather, "METEORS");
-  // GARDEN gates METEORS → temporary supported fallback (its RAIN hint);
-  // the front itself stays live in the director.
-  assert.equal(themeHop("GARDEN"), "RAIN");
-  assert.ok(game.director.snapshot().activeFront, "the front survives the unsupported hop");
-  assert.equal(pillWeather(), "RAIN");
-  assert.equal(selectedWeather(), "RAIN");
-  // VOLCANO gates METEORS too → its EMBERFALL fallback.
+  // worm#220: GARDEN now supports METEORS natively (jade styling) — the
+  // front stays METEORS across the hop, no RAIN fallback.
+  assert.equal(themeHop("GARDEN"), "METEORS");
+  assert.ok(game.director.snapshot().activeFront, "the front survives the hop");
+  assert.equal(pillWeather(), "METEORS");
+  assert.equal(selectedWeather(), "METEORS");
+  // VOLCANO gates METEORS → its EMBERFALL fallback.
   assert.equal(themeHop("VOLCANO"), "EMBERFALL");
   assert.ok(game.director.snapshot().activeFront, "still live");
   // Back to CYBER while the front is active → METEORS restored everywhere.
