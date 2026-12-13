@@ -26,17 +26,35 @@ import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
 import { createSpectator, mountSpectatorUI } from './spectator.js';
 import { mountAmbientHud } from './ambient-hud.js';
 
-// Server World bridge (worm#111): one sync driver for the page lifetime.
-// Polls /api/world/:theme while the sandbox is on and hydrates the Living
-// World (ledger + feed); fail-open — no server leaves client-only evolution
-// untouched. Started in boot(); probes: window.__serverWorld/__serverWorldSync.
+// Server World bridge (worm#111 + worm#175): one sync driver for the page
+// lifetime. Polls /api/world/:theme while the sandbox is on and hydrates the
+// Living World (ledger + feed); supported themes (worm#175: CYBER/GARDEN/
+// VOLCANO) additionally poll the read-only landmark lane in Arena. Fail-open
+// — no server leaves client-only evolution untouched. Started in boot();
+// probes: window.__serverWorld/__serverWorldSync + __voxelDebug().landmark.
+// worm#175: the timeline scrubber (set by mountTimelineUI) — its `reviewing`
+// flag gates live landmark reads (historical replay never fabricates a past
+// project state).
+let scrubberRef = null;
 const serverWorldSync = createServerWorldSync({
   game,
+  isReplaying: () => !!(scrubberRef && scrubberRef.reviewing === true),
   onSync: () => {
     updateJournalCard();
     updateChroniclePanel();
   },
 });
+// worm#175: read-only landmark view surface. Rigs consume it through the
+// renderer ctx's `game` (frozen confirmed pose + per-frame eased install
+// state); the debug probes through __voxelDebug().landmark. SCENERY ONLY —
+// nothing here feeds worm sensors, collision, path, scoring, hazard, terrain
+// or progress in either direction; the world owns progress, the renderer
+// only shows it. No DOM controls: the lane is passive by contract.
+game.landmarkView = {
+  pose: () => serverWorldSync.state.landmark,
+  install: () => serverWorldSync.landmarkInstall(),
+  meta: () => serverWorldSync.state.landmarkMeta,
+};
 
 // Writes the active theme's chrome palette to :root — this is what makes a
 // theme take over the whole page, not just the 3D world.
@@ -323,7 +341,13 @@ function applyWorld(patch, showFeedback = true) {
   // rebuilds the streamed window when the spec object identity changes.
   if (patch.theme && prevTheme !== game.env.theme) {
     refreshArch();
-    if (game.sandbox) serverWorldSync.syncNow();
+    // worm#175: one-shot re-sync on EVERY theme hop (not just sandbox): the
+    // driver's sync prologue observes the new world key synchronously —
+    // clearing the previous world's landmark pose immediately (no phantom
+    // up to the next 60s poll) — and fetches only when the lane applies
+    // (sandbox, supported arena theme, forced journal); it never adds an
+    // interval of its own.
+    serverWorldSync.syncNow();
     // worm#120: drop a live feed focus synchronously on the hop; the
     // renderer's render() check stays as a same-frame fallback.
     if (voxel3D && voxel3D.onThemeHop) voxel3D.onThemeHop();
@@ -854,9 +878,13 @@ function applySandbox(on, seed) {
   sfx.play("ui");
   showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
   if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: res.on ? "on" : "off", seed: res.seed } });
-  // Server World bridge (worm#111): hydrate the Living World from the
-  // headless server world the moment the sandbox turns on (fail-open).
-  if (res.on) serverWorldSync.syncNow();
+  // Server World bridge (worm#111 + worm#175): hydrate the Living World from
+  // the headless server world the moment the sandbox turns on (fail-open).
+  // One-shot on EVERY sandbox/seed change: the driver observes the new world
+  // key synchronously (clearing the old world's landmark pose at once) and
+  // fetches only when the lane applies — supported arena themes keep their
+  // read-only landmark lane warm across the mode switch.
+  serverWorldSync.syncNow();
   return res;
 }
 document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
@@ -1179,6 +1207,10 @@ window.__voxelDebug = () => ({
   // worm#218: voxel debris physics probe — pool census, active weather
   // profile, damage-lane writes + the deterministic state digest.
   debris: voxel3D && voxel3D.debrisDebug ? voxel3D.debrisDebug() : null,
+  // worm#175: read-only landmark lane probe — frozen confirmed pose +
+  // provenance meta + eased install state + lane counters (applied /
+  // rejected / stale / staleDrops). Null-safe before the first hydration.
+  landmark: serverWorldSync.landmarkDebug(),
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
@@ -1558,6 +1590,9 @@ function mountTimelineUI() {
   });
   // Expose for the headless e2e harness + debug hooks.
   window.__scrubber = scrubber;
+  // worm#175: the server-world landmark lane's replay gate — live landmark
+  // reads are suppressed while this scrubber reports `reviewing`.
+  scrubberRef = scrubber;
   window.__spectator = spectator;
   // worm#123: snapshot probe (state, idleMs, timerArmed, chromeHidden,
   // counters); patch { idleMs } reconfigures the idle window so a harness can
