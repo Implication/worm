@@ -47,6 +47,10 @@ import { createReplayLog } from './replay.js';
 const ECO_PREF_KEY = "worm-ecosystem";
 const DREAMS_PREF_KEY = "worm-dreams";
 const SPECIES_PREF_KEY = "worm-species";
+// Named NPC Residents (worm#198): own persisted toggle, DEFAULT OFF — the
+// cast reads as incomplete floating voxel boxes until its visuals/behavior
+// are reworked, so it never clutters the default world or Observe mode.
+const RESIDENTS_PREF_KEY = "worm-residents";
 
 const game = {
   worm: [],
@@ -145,18 +149,22 @@ const game = {
   eco: /** @type {ReturnType<typeof createEcosystem> | null} */ (null),
   // Named NPC Residents (worm#110): a small cast of persistent, NAMED central
   // NPCs (HERO / VILLAIN / KEEPER + the universal ANOMALY easter-egg class)
-  // that coexist with the eco worms and live out visible routines. Same
-  // sandbox NPC lane as eco (sandbox && ecoEnabled); cast is deterministic
-  // per (seed, theme), created by spawnSandboxNpcs(), stepped beside
-  // stepEcosystem in stepGame. Milestones ride the chronicle as
-  // RESIDENT_MILESTONE events → the Living World Feed (#109).
+  // that coexist with the eco worms and live out visible routines. Gated by
+  // its OWN toggle residentsEnabled (worm#198, default OFF — the cast reads
+  // as incomplete floating voxel boxes until reworked): the lane is live only
+  // when sandbox && residentsEnabled. Cast is deterministic per (seed,
+  // theme), created by spawnSandboxNpcs(), stepped beside stepEcosystem in
+  // stepGame. Milestones ride the chronicle as RESIDENT_MILESTONE events →
+  // the Living World Feed (#109).
   residents: /** @type {ReturnType<typeof createResidents> | null} */ (null),
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
   dream: /** @type {{ id: string, def: Record<string, any>, startedAt: number, endsAt: number, weather: string, fruit: Record<string, any> } | null} */ (null),
   speciesEaten: 0, // player meals under the active species — #9 A/B telemetry
-  // Independent persisted preferences (eco defaults ON; dreams default OFF).
+  // Independent persisted preferences (eco defaults ON; dreams default OFF;
+  // residents default OFF — worm#198).
   ecoEnabled: loadEcoPref(),
   dreamsEnabled: loadDreamsPref(),
+  residentsEnabled: loadResidentsPref(),
   speciesOverride: loadSpeciesPref(),
   // World Director (worm#108): the autonomous world-evolution clock — built
   // below against the persistent ledger + chronicle (same pattern as
@@ -464,16 +472,19 @@ function resetGame() {
 // cleanly instead of being orphaned by a respawn.
 
 // (Re)create the sandbox NPC lane: the generic eco worms AND the named
-// Resident cast (worm#110). Both share one gate (sandbox && ecoEnabled) —
-// residents coexist alongside the ecosystem worms, never replace them.
+// Resident cast (worm#110). The two lanes have INDEPENDENT gates since
+// worm#198: eco rides ecoEnabled (default OFF), residents ride
+// residentsEnabled (default OFF) — residents coexist alongside the
+// ecosystem worms, never replace them, and no longer ride the eco lane.
 // Returns the arrival milestones of the fresh Resident cast (empty when the
 // lane is off); the caller appends them ONCE per world creation, so theme
 // re-skins (which re-cast inside stepResidents) never spam the feed.
 function spawnSandboxNpcs() {
-  const live = game.sandbox && game.ecoEnabled;
   const focus = game.worm[0] || { x: 0, y: 0 };
-  game.eco = live ? createEcosystem({ seed: game.seed, focus }) : null;
-  game.residents = live
+  game.eco = game.sandbox && game.ecoEnabled
+    ? createEcosystem({ seed: game.seed, focus })
+    : null;
+  game.residents = game.sandbox && game.residentsEnabled
     ? createResidents({ seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger })
     : null;
   return game.residents ? residentArrivals(game.residents) : [];
@@ -716,18 +727,20 @@ function resetDirector() {
 
 // Toggle lane (main.js __directorToggle): session-level on/off for the
 // autonomous clock (the step gate above; no persisted preference — the
-// default is ON, like eco; dreams default OFF).
+// default is ON; eco, residents, and dreams default OFF).
 function setDirectorEnabled(on) {
   game.directorEnabled = !!on;
   return { enabled: game.directorEnabled };
 }
 
 // ---- Independent controls: species, dreams, sandbox NPC ecosystem ----------
-// Pref pattern mirrors the chronicle/clouds toggles: persisted, opt-out
-// (default ON for eco/dreams), feature-detected + quota-guarded.
+// Pref pattern mirrors the chronicle/clouds toggles: persisted, opt-in
+// (default OFF for eco/residents/dreams), feature-detected + quota-guarded.
 
+// Ecosystem extra species worms default OFF (worm#198): only an explicit
+// stored "1" enables them — missing/corrupt pref keeps the world single-worm.
 function loadEcoPref() {
-  try { return localStorage.getItem(storageKey(ECO_PREF_KEY)) !== "0"; } catch { return true; }
+  try { return localStorage.getItem(storageKey(ECO_PREF_KEY)) === "1"; } catch { return false; }
 }
 function saveEcoPref(on) {
   try { localStorage.setItem(storageKey(ECO_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
@@ -737,6 +750,14 @@ function loadDreamsPref() {
 }
 function saveDreamsPref(on) {
   try { localStorage.setItem(storageKey(DREAMS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+}
+// Residents default OFF (worm#198): only an explicit stored "1" enables the
+// named cast — a missing or corrupt pref keeps the default world resident-free.
+function loadResidentsPref() {
+  try { return localStorage.getItem(storageKey(RESIDENTS_PREF_KEY)) === "1"; } catch { return false; }
+}
+function saveResidentsPref(on) {
+  try { localStorage.setItem(storageKey(RESIDENTS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
 }
 function loadSpeciesPref() {
   try {
@@ -758,14 +779,43 @@ function applySpecies() {
   game.species = game.speciesOverride || residentSpeciesFor(game.sandbox, game.seed);
 }
 
-/** Toggle the sandbox NPC worm population + named Residents (persisted).
+/** Toggle the sandbox NPC worm population (persisted). Since worm#198 this
+ *  is the ECO lane only — the named Resident cast rides its own toggle
+ *  (setResidentsEnabled) and is never spawned or re-cast from here.
  *  Leaves the main worm's species/brain and the dream timeline untouched. */
 function setEcoEnabled(on) {
   const next = !!on;
   if (game.ecoEnabled === next) return { on: next };
   game.ecoEnabled = next;
   saveEcoPref(next);
-  appendResidentMilestones(spawnSandboxNpcs());
+  const focus = game.worm[0] || { x: 0, y: 0 };
+  game.eco = game.sandbox && next
+    ? createEcosystem({ seed: game.seed, focus })
+    : null;
+  return { on: next };
+}
+
+/** Toggle the named NPC Resident cast (worm#198; persisted, DEFAULT OFF).
+ *  Off: the cast is dropped entirely — nothing spawns, steps, renders or
+ *  emits milestone/feed events (the step loop and the renderer both read
+ *  game.residents, and server-hydrated RESIDENT_MILESTONE rows are skipped
+ *  while off — see server-world.js). On: a fresh deterministic cast for
+ *  the current world with one arrival milestone per resident. Independent
+ *  of the eco toggle: flipping either lane leaves the other untouched. */
+function setResidentsEnabled(on) {
+  const next = !!on;
+  if (game.residentsEnabled === next) return { on: next };
+  game.residentsEnabled = next;
+  saveResidentsPref(next);
+  if (next && game.sandbox) {
+    const focus = game.worm[0] || { x: 0, y: 0 };
+    game.residents = createResidents({
+      seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger,
+    });
+    appendResidentMilestones(residentArrivals(game.residents));
+  } else {
+    game.residents = null;
+  }
   return { on: next };
 }
 
@@ -1624,7 +1674,7 @@ newWorldSchedule();
 
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
-  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, llmStepInterval,
+  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, llmStepInterval,
   // worm#108: World Director control seams (main.js debug hooks + headless
   // probes): force one proposal, reset the clock, toggle the lane.
   forceDirector, resetDirector, setDirectorEnabled,

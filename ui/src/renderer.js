@@ -5546,6 +5546,10 @@ import { createStoryFollow } from './story-follow.js';
         },
         get cameraOwnerState() { return camOwner.snapshot(); },
         get camDist() { return cam.dist; },
+        // worm#198 read-only probe: live instance count of the shared NPC pool
+        // (eco worms + named residents). Lets headless checks prove that a
+        // gated lane allocates ZERO instances when off.
+        get npcPoolCount() { return npcBody.count; },
         setClouds(on) { skyClouds.setCloudsEnabled(on); return skyClouds.cloudsEnabled; },
         get cloudsOn() { return skyClouds.group.visible || skyClouds.gardenCloudGroup.visible; },
         setCutawayEnabled,

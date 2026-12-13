@@ -5,7 +5,7 @@ import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, forceDirector, resetDirector, setDirectorEnabled } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, forceDirector, resetDirector, setDirectorEnabled } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
@@ -924,6 +924,10 @@ function syncDreamControls() {
 function syncNpcControls() {
   const ecoBtn = document.getElementById("btn-eco");
   if (ecoBtn) ecoBtn.textContent = `Ecosystem: ${game.ecoEnabled ? "On" : "Off"}`;
+  // Named NPC Residents (worm#198): own toggle, default off until the cast's
+  // visuals are reworked. Independent of the Ecosystem toggle.
+  const residentsBtn = document.getElementById("btn-residents");
+  if (residentsBtn) residentsBtn.textContent = `Residents: ${game.residentsEnabled ? "On" : "Off"}`;
   updateEcoStats();
 }
 function syncDirectorControls() {
@@ -1032,6 +1036,17 @@ document.getElementById("btn-eco").addEventListener("click", () => {
   sfx.play("ui");
   syncEcoControls();
 });
+// Named NPC Residents (worm#198): own toggle, default off. Off drops the
+// cast — no spawn, render or resident feed events; on re-casts the world's
+// deterministic cast with fresh arrivals.
+document.getElementById("btn-residents")?.addEventListener("click", () => {
+  const r = setResidentsEnabled(!game.residentsEnabled);
+  showToast(r.on
+    ? "Residents on — the named cast moves in (sandbox only)"
+    : "Residents off — the named cast has left the world");
+  sfx.play("ui");
+  syncEcoControls();
+});
 document.getElementById("btn-eco-reset").addEventListener("click", () => {
   const r = resetEco();
   showToast(r.on
@@ -1111,6 +1126,9 @@ window.__voxelDebug = () => ({
   shake: voxel3D ? voxel3D.shake : 0,
   freeCam: voxel3D ? voxel3D.freeCam : null,
   camDist: voxel3D ? +voxel3D.camDist.toFixed(2) : null,
+  // worm#198: live NPC pool instance count (eco worms + named residents) —
+  // 0 proves a gated lane renders nothing.
+  npcPool: voxel3D ? voxel3D.npcPoolCount : 0,
   // worm#120: read-only camera ownership + pose probes (frozen snapshots);
   // cameraOwnerState carries prevOwner / lastEvent.reason / focus / version.
   cameraOwner: voxel3D ? voxel3D.cameraOwner : null,
@@ -1363,9 +1381,13 @@ window.__speciesState = () => {
 // Sandbox NPC ecosystem hooks.
 window.__ecoToggle = (on) => { const r = setEcoEnabled(on); syncEcoControls(); return r; };
 window.__ecoReset = () => { const r = resetEco(); syncEcoControls(); return r; };
+// Named NPC Residents (worm#198): toggle the named cast lane (persisted,
+// default off). Independent of __ecoToggle.
+window.__residentsToggle = (on) => { const r = setResidentsEnabled(on); syncEcoControls(); return r; };
 window.__ecoState = () => ({
   enabled: game.ecoEnabled,
   dreamsEnabled: game.dreamsEnabled,
+  residentsEnabled: game.residentsEnabled,
   species: game.species,
   override: game.speciesOverride,
   npcs: game.eco ? game.eco.worms.filter((w) => w.alive).length : 0,

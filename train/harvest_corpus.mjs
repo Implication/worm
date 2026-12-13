@@ -129,7 +129,7 @@ const chronMod = await import("../ui/src/chronicle.js");
 const gitopsMod = await import("../ui/src/chronicle-gitops.js");
 
 const {
-  game, resetGame, stepGame, setSandbox, newWorldSchedule,
+  game, resetGame, stepGame, setSandbox, newWorldSchedule, resetDirector,
   computeSensors, isDanger, nextPos, nearestFood,
 } = gameMod;
 const { corpusJSONL, clearCorpus } = guardMod;
@@ -243,6 +243,8 @@ export function setupRun(cfg) {
   // chronicle (GitOps seed events for world fidelity; storage:null so nothing
   // rehydrates or persists between runs), rebuilt below by newWorldSchedule.
   game.chron = createChronicle({ seedEvents: GITOPS_CHRONICLE, storage: null });
+  if (game.ledger && typeof game.ledger.clear === "function") game.ledger.clear();
+  resetDirector();
   game.aiMode = true;
   game.paused = false;
   game.gameOver = false;

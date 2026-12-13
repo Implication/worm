@@ -59,6 +59,9 @@ interface Window {
   __ecoState?: () => any;
   // Named NPC Residents (worm#110): cast snapshot probe.
   __residents?: () => any;
+  // Named NPC Residents toggle (worm#198): persisted cast lane toggle,
+  // default off — independent of __ecoToggle.
+  __residentsToggle?: (on: boolean) => any;
   // Event-motivated camera follow (worm#125, A6): inject a live story event
   // through the renderer's push seam, read the bounded queue + episode state,
   // clear on demand (world switch / replay seek).
