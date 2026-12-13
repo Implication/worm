@@ -36,7 +36,7 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail, onMeteorImpact } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -673,6 +673,9 @@ export function createWeatherFx(THREE, ctx) {
         spawnFlash(wx, surfY + 0.05, wz);
       }
       if (w.meteor && Math.random() < 0.7) spawnEmber(wx, surfY + 0.08, wz, 1.6 + Math.random() * 1.2, 1);
+      // worm#218: meteor landings feed the voxel-debris blast lane (the rig
+      // owns the rate limiter; this seam stays a pure call-out).
+      if (w.meteor && onMeteorImpact) onMeteorImpact(wx, wz);
       // Reactive-floor residue (issue #62): world-coordinate tile tint via the
       // trail field, same per-kind reads as the arena decals.
       if (w.residue && trail) trail.depositResidue(gx, gz, w.residue);
