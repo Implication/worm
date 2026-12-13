@@ -8,6 +8,13 @@
 // circular rain ripples, hopping frogs, darting dragonflies, soaring birds,
 // strolling estate visitors, swaying bamboo, lantern flames, snow caps,
 // sakura petals, and twilight fireflies completely independently of the worm.
+//
+// worm#183 (J1): the Great Cedar is separate pure-module scenery art
+// (decor/garden-cedar.js) drawn as two instanced batches; it never touches
+// the anchor pools the kit rigs read, and J2 (worm#186) builds the shrine
+// into its exported `gardenCedar` seam.
+import { buildGreatCedar } from "./garden-cedar.js";
+
 const VERM = "#d94336";        // shrine vermillion
 const TILE = "#222830";        // dark kawara slate roof tile
 const TILE_L = "#2f3742";      // upper roof tier highlight
@@ -515,4 +522,9 @@ export function build(ctx) {
   for (const [x, z] of path) {
     db(x, G - 0.01, z, 0.62, 0.10, 0.52, STONE_L);
   }
+
+  // worm#183 (J1): the great cedar of the south bank — two instanced
+  // batches, no anchor-pool writes, no db() meshes. ctx.cedarPose is a
+  // review-only seam; the product always renders the shipping pose (3).
+  buildGreatCedar(ctx);
 }
