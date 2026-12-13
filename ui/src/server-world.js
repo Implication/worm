@@ -29,6 +29,11 @@ import { apiPath } from "./preview-base.js";
 export const SERVER_WORLD_SYNC_MS = 60_000;
 /** Fast follow-up delay (ms) when a fresh world has no journal entry yet. */
 export const JOURNAL_WARMUP_SYNC_MS = 12_000;
+/** Feed kinds owned by the named Resident lane (worm#198). Skipped during
+ *  hydration while `game.residentsEnabled === false` so a resident-free
+ *  client never shows resident milestone news. WORLD_JOURNAL is NOT in this
+ *  set: the devlog is its own feature and keeps syncing regardless. */
+export const RESIDENT_FEED_KINDS = Object.freeze(new Set(["RESIDENT_MILESTONE"]));
 
 /**
  * Validate a world snapshot's Living World block.
@@ -117,17 +122,33 @@ export function hydrateLedger(living, ledger, state) {
  * `makeEvent` (the client's own kind/data validation); the chronicle
  * de-duplicates by id, so a second sync of the same row is a no-op.
  *
+ * `skipKinds` (worm#198): an optional Set/array of event kinds to leave out
+ * of the client feed. The sync driver passes RESIDENT_MILESTONE while the
+ * residents toggle is off — the server's resident lane keeps living (the
+ * World Journal depends on it), but a resident-free client doesn't show
+ * their news. Skipped rows are counted, never applied; the server feed is a
+ * rolling window, so toggling residents back on lets still-live rows land
+ * on a later sync.
+ *
  * @param {any} living
  * @param {{append: (ev: any) => any}} chron client chronicle store
  * @param {number} seed world seed (event seed attribution)
+ * @param {Set<string> | string[] | null} [skipKinds] kinds to leave out
  * @returns {{applied: number, skipped: number, serverTotal: number}}
  */
-export function hydrateFeed(living, chron, seed) {
+export function hydrateFeed(living, chron, seed, skipKinds = null) {
   const rows = feedRows(living);
+  const skip = skipKinds instanceof Set
+    ? skipKinds
+    : (Array.isArray(skipKinds) ? new Set(skipKinds) : null);
   let applied = 0;
   let skipped = 0;
   for (const row of rows) {
     if (!row || typeof row.kind !== "string" || typeof row.id !== "string" || !row.id) {
+      skipped++;
+      continue;
+    }
+    if (skip && skip.has(row.kind)) {
       skipped++;
       continue;
     }
@@ -226,7 +247,12 @@ export function createServerWorldSync(opts = {}) {
         state.skippedLedger += r.skipped;
       }
       if (game.chron) {
-        const r = hydrateFeed(living, game.chron, seed);
+        // worm#198: while the residents toggle is explicitly off, resident
+        // milestone rows stay out of the client feed. Strict `=== false` so
+        // game objects without the flag (tests, embeds) sync everything as
+        // before.
+        const skipKinds = game.residentsEnabled === false ? RESIDENT_FEED_KINDS : null;
+        const r = hydrateFeed(living, game.chron, seed, skipKinds);
         state.appliedFeed += r.applied;
         state.skippedFeed += r.skipped;
       }
