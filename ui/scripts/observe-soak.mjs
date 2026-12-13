@@ -98,6 +98,8 @@ import {
   checkFreezeRecovery,
   checkOwnerTrace,
   checkDeathCycle,
+  attributeDeathLaneFailure,
+  countEscapeTransitions,
   checkDriftWindows,
   firstFailureRecord,
   formatSoakSummaryMd,
@@ -614,6 +616,15 @@ async function applySegmentSetup(page, seg) {
   } else if (!wantSandbox) {
     await page.click("#btn-sandbox-seed"); // arena: re-apply pinned seed (resetGame)
   }
+  if (seg.mode === "arena") {
+    // worm#206: the death lane's always-straight drive needs LETHAL bounds.
+    // The UI default is WRAP — the head teleports at the edges, so the bounds
+    // never kill and "straight into the bounds" silently laps the torus while
+    // the worm keeps eating (no death). Pin SOLID so the arena bounds are
+    // actually lethal and the driven-death premise holds. `walls` is part of
+    // simConfigKey, so the next tick starts a fresh run on the pinned world.
+    await page.click(`[data-attr="walls"] [data-val="SOLID"]`);
+  }
   await page.click(`[data-attr="theme"] [data-val="${seg.theme}"]`);
   await page.click(`[data-attr="weather"] [data-val="${seg.weather}"]`);
   await settleUi(page);
@@ -864,30 +875,42 @@ async function deathLane(page, entry, lanes, segStartWall) {
   const rec = { name: "death-cycle", method: "always-straight pilotOverride (worm#64 seam) → lethal bounds → AI auto-respawn" };
   const baseline = await page.evaluate(() => window.__sandboxState().score);
   rec.baselineScore = baseline;
-  // Diagnostic: an in-page score/head sampler so a MISSED driven death is
-  // distinguishable from a natural-death race. Flat score + null head = the
-  // override never took hold (worm dead/respawning); moving head + flat score
-  // = the worm is steered but not reaching lethal bounds; a score dip that the
-  // waitForFunction missed = a detection race.
+  // Diagnostic: an in-page score/head/guard sampler so a MISSED driven death
+  // is ATTRIBUTABLE (worm#206), not just reported. Flat score + null head =
+  // the override never took hold (worm dead/respawning); moving head + an
+  // escaping stuck guard = the guard owns the heading, not the override (the
+  // hijack); a score dip the waitForFunction missed = a detection race.
   await page.evaluate((base) => {
     window.__deathDiag = { baseline: base, timeline: [] };
     const t0 = performance.now();
     window.__deathDiagTimer = setInterval(() => {
       const s = window.__sandboxState();
       const d = window.__voxelDebug();
+      const g = window.__stuckState ? window.__stuckState() : null;
       window.__deathDiag.timeline.push({
         t: Math.round(performance.now() - t0),
         score: s && Number.isFinite(s.score) ? s.score : null,
         head: d ? d.headPos : null,
+        escaping: !!(g && g.escaping),
       });
     }, 250);
   }, baseline);
-  await page.evaluate(() => {
-    window.__pilotOverride({
+  // Install the override and capture the facts the failure attribution needs
+  // (worm#206): did the seam actually take hold, and are the arena bounds
+  // lethal? The walls value is read from the live HUD pill (no product probe
+  // change) — WRAP wraps at the edges (non-lethal), SOLID clamps so the
+  // bounds kill. The seam returns true only when CLEARED, so a `false` return
+  // here confirms the always-straight policy is installed.
+  const install = await page.evaluate(() => {
+    const installed = window.__pilotOverride({
       sensors: () => new Array(12).fill(0),
       act: () => ({ action: 0, probs: [1, 0, 0] }), // STRAIGHT
-    });
+    }) === false;
+    const pill = document.getElementById("pill-walls");
+    return { installed, walls: pill ? String(pill.textContent || "").trim() : null };
   });
+  rec.overrideInstalled = install.installed;
+  rec.wallsAtInstall = install.walls;
   const died = await page.waitForFunction((base) => {
     const sb = window.__sandboxState();
     return !!(sb && Number.isFinite(sb.score) && sb.score < base);
@@ -896,8 +919,15 @@ async function deathLane(page, entry, lanes, segStartWall) {
   await page.evaluate(() => window.__pilotOverride(null));
   rec.deathDiag = await page.evaluate(() => { clearInterval(window.__deathDiagTimer); return window.__deathDiag; });
   rec.deathDetected = died;
+  rec.guardEscapeCount = countEscapeTransitions(rec.deathDiag && rec.deathDiag.timeline);
   if (!died) {
-    rec.violation = `no score reset (death) within ${lanes.deathDetectMs} ms of the always-straight override`;
+    const reason = attributeDeathLaneFailure({
+      died: false,
+      overrideInstalled: rec.overrideInstalled,
+      wallsLethal: rec.wallsAtInstall !== "WRAP",
+      guardEscapeCount: rec.guardEscapeCount,
+    });
+    rec.violation = `no score reset (death) within ${lanes.deathDetectMs} ms of the always-straight override — ${reason}`;
     return rec;
   }
   const post = await page.evaluate(() => {
