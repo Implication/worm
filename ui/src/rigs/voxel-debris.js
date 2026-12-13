@@ -18,7 +18,8 @@
 //     buffer are preallocated in the core; the mesh is one InstancedMesh at
 //     the hard cap; instance writes reuse dummy/tmpColor.
 
-import { createDebrisPhysics, createImpactLane, DEBRIS_MAX, DK_CHUNK, DK_RUBBLE, EV_SHATTER } from "../debris-physics.js";
+import { createDebrisPhysics, createImpactLane, DEBRIS_MAX, FIELD_MAX, DK_CHUNK, DK_RUBBLE, EV_SHATTER } from "../debris-physics.js";
+import { selectVortexSources, createTornadoRipper, RIP_RADIUS_MAX } from "../tornado-coupling.js";
 import { cellAt, districtActive, towerAt } from "../sandbox.js";
 import { hashCell } from "../chronicle.js";
 import { hasArchitecture, placedAt } from "../architecture.js";
@@ -60,6 +61,7 @@ const WEATHER_PROFILES = Object.freeze({
 });
 const FIELD_TTL = 0.45;          // s — refreshed every frame while weather holds
 const BLAST_COOLDOWN = 0.3;      // s between meteor blasts (rate limiter)
+const METEOR_DIRECT_SPEED = 8.0; // impact speed the meteor body itself writes at the struck slot
 const ONSET_SCAN_SLOTS = 3;      // ±slots around the focus scanned for onset
 const ONSET_SALT = 0x4d3b9a27;   // slot-ranking salt (positional variety)
 const STRIKE_SPARK = "#ff4a1f";  // molten contact flash for weather strikes
@@ -124,7 +126,92 @@ export function createVoxelDebrisRig(THREE, ctx) {
   let strikeAccum = 0;
   let oceanAccum = 0;
   const OCEAN_COOLDOWN = 1.6;
-  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0, strikes: 0, struckStructures: 0, oceanImpacts: 0, oceanFloods: 0 };
+  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0, strikes: 0, struckStructures: 0, oceanImpacts: 0, oceanFloods: 0, rips: 0, directMeteorWrites: 0 };
+
+  // ---- tornado funnel coupling (worm#219) ----------------------------------
+  // The renderer attaches the CYBER hurricane rig's live twister list via
+  // attachTornadoField(); the visible funnels themselves become the vortex
+  // force sources (nearest-first, capped at FIELD_MAX-1 so the gust keeps a
+  // slot) and rip roof chunks off live structures inside their reach —
+  // the chunks get whirled up and flung into neighbours, where the existing
+  // impact lane writes real-time ledger DAMAGE/COLLAPSE. Buffers are
+  // preallocated; the per-frame path never allocates.
+  let tornadoField = null;
+  const srcBuf = Array.from({ length: FIELD_MAX }, () => ({ x: 0, z: 0, radius: 0, lift: 0, swirl: 0 }));
+  const selBuf = Array.from({ length: FIELD_MAX }, () => ({ src: null, d: 0 }));
+  const ripSrcBuf = new Array(FIELD_MAX).fill(null);
+  const ripper = createTornadoRipper({ seed: game.seed | 0 });
+  let lastTwistCount = 0;
+
+  function structAt(gx, gz) {
+    const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles, game.arch, game.ledger);
+    return c.struct ? { height: c.struct.height } : null;
+  }
+
+  // Map live twisters → vortex sources from their own funnel geometry.
+  function twisterSources(profile) {
+    const tws = tornadoField ? tornadoField() : null;
+    if (!tws || !tws.length) return 0;
+    const n = Math.min(tws.length, FIELD_MAX - 1);
+    for (let i = 0; i < n; i++) {
+      const tw = tws[i];
+      if (!tw || !Number.isFinite(tw.x) || !Number.isFinite(tw.z)) continue;
+      const topR = tw.segR && tw.segs ? tw.segR[tw.segs - 1] : 1.5;
+      const sizeK = Math.max(0.6, Math.min(1.35, (tw.h || 6) / 8));
+      const s = srcBuf[i];
+      s.x = tw.x; s.z = tw.z;
+      s.radius = Math.max(3.5, Math.min(RIP_RADIUS_MAX, topR * 3.2));
+      s.lift = profile.vortexLift * sizeK;
+      s.swirl = profile.vortexSwirl * sizeK;
+    }
+    return n;
+  }
+
+  function attachTornadoField(getter) {
+    tornadoField = typeof getter === "function" ? getter : null;
+  }
+
+  // ---- meteor shockwave rings (worm#219) ----------------------------------
+  // Pooled additive rings that expand + fade from the impact point so the
+  // blast reads as a travelling pressure wave, not just a spark pop.
+  const SHOCK_N = 4;
+  const shockGeo = new THREE.RingGeometry(0.62, 0.78, 28);
+  const shockMats = [];
+  const shocks = [];
+  for (let i = 0; i < SHOCK_N; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9, transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    });
+    const m = new THREE.Mesh(shockGeo, mat);
+    m.visible = false;
+    m.rotation.x = -Math.PI / 2;
+    m.renderOrder = 7;
+    scene.add(m);
+    shockMats.push(mat);
+    shocks.push({ mesh: m, mat, t: 0, dur: 0.55, r0: 0.5, r1: 6.5, alive: false });
+  }
+  let shockCursor = 0;
+  function spawnShock(x, y, z, hex) {
+    const s = shocks[shockCursor];
+    shockCursor = (shockCursor + 1) % SHOCK_N;
+    if (hex) s.mat.color.set(hex);
+    s.alive = true; s.t = 0;
+    s.mesh.position.set(x, y, z);
+    s.mesh.visible = true;
+  }
+  function updateShocks(dt) {
+    for (const s of shocks) {
+      if (!s.alive) continue;
+      s.t += dt;
+      const p = s.t / s.dur;
+      if (p >= 1) { s.alive = false; s.mesh.visible = false; s.mat.opacity = 0; continue; }
+      const e = 1 - Math.pow(1 - p, 3); // ease-out expansion
+      const sc = s.r0 + (s.r1 - s.r0) * e;
+      s.mesh.scale.set(sc, sc, 1);
+      s.mat.opacity = 0.85 * (1 - p);
+    }
+  }
 
   // Reused per-frame read out (zero-allocation instance loop).
   const slotOut = { x: 0, y: 0, z: 0, size: 0, life: 0, maxLife: 0, rot: 0, r: 0, g: 0, b: 0, kind: 0, st: 0 };
@@ -134,11 +221,22 @@ export function createVoxelDebrisRig(THREE, ctx) {
   }
 
   // Building-concrete read: theme rock color, lightly jittered per chunk.
+  // worm#219: under a CYBER blizzard torn chunks read ICE-LADEN — blended
+  // toward a frosty blue-white so SNOWSTORM debris is visually distinct
+  // from hurricane/summer chunks (the physical wind/ice damage tell).
+  const ICE_TINT = { r: 0.74, g: 0.87, b: 1.0 };
   function chunkColor() {
     const pal = palette();
     tmpColor.set(pal.rock != null ? pal.rock : "#475569");
     const j = 0.86 + jitterRng.next() * 0.28;
-    return { r: Math.min(1, tmpColor.r * j), g: Math.min(1, tmpColor.g * j), b: Math.min(1, tmpColor.b * j) };
+    let r = Math.min(1, tmpColor.r * j), g = Math.min(1, tmpColor.g * j), b = Math.min(1, tmpColor.b * j);
+    if (game.env.weather === "SNOWSTORM" && game.env.theme === "CYBER") {
+      const k = 0.45;
+      r = r * (1 - k) + ICE_TINT.r * k;
+      g = g * (1 - k) + ICE_TINT.g * k;
+      b = b * (1 - k) + ICE_TINT.b * k;
+    }
+    return { r, g, b };
   }
 
   // Rubble: darker, desaturated chips torn off at impact points.
@@ -153,11 +251,14 @@ export function createVoxelDebrisRig(THREE, ctx) {
   function hardReset() {
     physics.reset();
     lane.reset();
+    ripper.reset();
     mesh.count = 0;
     lastWeather = "";
     blastAccum = 0;
     strikeAccum = 0;
     oceanAccum = 0;
+    lastTwistCount = 0;
+    for (const s of shocks) { s.alive = false; s.mesh.visible = false; }
   }
 
   // World identity resync (theme hop / world reset / sandbox flip).
@@ -226,7 +327,32 @@ export function createVoxelDebrisRig(THREE, ctx) {
     if (!profile) return;
     const fx = cam.target.x, fz = cam.target.z;
     if (profile.vortexR) {
-      physics.addVortex(fx, fz, profile.vortexR, profile.vortexLift, profile.vortexSwirl, FIELD_TTL);
+      // worm#219: in CYBER during HURRICANE the visible tornado funnels
+      // themselves drive the vortex field (nearest-first, capped) and rip
+      // roof chunks off live structures inside their reach. Without a
+      // coupled field (other themes / rig inactive) the L1 camera-centered
+      // vortex keeps the destruction lane alive.
+      let coupled = 0;
+      if (weather === "HURRICANE" && game.env.theme === "CYBER") {
+        const n = twisterSources(profile);
+        if (n > 0) {
+          coupled = selectVortexSources(srcBuf, fx, fz, FIELD_MAX - 1, selBuf, n);
+          for (let i = 0; i < coupled; i++) {
+            const s = selBuf[i].src;
+            ripSrcBuf[i] = s;
+            physics.addVortex(s.x, s.z, s.radius, s.lift, s.swirl, FIELD_TTL);
+          }
+          const rip = ripper.ripStep(physics, ripSrcBuf, {
+            dt, count: coupled, structAt, cx, cz, tick: game.tick, color: chunkColor,
+          });
+          if (rip && rip.spawned > 0) {
+            stats.chunksSpawned += rip.spawned;
+            stats.rips += rip.ripped.length;
+          }
+        }
+      }
+      lastTwistCount = coupled;
+      if (!coupled) physics.addVortex(fx, fz, profile.vortexR, profile.vortexLift, profile.vortexSwirl, FIELD_TTL);
     }
     if (profile.gustPower) {
       // Gust direction rotates slowly with the render clock (presentation
@@ -305,8 +431,32 @@ export function createVoxelDebrisRig(THREE, ctx) {
     });
     stats.blasts++;
     stats.chunksSpawned += r.spawned;
+    // worm#219: the meteor BODY writes live structural damage at the
+    // struck slot (not just secondary chunk collisions) — buildings break
+    // ON hit. The lane keeps its own per-slot cooldown + authored-core
+    // immunity; METEOR_DIRECT_SPEED is above DAMAGE_STRONG_SPEED (2-pt
+    // DAMAGE on intact, COLLAPSE on already-damaged).
+    if (c.struct) {
+      const res = lane.impact({
+        seed: game.seed | 0, arch: game.arch, cellX: gx, cellY: gz,
+        speed: METEOR_DIRECT_SPEED, t: game.tick,
+      });
+      if (res) {
+        stats.writes++;
+        stats.directMeteorWrites++;
+        if (res.kind === "COLLAPSE") stats.collapses++;
+      }
+      // Roof rubble: the strike shears chunks off the struck rooftop.
+      stats.chunksSpawned += physics.spawnBurst(wx, surf + 0.5, wz, 4, {
+        speedMin: 1.4, speedMax: 3.4, upMin: 2.6, upMax: 5.4,
+        sizeMin: 0.14, sizeMax: 0.3, lifeMin: 1.6, lifeMax: 3.2,
+        r: col.r, g: col.g, b: col.b, kind: DK_CHUNK,
+      });
+    }
+    // Shockwave ring at the impact point (pooled, additive, expand+fade).
+    const pal = palette();
+    spawnShock(wx, surf + 0.06, wz, pal.head != null ? pal.head : "#67e8f9");
     if (spark) {
-      const pal = palette();
       spark(wx, surf + 0.3, wz, pal.body != null ? pal.body : "#ff7a2f", 6, 1.3);
     }
   }
@@ -403,6 +553,7 @@ export function createVoxelDebrisRig(THREE, ctx) {
       physics.clearFields();
       if (physics.aliveCount()) physics.step(dt);
     }
+    updateShocks(dt);   // worm#219: meteor shockwave rings animate in both modes
 
     // ---- write instances (compacted; life-fade shrink in the last quarter) --
     let n = 0;
@@ -437,6 +588,12 @@ export function createVoxelDebrisRig(THREE, ctx) {
       reduced: reducedMotion(),
       lane: lane.snapshot(),
       stats: { ...stats },
+      // worm#219 coupling mirrors: twister-driven vortices active this
+      // frame + roof rips + direct meteor writes + live shockwaves.
+      twisterVortices: lastTwistCount,
+      tornadoCoupled: lastTwistCount > 0,
+      ripper: ripper.debug(),
+      shocksAlive: shocks.reduce((a, s) => a + (s.alive ? 1 : 0), 0),
       digest: physics.digest(),
     };
   }
@@ -445,7 +602,10 @@ export function createVoxelDebrisRig(THREE, ctx) {
     scene.remove(mesh);
     mesh.dispose();
     mat.dispose();
+    for (const s of shocks) { scene.remove(s.mesh); s.mesh.visible = false; }
+    for (const m of shockMats) m.dispose();
+    shockGeo.dispose();
   }
 
-  return { update, reset: hardReset, meteorImpact, wormImpact, weatherStrike, oceanImpact, debug, dispose, physics, lane, mats: [mat], mesh };
+  return { update, reset: hardReset, meteorImpact, wormImpact, weatherStrike, oceanImpact, attachTornadoField, debug, dispose, physics, lane, mats: [mat, ...shockMats], mesh };
 }

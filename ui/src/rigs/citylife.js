@@ -7,6 +7,7 @@
 // frame, springing back to the EXACT decor baseline on weather change.
 import { CITY, cityBlocks, cityDead, cityFlicker, cityHazards, citySnow, cityState, cityWindows } from '../decor/cyber.js';
 import { WEATHER_REGISTRY } from '../data.js';
+import { createBlizzardGrid } from '../blizzard-grid.js';
 
 export function createCityLife(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor, cx, cz, tune } = ctx;
@@ -299,6 +300,88 @@ export function createCityLife(THREE, ctx) {
       sparks.count = 0;
       sparks.instanceMatrix.needsUpdate = true;
       eerieApplied = false;
+    }
+
+    // ---- CYBER blizzard grid blackout (worm#219) ------------------------
+    // SNOWSTORM's gridBlackout flag drives a PROGRESSIVE failure of the
+    // whole CYBER electrical grid through the pure blizzard-grid core
+    // (src/blizzard-grid.js): cold ramps over BG_RAMP_S s, circuits drop
+    // out as severity crosses their seeded threshold (brownout flicker →
+    // hard cut at the cold peak), and when the front clears the grid
+    // recovers on a staggered restore ramp back to the EXACT decor
+    // baseline. Circuit space maps positionally: window instances first
+    // (each window is one circuit), then billboard flicker materials,
+    // hazard strobes, and the static dead-able sign/lamp materials.
+    // Allocation-free per frame; EERIE owns the grid when it's active, so
+    // the two passes never write the same surface in the same frame.
+    const bgrid = createBlizzardGrid({ seed: (game.seed | 0) ^ 0xb117ed });
+    let bgridGen = -1;             // cityWindows.gen the circuit layout belongs to
+    let bgridLayout = null;        // { winOffsets[], flickerAt, hazardAt, deadAt, total }
+    let blizzardApplied = false;   // grid-modified colors/intensities on the meshes
+    let blizzardPending = false;   // clock stepped this frame; apply after the flicker loops
+    let lastBlizzard = false;      // edge detection for storm start/end
+
+    function syncBlizzardLayout() {
+      const winOffsets = [];
+      let total = 0;
+      for (const e of cityWindows.meshes) { winOffsets.push(total); total += e.count; }
+      const flickerAt = total; total += cityFlicker.length;
+      const hazardAt = total; total += cityHazards.length;
+      const deadAt = total; total += cityDead.length;
+      bgrid.ensureCircuits(total);
+      bgridLayout = { winOffsets, flickerAt, hazardAt, deadAt, total };
+      bgridGen = cityWindows.gen;
+    }
+
+    function applyBlizzardGrid(ts) {
+      if (cityWindows.gen !== bgridGen) syncBlizzardLayout();
+      const L = bgridLayout;
+      // Window grids: per-instance dropout — the failure front sweeps the
+      // skyline window-by-window as the cold deepens.
+      for (let mi = 0; mi < cityWindows.meshes.length; mi++) {
+        const e = cityWindows.meshes[mi];
+        const ic = e.mesh.instanceColor;
+        if (!ic) continue;
+        const arr = ic.array, base = e.base, n = e.count;
+        const off = L.winOffsets[mi];
+        for (let i = 0; i < n; i++) {
+          const g = bgrid.gain(off + i, ts);
+          const j = i * 3;
+          arr[j] = base[j] * g;
+          arr[j + 1] = base[j + 1] * g;
+          arr[j + 2] = base[j + 2] * g;
+        }
+        ic.needsUpdate = true;
+      }
+      // Billboards + hazard strobes: the normal loops rewrote intensities
+      // from base this frame — the grid multiplies on top and vanishes on
+      // restore (no persistent state).
+      for (let i = 0; i < cityFlicker.length; i++) {
+        cityFlicker[i].m.emissiveIntensity *= bgrid.gain(L.flickerAt + i, ts);
+      }
+      for (let i = 0; i < cityHazards.length; i++) {
+        cityHazards[i].m.emissiveIntensity *= bgrid.gain(L.hazardAt + i, ts);
+      }
+      // Static sign/lamp dead-ables (no per-frame writer): rewritten from
+      // base, restored one-shot below.
+      for (let i = 0; i < cityDead.length; i++) {
+        const d = cityDead[i];
+        d.m.emissiveIntensity = d.base * bgrid.gain(L.deadAt + i, ts);
+      }
+    }
+
+    // One-shot springback to the EXACT decor baseline (window colors +
+    // static panel intensities). Flicker/hazard materials recompute from
+    // base every frame, so they need no restore.
+    function restoreBlizzardBaseline() {
+      for (const e of cityWindows.meshes) {
+        const arr = e.mesh.instanceColor && e.mesh.instanceColor.array;
+        if (!arr) continue;
+        arr.set(e.base);
+        e.mesh.instanceColor.needsUpdate = true;
+      }
+      for (const d of cityDead) d.m.emissiveIntensity = d.base;
+      blizzardApplied = false;
     }
     // ---- EERIE derelict city life: stalled monorail, abandoned traffic,
     // watching drones. Material colors restore one-shot when the weather
@@ -603,6 +686,32 @@ export function createCityLife(THREE, ctx) {
       const on = game.env.theme === "CYBER" && nearOrigin;
       const wEnv = WEATHER_REGISTRY[game.env.weather];
       const eerie = on && !!(wEnv && wEnv.brokenCity);
+      // Blizzard grid clock (worm#219). Runs whenever the theme is CYBER
+      // (both modes) so severity stays continuous across sandbox↔arena
+      // toggles; writes only land in the arena pass below. EERIE owns the
+      // grid outright — entering it kills any blizzard storm state.
+      const cyberTheme = game.env.theme === "CYBER";
+      const blizzard = cyberTheme && !!(wEnv && wEnv.gridBlackout);
+      blizzardPending = false;
+      if (!cyberTheme) {
+        if (blizzardApplied) restoreBlizzardBaseline();
+        if (bgrid.active()) bgrid.reset();
+        lastBlizzard = false;
+      } else if (eerie) {
+        if (blizzardApplied) restoreBlizzardBaseline();
+        if (bgrid.active()) bgrid.reset();
+        lastBlizzard = false;
+      } else if (blizzard) {
+        if (!lastBlizzard) { lastBlizzard = true; bgrid.stormStart(); }
+        bgrid.step(dt);
+        blizzardPending = on;   // writes only where the decor is mounted
+      } else {
+        if (lastBlizzard) { lastBlizzard = false; bgrid.stormEnd(); }
+        if (bgrid.active()) {   // recovery keeps running after the front clears
+          bgrid.step(dt);
+          blizzardPending = on;
+        }
+      }
       trainA.visible = trainB.visible = on;
       trailA.visible = trailB.visible = on && !eerie;  // dead trains leave no light trails
       cars.count = on ? (eerie ? 2 : CAR_N) : 0;      // abandoned hovercars
@@ -761,6 +870,17 @@ export function createCityLife(THREE, ctx) {
         if (derelictApplied) restoreDerelict();
       }
 
+      // Blizzard grid writes (worm#219): applied AFTER the flicker/hazard
+      // loops so the grid multiplies the just-written intensities. When
+      // the recovery ramp finishes (clock idle, nothing pending), the
+      // baseline springs back in one shot — provably exact.
+      if (blizzardPending) {
+        applyBlizzardGrid(ts);
+        blizzardApplied = true;
+      } else if (blizzardApplied) {
+        restoreBlizzardBaseline();
+      }
+
       // Town snow accumulation rides the same CYBER gate + springback rules.
       updateTownSnow(dt);
 
@@ -847,6 +967,16 @@ export function createCityLife(THREE, ctx) {
       gen: cityWindows.gen,
       distort: distortApplied,
       derelict: derelictApplied,
+      // Blizzard grid (worm#219): storm lifecycle + live dropout share.
+      blizzard: {
+        gate: !!(WEATHER_REGISTRY[game.env.weather] || {}).gridBlackout && game.env.theme === "CYBER",
+        active: bgrid.active(),
+        applied: blizzardApplied,
+        severity: +bgrid.severity().toFixed(3),
+        offFraction: +bgrid.offFraction().toFixed(3),
+        circuits: bgridLayout ? bgridLayout.total : 0,
+        snap: bgrid.snapshot(),
+      },
     };
   }
 
