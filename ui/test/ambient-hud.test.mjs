@@ -201,6 +201,7 @@ test("idleMs is clamped to the configured band and rejects invalid values", () =
   assert.equal(createAmbientHud({ idleMs: 10 }).snapshot().idleMs, AMBIENT_IDLE_MIN_MS, "too small clamps up");
   assert.equal(createAmbientHud({ idleMs: 1e9 }).snapshot().idleMs, AMBIENT_IDLE_MAX_MS, "too large clamps down");
   assert.equal(createAmbientHud({ idleMs: NaN }).snapshot().idleMs, AMBIENT_DEFAULT_IDLE_MS);
+  assert.equal(createAmbientHud({ idleMs: 0 }).snapshot().idleMs, AMBIENT_DEFAULT_IDLE_MS);
   assert.equal(createAmbientHud({ idleMs: -5 }).snapshot().idleMs, AMBIENT_DEFAULT_IDLE_MS);
   assert.equal(createAmbientHud({ idleMs: Infinity }).snapshot().idleMs, AMBIENT_DEFAULT_IDLE_MS);
   assert.equal(createAmbientHud({ idleMs: "4000" }).snapshot().idleMs, AMBIENT_DEFAULT_IDLE_MS, "non-number falls back");

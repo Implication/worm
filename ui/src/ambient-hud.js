@@ -250,7 +250,9 @@ export function mountAmbientHud(opts) {
     const toast = document.getElementById("toast");
     if (toast && !toast.classList.contains("hidden")) return true;
     const pop = document.getElementById("quick-settings");
-    if (pop && (pop.matches(":popover-open") || pop.classList.contains(":popover-open"))) return true;
+    if (pop) {
+      try { if (pop.matches(":popover-open")) return true; } catch { /* popover pseudo-class unsupported */ }
+    }
     const over = document.getElementById("gameover-overlay");
     if (over && !over.classList.contains("hidden")) return true;
     const ae = document.activeElement;
@@ -339,6 +341,7 @@ export function mountAmbientHud(opts) {
       applyHidden(false);
       if (opts.restoreChrome && captured) opts.restoreChrome(captured);
       captured = null;
+      swallow = null;
       disarm();
     }
   }
@@ -365,6 +368,10 @@ export function mountAmbientHud(opts) {
         // follow a background button.
         swallow = { until: now + AMBIENT_SWALLOW_DOWN_MS, pid: /** @type {PointerEvent} */ (e).pointerId };
       }
+    } else if (e.type === "pointerdown" && swallow) {
+      // A subsequent pointerdown means the wake gesture is finished (e.g. a
+      // drag-wake that never synthesized a click); never swallow the new tap.
+      swallow = null;
     }
     ctl.activity(now); // wakes from hidden (onShow) or rearms the countdown
   }
@@ -420,6 +427,7 @@ export function mountAmbientHud(opts) {
     },
     dispose() {
       disarm();
+      swallow = null;
       document.removeEventListener("pointerdown", onActivity, true);
       document.removeEventListener("pointermove", onActivity, true);
       document.removeEventListener("wheel", onActivity, true);
@@ -434,12 +442,12 @@ export function mountAmbientHud(opts) {
 
 /** Idle window resolution: explicit option > ?ambientIdle= URL param > default. */
 function resolveIdleMs(explicit) {
-  if (validIdleMs(explicit)) return clampIdleMs(explicit);
+  if (validIdleMs(explicit) && /** @type {number} */ (explicit) > 0) return clampIdleMs(/** @type {number} */ (explicit));
   try {
     const raw = new URLSearchParams(location.search).get("ambientIdle");
-    if (raw != null) {
+    if (raw != null && raw.trim() !== "") {
       const n = Number(raw);
-      if (Number.isFinite(n)) return clampIdleMs(n);
+      if (Number.isFinite(n) && n > 0) return clampIdleMs(n);
     }
   } catch { /* no location (node) — default */ }
   return undefined; // controller applies the default for undefined
