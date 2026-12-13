@@ -5036,7 +5036,7 @@ import { createStoryFollow } from './story-follow.js';
         weatherFx.update(dt, ts);
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
-        cityLife.update(dt, ts);
+        cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
         cyberRig.update(dt, ts);
@@ -5059,14 +5059,15 @@ import { createStoryFollow } from './story-follow.js';
           const ambBase = tune.ambI != null ? tune.ambI : curAtm.ambI;
           const sunBase = tune.sunI != null ? tune.sunI : curAtm.sunI;
           const fillBase = tune.fillI != null ? tune.fillI : curAtm.fillI;
-          ambient.intensity = ambBase * lightMul * (1 + 2.8 * f);
-          sun.intensity = sunBase * lightMul * (1 + 1.2 * f);
-          // EERIE: the district fill sags with the grid crush (fillMul < 1
-          // only when the registry sets an explicit lightMul).
-          if (fillMul !== 1) fillLight.intensity = fillBase * fillMul;
+          const gridDim = cityLife.lightDim();
+          const effLightMul = lightMul * gridDim;
+          ambient.intensity = ambBase * effLightMul * (1 + 2.8 * f);
+          sun.intensity = sunBase * effLightMul * (1 + 1.2 * f);
+          // EERIE / CYBER weather blackout: the district fill sags with the grid crush.
+          if (fillMul !== 1 || gridDim !== 1) fillLight.intensity = fillBase * fillMul * gridDim;
           // Carry fill rides the flash too: bolt strikes lift the far
           // (non-magenta) side along with the rest of the scene.
-          wetFill.intensity = wetFillI * lightMul * (1 + 1.6 * f);
+          wetFill.intensity = wetFillI * effLightMul * (1 + 1.6 * f);
           // Rare deep-crimson emergency wash (brokenCity): irregular timer,
           // fast exponential decay — a short strobe pulse, never rhythmic.
           // Dynamic whole-city atmospheric lighting for AURORA, FIREFLIES,

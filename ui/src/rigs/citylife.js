@@ -120,6 +120,43 @@ export function createCityLife(THREE, ctx) {
     });
     for (let i = 0; i < GCAR_N; i++) gcars.setColorAt(i, tmpColor.set(GCAR_COLORS[i % GCAR_COLORS.length]));
 
+    // Snow-buried car caps (worm#219): envelop ground & sky cars as SNOWSTORM deepens.
+    const carSnowMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9, emissive: 0xcbd5e1, emissiveIntensity: 0.22, roughness: 0.85, metalness: 0.02,
+    });
+    const gcarSnowMesh = new THREE.InstancedMesh(box, carSnowMat, GCAR_N);
+    const carSnowMesh = new THREE.InstancedMesh(box, carSnowMat, CAR_N);
+    gcarSnowMesh.frustumCulled = false;
+    carSnowMesh.frustumCulled = false;
+    gcarSnowMesh.count = 0;
+    carSnowMesh.count = 0;
+    scene.add(gcarSnowMesh, carSnowMesh);
+
+    // Grid icicles (worm#219): hanging ice spears along building/grid ledges during SNOW/SNOWSTORM.
+    const ICICLE_MAX = 180;
+    const icicleGeo = THREE.ConeGeometry ? new THREE.ConeGeometry(0.055, 0.38, 5) : box;
+    const icicleMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe, emissive: 0x60a5fa, emissiveIntensity: 0.18,
+      roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.85,
+    });
+    const icicleMesh = new THREE.InstancedMesh(icicleGeo, icicleMat, ICICLE_MAX);
+    icicleMesh.frustumCulled = false;
+    icicleMesh.count = 0;
+    scene.add(icicleMesh);
+
+    // Ripped-out grid utility poles (worm#219): hurled through the air by HURRICANE funnels.
+    const POLE_N = 16;
+    const poleGeo = THREE.CylinderGeometry ? new THREE.CylinderGeometry(0.045, 0.065, 1.85, 6) : box;
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72, metalness: 0.48 });
+    const poleTipMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
+    const hurrPoleMesh = new THREE.InstancedMesh(poleGeo, poleMat, POLE_N);
+    const hurrPoleTipMesh = new THREE.InstancedMesh(box, poleTipMat, POLE_N);
+    hurrPoleMesh.frustumCulled = false;
+    hurrPoleTipMesh.frustumCulled = false;
+    hurrPoleMesh.count = 0;
+    hurrPoleTipMesh.count = 0;
+    scene.add(hurrPoleMesh, hurrPoleTipMesh);
+
     const DRONE_POS = [[-13.5, 12.9, -19], [14.5, 7.9, -16], [-17, 6.4, 11.5]];
     const droneMats = [
       new THREE.MeshBasicMaterial({ color: "#f43f5e", fog: false }),
@@ -363,11 +400,66 @@ export function createCityLife(THREE, ctx) {
         cityHazards[i].m.emissiveIntensity *= bgrid.gain(L.hazardAt + i, ts);
       }
       // Static sign/lamp dead-ables (no per-frame writer): rewritten from
-      // base, restored one-shot below.
+      // base, restored one-shot below. At deep blizzard severity (>0.45),
+      // ~6% of dead-ables + hazards sputter on dim emergency battery.
+      const sev = bgrid.severity();
       for (let i = 0; i < cityDead.length; i++) {
         const d = cityDead[i];
-        d.m.emissiveIntensity = d.base * bgrid.gain(L.deadAt + i, ts);
+        let g = bgrid.gain(L.deadAt + i, ts);
+        if (sev > 0.45 && g <= 0.03 && (i % 16) === 0) {
+          const sput = ((ts * 0.017 + i * 19) | 0) & 7;
+          g = sput < 2 ? 0.28 : sput === 4 ? 0.14 : 0.02;
+        }
+        d.m.emissiveIntensity = d.base * g;
       }
+      if (sev > 0.45 && cityState.beaconMat) {
+        const bp = ((ts * 0.011) | 0) & 3;
+        cityState.beaconMat.emissiveIntensity = bp === 0 ? 0.35 : 0.04;
+      }
+    }
+
+    // Storm/Hurricane brownout flicker (worm#219): visible rolling brownouts
+    // across building windows, signs, and street lamps during STORM/HURRICANE.
+    let stormApplied = false;
+    function applyStormBrownout(ts) {
+      if (cityWindows.gen !== bgridGen) syncBlizzardLayout();
+      for (let mi = 0; mi < cityWindows.meshes.length; mi++) {
+        const e = cityWindows.meshes[mi];
+        const ic = e.mesh.instanceColor;
+        if (!ic) continue;
+        const arr = ic.array, base = e.base, n = e.count;
+        for (let i = 0; i < n; i++) {
+          const wave = Math.sin(ts * 0.0022 + i * 0.37 + mi * 1.9);
+          const sput = ((ts * 0.029 + i * 13) | 0) & 3;
+          const g = wave > 0.35 ? (sput === 0 ? 0.06 : sput === 1 ? 0.25 : 0.65) : (wave < -0.55 ? 0.04 : 0.92);
+          const j = i * 3;
+          arr[j] = base[j] * g;
+          arr[j + 1] = base[j + 1] * g;
+          arr[j + 2] = base[j + 2] * g;
+        }
+        ic.needsUpdate = true;
+      }
+      for (let i = 0; i < cityFlicker.length; i++) {
+        const q = ((ts * 0.023 + i * 17) | 0) & 3;
+        cityFlicker[i].m.emissiveIntensity *= q === 0 ? 0.05 : q === 1 ? 0.35 : 0.85;
+      }
+      for (let i = 0; i < cityDead.length; i++) {
+        const d = cityDead[i];
+        const q = ((ts * 0.019 + i * 23) | 0) & 3;
+        d.m.emissiveIntensity = d.base * (q === 0 ? 0.03 : q === 1 ? 0.22 : 0.65);
+      }
+      stormApplied = true;
+    }
+    function restoreStormBrownout() {
+      if (!stormApplied) return;
+      for (const e of cityWindows.meshes) {
+        const arr = e.mesh.instanceColor && e.mesh.instanceColor.array;
+        if (!arr) continue;
+        arr.set(e.base);
+        e.mesh.instanceColor.needsUpdate = true;
+      }
+      for (const d of cityDead) d.m.emissiveIntensity = d.base;
+      stormApplied = false;
     }
 
     // One-shot springback to the EXACT decor baseline (window colors +
@@ -537,6 +629,26 @@ export function createCityLife(THREE, ctx) {
       }
       const show = citySnow.cover > 0.02;
       mesh.count = show ? citySnow.caps.length : 0;
+      // Grid icicles along building/grid ledges during SNOW/SNOWSTORM.
+      if (citySnow.cover > 0.15 && citySnow.caps.length > 0) {
+        const caps = citySnow.caps;
+        const nIc = Math.min(ICICLE_MAX, caps.length * 2);
+        const icScale = Math.min(1.35, (citySnow.cover - 0.15) / 0.85 * 1.25);
+        for (let i = 0; i < nIc; i++) {
+          const c = caps[i % caps.length];
+          const side = (i & 1) ? 1 : -1;
+          const off = (((i * 37) % 10) / 10 - 0.5) * c.sx * 0.8;
+          dummy.position.set(c.x + off, c.y - 0.16 * icScale, c.z + side * c.sz * 0.48);
+          dummy.rotation.set(Math.PI, i * 0.7, 0);
+          dummy.scale.set(0.85 + (i % 3) * 0.2, icScale * (0.7 + (i % 4) * 0.2), 0.85 + (i % 3) * 0.2);
+          dummy.updateMatrix();
+          icicleMesh.setMatrixAt(i, dummy.matrix);
+        }
+        icicleMesh.count = nIc;
+        icicleMesh.instanceMatrix.needsUpdate = true;
+      } else {
+        icicleMesh.count = 0;
+      }
       // Exact-baseline springback: once fully melted, reset the material to
       // its build-time values so nothing leaks into the next snowfall.
       if (!show && target === 0 && citySnow.cover > 0) {
@@ -676,7 +788,7 @@ export function createCityLife(THREE, ctx) {
       eerieDead = dead;
     }
 
-    function updateCityLife(dt, ts) {
+    function updateCityLife(dt, ts, twisters) {
       // Sandbox (worm#61): the fixed-origin city life NEVER mounts — the
       // district streams per chunk inside the sand window (towers, decks,
       // steam plumes). Trains/cars/drones/peds pinned to origin coordinates
@@ -686,6 +798,8 @@ export function createCityLife(THREE, ctx) {
       const on = game.env.theme === "CYBER" && nearOrigin;
       const wEnv = WEATHER_REGISTRY[game.env.weather];
       const eerie = on && !!(wEnv && wEnv.brokenCity);
+      const isHurr = on && game.env.weather === "HURRICANE";
+      const isStorm = on && (game.env.weather === "STORM" || isHurr);
       // Blizzard grid clock (worm#219). Runs whenever the theme is CYBER
       // (both modes) so severity stays continuous across sandbox↔arena
       // toggles; writes only land in the arena pass below. EERIE owns the
@@ -724,6 +838,12 @@ export function createCityLife(THREE, ctx) {
       for (const d of drones) d.visible = on;
       if (!on) {
         if (derelictApplied) restoreDerelict();
+        if (stormApplied) restoreStormBrownout();
+        icicleMesh.count = 0;
+        gcarSnowMesh.count = 0;
+        carSnowMesh.count = 0;
+        hurrPoleMesh.count = 0;
+        hurrPoleTipMesh.count = 0;
         return;
       }
 
@@ -763,55 +883,136 @@ export function createCityLife(THREE, ctx) {
       }
 
       // Sky traffic: constant-speed lanes, wrapped at the span ends.
-      // EERIE: the few remaining hovercars hang abandoned — frozen matrices.
+      // HURRICANE: sky cars are picked up and hurled around tornado funnels!
+      const tSec = ts * 0.001;
+      const hasTw = isHurr && Array.isArray(twisters) && twisters.length > 0;
       if (!eerie) for (let i = 0; i < CAR_N; i++) {
         const st = carState[i], ln = CAR_LANES[st.lane];
-        st.s += ln.speed * ln.dir * dt;
-        if (st.s > ln.span) st.s = -ln.span;
-        if (st.s < -ln.span) st.s = ln.span;
-        const cy = ln.y + Math.sin(ts * 0.002 + i * 1.3) * 0.08;
-        const isX = ln.axis === "x";
-        dummy.rotation.set(0, 0, 0);
-        dummy.position.set(isX ? st.s : ln.off, cy, isX ? ln.off : st.s);
-        dummy.scale.set(isX ? 0.55 : 0.15, 0.15, isX ? 0.15 : 0.55);
-        dummy.updateMatrix();
-        cars.setMatrixAt(i, dummy.matrix);
-        // Detail rides the same lane state: canopy front-top, thruster tail,
-        // fin cap — offsets along the direction of travel.
-        const put = (off, dy, sx, sy, sz, mesh) => {
-          dummy.position.set(isX ? st.s + off * ln.dir : ln.off, cy + dy, isX ? ln.off : st.s + off * ln.dir);
-          dummy.scale.set(sx, sy, sz);
+        if (isHurr) {
+          const tw = hasTw ? twisters[i % twisters.length] : { x: (i % 2 ? -6 : 6), z: (i % 3 ? -5 : 5) };
+          const ang = tSec * (2.6 + (i % 4) * 0.35) + i * 1.7;
+          const rad = 1.8 + (i % 5) * 0.75;
+          const cy = 2.0 + ((tSec * 1.4 + i * 0.8) % 8.5);
+          const px = tw.x + Math.cos(ang) * rad;
+          const pz = tw.z + Math.sin(ang) * rad;
+          dummy.position.set(px, cy, pz);
+          dummy.rotation.set(tSec * 3.1 + i, tSec * 4.0 + i, tSec * 2.5);
+          dummy.scale.set(0.55, 0.15, 0.15);
           dummy.updateMatrix();
-          mesh.setMatrixAt(i, dummy.matrix);
-        };
-        put(0.09, 0.105, isX ? 0.2 : 0.13, 0.08, isX ? 0.13 : 0.2, canopies);
-        put(-0.31, -0.01, isX ? 0.09 : 0.13, 0.07, isX ? 0.13 : 0.09, thrusters);
-        put(-0.2, 0.1, isX ? 0.05 : 0.11, 0.12, isX ? 0.11 : 0.05, fins);
+          cars.setMatrixAt(i, dummy.matrix);
+          canopies.setMatrixAt(i, dummy.matrix);
+          thrusters.setMatrixAt(i, dummy.matrix);
+          fins.setMatrixAt(i, dummy.matrix);
+        } else {
+          st.s += ln.speed * ln.dir * dt;
+          if (st.s > ln.span) st.s = -ln.span;
+          if (st.s < -ln.span) st.s = ln.span;
+          const cy = ln.y + Math.sin(ts * 0.002 + i * 1.3) * 0.08;
+          const isX = ln.axis === "x";
+          dummy.rotation.set(0, 0, 0);
+          dummy.position.set(isX ? st.s : ln.off, cy, isX ? ln.off : st.s);
+          dummy.scale.set(isX ? 0.55 : 0.15, 0.15, isX ? 0.15 : 0.55);
+          dummy.updateMatrix();
+          cars.setMatrixAt(i, dummy.matrix);
+          if (citySnow.cover > 0.08) {
+            const sc = Math.min(1, citySnow.cover);
+            dummy.position.set(isX ? st.s : ln.off, cy + 0.08 * sc, isX ? ln.off : st.s);
+            dummy.scale.set((isX ? 0.66 : 0.24) * (0.6 + 0.4 * sc), 0.16 * sc, (isX ? 0.24 : 0.66) * (0.6 + 0.4 * sc));
+            dummy.updateMatrix();
+            carSnowMesh.setMatrixAt(i, dummy.matrix);
+          }
+          const put = (off, dy, sx, sy, sz, mesh) => {
+            dummy.position.set(isX ? st.s + off * ln.dir : ln.off, cy + dy, isX ? ln.off : st.s + off * ln.dir);
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            mesh.setMatrixAt(i, dummy.matrix);
+          };
+          put(0.09, 0.105, isX ? 0.2 : 0.13, 0.08, isX ? 0.13 : 0.2, canopies);
+          put(-0.31, -0.01, isX ? 0.09 : 0.13, 0.07, isX ? 0.13 : 0.09, thrusters);
+          put(-0.2, 0.1, isX ? 0.05 : 0.11, 0.12, isX ? 0.11 : 0.05, fins);
+        }
       }
+      carSnowMesh.count = (!eerie && !isHurr && citySnow.cover > 0.08) ? CAR_N : 0;
+      if (carSnowMesh.count) carSnowMesh.instanceMatrix.needsUpdate = true;
       cars.instanceMatrix.needsUpdate = true;
       canopies.instanceMatrix.needsUpdate = true;
       thrusters.instanceMatrix.needsUpdate = true;
       fins.instanceMatrix.needsUpdate = true;
 
-      // Ground traffic wraps at its lane bounds so cars stay on pavement.
-      // EERIE: streets emptied (count 0 above) — nothing to advance.
+      // Ground traffic wraps at its lane bounds.
+      // SNOWSTORM: cars stall in deep snow and get completely buried in snowdrifts.
+      // HURRICANE: ground cars are ripped off the roads and spun inside funnels.
+      const snowDrag = citySnow.cover > 0.08 ? Math.max(0.10, 1 - citySnow.cover * 0.90) : 1;
       if (!eerie) for (let i = 0; i < GCAR_N; i++) {
         const st = gcarState[i], ln = GCAR_LANES[st.lane];
-        st.s += ln.speed * ln.dir * dt;
-        if (st.s > ln.hi) st.s = ln.lo;
-        if (st.s < ln.lo) st.s = ln.hi;
-        dummy.rotation.set(0, 0, 0);
-        if (ln.axis === "x") {
-          dummy.position.set(st.s, ln.y, ln.off);
+        if (isHurr) {
+          const tw = hasTw ? twisters[i % twisters.length] : { x: (i % 2 ? -5 : 5), z: (i % 3 ? 4 : -4) };
+          const ang = tSec * (2.9 + (i % 3) * 0.45) + i * 1.3;
+          const rad = 1.4 + (i % 4) * 0.7;
+          const gy = 0.8 + ((tSec * 1.7 + i * 0.9) % 7.5);
+          dummy.position.set(tw.x + Math.cos(ang) * rad, gy, tw.z + Math.sin(ang) * rad);
+          dummy.rotation.set(tSec * 3.6 + i, tSec * 4.3 + i, tSec * 2.9);
           dummy.scale.set(0.62, 0.2, 0.3);
+          dummy.updateMatrix();
+          gcars.setMatrixAt(i, dummy.matrix);
         } else {
-          dummy.position.set(ln.off, ln.y, st.s);
-          dummy.scale.set(0.3, 0.2, 0.62);
+          st.s += ln.speed * ln.dir * dt * snowDrag;
+          if (st.s > ln.hi) st.s = ln.lo;
+          if (st.s < ln.lo) st.s = ln.hi;
+          dummy.rotation.set(0, 0, 0);
+          if (ln.axis === "x") {
+            dummy.position.set(st.s, ln.y, ln.off);
+            dummy.scale.set(0.62, 0.2, 0.3);
+          } else {
+            dummy.position.set(ln.off, ln.y, st.s);
+            dummy.scale.set(0.3, 0.2, 0.62);
+          }
+          dummy.updateMatrix();
+          gcars.setMatrixAt(i, dummy.matrix);
+          if (citySnow.cover > 0.08) {
+            const sc = Math.min(1, citySnow.cover);
+            const sx = (ln.axis === "x" ? 0.62 : 0.30) + 0.16 * sc;
+            const sz = (ln.axis === "x" ? 0.30 : 0.62) + 0.16 * sc;
+            const sy = 0.12 + 0.20 * sc;
+            dummy.position.set(ln.axis === "x" ? st.s : ln.off, ln.y + 0.06 * sc, ln.axis === "x" ? ln.off : st.s);
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            gcarSnowMesh.setMatrixAt(i, dummy.matrix);
+          }
         }
-        dummy.updateMatrix();
-        gcars.setMatrixAt(i, dummy.matrix);
       }
+      gcarSnowMesh.count = (!eerie && !isHurr && citySnow.cover > 0.08) ? GCAR_N : 0;
+      if (gcarSnowMesh.count) gcarSnowMesh.instanceMatrix.needsUpdate = true;
       gcars.instanceMatrix.needsUpdate = true;
+
+      // Hurricane ripped-out flying grid poles with sparking insulator tips.
+      if (isHurr && !eerie) {
+        for (let i = 0; i < POLE_N; i++) {
+          const tw = hasTw ? twisters[i % twisters.length] : { x: (i % 2 ? -6 : 6), z: (i % 3 ? -5 : 5) };
+          const ang = tSec * (2.4 + (i % 4) * 0.38) + i * 2.1;
+          const rad = 1.6 + (i % 5) * 0.85;
+          const py = 1.6 + ((tSec * 1.5 + i * 1.1) % 9.5);
+          const px = tw.x + Math.cos(ang) * rad;
+          const pz = tw.z + Math.sin(ang) * rad;
+          const rx = tSec * 2.8 + i, ry = tSec * 3.5 + i, rz = tSec * 2.2;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(rx, ry, rz);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          hurrPoleMesh.setMatrixAt(i, dummy.matrix);
+          dummy.position.set(px + Math.sin(rz) * 0.85, py + Math.cos(rx) * 0.85, pz);
+          dummy.scale.set(0.14, 0.14, 0.14);
+          dummy.updateMatrix();
+          hurrPoleTipMesh.setMatrixAt(i, dummy.matrix);
+        }
+        hurrPoleMesh.count = POLE_N;
+        hurrPoleTipMesh.count = POLE_N;
+        hurrPoleMesh.instanceMatrix.needsUpdate = true;
+        hurrPoleTipMesh.instanceMatrix.needsUpdate = true;
+      } else {
+        hurrPoleMesh.count = 0;
+        hurrPoleTipMesh.count = 0;
+      }
 
       // Hover drones: gentle bob + occasional blink-off. EERIE: hanging
       // motionless like they're watching the arena, then twitching/spasming
@@ -875,10 +1076,16 @@ export function createCityLife(THREE, ctx) {
       // the recovery ramp finishes (clock idle, nothing pending), the
       // baseline springs back in one shot — provably exact.
       if (blizzardPending) {
+        if (stormApplied) restoreStormBrownout();
         applyBlizzardGrid(ts);
         blizzardApplied = true;
-      } else if (blizzardApplied) {
-        restoreBlizzardBaseline();
+      } else {
+        if (blizzardApplied) restoreBlizzardBaseline();
+        if (isStorm && !eerie) {
+          applyStormBrownout(ts);
+        } else if (stormApplied) {
+          restoreStormBrownout();
+        }
       }
 
       // Town snow accumulation rides the same CYBER gate + springback rules.
@@ -980,12 +1187,20 @@ export function createCityLife(THREE, ctx) {
     };
   }
 
+  function lightDim() {
+    if (game.env.theme !== "CYBER") return 1;
+    if (bgrid.active()) return 1 - 0.54 * bgrid.severity();
+    if (game.env.weather === "HURRICANE" || game.env.weather === "STORM") return 0.78;
+    return 1;
+  }
+
   return {
     update: updateCityLife,
     debug,
+    lightDim,
     trains: [trainA, trainB],   // monorail cars (issue #62 transit-cue proximity)
     mats: [trainMatCY, trainMatPK, trailMatCY, trailMatPK, trainBodyMat, trainWinMat,
       trainRoofMat, trainDarkMat, trainHeadMat, carMat, canopyMat, thrusterMat,
-      gcarMat, pedMat, pedHeadMat, sparkMat, ...droneMats],
+      gcarMat, carSnowMat, icicleMat, poleMat, poleTipMat, pedMat, pedHeadMat, sparkMat, ...droneMats],
   };
 }
