@@ -24,6 +24,7 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.j
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
 import { collectSignatureCandidates } from './signature-shots.js';
+import { createStoryFollow } from './story-follow.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -3653,6 +3654,100 @@ import { collectSignatureCandidates } from './signature-shots.js';
       const reducedMql = typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
+      // Event-motivated follow (worm#125, A6): a bounded, expiring,
+      // deduplicated story queue in front of the shot planner. Live events
+      // (resident milestones, weather fronts) are PUSHED in from the game.js
+      // seams — nothing here polls and no timer is spawned. A granted story
+      // becomes a `storyEpisode`: its subject joins the candidate pool only
+      // while the episode is live, and the planner's `motivation` input lets
+      // that subject take the NEXT selection event — the in-flight shot is
+      // never interrupted, and with nothing live the quiet wides keep the
+      // schedule untouched. World identity (seed|theme|sandbox) fences every
+      // grant; liveness (cast membership, streamed window, front activity)
+      // is re-checked per frame from live render state.
+      const storyFollow = createStoryFollow();
+      /**
+       * @typedef {Object} StoryEpisode
+       * @property {string} subjectId planner candidate id of the motivated subject
+       * @property {string} kind "resident" | "weather"
+       * @property {number | null} residentId
+       * @property {string | null} weather
+       * @property {number} ax anchor cell x (grid space, from the offer)
+       * @property {number} ay anchor cell y
+       * @property {string} worldKey world identity at grant time
+       * @property {number} grantedAt performance.now() at grant
+       * @property {boolean} applied true once the planner's selection resolved to the subject
+       */
+      /** @type {StoryEpisode | null} */
+      let storyEpisode = null;
+      // Episode bound: the worst-case wait to the next selection boundary is
+      // hold+arc+quiet+arc ≈ 34 s; 40 s covers it with margin so an
+      // un-filmed story can never linger.
+      const STORY_EPISODE_MS = 40_000;
+      function storyWorldKey() {
+        return `${game.seed}|${game.env.theme}|${game.sandbox === true ? 1 : 0}`;
+      }
+      /** Streamed-window gate (sandbox only): never frame unloaded chunks. */
+      function storyInWindow(gx, gy) {
+        if (!Number.isFinite(gx) || !Number.isFinite(gy)) return false;
+        if (sandOX === 1e9 || sandOY === 1e9) return false; // nothing loaded yet
+        return Math.abs(gx - sandOX) <= SAND_HALF && Math.abs(gy - sandOY) <= SAND_HALF;
+      }
+      function storyResident(id) {
+        const cast = game.sandbox && game.residents && game.residents.residents;
+        if (!Array.isArray(cast)) return null;
+        for (const r of cast) if (r && r.id === id) return r;
+        return null;
+      }
+      function storyFrontWeather() {
+        const d = game.director;
+        if (!d || typeof d.snapshot !== "function") return null;
+        const f = d.snapshot().activeFront;
+        return f && typeof f.weather === "string" ? f.weather : null;
+      }
+      /** Is the episode's subject still live (and filmable) right now? */
+      function storySubjectLive(ep) {
+        if (!game.sandbox) return false; // residents and fronts are sandbox-only
+        if (ep.kind === "resident") {
+          const r = storyResident(ep.residentId);
+          return !!r && storyInWindow(r.pos.x, r.pos.y);
+        }
+        if (ep.kind === "weather") {
+          return storyFrontWeather() === ep.weather && storyInWindow(ep.ax, ep.ay);
+        }
+        return false;
+      }
+      /** Live subject ids for the motivation context (bounded: cast + ≤1 front). */
+      function storySubjects() {
+        const out = [];
+        if (!game.sandbox) return out;
+        const cast = game.residents && game.residents.residents;
+        if (Array.isArray(cast)) {
+          for (const r of cast) {
+            if (r && Number.isFinite(r.id) && storyInWindow(r.pos.x, r.pos.y)) {
+              out.push(`story:resident:${r.id}`);
+            }
+          }
+        }
+        const fw = storyFrontWeather();
+        // The front's anchor window check happens at grant time (the anchor
+        // rides the queued entry); front activity is the liveness signal here.
+        if (fw) out.push(`story:weather:${fw}`);
+        return out;
+      }
+      /** Planner candidate for a live story episode (frozen value copy). */
+      function storyCandidate(ep) {
+        if (ep.kind === "resident") {
+          const r = storyResident(ep.residentId);
+          if (!r) return null;
+          return Object.freeze({ id: ep.subjectId, x: r.pos.x - cx, y: 0.4, z: r.pos.y - cz });
+        }
+        if (ep.kind === "weather" && Number.isFinite(ep.ax) && Number.isFinite(ep.ay)) {
+          return Object.freeze({ id: ep.subjectId, x: ep.ax - cx, y: 0.4, z: ep.ay - cz });
+        }
+        return null;
+      }
+
       // Observe candidates (worm#122): the worm head plus one LOCAL wide
       // anchor, re-collected from live render state every frame — the
       // cinematic reads the simulation, never writes it, and a rebuilt
@@ -5111,6 +5206,8 @@ import { collectSignatureCandidates } from './signature-shots.js';
           observeSession.exit(performance.now());
           // worm#122: display-space cam.dist must not leak into Free Cam.
           restorePreObservePose();
+          // worm#125 (A6): the session ended — its story episode ends with it.
+          storyEpisode = null;
         }
         if (camOwnerNow === CAMERA_OWNER.FOCUS) {
           const ff = camOwner.focus;
@@ -5146,18 +5243,81 @@ import { collectSignatureCandidates } from './signature-shots.js';
           // verbatim — no lerp between command and camera, which keeps the
           // planner's takeover feedback exact. The session is pure; candidates
           // come from live render state and the simulation is never touched.
+          //
+          // worm#125 (A6): event-motivated follow rides on top. An invalid
+          // episode (world change, deadline, lost liveness, reduced motion)
+          // refunds an un-applied grant and clears; a pending story is
+          // granted only while motion is full and its subject is live, and
+          // only then does its subject join the candidate pool and the
+          // planner's motivation input. Invalidation mid-episode falls
+          // through the planner's bounded reframe/fallback — never a cut.
+          const storyNow = performance.now();
+          const storyWk = storyWorldKey();
+          const storyMotion = !(reducedMql && reducedMql.matches);
+          if (storyEpisode && (storyEpisode.worldKey !== storyWk
+            || !storyMotion
+            || storyNow - storyEpisode.grantedAt > STORY_EPISODE_MS
+            || !storySubjectLive(storyEpisode))) {
+            if (!storyEpisode.applied) storyFollow.release(storyNow);
+            storyEpisode = null;
+          }
+          if (!storyEpisode && storyFollow.pending > 0 && storyMotion) {
+            const grant = storyFollow.motivation(storyNow, { worldKey: storyWk, subjects: storySubjects() });
+            if (grant) {
+              let filmable = false;
+              if (grant.kind === "resident") {
+                const r = storyResident(grant.residentId);
+                filmable = !!r && storyInWindow(r.pos.x, r.pos.y);
+              } else if (grant.kind === "weather") {
+                filmable = storyFrontWeather() === grant.weather && storyInWindow(grant.x, grant.y);
+              }
+              if (filmable) {
+                storyEpisode = {
+                  subjectId: grant.id,
+                  kind: grant.kind,
+                  residentId: grant.residentId ?? null,
+                  weather: grant.weather ?? null,
+                  ax: grant.x,
+                  ay: grant.y,
+                  worldKey: storyWk,
+                  grantedAt: storyNow,
+                  applied: false,
+                };
+              } else {
+                // Off-window or no-longer-live: refund the grant so an
+                // un-filmable story cannot eat the motivation budget.
+                storyFollow.release(storyNow);
+              }
+            }
+          }
+          const storyCands = observeCandidates();
+          if (storyEpisode && storyMotion) {
+            const sc = storyCandidate(storyEpisode);
+            if (sc) storyCands.push(sc);
+          }
           const shot = observeSession.frame({
             t: ts / 1000,
             aspect: camera.aspect,
             motion: reducedMql && reducedMql.matches ? MOTION.REDUCED : MOTION.FULL,
             pose: { azimuth: cam.az, elevation: cam.el, distance: cam.dist, target: cam.target },
-            candidates: observeCandidates(),
+            candidates: storyCands,
+            motivation: storyEpisode && storyMotion ? { id: storyEpisode.subjectId } : null,
           });
           if (shot) {
             cam.az = shot.azimuth;
             cam.el = shot.elevation;   // planner-bounded to [CAM_EL_MIN, CAM_EL_MAX]
             cam.dist = shot.distance;  // planner-bounded to [distMin, finalDistMax]
             cam.target.set(shot.target.x, shot.target.y, shot.target.z);
+            // worm#125 (A6): episode lifecycle — the story is "told" once the
+            // planner's selection resolves to its subject, and done once the
+            // schedule moves on to the next subject.
+            if (storyEpisode) {
+              if (!storyEpisode.applied) {
+                if (shot.targetId === storyEpisode.subjectId) storyEpisode.applied = true;
+              } else if (shot.targetId !== storyEpisode.subjectId) {
+                storyEpisode = null;
+              }
+            }
           }
         }
         // Free-roam pan: shift the target along the camera's screen plane.
@@ -5273,6 +5433,9 @@ import { collectSignatureCandidates } from './signature-shots.js';
             // worm#122: hand the previous framing back (the planner may have
             // pulled out to its wide cap); head-follow re-aims the target.
             restorePreObservePose();
+            // worm#125 (A6): the session ended — its story episode ends with
+            // it (grants keep their cooldown pacing; re-entry stays paced).
+            storyEpisode = null;
           }
           return observeSession.active;
         },
@@ -5309,6 +5472,39 @@ import { collectSignatureCandidates } from './signature-shots.js';
             candidates: lastSigCandidates,
           });
         },
+        // worm#125 (A6): push seam — game.js offers live resident milestones
+        // and weather fronts here (push-only: no polling, no new timers, and
+        // nothing is ever created or moved to get footage). The renderer
+        // stamps the current world identity; story-follow validates the event
+        // (kind, located anchor, fresh timestamp, dedup) and queues it.
+        // Returns true when the event was queued. Null-safe before renderer
+        // init or outside 3D mode.
+        storyEvent(evt) {
+          const ev = evt && typeof evt === "object" ? evt : {};
+          const wk = storyWorldKey();
+          return storyFollow.offer({
+            ...ev,
+            worldKey: typeof ev.worldKey === "string" && ev.worldKey.length > 0 ? ev.worldKey : wk,
+          }, performance.now());
+        },
+        // worm#125 (A6): clear stories — world switch, replay seek, theme hop.
+        // Queue, dedup memory and the live episode all go; a rewind never
+        // carries stories from the run it left.
+        storyClear(reason) {
+          storyFollow.clear(performance.now(), String(reason || "clear"));
+          storyEpisode = null;
+          return true;
+        },
+        // worm#125 (A6) probe: story queue + live episode + world identity —
+        // frozen plain data for the headless acceptance harness and dev tools.
+        storyDebug() {
+          return Object.freeze({
+            active: observeSession.snapshot().active,
+            worldKey: storyWorldKey(),
+            episode: storyEpisode ? Object.freeze({ ...storyEpisode }) : null,
+            queue: storyFollow.snapshot(),
+          });
+        },
         // worm#120: synchronous theme-hop hook. applyWorld() calls this the
         // moment the theme changes so a live feed focus drops immediately —
         // not deferred to the next render frame, and never missed by a
@@ -5320,6 +5516,12 @@ import { collectSignatureCandidates } from './signature-shots.js';
           camOwner.themeHop(performance.now());
           // worm#122: trace the world change for the observe probe.
           observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
+          // worm#125 (A6): the world's identity changed — stories from the
+          // old world (queue, dedup memory, live episode) clear synchronously,
+          // not a frame later. The per-frame worldKey check is the backstop
+          // for changes that bypass this hook.
+          storyFollow.clear(performance.now(), "theme-hop");
+          storyEpisode = null;
         },
         // Living World Feed (worm#109): click-to-focus camera jump — pans the
         // view to a world cell for ~`ms` milliseconds, then head-follow

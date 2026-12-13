@@ -1378,6 +1378,15 @@ window.__ecoState = () => ({
 // species/brains, home slots, routine states, moods, milestone counters.
 window.__residents = () => residentSummary(game.residents);
 
+// Event-motivated camera follow (worm#125, A6): inject a live story event
+// through the SAME push seam the sim uses (headless acceptance: duplicate
+// events, bursts, a disappearing resident, an off-window storm), read the
+// bounded queue + episode state, and clear on demand. All null-safe outside
+// 3D mode / before renderer init.
+window.__storyOffer = (evt) => (voxel3D && voxel3D.storyEvent ? voxel3D.storyEvent(evt) : false);
+window.__storyDebug = () => (voxel3D && voxel3D.storyDebug ? voxel3D.storyDebug() : null);
+window.__storyClear = (reason) => (voxel3D && voxel3D.storyClear ? voxel3D.storyClear(reason) : false);
+
 // ---- Timeline Scrubber + Observe spectator (worm#68 / worm#122) -----------
 // The scrubber rewinds this run's replay log — a deterministic re-simulation
 // from the seed + recorded headings, so every Tick N reproduces exactly. The
@@ -1403,6 +1412,10 @@ function mountTimelineUI() {
   const scrubber = createScrubber(game, {
     // Snap the 3D camera/segments so a scrub jump doesn't lerp across worlds.
     onRender: () => { if (rendererMode === "3d" && voxel3D && voxel3D.snapSegments) voxel3D.snapSegments(); },
+    // worm#125 (A6): a replay seek rewinds the world — event-motivated camera
+    // stories from the run being reviewed must not motivate shots in it. Clear
+    // on every seek (scrub steps + the return to live).
+    onSeek: () => { if (rendererMode === "3d" && voxel3D && voxel3D.storyClear) voxel3D.storyClear("replay-seek"); },
   });
   scrubberUI = mountScrubberUI(scrubber, game);
   const spectator = createSpectator(game, {

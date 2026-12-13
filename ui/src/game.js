@@ -489,6 +489,19 @@ function appendResidentMilestones(milestones) {
       milestone: m.milestone,
       detail: m.detail,
     }, { seed: game.sandbox ? game.seed : null }));
+    // worm#125 (A6): a resident's life milestone is live news — offer it (with
+    // its located anchor) to the camera's story queue. The renderer decides
+    // whether the resident is filmable (in cast + inside the streamed window)
+    // when it grants; this seam only forwards what already happened.
+    storyOffer({
+      kind: "resident",
+      residentId: m.residentId,
+      name: m.name,
+      archetype: m.archetype,
+      milestone: m.milestone,
+      x: m.x,
+      y: m.y,
+    });
   }
 }
 
@@ -605,6 +618,16 @@ function forceDream(id) {
 // toast need syncing here. Spatial proposals (CONSTRUCT/REPAIR/MATURATION)
 // announce themselves with a toast and a 3D particle/ripple burst right at the
 // affected slot so the player actually sees the world evolve.
+
+// worm#125 (A6): push a live event to the camera's event-motivated follow
+// queue (renderer-owned; push-only — no polling, no new sim timers). The
+// renderer stamps world identity and validates the event; outside 3D mode or
+// before renderer init this is a no-op. Never the reverse: nothing here
+// creates or moves a resident or a storm to get footage.
+function storyOffer(evt) {
+  if (rendererMode === "3d" && voxel3D && voxel3D.storyEvent) voxel3D.storyEvent(evt);
+}
+
 function applyDirectorProposal(p) {
   if (!p) return;
   if (p.lane === "WEATHER_FRONT") {
@@ -612,6 +635,16 @@ function applyDirectorProposal(p) {
     const pill = document.getElementById("pill-weather");
     if (pill) pill.textContent = p.weather;
     showToast(`World Director — ${String(p.weather).toLowerCase()} front rolls in`);
+    // worm#125 (A6): the front is live news — offer it (with its focus
+    // anchor) to the camera's story queue. The renderer decides whether the
+    // front is filmable (active + inside the streamed window) when it grants.
+    storyOffer({
+      kind: "weather",
+      weather: p.weather,
+      peak: p.peak === true,
+      x: p.x,
+      y: p.y,
+    });
     return;
   }
   const S = (game.arch && game.arch.slot) || 4;

@@ -59,6 +59,12 @@ interface Window {
   __ecoState?: () => any;
   // Named NPC Residents (worm#110): cast snapshot probe.
   __residents?: () => any;
+  // Event-motivated camera follow (worm#125, A6): inject a live story event
+  // through the renderer's push seam, read the bounded queue + episode state,
+  // clear on demand (world switch / replay seek).
+  __storyOffer?: (evt: Record<string, any>) => any;
+  __storyDebug?: () => any;
+  __storyClear?: (reason?: string) => any;
   // Server World bridge (worm#111): Living World sync state probe + forced
   // sync (returns the sync promise).
   __serverWorld?: () => any;
