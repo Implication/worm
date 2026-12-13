@@ -4109,6 +4109,139 @@ mod tests {
         assert_eq!(lm.stage_work, 0, "the interval was charged to the repair");
     }
 
+    /// worm#180 (H6) — the server-side half of the departure/return proof:
+    /// a departure that outlasts the catch-up cap returns to a world charged
+    /// EXACTLY the clamped elapsed (identical to a warm path through the same
+    /// ticks), the injected peak front is captured once as the bounded
+    /// repair, and a later restart plus a second cold viewer neither
+    /// re-charge nor re-record anything. The front is explicit simulated
+    /// input (the reducer's documented front path, injected at the director
+    /// seam) — this test never claims naturally observed weather.
+    #[test]
+    fn departure_beyond_the_cap_charges_exactly_and_replays_nothing() {
+        // Genesis + a short warm-up so the project has real elapsed history.
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        // No director proposals inside the window: the injected front is the
+        // only weather the reducer sees.
+        w.living.director.next_at = u64::MAX / 2;
+        w.advance_to(100 * TICK_MS);
+        let departed = w.living.landmark.clone().expect("landmark active");
+        assert_eq!(departed.site.site_id, "cyber:1337");
+        assert_eq!(departed.phase, landmark::Phase::Working);
+        assert_eq!(departed.stage_work, 20, "100 ticks = 5_200 ms = 20 units");
+
+        // Injected STORM front spanning the whole return window (a peak
+        // front opens the one bounded repair; the front outlives the
+        // clamped catch-up, so the window is front-covered end to end).
+        w.living.director.front = Some(Front {
+            weather: "STORM".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: w.living.director.clock,
+            ends_at: w.living.director.clock + 2_000,
+        });
+        // The route refreshes the wall anchor at every checkpoint save.
+        w.wall_ms = 1_000 + 100 * TICK_MS;
+        let cp = w.to_checkpoint().unwrap();
+
+        // --- Departure: downtime 3x the cap. Return: clamped, logged. ---
+        let downtime = 3 * MAX_CATCHUP_TICKS * TICK_MS;
+        let mut ret = World::from_checkpoint(&cp).unwrap();
+        let caught = ret.recover(999_999, w.wall_ms + downtime);
+        assert_eq!(caught, MAX_CATCHUP_TICKS, "a return beyond the cap clamps");
+        assert!(ret.chronicle.iter().any(|e| e.kind == "recovered"));
+
+        // The injected front was captured exactly once: the peak overlap
+        // opened the bounded repair and charged it instead of stage work —
+        // still in flight (a 360-unit repair cannot finish inside one
+        // clamped window). The frozen stage work is never erased.
+        let lm = ret.living.landmark.as_ref().expect("landmark active");
+        assert_eq!(lm.phase, landmark::Phase::Repairing);
+        let repair = lm.repair.as_ref().expect("peak front opened a repair");
+        assert_eq!(repair.weather, landmark::FrontWeather::Storm);
+        assert!(repair.work > 0 && repair.work < 360, "repair in flight, bounded");
+        assert_eq!(lm.stage_work, departed.stage_work, "stage work frozen, never erased");
+        // Identity preserved: same site, no regenesis, no irreversible bump.
+        assert_eq!(lm.site, departed.site);
+        assert_eq!(lm.pieces, departed.pieces);
+        assert_eq!(lm.revision, departed.revision);
+        assert!(lm.last_change.is_none(), "a repair opening is not a transition");
+        assert!(lm.recent_outcomes.is_empty(), "no actor for a front charge");
+
+        // --- Exact charge across the cap: the warm path through the same
+        // clamped ticks converges on the identical Living World — no double
+        // charge at the clamp boundary, no missed charge, the front observed
+        // identically on both paths. ---
+        let mut warm = World::from_checkpoint(&cp).unwrap();
+        // Mirror the instance that never left: it holds the pre-departure
+        // anchor (last_tick_ms is runtime-only, serde-skipped by design) and
+        // lazily ticks the same window a cold return charges.
+        warm.last_tick_ms = 100 * TICK_MS;
+        warm.advance_to(100 * TICK_MS + MAX_CATCHUP_TICKS * TICK_MS);
+        assert_eq!(
+            serde_json::to_value(&warm.living).unwrap(),
+            serde_json::to_value(&ret.living).unwrap(),
+            "cold recover and warm advance must charge identically across the cap",
+        );
+
+        // --- Restart after the return: checkpoint, cold reload ("new
+        // process"), 10 s of downtime (below the cap → full catch-up, but
+        // logged as a real restart). The resumed world equals a warm run
+        // through the same ticks: the restart neither re-charges elapsed
+        // already charged nor re-records anything. ---
+        let restart_downtime_ms = 10_000;
+        let cp2 = ret.to_checkpoint().unwrap();
+        let mut re = World::from_checkpoint(&cp2).unwrap();
+        let caught2 = re.recover(888_888, ret.wall_ms + restart_downtime_ms);
+        assert_eq!(caught2, restart_downtime_ms / TICK_MS);
+        assert!(re.chronicle.iter().any(|e| e.kind == "recovered"));
+        let mut warm2 = World::from_checkpoint(&cp2).unwrap();
+        // Same mirror: the uninterrupted instance holds the return-point
+        // anchor and lazily ticks the restart window.
+        warm2.last_tick_ms = 999_999;
+        warm2.advance_to(999_999 + (restart_downtime_ms / TICK_MS) * TICK_MS);
+        assert_eq!(
+            serde_json::to_value(&warm2.living).unwrap(),
+            serde_json::to_value(&re.living).unwrap(),
+            "a restart must resume exactly where the uninterrupted run is",
+        );
+        // The repair keeps charging from its persisted work — never
+        // re-charged from zero, never stranded.
+        let lm2 = re.living.landmark.as_ref().expect("landmark active");
+        assert_eq!(lm2.phase, landmark::Phase::Repairing);
+        let repair2 = lm2.repair.as_ref().expect("repair still in flight");
+        assert!(repair2.work > repair.work, "repair resumed from persisted work");
+        assert!(repair2.work < 360);
+        assert!(lm2.recent_outcomes.is_empty(), "the restart re-recorded nothing");
+
+        // --- Second viewer: a second cold load of the SAME checkpoint,
+        // charged the SAME downtime, converges on the identical state —
+        // progress comes from elapsed time, never from reader count. ---
+        let mut viewer = World::from_checkpoint(&cp2).unwrap();
+        let caught3 = viewer.recover(777_777, ret.wall_ms + restart_downtime_ms);
+        assert_eq!(caught3, restart_downtime_ms / TICK_MS);
+        assert_eq!(
+            serde_json::to_value(&viewer.living).unwrap(),
+            serde_json::to_value(&re.living).unwrap(),
+            "a second cold viewer converges on the same state",
+        );
+        let before_reads = re.living.landmark.clone();
+        assert_eq!(re.advance_to(re.last_tick_ms), 0, "a same-time read advances nothing");
+        assert_eq!(re.living.landmark, before_reads);
+
+        // --- Seed separation: a different seed is a different world. Its
+        // site identity differs and it evolves on its OWN elapsed only —
+        // nothing in the departure/return/restart window above touches it. ---
+        let mut other = World::new("CYBER", 1338, 0, 1_000);
+        other.living.director.next_at = u64::MAX / 2;
+        other.advance_to(100 * TICK_MS);
+        let oth = other.living.landmark.as_ref().expect("landmark active");
+        assert_eq!(oth.site.site_id, "cyber:1338");
+        assert_ne!(oth.site.site_id, departed.site.site_id);
+        assert_eq!(oth.stage_work, 20, "the other seed charged only its own elapsed");
+        assert_eq!(oth.revision, 0);
+        assert!(oth.recent_outcomes.is_empty());
+    }
+
     /// worm#177 acceptance: snapshot examples for I3/I4. The consolidated
     /// weather→work impact (affected bay / reason / phase / repair seam), the
     /// bounded prep step, the named-bay vocabulary and the renewed module are
