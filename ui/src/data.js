@@ -52,9 +52,12 @@ const THEME_REGISTRY = {
     // with drifting sakura petals riding along.
     weatherHint: "RAIN",
     // Feature-flagged weather roster: gates off cyber/apocalyptic weathers
-    // (EERIE, METEORS, AURORA, EMBERFALL, LAVARAIN, ASHFALL, HURRICANE) that
-    // bleed cyberpunk cyan/magenta or don't belong in a contemplative garden.
-    weatherSupport: ["RAIN", "PETALS", "CLEAR", "FOG", "WETFOG", "STORM", "SNOW", "SNOWSTORM", "FIREFLIES"],
+    // (EERIE, AURORA, EMBERFALL, LAVARAIN, ASHFALL, HURRICANE) that bleed
+    // cyberpunk cyan/magenta or don't belong in a contemplative garden.
+    // worm#220: METEORS joins the roster as a theme-native jade meteor event —
+    // its green/emerald styling rides weatherOverrides + meteorStyle() below,
+    // never CYBER's neon or VOLCANO's molten red.
+    weatherSupport: ["RAIN", "PETALS", "CLEAR", "FOG", "WETFOG", "STORM", "SNOW", "SNOWSTORM", "FIREFLIES", "METEORS"],
     // Theme-scoped weather lighting/fog overrides so shared weathers keep
     // authentic Japanese-garden color harmony instead of CYBER neon tints.
     weatherOverrides: {
@@ -64,6 +67,10 @@ const THEME_REGISTRY = {
       WETFOG:    { fogColor: "#1a2824", colorBlend: 0.58, lightTint: "#bfd2cb", lightBlend: 0.38, fillTint: "#f5b041", fillBlend: 0.30, lightMul: 0.74, decorFog: true },
       SNOW:      { fogColor: "#1a2530", colorBlend: 0.48, lightTint: "#e8f2fc", lightBlend: 0.52, fillTint: "#f5b041", fillBlend: 0.22, lightMul: 1.15 },
       SNOWSTORM: { fogColor: "#1d2936", colorBlend: 0.62, lightTint: "#eef6ff", lightBlend: 0.68, fillTint: "#dbeafe", fillBlend: 0.45, lightMul: 1.12 },
+      // worm#220 theme-native jade meteor night: deep moss-green murk with an
+      // emerald key light and jade fill — the meteor reads as a green celestial
+      // event inside the garden, not CYBER neon or VOLCANO molten.
+      METEORS:   { fogColor: "#0f1e17", colorBlend: 0.5, lightTint: "#bdf5d8", lightBlend: 0.44, fillTint: "#34d399", fillBlend: 0.52, lightMul: 0.8, rainColor: "#6ee7b7", sheenKey: "gardenMeteor" },
       PETALS:    { fogColor: "#241d22", colorBlend: 0.24, lightTint: "#fff0f4", lightBlend: 0.32, fillTint: "#f9a8d4", fillBlend: 0.35, lightMul: 1.08, capColor: "#fbcfe8", capEmissive: "#f9a8d4", capEmissiveI: 0.14, sheenKey: "gardenPetals" },
       FIREFLIES: { fogColor: "#0f1a16", colorBlend: 0.55, lightTint: "#8fb89e", lightBlend: 0.32, fillTint: "#fbbf24", fillBlend: 0.58, lightMul: 0.62, rainColor: "#fde68a", sheenKey: "gardenFireflies" },
       CLEAR:     { fogColor: "#1b2922", colorBlend: 0.18, lightTint: "#fff2d6", lightBlend: 0.22, fillTint: "#f5b041", fillBlend: 0.35, lightMul: 1.08 },
@@ -487,6 +494,83 @@ const WEATHER_REGISTRY = {
   ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8, residue: "ash", splash: true },
 };
 
+// Theme-native meteor styling (worm#220). The METEORS spectacle (weatherfx.js
+// rock/holo/rings/trails + renderer.js meteorLoom lighting) resolves its
+// palette through this table instead of a CYBER-vs-rest branch, so each theme
+// owns a meteor identity that cannot bleed:
+//   CYBER   — neon cyan/magenta holographic containment (the pre-#220 look)
+//   GARDEN  — emerald/jade celestial event (green cores, jade trails,
+//             mint impact flashes; harmonizes with the garden's #56a082 body)
+//   DEFAULT — molten orange/red re-entry (VOLCANO + every unstyled theme)
+// Colors are numbers for THREE.Color.set(); flash/spark/sheet are hex strings
+// (sparkBurst / flash tint take strings). Field semantics:
+//   rockEmissive/rockEmissiveI/rock — giant rock ball material
+//   holoA/holoB                     — holo shell lerp pair (equal ⇒ solid)
+//   shell                           — outer projection shell
+//   rings[4]/ringInnerMul           — scan-ring colors + inner-ring dim
+//   trailCore/trailA/trailB         — falling-rock trail (seg0 core, seg1/2)
+//   trailParity                     — swap A/B per meteor index (neon/jade shimmer)
+//   trailBase/trailStep             — per-segment fade profile
+//   bowA/bowB/bowLerp/bowMul      — re-entry bow glow (lerped toward white)
+//   wakeA/wakeB/wakeMul             — trailing re-entry wake
+//   sparkA/sparkB                   — landing spark colors (hex strings)
+//   flash                           — screen flash tint (hex string)
+//   sheet                           — cloud sheet color (hex string)
+//   loom*                           — renderer meteorLoom sky lighting
+const METEOR_STYLES = Object.freeze({
+  CYBER: Object.freeze({
+    id: "cyber-neon",
+    rockEmissive: 0x1e1938, rockEmissiveI: 0.30, rock: 0x36364a,
+    holoA: 0x22d3ee, holoB: 0xec4899, shell: 0xec4899,
+    rings: Object.freeze([0x22d3ee, 0xec4899, 0x22d3ee, 0xec4899]), ringInnerMul: 0.78,
+    trailCore: 0xe0f2fe, trailA: 0x22d3ee, trailB: 0xec4899, trailParity: true,
+    trailBase: 0.76, trailStep: 0.20,
+    bowA: 0x22d3ee, bowB: 0xec4899, bowLerp: 0.42, bowMul: 0.82,
+    wakeA: 0xec4899, wakeB: 0x22d3ee, wakeMul: 0.75,
+    sparkA: "#22d3ee", sparkB: "#ec4899",
+    flash: "#22d3ee", sheet: "#a5b4fc",
+    loomL: 0x22d3ee, loomR: 0xec4899,
+    loomLBase: 1.45, loomLAmp: 0.40, loomRBase: 1.25, loomRAmp: 0.35, loomRAlt: true,
+    loomEmisA: 0x0e4d64, loomEmisB: 0x631742, loomEmisBlend: 0.65,
+    loomEmisBase: 0.11, loomEmisAmp: 0.05, loomEmisSandK: 0.8,
+  }),
+  GARDEN: Object.freeze({
+    id: "garden-jade",
+    rockEmissive: 0x0c3527, rockEmissiveI: 0.34, rock: 0x2f4a3c,
+    holoA: 0x34d399, holoB: 0xa7f3d0, shell: 0x6ee7b7,
+    rings: Object.freeze([0x34d399, 0xa7f3d0, 0x34d399, 0x10b981]), ringInnerMul: 0.8,
+    trailCore: 0xd1fae5, trailA: 0x34d399, trailB: 0x059669, trailParity: true,
+    trailBase: 0.78, trailStep: 0.21,
+    bowA: 0x34d399, bowB: 0x6ee7b7, bowLerp: 0.45, bowMul: 0.85,
+    wakeA: 0x10b981, wakeB: 0x34d399, wakeMul: 0.78,
+    sparkA: "#6ee7b7", sparkB: "#a7f3d0",
+    flash: "#6ee7b7", sheet: "#bbf7d0",
+    loomL: 0x34d399, loomR: 0xa7f3d0,
+    loomLBase: 1.35, loomLAmp: 0.35, loomRBase: 1.15, loomRAmp: 0.30, loomRAlt: true,
+    loomEmisA: 0x0c3b2c, loomEmisB: 0x14532d, loomEmisBlend: 0.6,
+    loomEmisBase: 0.10, loomEmisAmp: 0.05, loomEmisSandK: 0.8,
+  }),
+  DEFAULT: Object.freeze({
+    id: "molten",
+    rockEmissive: 0x5c180a, rockEmissiveI: 0.36, rock: 0x453b42,
+    holoA: 0xff6a2a, holoB: 0xff6a2a, shell: 0xfb923c,
+    rings: Object.freeze([0xff7a2f, 0xfde047, 0xff7a2f, 0xff5a1f]), ringInnerMul: 1.0,
+    trailCore: 0xfde047, trailA: 0xff6a2a, trailB: 0xdc2626, trailParity: false,
+    trailBase: 0.80, trailStep: 0.22,
+    bowA: 0xfef08a, bowB: 0xfef08a, bowLerp: 0.45, bowMul: 1.0,
+    wakeA: 0xfb923c, wakeB: 0xff5a1f, wakeMul: 0.85,
+    sparkA: "#ff7a2f", sparkB: "#ff7a2f",
+    flash: "#ff7a2f", sheet: "#ff5a1f",
+    loomL: 0xff5a1f, loomR: 0xdc2626,
+    loomLBase: 2.0, loomLAmp: 0.45, loomRBase: 1.05, loomRAmp: 0.30, loomRAlt: false,
+    loomEmisA: 0x991b1b, loomEmisB: 0x991b1b, loomEmisBlend: 0,
+    loomEmisBase: 0.20, loomEmisAmp: 0.06, loomEmisSandK: 0.85,
+  }),
+});
+function meteorStyle(themeId) {
+  return METEOR_STYLES[themeId] || METEOR_STYLES.DEFAULT;
+}
+
 const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
 const FOOD_COUNT = { SINGLE: 1, FEAST: 6, FRENZY: 12 };
 const COLS = 22, ROWS = 16;
@@ -596,4 +680,4 @@ function defaultCutawayOf(themeId) {
   return t && typeof t.buildingCutaway === "boolean" ? t.buildingCutaway : true;
 }
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, DREAM_MOOD_INTENSITY, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, DREAM_MOOD_INTENSITY, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf, METEOR_STYLES, meteorStyle };

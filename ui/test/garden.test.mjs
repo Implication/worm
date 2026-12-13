@@ -276,7 +276,11 @@ test("weather feature flags gate cyber/apocalyptic weathers out of GARDEN while 
     assert.equal(isWeatherSupported("GARDEN", w), true, `${w} enabled in GARDEN`);
     assert.equal(resolveThemeWeather("GARDEN", w), w);
   }
-  for (const w of ["EERIE", "METEORS", "AURORA", "EMBERFALL", "LAVARAIN", "ASHFALL", "HURRICANE"]) {
+  // worm#220: METEORS is now a theme-native GARDEN event (jade styling) —
+  // supported outright, no fallback to the RAIN hint.
+  assert.equal(isWeatherSupported("GARDEN", "METEORS"), true, "METEORS enabled in GARDEN (worm#220)");
+  assert.equal(resolveThemeWeather("GARDEN", "METEORS"), "METEORS");
+  for (const w of ["EERIE", "AURORA", "EMBERFALL", "LAVARAIN", "ASHFALL", "HURRICANE"]) {
     assert.equal(isWeatherSupported("GARDEN", w), false, `${w} gated off in GARDEN`);
     assert.equal(resolveThemeWeather("GARDEN", w), "RAIN", `${w} falls back to GARDEN primary weather`);
     assert.equal(isWeatherSupported("CYBER", w), true, `CYBER keeps ${w} intact`);

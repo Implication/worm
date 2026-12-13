@@ -7,7 +7,7 @@
 // ("wet"|"snow"|"lava"|"ash"|"petals"|"scorch"|"ember"), splash (boolean),
 // meteor/ember settle hooks. No per-frame allocations in the hot path: all
 // state lives in preallocated typed arrays / object pools.
-import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY, effectiveWeather } from "../data.js";
+import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY, effectiveWeather, meteorStyle } from "../data.js";
 import { cellAt, SAND_HALF, SAFE_RADIUS, districtActive, towerAt } from "../sandbox.js";
 import { hasArchitecture } from "../architecture.js";
 import { overlayOf, OV } from "../chronicle.js";
@@ -489,7 +489,7 @@ export function createWeatherFx(THREE, ctx) {
     matSheet.color.set(
       weatherId === "PETALS" ? "#fbcfe8"
       : weatherId === "EMBERFALL" ? "#ff6a2a"
-      : weatherId === "METEORS" ? (game.env.theme === "CYBER" ? "#a5b4fc" : "#ff5a1f")
+      : weatherId === "METEORS" ? meteorStyle(game.env.theme).sheet
       : (w.blizzard || w.gust ? "#d9e8f8" : (w.rainColor || "#b8c8da")));
     matSheet.opacity = weatherId === "PETALS" ? 0.095 : weatherId === "EMBERFALL" ? 0.085 : weatherId === "METEORS" ? 0.055 : 0.075;
   }
@@ -577,8 +577,10 @@ export function createWeatherFx(THREE, ctx) {
   function rebuildColors(w) {
     lastW = w;
     const t = TYPE_BY_NAME[w.residue] || 0;
-    const cyberMeteor = w.meteor && game.env.theme === "CYBER";
-    flashCol.set(cyberMeteor ? "#22d3ee" : (FLASH_HEX[t] || (w.meteor ? "#ff7a2f" : w.rainColor || "#bcd7ff")));
+    // worm#220: meteor flash tint rides the theme's meteor style (CYBER neon
+    // cyan, GARDEN jade mint, everything else molten orange — the molten
+    // value matches FLASH_HEX[scorch], so non-styled themes are unchanged).
+    flashCol.set(w.meteor ? meteorStyle(game.env.theme).flash : (FLASH_HEX[t] || w.rainColor || "#bcd7ff"));
     flashPower = w.meteor ? 1.5 : (w.snow ? 0.9 : 1);
   }
 
@@ -1296,6 +1298,10 @@ export function createWeatherFx(THREE, ctx) {
       // sculpted craggy rock ball (constant shape, never morphs or tracks the
       // worm) lit with holographic wireframe projection & orbital scan rings,
       // plus slow background falling rock meteors and fast diagonal streaks.
+      // worm#220: every color rides the theme's meteorStyle palette so GARDEN
+      // reads jade/emerald, CYBER keeps its neon, and everything else stays
+      // molten — no per-theme branches left in the spectacle.
+      const ms = meteorStyle(game.env.theme);
       if (!meteorAnchored) {
         meteorAnchorX = game.sandbox ? rcx : 0;
         meteorAnchorZ = game.sandbox ? rcz : 0;
@@ -1308,14 +1314,14 @@ export function createWeatherFx(THREE, ctx) {
       const spinX = 0.24 + t * 0.03;
 
       // 1. Giant sculpted rock ball (constant shape, slow majestic axial rotation)
-      if (matMeteorRock.emissive) matMeteorRock.emissive.set(isCyber ? 0x1e1938 : 0x5c180a);
-      matMeteorRock.emissiveIntensity = isCyber ? 0.30 : 0.36;
+      if (matMeteorRock.emissive) matMeteorRock.emissive.set(ms.rockEmissive);
+      matMeteorRock.emissiveIntensity = ms.rockEmissiveI;
       dummy.position.set(bx0, by0, bz0);
       dummy.rotation.set(spinX, spinY, 0.15);
       dummy.scale.set(METEOR_R, METEOR_R * 0.96, METEOR_R);
       dummy.updateMatrix();
       meteorRockMesh.setMatrixAt(mri, dummy.matrix);
-      SPEC_COL_C.set(isCyber ? 0x36364a : 0x453b42);
+      SPEC_COL_C.set(ms.rock);
       meteorRockMesh.setColorAt(mri, SPEC_COL_C);
       mri++;
 
@@ -1326,22 +1332,18 @@ export function createWeatherFx(THREE, ctx) {
       dummy.scale.set(METEOR_R * 1.032, METEOR_R * 0.992, METEOR_R * 1.032);
       dummy.updateMatrix();
       meteorHoloMesh.setMatrixAt(mhi, dummy.matrix);
-      if (isCyber) {
-        SPEC_COL_A.set(0x22d3ee); SPEC_COL_B.set(0xec4899);
-        SPEC_COL_C.copy(SPEC_COL_A).lerp(SPEC_COL_B, holoPulse * 0.55);
-      } else {
-        SPEC_COL_C.set(0xff6a2a);
-      }
+      SPEC_COL_A.set(ms.holoA); SPEC_COL_B.set(ms.holoB);
+      SPEC_COL_C.copy(SPEC_COL_A).lerp(SPEC_COL_B, holoPulse * 0.55);
       meteorHoloMesh.setColorAt(mhi, SPEC_COL_C);
       mhi++;
 
-      // Subtle outer holographic projection shell (magenta in CYBER, fiery amber elsewhere)
+      // Subtle outer holographic projection shell (theme shell color)
       dummy.position.set(bx0, by0 - 0.5, bz0);
       dummy.rotation.set(spinX * 0.7, -spinY * 0.5, 0.3);
       dummy.scale.set(METEOR_R * 1.11, METEOR_R * 1.06, METEOR_R * 1.11);
       dummy.updateMatrix();
       meteorHoloMesh.setMatrixAt(mhi, dummy.matrix);
-      SPEC_COL_C.set(isCyber ? 0xec4899 : 0xfb923c).multiplyScalar(0.48 + 0.18 * holoPulse);
+      SPEC_COL_C.set(ms.shell).multiplyScalar(0.48 + 0.18 * holoPulse);
       meteorHoloMesh.setColorAt(mhi, SPEC_COL_C);
       mhi++;
 
@@ -1357,8 +1359,7 @@ export function createWeatherFx(THREE, ctx) {
         dummy.scale.set(rr, rr, rr);
         dummy.updateMatrix();
         meteorRingMesh.setMatrixAt(mgi, dummy.matrix);
-        if (isCyber) SPEC_COL_C.set((r & 1) ? 0xec4899 : 0x22d3ee).multiplyScalar(r === 3 ? 0.78 : 1.0);
-        else SPEC_COL_C.set(r === 3 ? 0xff5a1f : (r === 1 ? 0xfde047 : 0xff7a2f));
+        SPEC_COL_C.set(ms.rings[r]).multiplyScalar(r === 3 ? ms.ringInnerMul : 1.0);
         meteorRingMesh.setColorAt(mgi, SPEC_COL_C);
         mgi++;
       }
@@ -1408,14 +1409,12 @@ export function createWeatherFx(THREE, ctx) {
           dummy.scale.set(sc * 0.56, sc * (seg === 0 ? 0.95 : 1.75), sc * 0.56);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          if (isCyber) {
-            const lead = (i & 1) ? 0xec4899 : 0x22d3ee;
-            const tail = (i & 1) ? 0x22d3ee : 0xec4899;
-            SPEC_COL_C.set(seg === 0 ? 0xe0f2fe : seg === 1 ? lead : tail)
-              .multiplyScalar((0.76 - seg * 0.20) * env);
-          } else {
-            SPEC_COL_C.set(seg === 0 ? 0xfde047 : seg === 1 ? 0xff6a2a : 0xdc2626)
-              .multiplyScalar((0.80 - seg * 0.22) * env);
+          {
+            const swap = ms.trailParity && (i & 1);
+            const lead = swap ? ms.trailB : ms.trailA;
+            const tail = swap ? ms.trailA : ms.trailB;
+            SPEC_COL_C.set(seg === 0 ? ms.trailCore : seg === 1 ? lead : tail)
+              .multiplyScalar((ms.trailBase - seg * ms.trailStep) * env);
           }
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
@@ -1433,7 +1432,7 @@ export function createWeatherFx(THREE, ctx) {
         fmZ[i] += sp * 0.24 * dt;
         if (fmY[i] < 0.15) {
           onLand(fmX[i], fmZ[i], curW || WEATHER_REGISTRY.METEORS);
-          const impCol = isCyber ? ((i & 1) ? "#ec4899" : "#22d3ee") : "#ff7a2f";
+          const impCol = (i & 1) ? ms.sparkB : ms.sparkA;
           sparkBurst(fmX[i], 0.25, fmZ[i], impCol, 5, 1.15);
           fmY[i] = 11.5 + Math.random() * 6.5;
           fmX[i] = rcx + (Math.random() - 0.5) * 2 * halfX - 4;
@@ -1460,8 +1459,7 @@ export function createWeatherFx(THREE, ctx) {
         dummy.scale.set(sz * 1.45, sz * 1.65, sz * 1.45);
         dummy.updateMatrix();
         specMesh.setMatrixAt(si, dummy.matrix);
-        if (isCyber) SPEC_COL_C.set((i & 1) ? 0xec4899 : 0x22d3ee).lerp(cWhite, 0.42).multiplyScalar(0.82);
-        else SPEC_COL_C.set(0xfef08a).lerp(cWhite, 0.45);
+        SPEC_COL_C.set((i & 1) ? ms.bowB : ms.bowA).lerp(cWhite, ms.bowLerp).multiplyScalar(ms.bowMul);
         specMesh.setColorAt(si, SPEC_COL_C);
         si++;
         // Sleek trailing re-entry wake
@@ -1469,8 +1467,7 @@ export function createWeatherFx(THREE, ctx) {
         dummy.scale.set(sz * 0.48, 2.0 + sz * 3.8, sz * 0.48);
         dummy.updateMatrix();
         specMesh.setMatrixAt(si, dummy.matrix);
-        if (isCyber) SPEC_COL_C.set((i & 1) ? 0x22d3ee : 0xec4899).multiplyScalar(0.75);
-        else SPEC_COL_C.set(i % 2 ? 0xff5a1f : 0xfb923c).multiplyScalar(0.85);
+        SPEC_COL_C.set((i & 1) ? ms.wakeB : ms.wakeA).multiplyScalar(ms.wakeMul);
         specMesh.setColorAt(si, SPEC_COL_C);
         si++;
       }

@@ -1,6 +1,6 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, DREAM_MOOD_INTENSITY, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, DREAM_MOOD_INTENSITY, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf, meteorStyle } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
 import { storageKey } from './preview-base.js';
@@ -3382,6 +3382,10 @@ import { createStoryFollow } from './story-follow.js';
         gardenFireflies: { rough: 0.56, metal: 0.12, horizon: 0.72, hMetal: 0.06, decor: 0.62, emissive: "#1b2e1e", eIntensity: 0.06, fill: "#fbbf24", fillI: 0.38 },
         ember:  { rough: 0.44, metal: 0.22, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#9a3412", eIntensity: 0.24, fill: "#fb923c", fillI: 0.48 },
         meteor: { rough: 0.44, metal: 0.24, horizon: 0.54, hMetal: 0.16, decor: 0.46, emissive: "#164e63", eIntensity: 0.14, fill: "#22d3ee", fillI: 0.36 },
+        // worm#220 GARDEN jade-meteor sheen: the same wet-impact treatment as
+        // the neon meteor residue, recolored to emerald/jade so a meteor night
+        // in the garden never reads cyan/magenta on the ground.
+        gardenMeteor: { rough: 0.46, metal: 0.20, horizon: 0.56, hMetal: 0.14, decor: 0.50, emissive: "#123527", eIntensity: 0.12, fill: "#34d399", fillI: 0.34 },
       };
       // Preallocated scratch colors for per-frame weather breathing (zero allocs)
       const dynColA = new THREE.Color(), dynColB = new THREE.Color(), dynColMix = new THREE.Color();
@@ -5145,38 +5149,33 @@ import { createStoryFollow } from './story-follow.js';
             matGround.emissiveIntensity = eFlick;
             matSand.emissiveIntensity = eFlick * 0.92;
           } else if (aw.meteorLoom) {
-            // Steady sky-light from the distant background rock: CYBER uses
-            // cyan/magenta holographic lighting matching the rock; non-CYBER
-            // themes keep classic molten orange-red lighting.
-            const isCyber = game.env.theme === "CYBER";
+            // Steady sky-light from the distant background rock: the theme's
+            // meteorStyle palette drives it (worm#220) — CYBER neon
+            // holographic, GARDEN jade/emerald, everything else molten
+            // orange-red. loomEmisBlend 0 means a flat ground emissive
+            // (molten), >0 a shimmer-blended pair (neon/jade).
+            const ms = meteorStyle(game.env.theme);
             const shimmer = 0.5 + 0.5 * Math.sin(tSec * 1.6);
             auroraL.position.set(fx - 26, 18, fz - 32);
             auroraL.target.position.set(fx, 0, fz);
             auroraR.position.set(fx + 18, 10, fz + 16);
             auroraR.target.position.set(fx, 0, fz);
-            if (isCyber) {
-              auroraL.color.set(0x22d3ee);
-              auroraR.color.set(0xec4899);
-              auroraL.intensity = 1.45 + 0.40 * shimmer;
-              auroraR.intensity = 1.25 + 0.35 * (1 - shimmer);
-              dynColA.set(0x0e4d64); dynColB.set(0x631742);
-              dynColMix.copy(dynColA).lerp(dynColB, shimmer * 0.65);
+            auroraL.color.set(ms.loomL);
+            auroraR.color.set(ms.loomR);
+            auroraL.intensity = ms.loomLBase + ms.loomLAmp * shimmer;
+            auroraR.intensity = ms.loomRBase + ms.loomRAmp * (ms.loomRAlt ? 1 - shimmer : shimmer);
+            if (ms.loomEmisBlend > 0) {
+              dynColA.set(ms.loomEmisA); dynColB.set(ms.loomEmisB);
+              dynColMix.copy(dynColA).lerp(dynColB, shimmer * ms.loomEmisBlend);
               matGround.emissive.copy(dynColMix);
               matSand.emissive.copy(dynColMix);
-              const eHeat = 0.11 + 0.05 * shimmer;
-              matGround.emissiveIntensity = eHeat;
-              matSand.emissiveIntensity = eHeat * 0.8;
             } else {
-              auroraL.color.set(0xff5a1f);
-              auroraR.color.set(0xdc2626);
-              auroraL.intensity = 2.0 + 0.45 * shimmer;
-              auroraR.intensity = 1.05 + 0.30 * shimmer;
-              matGround.emissive.set(0x991b1b);
-              matSand.emissive.set(0x991b1b);
-              const eHeat = 0.20 + 0.06 * shimmer;
-              matGround.emissiveIntensity = eHeat;
-              matSand.emissiveIntensity = eHeat * 0.85;
+              matGround.emissive.set(ms.loomEmisA);
+              matSand.emissive.set(ms.loomEmisA);
             }
+            const eHeat = ms.loomEmisBase + ms.loomEmisAmp * shimmer;
+            matGround.emissiveIntensity = eHeat;
+            matSand.emissiveIntensity = eHeat * ms.loomEmisSandK;
           } else if (auroraL.intensity !== 0 || auroraR.intensity !== 0) {
             auroraL.intensity = 0;
             auroraR.intensity = 0;
