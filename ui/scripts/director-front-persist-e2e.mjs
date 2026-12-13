@@ -7,9 +7,10 @@
 // harness pattern as worm#198's residents-toggle e2e):
 //
 //   S1 THEME ROUND-TRIP: a METEORS front rolled in CYBER (seed 2120)
-//      survives CYBER→GARDEN→VOLCANO→CYBER: unsupported themes render
-//      their supported fallback (RAIN / EMBERFALL) WITHOUT cancelling the
-//      front, and returning to CYBER restores METEORS in game.env, the
+//      survives CYBER→GARDEN→VOLCANO→CYBER. worm#220 made GARDEN a native
+//      METEORS supporter (jade styling), so GARDEN renders the front itself;
+//      VOLCANO renders its supported fallback (EMBERFALL) WITHOUT cancelling
+//      the front, and returning to CYBER restores METEORS in game.env, the
 //      #pill-weather pill AND the weather-menu selection.
 //   S2 LEDGER PERSISTENCE: two ledgers keep independent fronts — leaving
 //      ledger A (METEORS) resolves its front off the incoming ledger's
@@ -279,7 +280,9 @@ async function main() {
       await clickTheme(page, "GARDEN");
       w = await weather(page);
       evidence.s1_garden = w;
-      checkWeatherSync(failures, "S1 GARDEN fallback (front survives)", w, "RAIN", "METEORS");
+      // worm#220: GARDEN supports METEORS natively — the front renders as
+      // METEORS (jade styling), no RAIN fallback.
+      checkWeatherSync(failures, "S1 GARDEN native (front survives)", w, "METEORS", "METEORS");
 
       await clickTheme(page, "VOLCANO");
       w = await weather(page);
@@ -419,7 +422,8 @@ async function main() {
       await clickTheme(page, "GARDEN");
       let w = await weather(page);
       evidence.s3_garden = w;
-      checkWeatherSync(failures, "S3 2D GARDEN fallback", w, "RAIN", "METEORS");
+      // worm#220: GARDEN renders the METEORS front natively in 2D too.
+      checkWeatherSync(failures, "S3 2D GARDEN native", w, "METEORS", "METEORS");
       await clickTheme(page, "CYBER");
       w = await weather(page);
       evidence.s3_cyber_restored = w;

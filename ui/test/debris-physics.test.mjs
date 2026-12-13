@@ -457,3 +457,76 @@ test("lane snapshot reports writes and last kind", () => {
   lane.reset();
   assert.equal(lane.snapshot().tracked, 0);
 });
+
+// ---- weather strike primitive (worm#221: falling projectiles → live DAMAGE) ----
+
+test("strike on a structure cell launches chunks inside the struck surface → live DAMAGE", () => {
+  const ledger = recordingLedger();
+  const lane = createImpactLane({ ledger });
+  const slot = findStructSlot(ledger, CYBER, SEED);
+  assert.ok(slot, "scan window must contain a procedural structure slot");
+  const S = CYBER.slot;
+  const cellX = slot.sx * S + 1, cellY = slot.sy * S + 1;
+  const world = flatWorld({ ground: 0, tops: new Map([[cellX + "," + cellY, 3]]) });
+  const p = physics({ world });
+  const res = p.strike(cellX, cellY, {
+    chunks: 2, rubble: 2,
+    speedMin: 2.6, speedMax: 3.4, upMin: 2.4, upMax: 3.2,
+  });
+  assert.ok(res, "strike must return a result with a bound world");
+  assert.equal(res.struckStructure, true, "the struck column carries a live structure");
+  assert.equal(res.surf, 3, "surface height = structure top");
+  assert.ok(res.spawned >= 2, "contact chunks must spawn (got " + res.spawned + ")");
+  // Mirror the rig's frame loop (rigs/voxel-debris.js consumeEvents):
+  // step → beginStep → lane.impact per collision event.
+  let writes = 0;
+  for (let f = 0; f < 60 && writes === 0; f++) {
+    const n = p.step(DT);
+    lane.beginStep();
+    for (let e = 0; e < n; e++) {
+      const ev = p.events[e];
+      const r = lane.impact({
+        seed: SEED, arch: CYBER,
+        cellX: Math.round(ev.x), cellY: Math.round(ev.z),
+        speed: ev.speed, t: 200 + f,
+      });
+      if (r) writes++;
+    }
+  }
+  assert.ok(writes > 0, "strike chunks must write live DAMAGE through the lane");
+  assert.equal(ledger.appends[0].kind, "DAMAGE");
+  assert.equal(ledger.appends[0].sx, slot.sx);
+  assert.equal(ledger.appends[0].sy, slot.sy);
+});
+
+test("strike on open ground: no structure hit, chunks still scatter", () => {
+  const p = physics({ world: flatWorld({ ground: 0.9 }) });
+  const res = p.strike(5, 5, { chunks: 2, rubble: 2 });
+  assert.ok(res);
+  assert.equal(res.struckStructure, false);
+  assert.equal(res.surf, 0.9);
+  assert.equal(res.spawned, 4, "chunks + rubble both spawn on open ground");
+  assert.ok(p.aliveCount() >= 4);
+});
+
+test("strike guards: no world bound or unusable coords → null", () => {
+  const noWorld = physics({ world: null });
+  assert.equal(noWorld.strike(1, 1), null);
+  const p = physics();
+  assert.equal(p.strike(NaN, 2), null);
+  assert.equal(p.strike(2, Infinity), null);
+  assert.equal(p.aliveCount(), 0, "guarded strikes must not spawn anything");
+});
+
+test("strike replay determinism: same seed + strike sequence → identical digest", () => {
+  const run = () => {
+    const world = flatWorld({ ground: 0, tops: new Map([["3,3", 2.5], ["7,6", 4]]) });
+    const p = physics({ seed: 99, world });
+    p.strike(3, 3, { chunks: 2, rubble: 2 });
+    p.strike(7, 6, { chunks: 3, rubble: 1 });
+    p.strike(1, 9, { chunks: 1, rubble: 1 });
+    for (let f = 0; f < 40; f++) p.step(DT);
+    return p.digest();
+  };
+  assert.equal(run(), run());
+});

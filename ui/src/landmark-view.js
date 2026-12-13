@@ -33,10 +33,10 @@
 
 /**
  * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
- * v2 = worm#177: the CYBER stage list re-cut + additive `prep`/`bays`/
- * `renewed_module`/scar+repair `bay`+`seam` fields (the client validator
- * type-checks the fields it consumes and ignores the rest — the extra fields
- * are additive, the version gate is what keeps unknown shapes out).
+ * worm#179: #177 (worm#177, da3de81) bumped the Rust constant to 2 for the
+ * weather-bay fields; this client gate was still pinned at 1, so every live
+ * CYBER block was rejected and the landmark lane could never hydrate. Restored
+ * to the declared parity invariant (== landmark::LANDMARK_VERSION).
  */
 export const LANDMARK_WIRE_VERSION = 2;
 

@@ -12,11 +12,11 @@ assignees: []
      link (`POST .../issues/<epic>/sub_issues`) — prose alone does not block Kanban dispatch. -->
 
 ## Goal
-<!-- One or two sentences describing the outcome and any explicit non-goals. -->
+<!-- One or two sentences describing the outcome and explicit non-goals (e.g., "Only this slice, not the whole epic. Scenery only — no worm collision/sensor/HUD/audio changes."). -->
 
 ## Start here
-Recheck current `main`. Read `AGENTS.md` and `ui/AGENTS.md`.
-<!-- Point to the key files, modules, or existing contracts to inspect first. -->
+Recheck current `main` (do not rely on stale branch state or speculative helper names). Read `HANDOFF.md`, `AGENTS.md`, and `ui/AGENTS.md`.
+<!-- Point to the exact files, modules, merged prerequisite PRs, or contracts to inspect first. -->
 
 ## Work in scope
 1. <!-- Concrete deliverable 1 -->
@@ -24,15 +24,30 @@ Recheck current `main`. Read `AGENTS.md` and `ui/AGENTS.md`.
 3. <!-- Concrete deliverable 3 -->
 
 ## Acceptance evidence
-- [ ] <!-- Automated unit/contract/determinism tests to add or update -->
-- [ ] Real Chromium evidence via `spin up` on a free loopback port (with seed, mode, and viewport): <!-- what to show -->, zero console errors, 2D fallback, and unrelated theme check.
+
+### 1. Automated contract tests (write failing tests first)
+- [ ] <!-- List 4–6 concrete edge cases / state transitions to pin (e.g., initial state, active transition, duplicate/idempotent update, reset/mode-switch cleanup, failure/fallback, unrelated theme isolation). -->
+
+### 2. Real Chromium visual & perf proof (required for any UI/visual/browser change; mark `N/A` for pure Rust/doc tasks)
+- [ ] **Deliverable capture:** <!-- Name the exact HUD-free still(s) or uncut clip(s) on a fixed camera (e.g., "1 uncut HUD-free clip of X in Arena + before/after still"). Label `live` vs `staged` input and clip duration. -->
+- [ ] **Fresh build + bundle hash parity:** Rebuild UI then wasm (`src/lib.rs` embeds `ui/dist/bundle.js`), start fresh loopback `spin up --listen 127.0.0.1:<free-port>`, and verify served `/bundle.js` SHA-256 == built `ui/dist/bundle.js` SHA-256.
+- [ ] **Chromium matrix (`#128` settings):** Seed `1337`, `1280×800` **and** portrait viewport, HUD off, ready 3D confirmed, **0 console/page errors**.
+- [ ] **Regression checks:** Recheck **2D fallback**, **`prefers-reduced-motion`**, **A→B→A theme round-trip**, and **one unrelated theme** (prove zero visual/state bleed).
+- [ ] **Perf delta (`#129`):** Report before vs after **draw calls**, **instance counts**, **leak counts**, and **frame p95** (report noise; never widen limits).
+- [ ] **Live-wire rule:** `#128`/`#129` scripts block `/api/world/**`; any claim about live server snapshots must use a separate loopback `spin up` session with API routes unblocked.
+- [ ] **Attachment rule:** Host stills/clips in a GitHub Gist or PR comment and link them in the PR description — **never commit screenshots, videos, `ui/visual-out/`, or `ui/dist/` to git**.
 
 ## Delivery
-One isolated worktree from latest `main`; test the failure/contract first. Product is `/` (JS/Three.js), not `/rust`. Preserve seeded simulation, terrain parity, approved audio, and unrelated themes. No generated artifacts or new engine.
+- One isolated `git worktree` from latest `main`; write tests first (confirm RED before implementing).
+- Product is `/` (JS/Three.js), not `/rust`. Preserve seeded RNG, JS/Rust terrain parity, approved audio, and unrelated themes. No generated outputs or new engines.
+- Update only the affected `HANDOFF.md` section (or state explicitly in the PR why no handoff edit was needed).
+- Run in exact order before pushing:
 ```sh
 npm --prefix ui ci
 npm --prefix ui run check
-cargo test --target x86_64-unknown-linux-gnu
+cargo t
+cargo check --target wasm32-wasip2
 cargo build --target wasm32-wasip2 --release
 ```
-For visible changes run `spin up` on a free loopback port after building. Attach real Chromium evidence with seed, mode, and viewport; check fallback and console. Report blockers rather than inventing results. Push a focused non-draft PR with a `Closes` reference to this issue only, request `Implication`, and leave merge to Dusk.
+- **Never invent results:** If any test, build, or Chromium check fails or is blocked, stop and post the exact failing command, error output, and resume point on the issue/PR.
+- Push one focused, non-draft PR closing **only** this issue (`Closes #<N>`), include a concise **Evidence summary** (test counts, bundle SHA-256 parity, Chromium checks, perf delta, gist/media links), request `Implication`, and leave merge to Dusk.

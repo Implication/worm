@@ -397,7 +397,8 @@ export function createServerWorldSync(opts = {}) {
   // by the server's ring cap); `landmarkOutcomeFirstSynced` marks whether this
   // driver has already observed a ring for the current world key — the ring
   // at first sight is catch-up HISTORY, later new outcomes are LIVE news.
-  const landmarkOutcomeSeen = new Set();
+  /** @type {Map<string, boolean>} Row id → history classification at first observation. */
+  const landmarkOutcomeSeen = new Map();
   let landmarkOutcomeFirstSynced = false;
 
   /** Current world key from live game state (null when unreadable). */
@@ -459,7 +460,6 @@ export function createServerWorldSync(opts = {}) {
    */
   function hydrateLandmarkOutcomes(pose, seed) {
     const chron = game && game.chron;
-    if (!chron || typeof chron.append !== "function") return;
     const firstSight = !landmarkOutcomeFirstSynced;
     landmarkOutcomeFirstSynced = true;
     const ringIds = new Set();
@@ -470,19 +470,23 @@ export function createServerWorldSync(opts = {}) {
         continue;
       }
       ringIds.add(id);
-      const isNew = !landmarkOutcomeSeen.has(id);
-      landmarkOutcomeSeen.add(id);
+      if (!landmarkOutcomeSeen.has(id)) landmarkOutcomeSeen.set(id, firstSight);
+      const history = landmarkOutcomeSeen.get(id);
+      if (!chron || typeof chron.append !== "function") continue;
       const ev = landmarkOutcomeEvent(o, pose, seed, Date.now());
       if (!ev) {
         state.landmarkOutcomeSkipped++;
         continue;
       }
-      if (chron.append(ev)) {
-        if (firstSight) state.landmarkOutcomeHistory++;
-        else state.landmarkOutcomeLive++;
-      } else {
-        // Already persisted (duplicate sync, or a refresh over the same
-        // chronicle): counted, never re-appended, never re-notified.
+      try {
+        if (chron.append(ev)) {
+          if (history) state.landmarkOutcomeHistory++;
+          else state.landmarkOutcomeLive++;
+        } else {
+          state.landmarkOutcomeSkipped++;
+        }
+      } catch {
+        // Keep first-observation provenance for retry; other rows still land.
         state.landmarkOutcomeSkipped++;
       }
     }
@@ -490,7 +494,7 @@ export function createServerWorldSync(opts = {}) {
     // come back (append-only server log + monotonic revisions), so dropping
     // them bounds the seen-set at the ring cap without losing dedup that
     // matters (the chronicle id dedup covers any pathological reappearance).
-    for (const id of Array.from(landmarkOutcomeSeen)) {
+    for (const id of landmarkOutcomeSeen.keys()) {
       if (!ringIds.has(id)) landmarkOutcomeSeen.delete(id);
     }
   }
@@ -747,7 +751,7 @@ export function createServerWorldSync(opts = {}) {
       rejected: state.landmarkRejected,
       stale: state.landmarkStale,
       staleDrops: state.staleDrops,
-      // worm#178 milestone feed lane provenance (bounded debug summary).
+      // Lifetime outcome totals; outcomesSeen below is current-world ring occupancy.
       outcomesHistory: state.landmarkOutcomeHistory,
       outcomesLive: state.landmarkOutcomeLive,
       outcomesSkipped: state.landmarkOutcomeSkipped,

@@ -465,8 +465,8 @@ test("landmark view: the supported list is explicit and site_id mirrors the Rust
   assert.equal(landmarkSupported("VOLCANO"), true);
   assert.equal(landmarkSupported("MATRIX"), false);
   assert.equal(landmarkSupported(null), false);
-  // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs
-  // (v2 since worm#177 re-cut the stage list + added the work-bay fields).
+  // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs is 2
+  // since worm#177 (weather-bay fields); worm#179 restores client parity.
   assert.equal(LANDMARK_WIRE_VERSION, 2);
   // site_id parity: landmark::site_id = "<theme lowercase>:<seed>".
   assert.equal(landmarkSiteId("CYBER", 1337), "cyber:1337");
@@ -1201,6 +1201,68 @@ test("driver: history hydration is silent; only genuinely new confirmed outcomes
   await sync.syncNow();
   assert.equal(sync.state.landmarkOutcomeLive, 1);
   assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 3);
+});
+
+test("driver: re-enabling Chronicle keeps previously observed outcomes historical", async () => {
+  const chron = createChronicle({ storage: memStorage(), enabled: false });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, chron };
+  let block = landmarkBlockWithOutcomes([outcomeAt(1)]);
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () =>
+      worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  assert.equal(chron.events().length, 0);
+  chron.setEnabled(true);
+  block = landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)]);
+  await sync.syncNow();
+  assert.equal(chron.events().length, 2);
+  assert.equal(sync.state.landmarkOutcomeHistory, 1, "the retried catch-up row stays history");
+  assert.equal(sync.state.landmarkOutcomeLive, 1, "only the new outcome is live");
+});
+
+test("driver: a failed row append does not block the ring or turn retries into live news", async () => {
+  const chron = createChronicle({ storage: memStorage() });
+  const append = chron.append;
+  let failing = true;
+  chron.append = (ev) => {
+    if (failing && ev.id.endsWith("out:1:1")) throw new Error("temporary append failure");
+    return append(ev);
+  };
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, chron };
+  const block = landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)]);
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () =>
+      worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  assert.equal(sync.state.ok, true, "feed errors never break pose publication");
+  assert.equal(chron.events().length, 1, "the second outcome still records");
+  assert.equal(sync.state.landmarkOutcomeHistory, 1);
+  failing = false;
+  await sync.syncNow();
+  assert.equal(chron.events().length, 2, "the failed row retries successfully");
+  assert.equal(sync.state.landmarkOutcomeHistory, 2);
+  assert.equal(sync.state.landmarkOutcomeLive, 0, "both first-observed outcomes stay history");
+});
+
+test("driver: observing without a Chronicle retains history provenance until recording is available", async () => {
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, chron: null };
+  let block = landmarkBlockWithOutcomes([outcomeAt(1)]);
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () =>
+      worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  game.chron = chron;
+  block = landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)]);
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeHistory, 1);
+  assert.equal(sync.state.landmarkOutcomeLive, 1, "the outcome observed after joining is live");
 });
 
 test("driver: watching from genesis — an outcome that arrives while watching is live", async () => {

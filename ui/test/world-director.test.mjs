@@ -584,10 +584,12 @@ test("resolveThemeHopWeather: CYBER(METEORS)→GARDEN→VOLCANO→CYBER restores
   const front = { weather: "METEORS" };
   // CYBER supports everything — the front is kept, not reset to the hint.
   assert.equal(resolveThemeHopWeather("CYBER", "METEORS", front, false), "METEORS");
-  // GARDEN gates METEORS → its supported fallback (RAIN hint), front survives.
-  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", front, false), "RAIN");
-  // VOLCANO gates METEORS → its hint EMBERFALL.
-  assert.equal(resolveThemeHopWeather("VOLCANO", "METEORS", front, false), "EMBERFALL");
+  // worm#220: GARDEN now SUPPORTS METEORS (theme-native jade styling) — the
+  // front stays METEORS across the hop instead of falling back to RAIN.
+  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", front, false), "METEORS");
+  // worm#221: VOLCANO now supports METEORS (crimson bolide) — the front
+  // is kept across the hop, not reset to the hint.
+  assert.equal(resolveThemeHopWeather("VOLCANO", "METEORS", front, false), "METEORS");
   // Back to CYBER while the front is live → METEORS restored.
   assert.equal(resolveThemeHopWeather("CYBER", "EMBERFALL", front, false), "METEORS");
 });
@@ -599,10 +601,12 @@ test("resolveThemeHopWeather: supported hops keep the front, not the weatherHint
   assert.equal(resolveThemeHopWeather("VOLCANO", "RAIN", { weather: "FOG" }, false), "FOG");
   // A manual pick the target supports wins over the front.
   assert.equal(resolveThemeHopWeather("GARDEN", "SNOW", { weather: "FOG" }, true), "SNOW");
-  // A manual pick the target does NOT support: the front branch resolves the
-  // theme fallback (same result the no-front path gives).
-  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", { weather: "FOG" }, true), "FOG");
-  // No front: the pre-#217 rules apply unchanged.
+  // A manual pick the target supports wins over the front. worm#220: GARDEN
+  // now supports METEORS, so a manual METEORS pick beats a FOG front.
+  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", { weather: "FOG" }, true), "METEORS");
+  // No front: the pre-#217 rules apply unchanged — a supported current
+  // weather with no manual pick still resolves to the theme's hint (GARDEN
+  // → RAIN). worm#220 changes only the front/manual-pick paths above.
   assert.equal(resolveThemeHopWeather("VOLCANO", "RAIN", null, false), "EMBERFALL");
   assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", null, false), "RAIN");
   assert.equal(resolveThemeHopWeather("GARDEN", "RAIN", null, true), "RAIN");

@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf, meteorStyle } from './data.js';
 import { resolveThemeHopWeather } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
@@ -1211,6 +1211,9 @@ window.__voxelDebug = () => ({
   // provenance meta + eased install state + lane counters (applied /
   // rejected / stale / staleDrops). Null-safe before the first hydration.
   landmark: serverWorldSync.landmarkDebug(),
+  // worm#179: CYBER worksite sequence probe — what the animated hoist is
+  // rendering from the confirmed pose (active/staticHidden/seq digest).
+  works: voxel3D && voxel3D.cyberWorksDebug ? voxel3D.cyberWorksDebug() : null,
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
@@ -1431,6 +1434,30 @@ window.__weatherState = () => {
     activeFront: game.director ? game.director.snapshot().activeFront : null,
     pill: pill ? pill.textContent : null,
     menuSelection: on ? on.dataset.val : null,
+  };
+};
+
+// worm#220: read-only readback of the theme-native meteor palette for e2e
+// evidence — which style the live theme resolves to, with the key colors as
+// hex strings. Read-only; never mutates game state.
+window.__meteorStyle = () => {
+  const s = meteorStyle(game.env.theme);
+  const hex = (n) => "#" + ((n >>> 0) & 0xffffff).toString(16).padStart(6, "0");
+  return {
+    theme: game.env.theme,
+    id: s.id,
+    flash: s.flash,
+    sparkA: s.sparkA,
+    sparkB: s.sparkB,
+    sheet: s.sheet,
+    rock: hex(s.rock),
+    holoA: hex(s.holoA),
+    holoB: hex(s.holoB),
+    trailCore: hex(s.trailCore),
+    trailA: hex(s.trailA),
+    trailB: hex(s.trailB),
+    loomL: hex(s.loomL),
+    loomR: hex(s.loomR),
   };
 };
 
