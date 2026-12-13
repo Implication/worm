@@ -16,6 +16,7 @@
     "volcano:e2e": "node scripts/volcano-meteor-e2e.mjs",
     "destruction:e2e": "node scripts/cyber-destruction-e2e.mjs",
     "ambient:e2e": "node scripts/ambient-hud-e2e.mjs",
+    "world:e2e": "node scripts/world-departure-return-e2e.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "evidence:preview": "node scripts/ci-preview-evidence.mjs"
   },
