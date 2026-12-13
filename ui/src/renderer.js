@@ -4150,7 +4150,10 @@ import { createStoryFollow } from './story-follow.js';
       // landing seam can call back into it (assigned right below).
       let debrisRig = null;
       const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail: sandTrail,
-        onMeteorImpact: (wx, wz) => { if (debrisRig) debrisRig.meteorImpact(wx, wz); } });
+        onMeteorImpact: (wx, wz) => { if (debrisRig) debrisRig.meteorImpact(wx, wz); },
+        // worm#221: strike-class weather (VOLCANO LAVARAIN/EMBERFALL) lands
+        // physical damage through the debris lane (rig validates + rate-limits).
+        onWeatherStrike: (wx, wz) => { if (debrisRig) debrisRig.weatherStrike(wx, wz); } });
       // worm#218: real-time voxel debris & impact physics (src/rigs/
       // voxel-debris.js + src/debris-physics.js). Sandbox-only damage lane:
       // destructive weather launches pooled chunk bodies, they collide with

@@ -84,12 +84,23 @@ const THEME_REGISTRY = {
     fruits: ["amberFig", "sunstone"],
     audio: { synth: "tideDrum", scale: [0, 3, 5, 7, 10], base: "A2", fx: { rev: 0.32, del: 0.08 }, death: "pluckDown" },
     weatherHint: "EMBERFALL",
-    weatherSupport: ["CLEAR", "EMBERFALL", "ASHFALL", "LAVARAIN", "FOG", "RAIN", "STORM", "EERIE"],
+    // worm#221: METEORS joins the volcanic roster as the theme-native
+    // crimson/molten bolide variant (see the METEORS override below —
+    // red cores + ember trails, NOT CYBER's neon cyber-meteor styling).
+    weatherSupport: ["CLEAR", "EMBERFALL", "ASHFALL", "LAVARAIN", "METEORS", "FOG", "RAIN", "STORM", "EERIE"],
     weatherOverrides: {
       CLEAR: { wind: 0.38, fogColor: "#302539", colorBlend: 0.22 },
-      EMBERFALL: { fogColor: "#442936", colorBlend: 0.52, fillTint: "#fbbf59", lightTint: "#f8cfaa", rainColor: "#fbbf59", lightMul: 1.04, wind: 1.5 },
+      // `strikes: true` (worm#221): this weather's projectiles physically
+      // strike structures through the L1 debris lane (see rigs/voxel-debris.js
+      // weatherStrike). Declared per-theme so the strike seam stays isolated:
+      // the same weather id in another theme never damages through it.
+      EMBERFALL: { fogColor: "#442936", colorBlend: 0.52, fillTint: "#fbbf59", lightTint: "#f8cfaa", rainColor: "#fbbf59", lightMul: 1.04, wind: 1.5, strikes: true },
+      // VOLCANO meteor: crimson/molten re-entry over the harbor — red fog
+      // wash, molten-red streaks, deep-crimson fill light. Distinct from
+      // CYBER's cyan/magenta cyber-meteor and the generic amber default.
+      METEORS: { fogColor: "#3a1410", colorBlend: 0.58, lightTint: "#ff8a6a", lightBlend: 0.45, fillTint: "#dc2626", fillBlend: 0.55, lightMul: 0.86, rainColor: "#ff3b1f" },
       ASHFALL: { fogColor: "#514859", colorBlend: 0.65, rainColor: "#b9b2c8", wind: 0.85, decorFog: true },
-      LAVARAIN: { fogColor: "#542a2c", colorBlend: 0.6, rainColor: "#f5a34e", fillTint: "#f59e0b", fillBlend: 0.75, wind: 1.2 },
+      LAVARAIN: { fogColor: "#542a2c", colorBlend: 0.6, rainColor: "#f5a34e", fillTint: "#f59e0b", fillBlend: 0.75, wind: 1.2, strikes: true },
       FOG: { fogColor: "#495254", colorBlend: 0.68, lightTint: "#ede5be", lightBlend: 0.38, decorFog: true },
       RAIN: { fogColor: "#173043", colorBlend: 0.5, wind: 1.2, sheenKey: "wet" },
       STORM: { fogColor: "#22233d", colorBlend: 0.62, wind: 3.6, sheenKey: "wet", lightMul: 0.8 },

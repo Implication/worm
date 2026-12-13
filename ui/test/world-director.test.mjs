@@ -587,8 +587,9 @@ test("resolveThemeHopWeather: CYBER(METEORS)→GARDEN→VOLCANO→CYBER restores
   // worm#220: GARDEN now SUPPORTS METEORS (theme-native jade styling) — the
   // front stays METEORS across the hop instead of falling back to RAIN.
   assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", front, false), "METEORS");
-  // VOLCANO still gates METEORS → its hint EMBERFALL.
-  assert.equal(resolveThemeHopWeather("VOLCANO", "METEORS", front, false), "EMBERFALL");
+  // worm#221: VOLCANO now supports METEORS (crimson bolide) — the front
+  // is kept across the hop, not reset to the hint.
+  assert.equal(resolveThemeHopWeather("VOLCANO", "METEORS", front, false), "METEORS");
   // Back to CYBER while the front is live → METEORS restored.
   assert.equal(resolveThemeHopWeather("CYBER", "EMBERFALL", front, false), "METEORS");
 });

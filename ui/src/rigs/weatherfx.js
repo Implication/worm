@@ -35,8 +35,59 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 // self-luminous (glow mesh) and scorch marks stay as-is.
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
+// Theme-native meteor styling (worm#221). CYBER keeps its neon cyber-meteor
+// hologram (cyan/magenta); VOLCANO runs a volcanic crimson/molten bolide —
+// red-hot cores, ember trails, fiery impact flashes, deliberately NOT the
+// cyber styling; every other theme keeps the classic fiery-amber look.
+// Frozen + exported so tests can pin theme isolation: the VOLCANO red never
+// leaks into CYBER/GARDEN, and CYBER's neon never leaks into VOLCANO.
+export const METEOR_PALETTES = Object.freeze({
+  CYBER: Object.freeze({
+    rockEmissive: 0x1e1938, rockEmissiveI: 0.30, rockTint: 0x36364a,
+    holoA: 0x22d3ee, holoB: 0xec4899, holoLerp: 0.55,
+    outer: 0xec4899,
+    ringEven: 0x22d3ee, ringOdd: 0xec4899, ring3Mul: 0.78,
+    trailCore: 0xe0f2fe, trailLead: 0xec4899, trailTail: 0x22d3ee,
+    bowEven: 0x22d3ee, bowOdd: 0xec4899, bowLerp: 0.42,
+    wakeEven: 0xec4899, wakeOdd: 0x22d3ee, wakeMul: 0.75,
+    impactHex: "#22d3ee", flashHex: "#22d3ee",
+  }),
+  VOLCANO: Object.freeze({
+    rockEmissive: 0x8a1408, rockEmissiveI: 0.46, rockTint: 0x4a2220,
+    holoA: 0xef4444, holoB: 0xef4444, holoLerp: 0,
+    outer: 0xdc2626,
+    ringEven: 0xdc2626, ringOdd: 0xef4444, ring3Mul: 1.0,
+    trailCore: 0xffe4d6, trailLead: 0xff4a2f, trailTail: 0xb91c1c,
+    bowEven: 0xff6a4a, bowOdd: 0xff6a4a, bowLerp: 0.45,
+    wakeEven: 0xdc2626, wakeOdd: 0xff3b1f, wakeMul: 0.85,
+    impactHex: "#ff3b1f", flashHex: "#ff3b1f",
+  }),
+  DEFAULT: Object.freeze({
+    rockEmissive: 0x5c180a, rockEmissiveI: 0.36, rockTint: 0x453b42,
+    holoA: 0xff6a2a, holoB: 0xff6a2a, holoLerp: 0,
+    outer: 0xfb923c,
+    ringEven: 0xff7a2f, ringOdd: 0xff7a2f, ring3Mul: 1.0,
+    trailCore: 0xfde047, trailLead: 0xff6a2a, trailTail: 0xdc2626,
+    bowEven: 0xfef08a, bowOdd: 0xfef08a, bowLerp: 0.45,
+    wakeEven: 0xfb923c, wakeOdd: 0xff5a1f, wakeMul: 0.85,
+    impactHex: "#ff7a2f", flashHex: "#ff7a2f",
+  }),
+});
+// Ring accents that don't fit the even/odd pattern (r===3 inner ring,
+// r===1 gold band) stay per-theme.
+const RING_SPECIAL = Object.freeze({
+  CYBER: Object.freeze({ r3: 0x22d3ee, r1: 0x22d3ee }),
+  VOLCANO: Object.freeze({ r3: 0xff3b1f, r1: 0xf87171 }),
+  DEFAULT: Object.freeze({ r3: 0xff5a1f, r1: 0xfde047 }),
+});
+export function meteorPalette(themeId) {
+  return themeId === "CYBER" ? METEOR_PALETTES.CYBER
+    : themeId === "VOLCANO" ? METEOR_PALETTES.VOLCANO
+    : METEOR_PALETTES.DEFAULT;
+}
+
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail, onMeteorImpact } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail, onMeteorImpact, onWeatherStrike } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -736,6 +787,10 @@ export function createWeatherFx(THREE, ctx) {
       // worm#218: meteor landings feed the voxel-debris blast lane (the rig
       // owns the rate limiter; this seam stays a pure call-out).
       if (w.meteor && onMeteorImpact) onMeteorImpact(wx, wz);
+      // worm#221: strike-class weather (VOLCANO LAVARAIN blobs) physically
+      // strikes the surface through the debris lane — the rig validates the
+      // effective `strikes` flag, rate-limits, and writes the damage.
+      if (w.strikes && onWeatherStrike) onWeatherStrike(wx, wz);
       // Reactive-floor residue (issue #62): world-coordinate tile tint via the
       // trail field, same per-kind reads as the arena decals.
       if (w.residue && trail) trail.depositResidue(gx, gz, w.residue);
@@ -1106,6 +1161,10 @@ export function createWeatherFx(THREE, ctx) {
   function updateSpectacles(dt, ts) {
     const wid = game.env.weather;
     const isCyber = game.env.theme === "CYBER";
+    // Theme-native meteor palette (worm#221): CYBER neon hologram, VOLCANO
+    // crimson/molten bolide, everyone else the classic fiery-amber look.
+    const mp = meteorPalette(game.env.theme);
+    const ringSp = RING_SPECIAL[game.env.theme] || RING_SPECIAL.DEFAULT;
     const t = ts * 0.001;
     const rcx = cam.target.x, rcz = cam.target.z;
     const halfX = game.sandbox ? SAND_HALF * 0.85 : COLS / 2 + 12;
@@ -1194,6 +1253,10 @@ export function createWeatherFx(THREE, ctx) {
         const popCol = (isCyber && Math.random() < 0.22) ? (Math.random() < 0.5 ? "#22d3ee" : "#ec4899") : "#ff6a2a";
         sparkBurst(px, 0.25, pz, popCol, 5, 1.05);
         spawnFlash(px, 0.06, pz, 1.55);
+        // worm#221: cinder pops physically chip whatever they land on in
+        // strike-declared themes (VOLCANO) — the debris rig rate-limits and
+        // writes the real-time DAMAGE through the L1 lane.
+        if (curW && curW.strikes && onWeatherStrike) onWeatherStrike(px, pz);
       }
       for (let i = 0; i < EMBER_SPEC_N && si < SPEC_MAX - 1; i++) {
         esY[i] += esV[i] * dt;
