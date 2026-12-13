@@ -4149,6 +4149,11 @@ import { createStoryFollow } from './story-follow.js';
       debrisRig = createVoxelDebrisRig(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
         spark: (x, y, z, hex, n, power) => weatherFx.sparkBurst(x, y, z, hex, n, power) });
+      // worm#219: couple the visible CYBER tornado funnels (incl. the baby
+      // tornadoes) to the debris physics — the funnels themselves become
+      // the vortex force sources and rip roof chunks off live structures
+      // inside their reach; the impact lane writes the ledger damage.
+      debrisRig.attachTornadoField(() => (hurricane.active ? hurricane.twisters : null));
       // Zen-garden living layer (worm#55): koi, rain ripples, bamboo sway,
       // lantern flames, snow caps, sakura petals, fireflies + pond glow.
       // Gated on theme + arch layer like cityLife (zero bleed); focus follows

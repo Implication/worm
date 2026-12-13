@@ -465,7 +465,7 @@ const WEATHER_REGISTRY = {
   SNOW: { rain: 0.7, fogMul: 1.1, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true, pockets: true,
     lightTint: "#dce9f7", lightBlend: 0.4, snowCover: 0.45 },
   SNOWSTORM: { rain: 1.0, fogMul: 1.35, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: false,
-    blizzard: true, pockets: true, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
+    blizzard: true, pockets: true, gridBlackout: true, lightTint: "#e6f0fa", lightBlend: 0.78, fillTint: "#cbdcf0", fillBlend: 0.85, snowCover: 1 },
   LAVARAIN: { rain: 0.55, fogMul: 1.5, vignette: 0.16, sound: "rumble", rainColor: "#ff6a2a", speed: 7.5, glow: true, residue: "lava", splash: true },
   EMBERFALL: { rain: 0.9, fogMul: 1.56, vignette: 0.26, emberFurnace: true, sheenKey: "ember", decorFog: true,
     fogColor: "#381207", colorBlend: 0.72, lightTint: "#fb923c", lightBlend: 0.72, fillTint: "#ef4444", fillBlend: 0.80, lightMul: 0.80,

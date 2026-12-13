@@ -469,7 +469,7 @@ export function createDebrisPhysics(opts = {}) {
    * state into the caller-owned `out` and returns it, or null when the slot
    * is dead. The binding iterates the pool with a single reused out object.
    * @param {number} i slot index
-   * @param {{x:number,y:number,z:number,size:number,life:number,maxLife:number,rot:number,r:number,g:number,b:number,kind:number,st:number}} out
+   * @param {{x:number,y:number,z:number,size:number,life:number,maxLife:number,rot:number,r:number,g:number,b:number,kind:number,st:number,vx?:number,vy?:number,vz?:number}} out
    */
   function readSlot(i, out) {
     if (st[i] === DS_DEAD || i < 0 || i >= DEBRIS_MAX) return null;
@@ -478,6 +478,7 @@ export function createDebrisPhysics(opts = {}) {
     out.rot = rot[i];
     out.r = cr[i]; out.g = cg[i]; out.b = cb[i];
     out.kind = kind[i]; out.st = st[i];
+    out.vx = vx[i]; out.vy = vy[i]; out.vz = vz[i];   // worm#219 readout (rip aim / debug)
     return out;
   }
 
