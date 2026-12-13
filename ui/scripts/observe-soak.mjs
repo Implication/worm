@@ -305,8 +305,7 @@ function resolveBrowser() {
   const cache = join(homedir(), ".cache", "ms-playwright");
   const installHint = "install one with: npx playwright-core install chromium-headless-shell (or `chromium`)";
   if (existsSync(cache)) {
-    const pinned = join(cache, "chromium_headless_shell-1228", "chrome-headless-shell-linux64", "chrome-headless-shell");
-    if (existsSync(pinned)) return { path: pinned, source: "ms-playwright cache (pinned build 1228)" };
+    // Prefer the newest installed chromium_headless_shell build in the ms-playwright cache.
     const dirs = [];
     for (const entry of readdirSafe(cache)) {
       const m = /^(chromium_headless_shell|chromium)-(\d+)$/.exec(entry);
