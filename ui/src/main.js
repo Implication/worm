@@ -1164,6 +1164,9 @@ window.__voxelDebug = () => ({
   portalsVisible: voxel3D ? voxel3D.portalsVisible : null,
   trailAlive: voxel3D ? voxel3D.trailAlive : 0,
   weatherFx: voxel3D ? voxel3D.weatherFxDebug() : null,
+  // worm#218: voxel debris physics probe — pool census, active weather
+  // profile, damage-lane writes + the deterministic state digest.
+  debris: voxel3D && voxel3D.debrisDebug ? voxel3D.debrisDebug() : null,
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,

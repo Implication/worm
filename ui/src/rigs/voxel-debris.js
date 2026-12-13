@@ -1,0 +1,332 @@
+// Voxel debris rig (worm#218): the 3D binding for the pure debris physics
+// core (src/debris-physics.js). Owns the instanced chunk mesh, the world
+// adapter (sandbox cellAt → ground/structure-top sampling), the weather
+// coupling (onset bursts, vortex/gust fields, meteor blasts) and the
+// collision → ledger damage lane wiring. Everything deterministic lives in
+// the core; this file only adds presentation + bounded driver calls.
+//
+// Contract highlights:
+//   * SANDBOX-ONLY lane (like weather-coats): the ledger targets streamed
+//     architecture slots, so fields/spawns/impacts no-op outside sandbox.
+//   * 2D fallback never loads this rig (renderer.js only builds it inside
+//     initVoxel3D); prefers-reduced-motion edge-triggers a full reset and
+//     keeps the rig inert.
+//   * Teardown: world identity change (seed/theme/sandbox) resets pools +
+//     lane; weather end lets fields expire (short ttl refresh) and the pool
+//     drains to zero within chunk lifetimes.
+//   * Zero per-frame allocations in the hot path: the pool, fields and event
+//     buffer are preallocated in the core; the mesh is one InstancedMesh at
+//     the hard cap; instance writes reuse dummy/tmpColor.
+
+import { createDebrisPhysics, createImpactLane, DEBRIS_MAX, DK_CHUNK, DK_RUBBLE, EV_SHATTER } from "../debris-physics.js";
+import { cellAt, districtActive, towerAt } from "../sandbox.js";
+import { hashCell } from "../chronicle.js";
+import { hasArchitecture, placedAt } from "../architecture.js";
+import { THEME_PALETTES } from "../data.js";
+import { createRng } from "../rng.js";
+
+// Destructive-weather profiles: which force fields the lane injects and how
+// many structures the onset burst tears at (mirrors the PEAK_IMPACT_* budget
+// in weather-coats.js so the visible breakage matches the ledger burst).
+const WEATHER_PROFILES = Object.freeze({
+  HURRICANE: Object.freeze({ vortexR: 10, vortexLift: 7.5, vortexSwirl: 11, gustPower: 0, onsetChunks: 5, onsetPer: 4 }),
+  STORM: Object.freeze({ vortexR: 8, vortexLift: 4.0, vortexSwirl: 6.5, gustPower: 5.0, onsetChunks: 3, onsetPer: 3 }),
+  SNOWSTORM: Object.freeze({ vortexR: 7, vortexLift: 2.5, vortexSwirl: 4.0, gustPower: 6.0, gustDowndraft: -2.0, onsetChunks: 4, onsetPer: 3 }),
+  METEORS: Object.freeze({ blastRadius: 6.5, blastPower: 9.5, blastSpawn: 5 }),
+});
+const FIELD_TTL = 0.45;          // s — refreshed every frame while weather holds
+const BLAST_COOLDOWN = 0.3;      // s between meteor blasts (rate limiter)
+const ONSET_SCAN_SLOTS = 3;      // ±slots around the focus scanned for onset
+const ONSET_SALT = 0x4d3b9a27;   // slot-ranking salt (positional variety)
+
+/**
+ * @param {any} THREE runtime-loaded three module
+ * @param {{ box: any, dummy: any, scene: any, game: any, tmpColor: any,
+ *   cx: number, cz: number, cam: any, tune?: any,
+ *   reducedMotion?: () => boolean,
+ *   spark?: (x: number, y: number, z: number, hex: string, n: number, power: number) => void }} ctx
+ */
+export function createVoxelDebrisRig(THREE, ctx) {
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam } = ctx;
+  const reducedMotion = typeof ctx.reducedMotion === "function" ? ctx.reducedMotion : () => false;
+  const spark = typeof ctx.spark === "function" ? ctx.spark : null;
+
+  // ---- world adapter: one cellAt per flying chunk, zero-alloc out param ----
+  const sampleOut = { ground: 0, top: null };
+  const world = {
+    sample(x, z, out) {
+      const gx = Math.round(x + cx), gz = Math.round(z + cz);
+      const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles, game.arch, game.ledger);
+      if (!c.solid) { out.ground = 0; out.top = null; return; }
+      if (c.struct) {
+        // Live structure (ledger/spec): ground AND structure top — impacts
+        // here are ledger-damageable (the lane reads the same slot state).
+        out.ground = c.struct.height;
+        out.top = c.struct.height;
+        return;
+      }
+      if (districtActive(game.env.obstacles) && !hasArchitecture(game.arch)) {
+        // District tower: collision surface only (no ledger slot → the lane
+        // never writes for these; chunks bounce off the roof).
+        const h = towerAt(game.seed, gx, gz).h - 0.02;
+        out.ground = h; out.top = null;
+        return;
+      }
+      // Filler block: terrain, ground only.
+      out.ground = 0.88 + c.variant * 0.45;
+      out.top = null;
+    },
+  };
+
+  const physics = createDebrisPhysics({ seed: game.seed | 0, world });
+  const lane = createImpactLane({ ledger: game.ledger });
+  // Binding-side seeded jitter (colors/onset variety) — never Math.random.
+  const jitterRng = createRng((game.seed | 0) ^ 0x51d3b15);
+
+  // ---- mesh: one instanced pool at the hard cap ----------------------------
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.06 });
+  const mesh = new THREE.InstancedMesh(box, mat, DEBRIS_MAX);
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  scene.add(mesh);
+
+  // ---- driver state ----------------------------------------------------------
+  let lastSeed = NaN, lastTheme = "", lastSandbox = null;
+  let lastWeather = "";
+  let lastReduced = false;
+  let blastAccum = 0;
+  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0 };
+
+  // Reused per-frame read out (zero-allocation instance loop).
+  const slotOut = { x: 0, y: 0, z: 0, size: 0, life: 0, maxLife: 0, rot: 0, r: 0, g: 0, b: 0, kind: 0, st: 0 };
+
+  function palette() {
+    return THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
+  }
+
+  // Building-concrete read: theme rock color, lightly jittered per chunk.
+  function chunkColor() {
+    const pal = palette();
+    tmpColor.set(pal.rock != null ? pal.rock : "#475569");
+    const j = 0.86 + jitterRng.next() * 0.28;
+    return { r: Math.min(1, tmpColor.r * j), g: Math.min(1, tmpColor.g * j), b: Math.min(1, tmpColor.b * j) };
+  }
+
+  // Rubble: darker, desaturated chips torn off at impact points.
+  function rubbleColor() {
+    const pal = palette();
+    tmpColor.set(pal.rock != null ? pal.rock : "#475569");
+    const j = 0.55 + jitterRng.next() * 0.25;
+    return { r: Math.min(1, tmpColor.r * j), g: Math.min(1, tmpColor.g * j), b: Math.min(1, tmpColor.b * j) };
+  }
+
+  // Full teardown: pools, lane cooldowns, mesh, weather/onset state.
+  function hardReset() {
+    physics.reset();
+    lane.reset();
+    mesh.count = 0;
+    lastWeather = "";
+    blastAccum = 0;
+  }
+
+  // World identity resync (theme hop / world reset / sandbox flip).
+  function resync() {
+    const seed = game.seed | 0;
+    const theme = game.env.theme;
+    const sandbox = !!game.sandbox;
+    if (seed === lastSeed && theme === lastTheme && sandbox === lastSandbox) return;
+    lastSeed = seed; lastTheme = theme; lastSandbox = sandbox;
+    hardReset();
+  }
+
+  // ---- onset burst: tear a bounded cluster of structures at front arrival --
+  function onsetBurst(profile) {
+    const a = game.arch;
+    if (!a) return;
+    const S = a.slot;
+    const fsx = Math.floor((cam.target.x + cx) / S);
+    const fsy = Math.floor((cam.target.z + cz) / S);
+    /** @type {{sx: number, sy: number, gx: number, gz: number, h: number, rank: number}[]} */
+    const candidates = [];
+    for (let sy = fsy - ONSET_SCAN_SLOTS; sy <= fsy + ONSET_SCAN_SLOTS; sy++) {
+      for (let sx = fsx - ONSET_SCAN_SLOTS; sx <= fsx + ONSET_SCAN_SLOTS; sx++) {
+        // Slot-center cell: authored downtown cores stay immune (placedAt).
+        const ccx = sx * S + (S >> 1), ccy = sy * S + (S >> 1);
+        if (placedAt(a, ccx, ccy)) continue;
+        const c = cellAt(game.seed, ccx, ccy, game.chron, game.env.obstacles, a, game.ledger);
+        if (!c.struct) continue;
+        candidates.push({
+          sx, sy, gx: ccx, gz: ccy, h: c.struct.height,
+          rank: hashCell((game.seed | 0) ^ ONSET_SALT, sx, sy),
+        });
+      }
+    }
+    candidates.sort((p, q) => p.rank - q.rank); // stable; ties keep scan order
+    const col = chunkColor();
+    let spawned = 0;
+    for (const cand of candidates.slice(0, profile.onsetChunks)) {
+      const wx = cand.gx + 0.5 - cx, wz = cand.gz + 0.5 - cz;
+      const n = physics.spawnBurst(wx, cand.h + 0.25, wz, profile.onsetPer, {
+        speedMin: 1.2, speedMax: 3.0, upMin: 3.2, upMax: 6.0,
+        sizeMin: 0.16, sizeMax: 0.34,
+        lifeMin: 2.6, lifeMax: 4.4,
+        r: col.r, g: col.g, b: col.b, kind: DK_CHUNK,
+      });
+      spawned += n;
+      if (spark) {
+        const pal = palette();
+        spark(wx, cand.h + 0.3, wz, pal.head != null ? pal.head : "#ffd27a", 3, 0.8);
+      }
+    }
+    stats.onsetBursts++;
+    stats.chunksSpawned += spawned;
+  }
+
+  // ---- per-frame weather coupling (sandbox-only, bounded) --------------------
+  function driveWeather(dt, ts) {
+    const weather = game.env.weather;
+    const profile = WEATHER_PROFILES[weather];
+    if (weather !== lastWeather) {
+      // Front arrival: tear the onset cluster; front departure: nothing —
+      // fields expire on their short ttl and the pool drains by lifetime.
+      if (profile && profile.onsetChunks) onsetBurst(profile);
+      lastWeather = weather;
+    }
+    if (!profile) return;
+    const fx = cam.target.x, fz = cam.target.z;
+    if (profile.vortexR) {
+      physics.addVortex(fx, fz, profile.vortexR, profile.vortexLift, profile.vortexSwirl, FIELD_TTL);
+    }
+    if (profile.gustPower) {
+      // Gust direction rotates slowly with the render clock (presentation
+      // only — the core stays clock-free; ledger writes never read it).
+      const ang = ts * 0.00035;
+      physics.addGust(Math.cos(ang), profile.gustDowndraft || 0, Math.sin(ang), profile.gustPower, FIELD_TTL);
+    }
+  }
+
+  // ---- collision events → ledger writes + secondary rubble/sparks ------------
+  function consumeEvents(count) {
+    for (let e = 0; e < count; e++) {
+      const ev = physics.events[e];
+      const wx = ev.x, wy = ev.y, wz = ev.z;
+      const cellX = Math.round(wx + cx), cellY = Math.round(wz + cz);
+      const res = lane.impact({
+        seed: game.seed | 0, arch: game.arch, cellX, cellY,
+        speed: ev.speed, t: game.tick,
+      });
+      if (res) {
+        stats.writes++;
+        if (res.kind === "COLLAPSE") stats.collapses++;
+      }
+      // Secondary rubble: the impact tears pieces off instead of reading as
+      // "fake smoke" — small dark chunks + (optionally) additive sparks.
+      const rc = rubbleColor();
+      const rubbleN = ev.kind === EV_SHATTER ? 4 : 2;
+      stats.chunksSpawned += physics.spawnBurst(wx, wy, wz, rubbleN, {
+        speedMin: 0.8, speedMax: 2.2, upMin: 1.2, upMax: 3.0,
+        sizeMin: 0.07, sizeMax: 0.16,
+        lifeMin: 1.1, lifeMax: 2.2,
+        r: rc.r, g: rc.g, b: rc.b, kind: DK_RUBBLE,
+      });
+      if (spark && (ev.kind === EV_SHATTER || e === 0)) {
+        const pal = palette();
+        spark(wx, wy + 0.15, wz, pal.head != null ? pal.head : "#ffd27a", ev.kind === EV_SHATTER ? 5 : 2, ev.kind === EV_SHATTER ? 1.1 : 0.7);
+      }
+      if (ev.kind === EV_SHATTER) stats.shatters++; else stats.impacts++;
+    }
+  }
+
+  // ---- public: meteor impact hook (wired from weatherfx's landing seam) -----
+  function meteorImpact(wx, wz) {
+    if (!game.sandbox || reducedMotion()) return;
+    if (blastAccum > 0) return; // rate limiter: bounded blasts under METEORS
+    blastAccum = BLAST_COOLDOWN;
+    const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
+    const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles, game.arch, game.ledger);
+    const surf = c.solid ? (c.struct ? c.struct.height : 0.88 + c.variant * 0.45) : 0;
+    const profile = WEATHER_PROFILES.METEORS;
+    const col = chunkColor();
+    const r = physics.blast(wx, surf + 0.3, wz, profile.blastRadius, profile.blastPower, {
+      spawn: profile.blastSpawn,
+      speedMin: 1.6, speedMax: 3.6, upMin: 3.0, upMax: 6.2,
+      sizeMin: 0.12, sizeMax: 0.28,
+      r: col.r, g: col.g, b: col.b, kind: DK_CHUNK,
+    });
+    stats.blasts++;
+    stats.chunksSpawned += r.spawned;
+    if (spark) {
+      const pal = palette();
+      spark(wx, surf + 0.3, wz, pal.body != null ? pal.body : "#ff7a2f", 6, 1.3);
+    }
+  }
+
+  // ---- per-frame update -------------------------------------------------------
+  function update(dt, ts) {
+    resync();
+    // Reduced motion: edge-trigger a full teardown, then stay inert (the 2D
+    // fallback never reaches here — the rig only exists inside initVoxel3D).
+    const reduced = reducedMotion();
+    if (reduced && !lastReduced) hardReset();
+    lastReduced = reduced;
+    if (reduced) { mesh.count = 0; return; }
+    if (blastAccum > 0) blastAccum -= dt;
+
+    let eventCount = 0;
+    if (game.sandbox) {
+      driveWeather(dt, ts);
+      lane.beginStep();
+      eventCount = physics.step(dt);
+      consumeEvents(eventCount);
+    } else {
+      // Arena: no streamed slots to damage — keep the lane dark and drain.
+      physics.clearFields();
+      if (physics.aliveCount()) physics.step(dt);
+    }
+
+    // ---- write instances (compacted; life-fade shrink in the last quarter) --
+    let n = 0;
+    for (let i = 0; i < DEBRIS_MAX; i++) {
+      const s = physics.readSlot(i, slotOut);
+      if (!s) continue;
+      const fade = Math.min(1, s.life / (s.maxLife * 0.25));
+      const sc = s.size * (0.4 + 0.6 * fade);
+      dummy.position.set(s.x, s.y, s.z);
+      dummy.rotation.set(s.rot * 0.7, s.rot, s.rot * 0.4);
+      dummy.scale.set(sc, sc * (s.kind === DK_RUBBLE ? 0.8 : 1), sc);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(n, dummy.matrix);
+      tmpColor.setRGB(s.r, s.g, s.b);
+      mesh.setColorAt(n, tmpColor);
+      n++;
+    }
+    mesh.count = n;
+    if (n) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  function debug() {
+    const snap = physics.snapshot();
+    return {
+      ...snap,
+      weather: game.env.weather,
+      profile: !!WEATHER_PROFILES[game.env.weather],
+      sandbox: !!game.sandbox,
+      reduced: reducedMotion(),
+      lane: lane.snapshot(),
+      stats: { ...stats },
+      digest: physics.digest(),
+    };
+  }
+
+  function dispose() {
+    scene.remove(mesh);
+    mesh.dispose();
+    mat.dispose();
+  }
+
+  return { update, reset: hardReset, meteorImpact, debug, dispose, physics, lane, mats: [mat], mesh };
+}

@@ -16,6 +16,7 @@ import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
+import { createVoxelDebrisRig } from './rigs/voxel-debris.js';
 import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
@@ -4135,7 +4136,19 @@ import { createStoryFollow } from './story-follow.js';
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
       // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
-      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail: sandTrail });
+      // worm#218: voxel debris rig — declared before weatherFx so the meteor
+      // landing seam can call back into it (assigned right below).
+      let debrisRig = null;
+      const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail: sandTrail,
+        onMeteorImpact: (wx, wz) => { if (debrisRig) debrisRig.meteorImpact(wx, wz); } });
+      // worm#218: real-time voxel debris & impact physics (src/rigs/
+      // voxel-debris.js + src/debris-physics.js). Sandbox-only damage lane:
+      // destructive weather launches pooled chunk bodies, they collide with
+      // live structures and write bounded DAMAGE/COLLAPSE mutations to the
+      // ledger; inert under prefers-reduced-motion and never loaded in 2D.
+      debrisRig = createVoxelDebrisRig(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+        spark: (x, y, z, hex, n, power) => weatherFx.sparkBurst(x, y, z, hex, n, power) });
       // Zen-garden living layer (worm#55): koi, rain ripples, bamboo sway,
       // lantern flames, snow caps, sakura petals, fireflies + pond glow.
       // Gated on theme + arch layer like cityLife (zero bleed); focus follows
@@ -4997,6 +5010,7 @@ import { createStoryFollow } from './story-follow.js';
         updateMotes(dt, ts);
         updatePockets(dt, ts);
         weatherFx.update(dt, ts);
+        debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
         cityLife.update(dt, ts);
         volcanoRig.update(dt, ts);
@@ -5349,6 +5363,7 @@ import { createStoryFollow } from './story-follow.js';
         emberSeams.material.dispose();
         emberSeams.dispose();
         hurricane.dispose();
+        debrisRig.dispose();   // worm#218: voxel debris pool + instanced mesh
         box.dispose();
         smoothHeadGeo.dispose();
         smoothBodyGeo.dispose();
@@ -5579,6 +5594,9 @@ import { createStoryFollow } from './story-follow.js';
         get trailAlive() { let c = 0; for (let i = 0; i < GROUND_N; i++) if (trailEnergy[i] > 0.01) c++; return c; },
         get fruitCarried() { let c = 0; for (const e of carryState) if (e.on) c++; return c; },
         weatherFxDebug: () => weatherFx.debug(),
+        // worm#218 voxel debris probe: pool census, active weather profile,
+        // damage-lane writes and the deterministic state digest.
+        debrisDebug: () => debrisRig.debug(),
         // Live tuner + post-processing surface (worm#60 ?tune=1 / Shift+G).
         applyTune, getTune,
         postfxDebug: () => postfx.debug(),
