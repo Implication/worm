@@ -101,3 +101,7 @@ Canonical platform documentation (Astro/Starlight) covering cluster architecture
 4. **Never commit `ui/dist/` or secrets.**
 5. **Keep working trees clean:** Commit or discard all changes when finishing a task.
 6. **Follow the issue template:** When filing GitHub issues, follow [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md) (`Goal`, `Start here`, `Work in scope`, `Acceptance evidence`, and `Delivery`).
+7. **Wire native GitHub issue dependencies (`blocked_by` / `sub_issues`):** Whenever a newly filed task, bug, or epic leaf depends on another open issue, do not just mention it in prose — link it with GitHub's native dependency API so the Kanban board never dispatches it early:
+   - Mark blockers: `gh api -X POST repos/Implication/worm/issues/<dependent>/dependencies/blocked_by -F issue_id=<blocker_numeric_id>`
+   - Link epic leaves as native sub-issues: `gh api -X POST repos/Implication/worm/issues/<epic>/sub_issues -F sub_issue_id=<leaf_numeric_id>`
+   - Verify with `gh api repos/Implication/worm/issues/<dependent> --jq .issue_dependencies_summary`. Never label an epic tracker `ready`.

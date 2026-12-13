@@ -6,7 +6,10 @@ labels: []
 assignees: []
 ---
 
-<!-- Optional: Part of #<epic>. Requires #<dep>. Or: Standalone issue (independent of epics). -->
+<!-- Optional: Part of #<epic>. Requires #<dep>. Or: Standalone issue (independent of epics).
+     IMPORTANT: If this issue depends on another open issue (or belongs to an epic), wire GitHub's
+     native `blocked_by` dependency (`POST .../issues/<N>/dependencies/blocked_by`) and `sub_issues`
+     link (`POST .../issues/<epic>/sub_issues`) — prose alone does not block Kanban dispatch. -->
 
 ## Goal
 <!-- One or two sentences describing the outcome and any explicit non-goals. -->
