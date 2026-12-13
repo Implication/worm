@@ -67,4 +67,8 @@ interface Window {
   // methods (seek/enter/exit/replay; hop/toggle/state) for the headless e2e.
   __scrubber?: any;
   __spectator?: any;
+  // Ambient HUD (worm#123): Observe-only idle chrome hide + touch wake —
+  // snapshot probe (state/idleMs/timerArmed/chromeHidden/counters); patch
+  // { idleMs } reconfigures the window (headless e2e harness).
+  __ambientHud?: (patch?: { idleMs?: number }) => any;
 }

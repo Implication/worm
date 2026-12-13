@@ -10,6 +10,7 @@
     "check": "npm run typecheck && npm run build && npm test",
     "test": "node --test test/*.test.mjs",
     "smoke:visual": "node scripts/visual-smoke.mjs",
+    "ambient:e2e": "node scripts/ambient-hud-e2e.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "evidence:preview": "node scripts/ci-preview-evidence.mjs"
   },

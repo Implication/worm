@@ -259,6 +259,17 @@
       transition: transform 0.22s ease;
     }
     #side-dock.dock-collapsed { display: none; }
+    /* ---- Ambient HUD (worm#123): Observe-only idle chrome hide ----
+       Hidden chrome is display:none — no layout space, no focusable
+       controls and no invisible click targets (ambient-hud.js also applies
+       inert + aria-hidden to the header and dock). The toggle is instant by
+       construction: there is no transition that could violate
+       prefers-reduced-motion, and the canvas reclaims the chrome's space
+       through the existing ResizeObserver → resizeCanvas path. The toast,
+       game-over overlay and manual D-pad are deliberately NOT chrome — they
+       stay visible as errors/dialogs and never get hidden. */
+    body.ambient-hidden .w-header,
+    body.ambient-hidden #side-dock { display: none; }
     @media (max-width: 959px) {
       #side-dock {
         position: absolute;
