@@ -23,8 +23,8 @@
 //
 // The browser binary is resolved from (first match wins):
 //   1. $WORM_UI_BROWSER
-//   2. ~/.cache/ms-playwright/chromium_headless_shell-1228 (the build pinned
-//      by playwright-core 1.61.0), then any other cached chromium build
+//   2. newest ~/.cache/ms-playwright/chromium_headless_shell-* (installed by
+//      playwright-core), then any other cached chromium build
 //   3. system chromium / chromium-browser
 // Install one with:  npx playwright-core install chromium-headless-shell
 // (or `chromium`). WebGL runs through SwiftShader (--use-angle=swiftshader),
@@ -223,9 +223,7 @@ function resolveBrowser() {
   const cache = join(homedir(), ".cache", "ms-playwright");
   const installHint = "install one with: npx playwright-core install chromium-headless-shell (or `chromium`)";
   if (existsSync(cache)) {
-    // Prefer the build pinned by playwright-core 1.61.0 (browsers.json rev 1228).
-    const pinned = join(cache, "chromium_headless_shell-1228", "chrome-headless-shell-linux64", "chrome-headless-shell");
-    if (existsSync(pinned)) return { path: pinned, source: `ms-playwright cache (pinned build 1228)` };
+    // Prefer the newest installed chromium_headless_shell build in the ms-playwright cache.
     const dirs = [];
     for (const entry of readdirSafe(cache)) {
       const m = /^(chromium_headless_shell|chromium)-(\d+)$/.exec(entry);

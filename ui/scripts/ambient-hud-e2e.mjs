@@ -20,7 +20,7 @@
 //   node ui/scripts/ambient-hud-e2e.mjs --only ten-cycles  # subset
 //
 // The browser binary resolves exactly like the visual-smoke harness
-// ($WORM_UI_BROWSER → pinned ms-playwright build 1228 → system chromium).
+// ($WORM_UI_BROWSER → newest cached ms-playwright chromium_headless_shell → system chromium).
 // WebGL runs through SwiftShader. The render loop is NOT stubbed here: the
 // Observe camera keeps flying while the chrome is hidden, so the captured
 // "HUD-free" frames are a genuinely continuous sequence.
@@ -142,8 +142,7 @@ function resolveBrowser() {
   const cache = join(homedir(), ".cache", "ms-playwright");
   const installHint = "install one with: npx playwright-core install chromium-headless-shell (or `chromium`)";
   if (existsSync(cache)) {
-    const pinned = join(cache, "chromium_headless_shell-1228", "chrome-headless-shell-linux64", "chrome-headless-shell");
-    if (existsSync(pinned)) return { path: pinned, source: "ms-playwright cache (pinned build 1228)" };
+    // Prefer the newest installed chromium_headless_shell build in the ms-playwright cache.
     const dirs = [];
     for (const entry of readdirSafe(cache)) {
       const m = /^(chromium_headless_shell|chromium)-(\d+)$/.exec(entry);
