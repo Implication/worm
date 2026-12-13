@@ -77,10 +77,19 @@ export const SIG_TTL_ARENA = 30;
 // crossing train has frame room to enter. Skyline depth: the camera sits
 // SOUTH-WEST of the crossing looking north-east — the tower cluster, board and
 // city core stack up behind it (camera = target + (sin az, ·, cos az)·d).
+// worm#203 sightline clearance: the crossing sits in the densest part of the
+// city (sandbox structures to 14.0 at 42% slot density; arena towers to 12),
+// so the old low framing (el 0.38 / dist 26) put the camera level with the
+// spire band — mid-field towers could block the sightline. el 0.5 (~28.6°)
+// at dist 30 steepens the descent past them (camera ≈ sin(0.5)·30 ≈ 14.4
+// above the deck) while the 12-unit backdrop tower still projects above the
+// crossing's horizon: skyline depth kept, occlusion cleared. The hint must
+// stay ≥ the CYBER planner floor (observe-framing.js elMin 0.45) or the
+// planner's own clamp would silently rewrite it.
 const CYBER_LEAD = 4;
 const CYBER_AZ = -3 * Math.PI / 4;
-const CYBER_EL = 0.38;          // ~22°: towers rise against the sky
-const CYBER_DIST = 26;
+const CYBER_EL = 0.5;           // ~28.6°: clears mid-field towers, skyline behind
+const CYBER_DIST = 30;          // past the near avenue ring, crossing + chords in frame
 const CYBER_RADIUS = 6;         // covers the crossing plus both approach chords
 const CYBER_TRAIN_Y = 3.4;      // sandbox streamed deck height (ground ≈ 0)
 

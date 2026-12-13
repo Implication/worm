@@ -23,6 +23,7 @@ import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
+import { observeFrameOpts } from './observe-framing.js';
 import { collectSignatureCandidates } from './signature-shots.js';
 import { createStoryFollow } from './story-follow.js';
 
@@ -3650,7 +3651,19 @@ import { createStoryFollow } from './story-follow.js';
       // commanded pose can never leave it, so the camera pose read back as
       // takeover feedback always matches the commanded pose exactly (a
       // post-hoc clamp would desynchronise the two and fake a takeover).
-      const observeSession = createObserveSession({ elMin: CAM_EL_MIN, elMax: CAM_EL_MAX });
+      // worm#203: the opts resolve per watch (observe.js enter()) — the
+      // active theme's Observe framing profile (ui/src/observe-framing.js)
+      // merges over the shared elevation band, so CYBER gets its
+      // sightline-clearance bounds (elMin 0.45, defaultEl 48°, wideDist 38)
+      // while every other theme spreads `null` and keeps the shared framing
+      // byte-identically. A theme hop mid-session keeps the watch-time
+      // profile: the planner is built once per watch, and re-parameterising
+      // it mid-flight would cut the schedule.
+      const observeSession = createObserveSession(() => ({
+        elMin: CAM_EL_MIN,
+        elMax: CAM_EL_MAX,
+        ...observeFrameOpts(game.env.theme),
+      }));
       const reducedMql = typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
