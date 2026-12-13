@@ -182,12 +182,12 @@ export function createBlizzardGrid(opts = {}) {
     if (st === BG_OFF) return BG_OFF_GAIN;
     if (st === BG_RESTORE) {
       const k = 1 - Math.max(0, Math.min(BG_RESTORE_CAP_S, timer[i])) / BG_RESTORE_CAP_S;
-      const q = ((ts * 0.013 + i * 7) | 0) & 3;
-      return 0.35 + 0.15 * q + k * 0.25; // 0.35 → ~1.1 stepped warm-up
+      const q = ((ts * 0.0015 + i * 7) | 0) & 3;
+      return 0.40 + 0.10 * q + k * 0.30; // slow stepped warm-up (< 2 Hz, photosensitive-safe)
     }
-    // FLICKER: harsh 4-step ballast stutter.
-    const q = ((ts * 0.021 + i * 29) | 0) & 3;
-    return q === 0 ? 0.9 : q === 1 ? 0.15 : q === 2 ? 0.55 : 0.03;
+    // FLICKER: slow, gentle power sag turning off (< 2 Hz, never a rapid strobe).
+    const q = ((ts * 0.0018 + i * 29) | 0) & 3;
+    return q === 0 ? 0.65 : q === 1 ? 0.28 : q === 2 ? 0.45 : 0.12;
   }
 
   function offFraction() {

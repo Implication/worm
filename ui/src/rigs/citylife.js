@@ -407,19 +407,20 @@ export function createCityLife(THREE, ctx) {
         const d = cityDead[i];
         let g = bgrid.gain(L.deadAt + i, ts);
         if (sev > 0.45 && g <= 0.03 && (i % 16) === 0) {
-          const sput = ((ts * 0.017 + i * 19) | 0) & 7;
-          g = sput < 2 ? 0.28 : sput === 4 ? 0.14 : 0.02;
+          // Slow backup-battery sag (~0.3 Hz, no rapid strobe).
+          const sput = 0.5 + 0.5 * Math.sin(ts * 0.0018 + i * 1.9);
+          g = 0.08 + 0.20 * sput;
         }
         d.m.emissiveIntensity = d.base * g;
       }
       if (sev > 0.45 && cityState.beaconMat) {
-        const bp = ((ts * 0.011) | 0) & 3;
-        cityState.beaconMat.emissiveIntensity = bp === 0 ? 0.35 : 0.04;
+        const bp = 0.5 + 0.5 * Math.sin(ts * 0.0015);
+        cityState.beaconMat.emissiveIntensity = 0.06 + 0.24 * bp;
       }
     }
 
-    // Storm/Hurricane brownout flicker (worm#219): visible rolling brownouts
-    // across building windows, signs, and street lamps during STORM/HURRICANE.
+    // Storm/Hurricane power-sag brownout (worm#219): slow rolling sags (< 0.5 Hz)
+    // where buildings gently dim and power down rather than rapid flashing.
     let stormApplied = false;
     function applyStormBrownout(ts) {
       if (cityWindows.gen !== bgridGen) syncBlizzardLayout();
@@ -429,9 +430,9 @@ export function createCityLife(THREE, ctx) {
         if (!ic) continue;
         const arr = ic.array, base = e.base, n = e.count;
         for (let i = 0; i < n; i++) {
-          const wave = Math.sin(ts * 0.0022 + i * 0.37 + mi * 1.9);
-          const sput = ((ts * 0.029 + i * 13) | 0) & 3;
-          const g = wave > 0.35 ? (sput === 0 ? 0.06 : sput === 1 ? 0.25 : 0.65) : (wave < -0.55 ? 0.04 : 0.92);
+          const wave = Math.sin(ts * 0.00055 + i * 0.37 + mi * 1.9);
+          const sag = 0.5 + 0.5 * Math.sin(ts * 0.00095 + i * 1.3);
+          const g = wave < -0.15 ? 0.08 + 0.10 * sag : 0.45 + 0.42 * sag;
           const j = i * 3;
           arr[j] = base[j] * g;
           arr[j + 1] = base[j + 1] * g;
@@ -440,13 +441,13 @@ export function createCityLife(THREE, ctx) {
         ic.needsUpdate = true;
       }
       for (let i = 0; i < cityFlicker.length; i++) {
-        const q = ((ts * 0.023 + i * 17) | 0) & 3;
-        cityFlicker[i].m.emissiveIntensity *= q === 0 ? 0.05 : q === 1 ? 0.35 : 0.85;
+        const sag = 0.5 + 0.5 * Math.sin(ts * 0.0008 + i * 1.7);
+        cityFlicker[i].m.emissiveIntensity *= 0.20 + 0.60 * sag;
       }
       for (let i = 0; i < cityDead.length; i++) {
         const d = cityDead[i];
-        const q = ((ts * 0.019 + i * 23) | 0) & 3;
-        d.m.emissiveIntensity = d.base * (q === 0 ? 0.03 : q === 1 ? 0.22 : 0.65);
+        const wave = Math.sin(ts * 0.00065 + i * 2.1);
+        d.m.emissiveIntensity = d.base * (wave < 0 ? 0.06 : 0.35 + 0.35 * wave);
       }
       stormApplied = true;
     }
