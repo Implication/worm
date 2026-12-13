@@ -92,7 +92,7 @@ function livingBlockFixture(entries = [], feed = []) {
 /** A `living.landmark` block in the exact wire shape of landmark_wire(). */
 function landmarkFixture(overrides = {}) {
   return {
-    version: 1,
+    version: 2,
     profile: "CYBER",
     site_id: `cyber:${SEED}`,
     phase: "WORKING",
@@ -453,8 +453,9 @@ test("landmark view: the supported list is explicit and site_id mirrors the Rust
   assert.equal(landmarkSupported("VOLCANO"), true);
   assert.equal(landmarkSupported("MATRIX"), false);
   assert.equal(landmarkSupported(null), false);
-  // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs.
-  assert.equal(LANDMARK_WIRE_VERSION, 1);
+  // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs is 2
+  // since worm#177 (weather-bay fields); worm#179 restores client parity.
+  assert.equal(LANDMARK_WIRE_VERSION, 2);
   // site_id parity: landmark::site_id = "<theme lowercase>:<seed>".
   assert.equal(landmarkSiteId("CYBER", 1337), "cyber:1337");
   assert.equal(landmarkSiteId("GARDEN", 42), "garden:42");
@@ -474,7 +475,7 @@ test("validateLandmarkBlock accepts the real wire shape and rejects malformed bl
     [null, "null block"],
     ["nope", "not an object"],
     [[]  , "array"],
-    [landmarkFixture({ version: 2 }), "wrong wire version"],
+    [landmarkFixture({ version: 3 }), "wrong wire version"],
     [landmarkFixture({ profile: "GARDEN" }), "profile mismatch (CYBER world)"],
     [landmarkFixture({ site_id: "cyber:999" }), "world key mismatch (wrong seed)"],
     [landmarkFixture({ site_id: "teapot:1337" }), "unknown site"],
@@ -910,7 +911,7 @@ test("regressed/stale landmark snapshots are rejected; the last safe same-world 
   assert.equal(sync.state.landmark.pieces, 8);
   assert.equal(sync.state.landmarkApplied, 2);
   // Malformed block ⇒ rejected by validation, pose kept, never fabricated.
-  block = { ...landmarkFixture({ revision: 4 }), version: 2 };
+  block = { ...landmarkFixture({ revision: 4 }), version: 3 };
   await sync.syncNow();
   assert.equal(sync.state.landmarkRejected, 1);
   assert.equal(sync.state.landmark.revision, 3);

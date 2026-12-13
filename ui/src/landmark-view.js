@@ -31,8 +31,14 @@
 //     to []) and is provenance only: it never enters the ease and never
 //     gates progress.
 
-/** Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION). */
-export const LANDMARK_WIRE_VERSION = 1;
+/**
+ * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
+ * worm#179: #177 (worm#177, da3de81) bumped the Rust constant to 2 for the
+ * weather-bay fields; this client gate was still pinned at 1, so every live
+ * CYBER block was rejected and the landmark lane could never hydrate. Restored
+ * to the declared parity invariant (== landmark::LANDMARK_VERSION).
+ */
+export const LANDMARK_WIRE_VERSION = 2;
 
 /**
  * The explicit supported-theme list (issue contract): the three art-standard
