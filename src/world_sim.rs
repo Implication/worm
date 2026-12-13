@@ -4371,11 +4371,11 @@ mod tests {
         w.step();
         let lm = w.living.landmark.as_ref().expect("CYBER landmark");
         assert_eq!(lm.phase, landmark::Phase::Holding);
-        assert_eq!(lm.revision, 3, "foundation + frame + fitout bumps");
+        assert_eq!(lm.revision, 5, "all five CYBER stage bumps (worm#177)");
         let o = lm.recent_outcomes.last().expect("one outcome");
         assert_eq!(o.action, landmark::OutcomeAction::SecuredHold);
-        assert_eq!(o.change_id, "chg:1:3:stage");
-        assert_eq!(o.id, "out:1:3");
+        assert_eq!(o.change_id, "chg:1:5:stage");
+        assert_eq!(o.id, "out:1:5");
         assert_eq!(o.delay_ms, 0);
     }
 
@@ -4513,7 +4513,7 @@ mod tests {
         let o2 = lm.recent_outcomes.last().expect("second outcome");
         assert_eq!(o2.action, landmark::OutcomeAction::StageComplete);
         assert_eq!(o2.delay_ms, 0);
-        assert_eq!(lm.revision, 2);
+        assert_eq!(lm.revision, 3);
         assert_eq!(actor.living.landmark_delay_ticks, 0);
 
         // A new cycle re-arms the diversion (the gate is per cycle).
@@ -4562,7 +4562,7 @@ mod tests {
         let o2 = lm.recent_outcomes.last().expect("second outcome");
         assert_eq!(o2.action, landmark::OutcomeAction::StageComplete);
         assert_eq!(w.living.odd_detail_cycle, 1);
-        assert_eq!(lm.revision, 2);
+        assert_eq!(lm.revision, 3);
     }
 
     /// No credit to a sheltered/busy cast, and ordinary progress regardless:
@@ -4803,6 +4803,6 @@ mod tests {
         // Progress ran on regardless (the reducer owns it): cycle 2 after
         // the renewal.
         assert_eq!(lm.cycle, 2);
-        assert_eq!(lm.revision, 4);
+        assert_eq!(lm.revision, 6);
     }
 }
