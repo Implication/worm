@@ -1,0 +1,390 @@
+// Landmark view bridge (worm#175, epic H leaf 3): the client half of the
+// server-owned bounded landmark project. The server (src/landmark.rs +
+// world_sim.rs::landmark_wire) runs ONE durable construction project per
+// (theme, seed) and serves it as the bounded `living.landmark` snapshot
+// block; this module is the read-only client consumption layer:
+//
+//   * an EXPLICIT supported-theme list (the issue contract: CYBER, GARDEN,
+//     VOLCANO — the three art-standard worlds). A theme outside the list is
+//     never polled for landmarks; a supported theme whose server-side
+//     profile is not yet activated simply receives `landmark: null` and
+//     produces no live project (nothing is fabricated client-side);
+//   * validation of the wire block (version, world key/site, ranges and
+//     vocabulary) into a fresh plain pose;
+//   * a deep-frozen read-only copy for rigs and the debug probes;
+//   * a PURE pose sampler: the initial hydration snaps to the current
+//     state, later confirmed poses ease in over a bounded window, exactly
+//     one install per new site id, no replay backlog, no extrapolated
+//     completion.
+//
+// Scenery only: nothing here feeds worm sensors, collision, path, scoring,
+// hazard, terrain or progress in either direction. The world owns progress;
+// the renderer only shows it.
+//
+// Wire parity anchors (keep in lockstep with the Rust side):
+//   * LANDMARK_WIRE_VERSION  == landmark::LANDMARK_VERSION (src/landmark.rs)
+//   * landmarkSiteId()       == landmark::site_id ("<theme lc>:<seed>")
+//   * PHASES / FRONT_WEATHERS / CHANGE_KINDS == the serde UPPERCASE enums.
+//   * OUTCOME_ACTIONS        == landmark::OutcomeAction (SCREAMING_SNAKE_CASE,
+//     worm#176); LANDMARK_OUTCOME_RING_MAX == landmark::OUTCOME_RING. The
+//     ring is optional + additive (absent on pre-#176 blocks ⇒ normalized
+//     to []) and is provenance only: it never enters the ease and never
+//     gates progress.
+
+/** Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION). */
+export const LANDMARK_WIRE_VERSION = 1;
+
+/**
+ * The explicit supported-theme list (issue contract): the three art-standard
+ * worlds. Later epic-H profiles slot into the SERVER seam
+ * (landmark::landmark_profile_for) — this client list only decides which
+ * themes are worth polling the landmark lane for; a supported theme with no
+ * activated server profile hydrates nothing (null block ⇒ no live project).
+ */
+export const LANDMARK_THEMES = Object.freeze(["CYBER", "GARDEN", "VOLCANO"]);
+
+/** Default ease window between two confirmed poses (ms). Bounded + small. */
+export const LANDMARK_POSE_EASE_MS = 1200;
+
+/** serde UPPERCASE enum: landmark::Phase. */
+const PHASES = Object.freeze(new Set(["WORKING", "REPAIRING", "HOLDING"]));
+/** serde UPPERCASE enum: landmark::FrontWeather (9/9 mirror of FRONT_WEATHER). */
+const FRONT_WEATHERS = Object.freeze(new Set([
+  "RAIN", "SNOW", "SNOWSTORM", "STORM", "HURRICANE", "PETALS", "ASHFALL", "WETFOG", "LAVARAIN",
+]));
+/** serde UPPERCASE enum: landmark::ChangeKind. */
+const CHANGE_KINDS = Object.freeze(new Set(["STAGE", "REPAIR", "RENEWAL"]));
+/**
+ * serde SCREAMING_SNAKE_CASE enum: landmark::OutcomeAction (worm#176) — the
+ * theme-facing action keys carried by the bounded recent-outcomes ring.
+ */
+const OUTCOME_ACTIONS = Object.freeze(new Set([
+  "SECURED_HOLD", "COMPLETED_REPAIR", "STAGE_COMPLETE",
+  "RENEWED_SITE", "DIVERTED_SHIPMENT", "ODD_DETAIL",
+]));
+/** landmark::OUTCOME_RING — the server bounds the ring; the client pins the bound. */
+const LANDMARK_OUTCOME_RING_MAX = 4;
+
+/**
+ * @typedef {"WORKING"|"REPAIRING"|"HOLDING"} LandmarkPhase
+ * @typedef {Object} LandmarkOutcome
+ * @property {string} id "out:<cycle>:<revision>" — stable per transition
+ * @property {string} action theme-facing action key (OutcomeAction)
+ * @property {string} detail site-local harmless detail (may be empty)
+ * @property {number} resident_id server cast identity (u8)
+ * @property {string} resident_name server cast name
+ * @property {string} archetype server cast archetype (HERO|VILLAIN|KEEPER|ANOMALY today; a plain String server-side, so type-checked only)
+ * @property {string} change_id the transition's stable chg id
+ * @property {number} cycle
+ * @property {number} revision
+ * @property {number} at_ms processed-elapsed stamp at record time
+ * @property {number} delay_ms capped delay imposed (nonzero only for DIVERTED_SHIPMENT)
+ * @typedef {Object} LandmarkPose
+ * @property {number} version wire version (== LANDMARK_WIRE_VERSION)
+ * @property {string} profile profile name (== theme)
+ * @property {string} site_id stable "<theme lc>:<seed>" project key
+ * @property {LandmarkPhase} phase
+ * @property {number} cycle 1-based cycle counter
+ * @property {{index: number, name: string, work: number, target: number}} stage
+ * @property {number} pieces durable pieces installed (monotonic)
+ * @property {number} revision major-change counter (monotonic)
+ * @property {{elapsed_ms: number, duration_ms: number}} hold
+ * @property {{work: number, target: number, weather: string}|null} repair
+ * @property {{id: string, weather: string, cycle: number, revision: number}|null} last_scar
+ * @property {{id: string, kind: string, cycle: number, revision: number}|null} last_change
+ * @property {LandmarkOutcome[]} recent_outcomes bounded outcome ring (oldest first; normalized to [] when the wire omits it — pre-#176 blocks)
+ * @property {number} crew_beat derived visual beat (never gates work)
+ */
+
+/** Nonnegative integer check for wire counters (JSON numbers). */
+function isUint(n) {
+  return Number.isInteger(n) && n >= 0;
+}
+
+/**
+ * Is this theme on the explicit landmark supported list?
+ * @param {any} theme
+ * @returns {boolean}
+ */
+export function landmarkSupported(theme) {
+  return typeof theme === "string" && LANDMARK_THEMES.includes(/** @type {any} */ (theme));
+}
+
+/**
+ * Stable site identity — JS parity with landmark::site_id:
+ * "<theme lowercase>:<seed>".
+ * @param {string} theme
+ * @param {number} seed
+ * @returns {string}
+ */
+export function landmarkSiteId(theme, seed) {
+  const s = Math.floor(+seed);
+  return `${String(theme).toLowerCase()}:${Number.isFinite(s) ? s : 0}`;
+}
+
+/**
+ * Validate a `living.landmark` wire block for a (theme, seed) world and
+ * normalize it into a fresh plain pose. Checks the wire version, the world
+ * key (profile == theme, site_id == landmarkSiteId), every counter's range
+ * and the serde vocabularies. Returns null on ANY failure — the caller
+ * fail-opens (keeps the last safe same-world pose, never fabricates).
+ *
+ * @param {any} block raw `living.landmark` JSON (may be null)
+ * @param {string} theme active world theme
+ * @param {number} seed active world seed
+ * @returns {LandmarkPose|null}
+ */
+export function validateLandmarkBlock(block, theme, seed) {
+  if (!block || typeof block !== "object" || Array.isArray(block)) return null;
+  if (typeof theme !== "string" || !theme) return null;
+  const s = Math.floor(+seed);
+  if (!Number.isFinite(s)) return null;
+  if (block.version !== LANDMARK_WIRE_VERSION) return null;
+  if (block.profile !== theme) return null;
+  if (block.site_id !== landmarkSiteId(theme, s)) return null;
+  if (!PHASES.has(/** @type {any} */ (block.phase))) return null;
+  if (!isUint(block.cycle) || block.cycle < 1) return null;
+  const st = block.stage;
+  if (!st || typeof st !== "object" || Array.isArray(st)) return null;
+  if (!isUint(st.index) || typeof st.name !== "string" || !st.name) return null;
+  if (!isUint(st.work) || !isUint(st.target) || st.work > st.target) return null;
+  if (!isUint(block.pieces) || !isUint(block.revision)) return null;
+  const hold = block.hold;
+  if (!hold || typeof hold !== "object" || Array.isArray(hold)) return null;
+  if (!isUint(hold.elapsed_ms) || !isUint(hold.duration_ms) || hold.elapsed_ms > hold.duration_ms) return null;
+  /** @type {{work: number, target: number, weather: string}|null} */
+  let repair = null;
+  if (block.repair != null) {
+    const r = block.repair;
+    if (typeof r !== "object" || Array.isArray(r)) return null;
+    if (!isUint(r.work) || !isUint(r.target) || r.work > r.target) return null;
+    if (!FRONT_WEATHERS.has(/** @type {any} */ (r.weather))) return null;
+    repair = { work: r.work, target: r.target, weather: r.weather };
+  }
+  /** @type {{id: string, weather: string, cycle: number, revision: number}|null} */
+  let scar = null;
+  if (block.last_scar != null) {
+    const sc = block.last_scar;
+    if (typeof sc !== "object" || Array.isArray(sc)) return null;
+    if (typeof sc.id !== "string" || !sc.id) return null;
+    if (!FRONT_WEATHERS.has(/** @type {any} */ (sc.weather))) return null;
+    if (!isUint(sc.cycle) || sc.cycle < 1 || !isUint(sc.revision)) return null;
+    scar = { id: sc.id, weather: sc.weather, cycle: sc.cycle, revision: sc.revision };
+  }
+  /** @type {{id: string, kind: string, cycle: number, revision: number}|null} */
+  let change = null;
+  if (block.last_change != null) {
+    const ch = block.last_change;
+    if (typeof ch !== "object" || Array.isArray(ch)) return null;
+    if (typeof ch.id !== "string" || !ch.id) return null;
+    if (!CHANGE_KINDS.has(/** @type {any} */ (ch.kind))) return null;
+    if (!isUint(ch.cycle) || ch.cycle < 1 || !isUint(ch.revision)) return null;
+    change = { id: ch.id, kind: ch.kind, cycle: ch.cycle, revision: ch.revision };
+  }
+  if (!isUint(block.crew_beat)) return null;
+  // worm#176 outcome ring: optional + additive — absent (or null) on
+  // pre-#176 blocks and normalized to []; present ⇒ strictly bounded and
+  // typed. Provenance only: it never enters the ease (poseKey) and never
+  // gates progress. `archetype` is a plain String server-side (no serde
+  // vocabulary), so it is type-checked, not enumerated.
+  /** @type {LandmarkOutcome[]} */
+  let outcomes = [];
+  if (block.recent_outcomes != null) {
+    const ring = block.recent_outcomes;
+    if (!Array.isArray(ring) || ring.length > LANDMARK_OUTCOME_RING_MAX) return null;
+    for (const o of ring) {
+      if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+      if (typeof o.id !== "string" || !o.id) return null;
+      if (!OUTCOME_ACTIONS.has(/** @type {any} */ (o.action))) return null;
+      if (typeof o.detail !== "string") return null;
+      if (!isUint(o.resident_id) || o.resident_id > 255) return null;
+      if (typeof o.resident_name !== "string") return null;
+      if (typeof o.archetype !== "string" || !o.archetype) return null;
+      if (typeof o.change_id !== "string" || !o.change_id) return null;
+      if (!isUint(o.cycle) || o.cycle < 1) return null;
+      if (!isUint(o.revision)) return null;
+      if (!isUint(o.at_ms) || !isUint(o.delay_ms)) return null;
+      outcomes.push({
+        id: o.id,
+        action: o.action,
+        detail: o.detail,
+        resident_id: o.resident_id,
+        resident_name: o.resident_name,
+        archetype: o.archetype,
+        change_id: o.change_id,
+        cycle: o.cycle,
+        revision: o.revision,
+        at_ms: o.at_ms,
+        delay_ms: o.delay_ms,
+      });
+    }
+  }
+  return {
+    version: block.version,
+    profile: block.profile,
+    site_id: block.site_id,
+    phase: block.phase,
+    cycle: block.cycle,
+    stage: { index: st.index, name: st.name, work: st.work, target: st.target },
+    pieces: block.pieces,
+    revision: block.revision,
+    hold: { elapsed_ms: hold.elapsed_ms, duration_ms: hold.duration_ms },
+    repair,
+    last_scar: scar,
+    last_change: change,
+    recent_outcomes: outcomes,
+    crew_beat: block.crew_beat,
+  };
+}
+
+/**
+ * Deep-freeze a validated pose into the read-only copy handed to rigs and
+ * debug probes. Mutating any level throws in strict mode (ESM).
+ * @param {LandmarkPose|null} pose
+ * @returns {LandmarkPose|null} frozen copy (same shape)
+ */
+export function freezeLandmarkPose(pose) {
+  if (!pose || typeof pose !== "object") return pose || null;
+  /** @type {any} */
+  const copy = {
+    ...pose,
+    stage: pose.stage ? { ...pose.stage } : pose.stage,
+    hold: pose.hold ? { ...pose.hold } : pose.hold,
+    repair: pose.repair ? { ...pose.repair } : null,
+    last_scar: pose.last_scar ? { ...pose.last_scar } : null,
+    last_change: pose.last_change ? { ...pose.last_change } : null,
+    recent_outcomes: (pose.recent_outcomes || []).map((o) => ({ ...o })),
+  };
+  if (copy.stage) Object.freeze(copy.stage);
+  if (copy.hold) Object.freeze(copy.hold);
+  if (copy.repair) Object.freeze(copy.repair);
+  if (copy.last_scar) Object.freeze(copy.last_scar);
+  if (copy.last_change) Object.freeze(copy.last_change);
+  copy.recent_outcomes.forEach((/** @type {any} */ o) => Object.freeze(o));
+  Object.freeze(copy.recent_outcomes);
+  return Object.freeze(copy);
+}
+
+/**
+ * Identity of a confirmed pose for install detection: the fields a viewer
+ * can actually see change (site, cycle, revision, pieces, phase, scar and
+ * change ids). Derived visual fields (crew_beat, in-stage work) churn every
+ * tick and must NOT trigger an install — idle motion continues untouched.
+ * @param {LandmarkPose} p
+ * @returns {string}
+ */
+function poseKey(p) {
+  return [
+    p.site_id, p.cycle, p.revision, p.pieces, p.phase,
+    p.last_scar ? p.last_scar.id : "",
+    p.last_change ? p.last_change.id : "",
+  ].join("|");
+}
+
+/**
+ * @typedef {Object} LandmarkInstallState
+ * @property {LandmarkPose|null} pose latest confirmed pose (frozen) or null
+ * @property {number} t eased install progress in [0,1] — clamped, never
+ *   extrapolated (1 == settled on the confirmed pose)
+ * @property {boolean} installing true while an ease is in flight
+ * @property {string|null} siteId site identity of the latest pose
+ */
+
+/**
+ * The pure pose sampler (worm#175 work item 3). Contract:
+ *   * the INITIAL hydration SNAPS to the current state (no ease-in from
+ *     nothing — a first paint is not an arrival animation);
+ *   * later confirmed poses for the same site ease in over `durationMs`;
+ *   * ONE install per new site id: a different world's pose snaps instead
+ *     of easing in from the previous world's pose (no phantom arrival);
+ *   * NO replay backlog: only the latest confirmed pose is kept — a newer
+ *     pose replaces an in-flight ease, nothing queues;
+ *   * NO extrapolated completion: t is clamped to [0,1] and only ever eases
+ *     BETWEEN confirmed poses — the sampler never predicts or fakes a
+ *     completion the server has not confirmed.
+ * Pure: no DOM, no timers, no game access; callers pass the clock in.
+ *
+ * @param {{durationMs?: number}} [opts]
+ * @returns {{
+ *   durationMs: number,
+ *   observe: (pose: LandmarkPose|null, atMs: number) => {snapped: boolean, installed: boolean, changed: boolean},
+ *   sample: (atMs: number) => LandmarkInstallState,
+ *   reset: () => void,
+ *   pose: () => LandmarkPose|null,
+ *   siteId: () => string|null,
+ * }}
+ */
+export function createLandmarkPoseSampler(opts = {}) {
+  const durationMs = Number.isFinite(+opts.durationMs) && +opts.durationMs > 0
+    ? Math.round(+opts.durationMs)
+    : LANDMARK_POSE_EASE_MS;
+  /** @type {LandmarkPose|null} latest confirmed pose */
+  let pose = null;
+  /** @type {string|null} pose-key we are easing away from (null = snapped) */
+  let fromKey = null;
+  let easeStartMs = 0;
+  /** @type {string|null} site id already installed (one install per new ID) */
+  let installedSiteId = null;
+
+  return {
+    durationMs,
+    /**
+     * Register a confirmed pose (the driver calls this only for poses that
+     * passed validation AND the monotonicity gate).
+     * @param {LandmarkPose|null} next
+     * @param {number} atMs
+     */
+    observe(next, atMs) {
+      const t = Number.isFinite(+atMs) ? +atMs : Date.now();
+      if (!next || typeof next !== "object" || typeof next.site_id !== "string" || !next.site_id) {
+        return { snapped: false, installed: false, changed: false };
+      }
+      if (next.site_id !== installedSiteId) {
+        // One install per new ID: a new world snaps — easing in from the
+        // previous world's pose would be a phantom arrival animation.
+        installedSiteId = next.site_id;
+        pose = next;
+        fromKey = null;
+        easeStartMs = t;
+        return { snapped: true, installed: true, changed: true };
+      }
+      const key = poseKey(next);
+      if (pose && poseKey(pose) === key) {
+        // Same confirmed state (beat/work churn excluded): no install.
+        return { snapped: false, installed: false, changed: false };
+      }
+      // Same site, new confirmed state: ease in from the last confirmed
+      // pose. No backlog — at most one ease; a newer pose replaces it.
+      fromKey = pose ? poseKey(pose) : null;
+      pose = next;
+      easeStartMs = t;
+      return { snapped: false, installed: true, changed: true };
+    },
+    /**
+     * Current visual state for per-frame consumers.
+     * @param {number} atMs
+     * @returns {LandmarkInstallState}
+     */
+    sample(atMs) {
+      const t = Number.isFinite(+atMs) ? +atMs : Date.now();
+      if (!pose) return { pose: null, t: 1, installing: false, siteId: null };
+      if (fromKey === null) {
+        return { pose, t: 1, installing: false, siteId: pose.site_id };
+      }
+      // Clamped both ends: never ahead of the confirmed window (no
+      // extrapolated completion), never behind its own start.
+      const raw = (t - easeStartMs) / durationMs;
+      const eased = Math.max(0, Math.min(1, raw));
+      return { pose, t: eased, installing: eased < 1, siteId: pose.site_id };
+    },
+    /** Drop all state (key change ⇒ the sampler starts fresh for the new world). */
+    reset() {
+      pose = null;
+      fromKey = null;
+      easeStartMs = 0;
+      installedSiteId = null;
+    },
+    pose: () => pose,
+    siteId: () => installedSiteId,
+  };
+}
