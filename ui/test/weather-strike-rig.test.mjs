@@ -192,3 +192,24 @@ test("worm#221: the strike seam is theme-isolated, weather-gated and sandbox-onl
   const arena = fixture({ sandbox: false });
   assert.equal(arena.rig.weatherStrike(cell.x, cell.y), false);
 });
+
+test("worm#221: VOLCANO ocean meteor impact floods nearby coastal structures with water COAT + DAMAGE", () => {
+  const { rig, game, ledger } = fixture({ weather: "METEORS" });
+  const cell = findFarStructCell(game.arch, ledger, "MAZE");
+  assert.ok(cell, "VOLCANO world must contain a coastal structure cell");
+  const baseline = ledger.appends.length;
+
+  // Impact just outside the structure triggers coastal surge/flooding.
+  assert.equal(rig.oceanImpact(cell.x + 1, cell.y + 1), true);
+  const fresh = ledger.appends.slice(baseline);
+  assert.ok(fresh.some((m) => m.kind === "COAT" && m.data && m.data.surface === "water"),
+    "ocean impact must apply water COAT flooding");
+  assert.ok(fresh.some((m) => m.kind === "DAMAGE"),
+    "ocean impact must apply coastal water DAMAGE");
+  assert.equal(rig.debug().stats.oceanImpacts, 1);
+
+  // Rate limiter + theme isolation
+  assert.equal(rig.oceanImpact(cell.x, cell.y), false, "cooldown blocks immediate repeat");
+  const cyber = fixture({ theme: "CYBER", weather: "METEORS" });
+  assert.equal(cyber.rig.oceanImpact(cell.x, cell.y), false, "CYBER has no volcanic island ocean surge");
+});

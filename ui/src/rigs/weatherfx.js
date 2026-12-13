@@ -35,59 +35,8 @@ const FLASH_HEX = ["#bcd7ff", "#bcd7ff", "#dfe9ff", "#ff8a3c", "#9aa3b2", "#f9a8
 // self-luminous (glow mesh) and scorch marks stay as-is.
 const CARRY_GAIN = [0, 0.55, 0.30, 0, 0.3, 0.3, 0];
 
-// Theme-native meteor styling (worm#221). CYBER keeps its neon cyber-meteor
-// hologram (cyan/magenta); VOLCANO runs a volcanic crimson/molten bolide —
-// red-hot cores, ember trails, fiery impact flashes, deliberately NOT the
-// cyber styling; every other theme keeps the classic fiery-amber look.
-// Frozen + exported so tests can pin theme isolation: the VOLCANO red never
-// leaks into CYBER/GARDEN, and CYBER's neon never leaks into VOLCANO.
-export const METEOR_PALETTES = Object.freeze({
-  CYBER: Object.freeze({
-    rockEmissive: 0x1e1938, rockEmissiveI: 0.30, rockTint: 0x36364a,
-    holoA: 0x22d3ee, holoB: 0xec4899, holoLerp: 0.55,
-    outer: 0xec4899,
-    ringEven: 0x22d3ee, ringOdd: 0xec4899, ring3Mul: 0.78,
-    trailCore: 0xe0f2fe, trailLead: 0xec4899, trailTail: 0x22d3ee,
-    bowEven: 0x22d3ee, bowOdd: 0xec4899, bowLerp: 0.42,
-    wakeEven: 0xec4899, wakeOdd: 0x22d3ee, wakeMul: 0.75,
-    impactHex: "#22d3ee", flashHex: "#22d3ee",
-  }),
-  VOLCANO: Object.freeze({
-    rockEmissive: 0x8a1408, rockEmissiveI: 0.46, rockTint: 0x4a2220,
-    holoA: 0xef4444, holoB: 0xef4444, holoLerp: 0,
-    outer: 0xdc2626,
-    ringEven: 0xdc2626, ringOdd: 0xef4444, ring3Mul: 1.0,
-    trailCore: 0xffe4d6, trailLead: 0xff4a2f, trailTail: 0xb91c1c,
-    bowEven: 0xff6a4a, bowOdd: 0xff6a4a, bowLerp: 0.45,
-    wakeEven: 0xdc2626, wakeOdd: 0xff3b1f, wakeMul: 0.85,
-    impactHex: "#ff3b1f", flashHex: "#ff3b1f",
-  }),
-  DEFAULT: Object.freeze({
-    rockEmissive: 0x5c180a, rockEmissiveI: 0.36, rockTint: 0x453b42,
-    holoA: 0xff6a2a, holoB: 0xff6a2a, holoLerp: 0,
-    outer: 0xfb923c,
-    ringEven: 0xff7a2f, ringOdd: 0xff7a2f, ring3Mul: 1.0,
-    trailCore: 0xfde047, trailLead: 0xff6a2a, trailTail: 0xdc2626,
-    bowEven: 0xfef08a, bowOdd: 0xfef08a, bowLerp: 0.45,
-    wakeEven: 0xfb923c, wakeOdd: 0xff5a1f, wakeMul: 0.85,
-    impactHex: "#ff7a2f", flashHex: "#ff7a2f",
-  }),
-});
-// Ring accents that don't fit the even/odd pattern (r===3 inner ring,
-// r===1 gold band) stay per-theme.
-const RING_SPECIAL = Object.freeze({
-  CYBER: Object.freeze({ r3: 0x22d3ee, r1: 0x22d3ee }),
-  VOLCANO: Object.freeze({ r3: 0xff3b1f, r1: 0xf87171 }),
-  DEFAULT: Object.freeze({ r3: 0xff5a1f, r1: 0xfde047 }),
-});
-export function meteorPalette(themeId) {
-  return themeId === "CYBER" ? METEOR_PALETTES.CYBER
-    : themeId === "VOLCANO" ? METEOR_PALETTES.VOLCANO
-    : METEOR_PALETTES.DEFAULT;
-}
-
 export function createWeatherFx(THREE, ctx) {
-  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail, onMeteorImpact, onWeatherStrike } = ctx;
+  const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail, onMeteorImpact, onWeatherStrike, onOceanImpact } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
   // torii + magenta signage) sits to the NORTH, so the wet treatment historically
@@ -348,6 +297,62 @@ export function createWeatherFx(THREE, ctx) {
   meteorWakeMesh.count = 0;
   meteorWakeMesh.renderOrder = 6;
   scene.add(meteorWakeMesh);
+
+  // Volcanic meteor craters (worm#221): charred basalt rim + molten magma core
+  // that cool/repair over time and occasionally erupt molten rock/sparks.
+  const CRATER_MAX = 18;
+  const craterRimGeo = THREE.RingGeometry ? new THREE.RingGeometry(0.42, 1.0, 14) : box;
+  const matCraterRim = new THREE.MeshStandardMaterial({
+    color: 0x231b1a, roughness: 0.95, metalness: 0.05,
+    side: THREE.DoubleSide, transparent: true, opacity: 0.88,
+  });
+  const craterRimMesh = new THREE.InstancedMesh(craterRimGeo, matCraterRim, CRATER_MAX);
+  craterRimMesh.frustumCulled = false;
+  craterRimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  craterRimMesh.count = 0;
+  craterRimMesh.renderOrder = 2;
+  scene.add(craterRimMesh);
+
+  const craterPoolGeo = THREE.RingGeometry ? new THREE.RingGeometry(0.01, 0.44, 12) : box;
+  const matCraterPool = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.86,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const craterPoolMesh = new THREE.InstancedMesh(craterPoolGeo, matCraterPool, CRATER_MAX);
+  craterPoolMesh.frustumCulled = false;
+  craterPoolMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  craterPoolMesh.count = 0;
+  craterPoolMesh.renderOrder = 3;
+  scene.add(craterPoolMesh);
+
+  const crX = new Float32Array(CRATER_MAX), crY = new Float32Array(CRATER_MAX),
+        crZ = new Float32Array(CRATER_MAX), crR = new Float32Array(CRATER_MAX),
+        crLife = new Float32Array(CRATER_MAX), crMax = new Float32Array(CRATER_MAX),
+        crMagmaT = new Float32Array(CRATER_MAX);
+  const crErupt = new Uint8Array(CRATER_MAX);
+  let crCursor = 0;
+
+  // Volcanic ocean meteor shockwave rings (worm#221): expanding foam/aqua wave
+  // when meteors strike the surrounding island ocean.
+  const WAVE_MAX = 16;
+  const waveRingGeo = THREE.RingGeometry ? new THREE.RingGeometry(0.68, 1.0, 24) : box;
+  const matOceanWave = new THREE.MeshBasicMaterial({
+    color: 0x7ca6b4, transparent: true, opacity: 0.72,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const oceanWaveMesh = new THREE.InstancedMesh(waveRingGeo, matOceanWave, WAVE_MAX);
+  oceanWaveMesh.frustumCulled = false;
+  oceanWaveMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  oceanWaveMesh.count = 0;
+  oceanWaveMesh.renderOrder = 4;
+  scene.add(oceanWaveMesh);
+
+  const wvX = new Float32Array(WAVE_MAX), wvY = new Float32Array(WAVE_MAX),
+        wvZ = new Float32Array(WAVE_MAX), wvMaxR = new Float32Array(WAVE_MAX),
+        wvLife = new Float32Array(WAVE_MAX), wvMax = new Float32Array(WAVE_MAX);
+  let wvCursor = 0;
 
   // Stylized Sakura petal geometry: tapered base, rounded widening lobes,
   // iconic V-notch at the tip, and subtle 3D cup so tumbling petals catch light
@@ -764,6 +769,26 @@ export function createWeatherFx(THREE, ctx) {
     stats.ignitions++;
   }
 
+  function spawnCrater(wx, wy, wz, radius) {
+    const i = crCursor;
+    crCursor = (crCursor + 1) % CRATER_MAX;
+    crX[i] = wx; crY[i] = wy + 0.03; crZ[i] = wz;
+    crR[i] = radius;
+    const life = 18 + Math.random() * 8;
+    crLife[i] = life; crMax[i] = life;
+    crErupt[i] = (i % 3 === 0 || Math.random() < 0.35) ? 1 : 0;
+    crMagmaT[i] = 1.4 + Math.random() * 2.6;
+  }
+
+  function spawnOceanWave(wx, wy, wz, maxR) {
+    const i = wvCursor;
+    wvCursor = (wvCursor + 1) % WAVE_MAX;
+    wvX[i] = wx; wvY[i] = wy; wvZ[i] = wz;
+    wvMaxR[i] = maxR;
+    const life = 1.6 + Math.random() * 0.6;
+    wvLife[i] = life; wvMax[i] = life;
+  }
+
   // ---- Public hooks (called from the renderer's rain updater) -----------
 
   // A falling particle hit a surface at world (wx, wz).
@@ -784,6 +809,18 @@ export function createWeatherFx(THREE, ctx) {
         spawnFlash(wx, surfY + 0.05, wz);
       }
       if (w.meteor && Math.random() < 0.7) spawnEmber(wx, surfY + 0.08, wz, 1.6 + Math.random() * 1.2, 1);
+      // worm#221: VOLCANO island craters + coastal ocean waves/flooding.
+      if (w.meteor && game.env.theme === "VOLCANO") {
+        const rcx0 = game.worm && game.worm.head ? Math.round(game.worm.head.x) - cx : 0;
+        const rcz0 = game.worm && game.worm.head ? Math.round(game.worm.head.y) - cz : 0;
+        if (surfY === 0 && (Math.abs(wx - rcx0) > 10.5 || Math.abs(wz - rcz0) > 7.5)) {
+          spawnOceanWave(wx, -0.15, wz, 7.5 + Math.random() * 3.0);
+          splashDrops(wx, wz, 8, "#7ca6b4");
+          if (onOceanImpact) onOceanImpact(wx, wz);
+        } else {
+          spawnCrater(wx, surfY, wz, 0.78 + Math.random() * 0.55);
+        }
+      }
       // worm#218: meteor landings feed the voxel-debris blast lane (the rig
       // owns the rate limiter; this seam stays a pure call-out).
       if (w.meteor && onMeteorImpact) onMeteorImpact(wx, wz);
@@ -828,6 +865,16 @@ export function createWeatherFx(THREE, ctx) {
     }
     // Meteor impacts also leave a brief ember glow on the scorch.
     if (w.meteor && Math.random() < 0.7) spawnEmber(wx, surfY + 0.08, wz, 1.6 + Math.random() * 1.2, 1);
+    // worm#221: VOLCANO arena island craters vs surrounding ocean wave impacts.
+    if (w.meteor && game.env.theme === "VOLCANO") {
+      if (!onBoard) {
+        spawnOceanWave(wx, -0.42, wz, 7.5 + Math.random() * 3.0);
+        splashDrops(wx, wz, 8, "#7ca6b4");
+        if (onOceanImpact) onOceanImpact(wx, wz);
+      } else {
+        spawnCrater(wx, surfY, wz, 0.78 + Math.random() * 0.55);
+      }
+    }
   }
 
   // A rising particle touched back down at the floor (ember fall / fireflies):
@@ -1161,10 +1208,6 @@ export function createWeatherFx(THREE, ctx) {
   function updateSpectacles(dt, ts) {
     const wid = game.env.weather;
     const isCyber = game.env.theme === "CYBER";
-    // Theme-native meteor palette (worm#221): CYBER neon hologram, VOLCANO
-    // crimson/molten bolide, everyone else the classic fiery-amber look.
-    const mp = meteorPalette(game.env.theme);
-    const ringSp = RING_SPECIAL[game.env.theme] || RING_SPECIAL.DEFAULT;
     const t = ts * 0.001;
     const rcx = cam.target.x, rcz = cam.target.z;
     const halfX = game.sandbox ? SAND_HALF * 0.85 : COLS / 2 + 12;
@@ -1717,6 +1760,71 @@ export function createWeatherFx(THREE, ctx) {
     if (nri) { naturalRockMesh.instanceMatrix.needsUpdate = true; if (naturalRockMesh.instanceColor) naturalRockMesh.instanceColor.needsUpdate = true; }
     if (mai) { meteorAuraMesh.instanceMatrix.needsUpdate = true; if (meteorAuraMesh.instanceColor) meteorAuraMesh.instanceColor.needsUpdate = true; }
     if (mwi) { meteorWakeMesh.instanceMatrix.needsUpdate = true; if (meteorWakeMesh.instanceColor) meteorWakeMesh.instanceColor.needsUpdate = true; }
+
+    // Volcanic craters (worm#221): cool/repair over time and occasionally erupt
+    // molten magma + sparks from active spots. Cleared if theme leaves VOLCANO.
+    let cri = 0;
+    const isVolcano = game.env.theme === "VOLCANO";
+    for (let i = 0; i < CRATER_MAX; i++) {
+      if (crLife[i] <= 0) continue;
+      if (!isVolcano) { crLife[i] = 0; continue; }
+      crLife[i] -= dt;
+      if (crLife[i] <= 0) { crLife[i] = 0; continue; }
+      const k = crLife[i] / crMax[i];
+      const sc = crR[i] * (0.35 + 0.65 * Math.min(1, k * 2.2));
+      if (crErupt[i] && k > 0.25) {
+        crMagmaT[i] -= dt;
+        if (crMagmaT[i] <= 0) {
+          crMagmaT[i] = 2.6 + Math.random() * 3.2;
+          spawnEmber(crX[i], crY[i] + 0.10, crZ[i], 1.6 + Math.random() * 1.2, 1);
+          sparkBurst(crX[i], crY[i] + 0.14, crZ[i], "#ff5a1f", 6, 1.25);
+        }
+      }
+      dummy.position.set(crX[i], crY[i], crZ[i]);
+      dummy.rotation.set(-Math.PI * 0.5, 0, i * 0.7);
+      dummy.scale.set(sc, sc, 1);
+      dummy.updateMatrix();
+      craterRimMesh.setMatrixAt(cri, dummy.matrix);
+      SPEC_COL_C.set(0x2a201f).multiplyScalar(0.75 + 0.25 * k);
+      craterRimMesh.setColorAt(cri, SPEC_COL_C);
+      craterPoolMesh.setMatrixAt(cri, dummy.matrix);
+      const pulse = 0.72 + 0.28 * Math.sin(t * 4.2 + i * 1.7);
+      SPEC_COL_C.set(k > 0.45 ? 0xff451f : 0xdc2626).multiplyScalar(k * pulse);
+      craterPoolMesh.setColorAt(cri, SPEC_COL_C);
+      cri++;
+    }
+    craterRimMesh.count = cri;
+    craterPoolMesh.count = cri;
+    if (cri) {
+      craterRimMesh.instanceMatrix.needsUpdate = true;
+      if (craterRimMesh.instanceColor) craterRimMesh.instanceColor.needsUpdate = true;
+      craterPoolMesh.instanceMatrix.needsUpdate = true;
+      if (craterPoolMesh.instanceColor) craterPoolMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Volcanic ocean shockwave rings (worm#221).
+    let wvi = 0;
+    for (let i = 0; i < WAVE_MAX; i++) {
+      if (wvLife[i] <= 0) continue;
+      if (!isVolcano) { wvLife[i] = 0; continue; }
+      wvLife[i] -= dt;
+      if (wvLife[i] <= 0) { wvLife[i] = 0; continue; }
+      const p = 1 - wvLife[i] / wvMax[i];
+      const rad = 0.8 + p * wvMaxR[i];
+      dummy.position.set(wvX[i], wvY[i], wvZ[i]);
+      dummy.rotation.set(-Math.PI * 0.5, 0, 0);
+      dummy.scale.set(rad, rad, 1);
+      dummy.updateMatrix();
+      oceanWaveMesh.setMatrixAt(wvi, dummy.matrix);
+      SPEC_COL_C.set(0x7ca6b4).multiplyScalar((1 - p) * 0.95);
+      oceanWaveMesh.setColorAt(wvi, SPEC_COL_C);
+      wvi++;
+    }
+    oceanWaveMesh.count = wvi;
+    if (wvi) {
+      oceanWaveMesh.instanceMatrix.needsUpdate = true;
+      if (oceanWaveMesh.instanceColor) oceanWaveMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   // ---- Per-frame update --------------------------------------------------
@@ -1982,6 +2090,6 @@ export function createWeatherFx(THREE, ctx) {
     sheetCount: () => sheetActive,
     layerCounts: () => ({ precip: precip.count, blizzard: blizzard.count, sheets: sheetActive, sheetCells: sheets.count, bursts: burstsAlive }),
     precipColorHex: () => matPrecip.color.getHexString(),
-    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matMeteorRock, matMeteorHolo, matMeteorRing, matNaturalRock, matMeteorAura, matMeteorWake, matPetal, matHoloPetal],
+    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matMeteorRock, matMeteorHolo, matMeteorRing, matNaturalRock, matMeteorAura, matMeteorWake, matCraterRim, matCraterPool, matOceanWave, matPetal, matHoloPetal],
   };
 }

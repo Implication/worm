@@ -122,7 +122,9 @@ export function createVoxelDebrisRig(THREE, ctx) {
   let lastReduced = false;
   let blastAccum = 0;
   let strikeAccum = 0;
-  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0, strikes: 0, struckStructures: 0 };
+  let oceanAccum = 0;
+  const OCEAN_COOLDOWN = 1.6;
+  const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0, strikes: 0, struckStructures: 0, oceanImpacts: 0, oceanFloods: 0 };
 
   // Reused per-frame read out (zero-allocation instance loop).
   const slotOut = { x: 0, y: 0, z: 0, size: 0, life: 0, maxLife: 0, rot: 0, r: 0, g: 0, b: 0, kind: 0, st: 0 };
@@ -155,6 +157,7 @@ export function createVoxelDebrisRig(THREE, ctx) {
     lastWeather = "";
     blastAccum = 0;
     strikeAccum = 0;
+    oceanAccum = 0;
   }
 
   // World identity resync (theme hop / world reset / sandbox flip).
@@ -334,6 +337,48 @@ export function createVoxelDebrisRig(THREE, ctx) {
     return true;
   }
 
+  // ---- public: ocean meteor surge / coastal flooding (worm#221) -------------
+  // When a VOLCANO meteor drops into the surrounding ocean, the wave surge
+  // shifts coastal debris and applies bounded water damage/flooding (COAT
+  // "water" + DAMAGE) to up to 2 nearby built coastal structures.
+  function oceanImpact(wx, wz) {
+    if (!game.sandbox || game.env.theme !== "VOLCANO" || reducedMotion()) return false;
+    if (oceanAccum > 0) return false;
+    oceanAccum = OCEAN_COOLDOWN;
+    stats.oceanImpacts++;
+    const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
+    const col = chunkColor();
+    const r = physics.blast(wx, 0.25, wz, 5.5, 6.5, {
+      spawn: 4, speedMin: 1.4, speedMax: 3.2, upMin: 2.2, upMax: 4.8,
+      sizeMin: 0.14, sizeMax: 0.28, r: col.r, g: col.g, b: col.b, kind: DK_CHUNK,
+    });
+    stats.chunksSpawned += r.spawned;
+    if (game.ledger && typeof game.ledger.append === "function") {
+      let flooded = 0;
+      const seen = new Set();
+      for (let dz = -5; dz <= 5 && flooded < 2; dz++) {
+        for (let dx = -5; dx <= 5 && flooded < 2; dx++) {
+          const sx = gx + dx, sz = gz + dz;
+          const c = cellAt(game.seed, sx, sz, game.chron, game.env.obstacles, game.arch, game.ledger);
+          if (!c.solid || !c.struct || c.struct.authored) continue;
+          const key = `${c.struct.slotX ?? sx},${c.struct.slotZ ?? sz}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const rx = c.struct.slotX ?? sx, rz = c.struct.slotZ ?? sz;
+          game.ledger.append("COAT", rx, rz, { surface: "water", depth: 0.78 });
+          if (!c.struct.damaged) {
+            game.ledger.append("DAMAGE", rx, rz, { amount: 1 });
+            stats.writes++;
+          }
+          flooded++;
+          stats.oceanFloods++;
+        }
+      }
+    }
+    if (spark) spark(wx, 0.2, wz, "#7ca6b4", 5, 1.1);
+    return true;
+  }
+
   // ---- per-frame update -------------------------------------------------------
   function update(dt, ts) {
     resync();
@@ -345,6 +390,7 @@ export function createVoxelDebrisRig(THREE, ctx) {
     if (reduced) { mesh.count = 0; return; }
     if (blastAccum > 0) blastAccum -= dt;
     if (strikeAccum > 0) strikeAccum -= dt;
+    if (oceanAccum > 0) oceanAccum -= dt;
 
     let eventCount = 0;
     if (game.sandbox) {
@@ -401,5 +447,5 @@ export function createVoxelDebrisRig(THREE, ctx) {
     mat.dispose();
   }
 
-  return { update, reset: hardReset, meteorImpact, wormImpact, weatherStrike, debug, dispose, physics, lane, mats: [mat], mesh };
+  return { update, reset: hardReset, meteorImpact, wormImpact, weatherStrike, oceanImpact, debug, dispose, physics, lane, mats: [mat], mesh };
 }

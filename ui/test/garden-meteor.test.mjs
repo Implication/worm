@@ -68,7 +68,7 @@ test("meteorStyle resolves the theme-native palette with no bleed (worm#220)", (
   const fallback = meteorStyle("MATRIX");
   assert.equal(garden.id, "garden-jade");
   assert.equal(cyber.id, "cyber-neon");
-  assert.equal(volcano.id, "molten", "VOLCANO keeps the molten default");
+  assert.equal(volcano.id, "volcano-molten", "VOLCANO uses its natural molten style");
   assert.equal(fallback.id, "molten", "unstyled themes fall back to molten");
   // GARDEN is green: flash/spark/sheet all green-dominant.
   const greenDominant = (hex) => {
@@ -88,17 +88,17 @@ test("meteorStyle resolves the theme-native palette with no bleed (worm#220)", (
     assert.notEqual(garden[k], cyber[k], `GARDEN ${k} ≠ CYBER ${k} (no neon bleed)`);
   }
   // VOLCANO molten red/orange; GARDEN never carries it and vice versa.
-  assert.equal(volcano.flash, "#ff7a2f");
+  assert.equal(volcano.flash, "#ff3b1f");
   assert.notEqual(garden.flash, volcano.flash, "GARDEN ≠ VOLCANO molten");
-  // The molten default is what VOLCANO and unknown themes share.
-  assert.deepEqual(volcano, fallback);
+  assert.equal(fallback.flash, "#ff7a2f");
   // The style table is frozen (a render loop can never mutate a palette).
   assert.ok(Object.isFrozen(METEOR_STYLES));
   assert.ok(Object.isFrozen(garden));
   assert.equal(garden.natural, true, "GARDEN uses natural craggy stone meteors + green aura");
   assert.ok(Array.isArray(garden.rockPal) && Object.isFrozen(garden.rockPal));
   assert.equal(cyber.natural, false, "CYBER keeps holographic cyber-voxel meteors");
-  assert.equal(volcano.natural, false);
+  assert.equal(volcano.natural, true, "VOLCANO uses natural volcanic rock meteors + molten aura");
+  assert.equal(fallback.natural, false);
 });
 
 // ---- (3) real-time impact damage writes in a GARDEN world ---------------------

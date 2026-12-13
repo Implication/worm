@@ -4153,7 +4153,13 @@ import { createStoryFollow } from './story-follow.js';
         onMeteorImpact: (wx, wz) => { if (debrisRig) debrisRig.meteorImpact(wx, wz); },
         // worm#221: strike-class weather (VOLCANO LAVARAIN/EMBERFALL) lands
         // physical damage through the debris lane (rig validates + rate-limits).
-        onWeatherStrike: (wx, wz) => { if (debrisRig) debrisRig.weatherStrike(wx, wz); } });
+        onWeatherStrike: (wx, wz) => { if (debrisRig) debrisRig.weatherStrike(wx, wz); },
+        // worm#221: ocean meteor impacts trigger coastal surge/flooding +
+        // subtle damped island tremor.
+        onOceanImpact: (wx, wz) => {
+          if (debrisRig) debrisRig.oceanImpact(wx, wz);
+          if (game.env.theme === "VOLCANO" && camShake) camShake.trigger(0.05);
+        } });
       // worm#218: real-time voxel debris & impact physics (src/rigs/
       // voxel-debris.js + src/debris-physics.js). Sandbox-only damage lane:
       // destructive weather launches pooled chunk bodies, they collide with

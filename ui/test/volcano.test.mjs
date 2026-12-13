@@ -10,8 +10,9 @@ import {
   isWeatherSupported,
   resolveThemeWeather,
   WEATHER_REGISTRY,
+  METEOR_STYLES,
+  meteorStyle,
 } from "../src/data.js";
-import { METEOR_PALETTES, meteorPalette } from "../src/rigs/weatherfx.js";
 
 test("bounded anchor storage reuses records and restores terrain before a cutaway rewrite", async () => {
   const { makeVolcanoAnchors } = await import("../src/volcano-kit.js");
@@ -139,32 +140,37 @@ test("worm#221: VOLCANO supports METEORS with a red/molten override", () => {
   // Distinct from the generic registry default (amber meteor), not a copy.
   assert.notEqual(w.rainColor, WEATHER_REGISTRY.METEORS.rainColor);
   assert.notEqual(w.fogColor, WEATHER_REGISTRY.METEORS.fogColor);
-  // Other themes keep the base registry look (no VOLCANO red leak): CYBER has
-  // no METEORS override, GARDEN gates METEORS to its supported fallback.
+  // Other themes keep their own look (no VOLCANO red leak): CYBER has
+  // no METEORS override, GARDEN keeps its green jade override (#220).
   assert.equal(effectiveWeather("CYBER", "METEORS").rainColor, WEATHER_REGISTRY.METEORS.rainColor);
-  assert.notEqual(resolveThemeWeather("GARDEN", "METEORS"), "METEORS");
+  assert.equal(resolveThemeWeather("GARDEN", "METEORS"), "METEORS");
+  assert.notEqual(effectiveWeather("GARDEN", "METEORS").rainColor, w.rainColor);
 });
 
-test("worm#221: VOLCANO meteor rendering rides a crimson palette, isolated from CYBER neon", () => {
-  const v = meteorPalette("VOLCANO");
-  const c = meteorPalette("CYBER");
-  const d = meteorPalette("GARDEN"); // any non-pinned theme → classic amber default
-  assert.equal(v, METEOR_PALETTES.VOLCANO);
-  assert.equal(c, METEOR_PALETTES.CYBER);
-  assert.equal(d, METEOR_PALETTES.DEFAULT);
-  // VOLCANO runs red/crimson end-to-end: core, trail, flash all red-dominant.
+test("worm#221: VOLCANO meteor rendering uses natural basalt rocks + crimson aura, isolated from CYBER neon", () => {
+  const v = meteorStyle("VOLCANO");
+  const c = meteorStyle("CYBER");
+  const d = meteorStyle("MATRIX"); // any non-pinned theme → classic amber default
+  assert.equal(v, METEOR_STYLES.VOLCANO);
+  assert.equal(c, METEOR_STYLES.CYBER);
+  assert.equal(d, METEOR_STYLES.DEFAULT);
+  assert.equal(v.natural, true, "VOLCANO uses natural craggy basalt rocks (no cyber hologram)");
+  assert.ok(Array.isArray(v.rockPal) && Object.isFrozen(v.rockPal));
+  assert.equal(c.natural, false, "CYBER keeps its holographic cyber-voxel meteors");
+  // VOLCANO aura/wake/flash run red/crimson end-to-end.
   const redDominant = (hex) => ((hex >> 16) & 255) > ((hex >> 8) & 255) && ((hex >> 16) & 255) > (hex & 255);
-  for (const k of ["rockEmissive", "holoA", "holoB", "outer", "ringEven", "ringOdd",
-    "trailLead", "trailTail", "bowEven", "bowOdd", "wakeEven", "wakeOdd"]) {
+  for (const k of ["rockEmissive", "holoA", "holoB", "shell",
+    "trailA", "trailB", "bowA", "bowB", "wakeA", "wakeB"]) {
     assert.ok(redDominant(v[k]), `VOLCANO ${k} must be red-dominant (got 0x${v[k].toString(16)})`);
   }
-  assert.equal(v.impactHex, "#ff3b1f");
-  assert.equal(v.flashHex, "#ff3b1f");
+  assert.equal(v.sparkA, "#ff3b1f");
+  assert.equal(v.flash, "#ff3b1f");
   // CYBER keeps its neon cyan/magenta hologram — the red never swaps themes.
   assert.equal(c.holoA, 0x22d3ee);
-  assert.equal(c.trailLead, 0xec4899);
+  assert.equal(c.trailA, 0x22d3ee);
   assert.ok(!redDominant(c.holoA), "CYBER holo stays cyan, not red");
-  assert.notEqual(v.trailTail, d.trailTail);
+  assert.notEqual(v.trailA, d.trailA);
+  assert.notEqual(v.flash, d.flash);
 });
 
 test("worm#221: VOLCANO strike weather is declared per-theme (seam isolation)", () => {
