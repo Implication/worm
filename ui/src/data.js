@@ -374,6 +374,11 @@ const DREAM_REGISTRY = {
 // Renderer-facing view: dream id -> mood blend target (same shape MOODS uses,
 // so setMood("SOLAR_FLARE") rides the existing palette-blend machinery).
 const DREAM_MOODS = Object.fromEntries(Object.entries(DREAM_REGISTRY).map(([k, v]) => [k, v.mood]));
+// Issue #200: the intended dream presentation is the SUBTLER one — the
+// renderer caps a dream's palette/atmosphere blend at this fraction of the
+// full morph (reactive moods keep their full-intensity blend). Keeps the
+// sweep readable against the theme without flooding the whole world.
+const DREAM_MOOD_INTENSITY = 0.55;
 // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
 const FRUIT_SHAPES = {
   amberFig: [[0.5,0.35,0.5,0,0.29,0,"food"], [0.38,0.16,0.38,0,0.52,0,"gold"], [0.19,0.13,0.19,0,0.65,0,"lite"], [0.21,0.06,0.14,0.11,0.73,0,"leaf"]],
@@ -591,4 +596,4 @@ function defaultCutawayOf(themeId) {
   return t && typeof t.buildingCutaway === "boolean" ? t.buildingCutaway : true;
 }
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, DREAM_MOOD_INTENSITY, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf };

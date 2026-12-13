@@ -1208,6 +1208,9 @@ window.__sceneCensus = () => {
 // is wall-clock-paced variance). game.js null-guards the scheduler
 // everywhere it is read, so dropping it here is the supported off switch.
 window.__perfQuiesceDreams = () => {
+  // #200: land any active sweep FIRST — nulling the scheduler underneath an
+  // in-flight morph would orphan it (weather/mood/audio with no resolver).
+  if (game.dream) clearDream();
   if (!game.dreamScheduler) return { quiesced: false, had: false };
   game.dreamScheduler = null;
   return { quiesced: true, had: true };

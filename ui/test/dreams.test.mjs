@@ -73,15 +73,18 @@ test("seeded determinism: same seed + same tick timeline ⇒ identical history",
 test("timeline: first sweep rare but guaranteed; gaps respect the seeded minimum", () => {
   for (const seed of [1, 7, 99, 1234]) {
     const sched = createDreamScheduler({ seed });
-    assert.ok(sched.firstDelayMs >= 45000 && sched.firstDelayMs <= 150000, `firstDelay ${sched.firstDelayMs} out of 45-150s`);
-    assert.ok(sched.minGapMs >= 150000 && sched.minGapMs <= 300000, `minGap ${sched.minGapMs} out of 150-300s`);
+    // #200 cadence: first sweep 2-5 min in, then 8-16 min between sweeps.
+    assert.ok(sched.firstDelayMs >= 120000 && sched.firstDelayMs <= 300000, `firstDelay ${sched.firstDelayMs} out of 120-300s`);
+    assert.ok(sched.minGapMs >= 480000 && sched.minGapMs <= 960000, `minGap ${sched.minGapMs} out of 480-960s`);
     const fires = [];
     for (let t = 0; t <= 60 * 60 * 1000; t += 5000) {
       const r = sched.tick(t);
       if (r.fired) fires.push({ t, id: r.fired.id, endsAt: t + r.fired.durationMs });
     }
-    assert.ok(fires.length >= 5, `seed ${seed}: expected several sweeps in an hour, got ${fires.length}`);
-    assert.ok(fires[0].t >= 45000, "no sweep before the 45s floor");
+    // Rare-but-guaranteed: several per hour, never a loop (measured: 4-5).
+    assert.ok(fires.length >= 3, `seed ${seed}: expected several sweeps in an hour, got ${fires.length}`);
+    assert.ok(fires.length <= 6, `seed ${seed}: cadence too dense — ${fires.length} sweeps/hour`);
+    assert.ok(fires[0].t >= 120000, "no sweep before the 120s floor (#200)");
     for (let i = 1; i < fires.length; i++) {
       // Next sweep starts at least a full gap after the previous resolved.
       assert.ok(fires[i].t - fires[i - 1].endsAt >= sched.minGapMs - 1,
@@ -148,24 +151,28 @@ test("resolve: ends an active sweep early and re-baselines the timeline", () => 
   assert.ok(sched.force(2600, "NEON_BLACKOUT").ok, "force right after resolve was refused");
 });
 
-test("reactive score lane: new bands pull the next sweep forward, with a floor", () => {
+test("reactive score lane: new bands nudge the next sweep forward, hard-floored (#200)", () => {
   const sched = createDreamScheduler({ seed: 3, firstDelayMs: 200000, minGapMs: 200000 });
   const before = sched.state(0).nextAt;
   assert.equal(sched.notifyScore(100, 0), false, "band 0 vs band 0: no pull");
   assert.equal(sched.notifyScore(249, 0), false, "still band 0: no pull");
-  assert.equal(sched.notifyScore(250, 0), true, "crossing into band 1 pulls forward");
+  assert.equal(sched.notifyScore(250, 0), true, "crossing into band 1 nudges");
   const after = sched.state(0).nextAt;
   assert.ok(after < before, "nextAt must move closer");
-  assert.ok(after >= 15000, "pull-forward floored at 15s");
+  assert.ok(after >= 120000, "nudge floored at 120s out (#200 rarity floor)");
   assert.equal(sched.notifyScore(260, 0), false, "same band again: no pull");
-  assert.equal(sched.notifyScore(500, 0), true, "band 2 pulls again");
-  assert.ok(sched.state(0).nextAt >= 15000);
+  assert.equal(sched.notifyScore(500, 0), true, "band 2 nudges again");
+  assert.ok(sched.state(0).nextAt >= 120000);
+  // Convergence: even a runaway score stream cannot race the sweep under the
+  // floor (the pre-#200 20%-per-band / 15s lane converged to back-to-back).
+  for (let band = 3; band <= 60; band++) sched.notifyScore(band * 250, 0);
+  assert.ok(sched.state(0).nextAt >= 120000, "floor holds under a runaway score stream");
   // While a dream is active, score pulls are inert.
   sched.force(1000, "SOLAR_FLARE");
   assert.equal(sched.notifyScore(10000, 1000), false);
 });
 
-test("stall lane: a resumed world keeps overdue promises or takes a breather", () => {
+test("a resumed world keeps overdue promises; resuming never pulls a sweep forward (#200)", () => {
   // Case A — overdue: the scheduled moment passed while the world was away.
   // The first tick back must fire the sweep (the world keeps its promise).
   const a = createDreamScheduler({ seed: 11, firstDelayMs: 10000, minGapMs: 150000 });
@@ -178,18 +185,19 @@ test("stall lane: a resumed world keeps overdue promises or takes a breather", (
   assert.ok(rA.resolved, "overdue dream resolved on resume");
   assert.ok(rA.fired, "overdue timeline fired on resume — promise kept");
 
-  // Case B — still-future: resume pulls the next sweep to a 45 s breather.
+  // Case B — away while the next sweep is still future: the seeded timeline
+  // KEEPS its time. Resuming pulls nothing forward — rarity is the contract
+  // (#200 removed the pre-#200 "resume + 45s breather" pull-forward lane).
   const b = createDreamScheduler({ seed: 12, firstDelayMs: 600000, minGapMs: 300000 });
   b.tick(0);
   const nextBefore = b.state(0).nextAt;
   assert.equal(nextBefore, 600000);
-  const rB = b.tick(1000);          // normal tick, no stall yet
+  const rB = b.tick(1000);          // normal tick, nothing due
   assert.equal(rB.fired, null);
-  const resumeB = 1000 + 6 * 60 * 1000; // 6 min away ⇒ stalled
-  b.tick(resumeB);
-  const st = b.state(resumeB);
-  assert.ok(st.nextAt <= resumeB + 45000, `breather floor violated: nextAt ${st.nextAt}`);
-  assert.ok(st.stalePulls >= 1, "stale pull not recorded");
+  const resumeB = 1000 + 6 * 60 * 1000; // 6 min away
+  const rB2 = b.tick(resumeB);
+  assert.equal(rB2.fired, null, "resume must not fire a still-future sweep");
+  assert.equal(b.state(resumeB).nextAt, 600000, "resume keeps the seeded timeline");
 });
 
 test("state probe exposes the timeline for HUD/probes", () => {
