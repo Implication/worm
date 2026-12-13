@@ -4398,6 +4398,7 @@ mod tests {
         s.repair = Some(landmark::RepairState {
             work: profile.repair_work - 1,
             weather: landmark::FrontWeather::Storm,
+            bay: profile.bay_of_stage(s.stage).to_string(),
         });
         w.living.landmark = Some(s);
         w.living.work_rotation = 1; // cast order: VILLAIN is next on duty.
