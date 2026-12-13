@@ -1,23 +1,30 @@
-// Dream-event scheduler (issue #67). Pure state machine — no DOM, no clock
-// reads of its own: callers feed it `nowMs` (the game ticks it from
-// performance.now() inside stepGame, headless probes can feed synthetic time).
+// Dream-event scheduler (issue #67, retuned by issue #200). Pure state machine
+// — no DOM, no clock reads of its own: callers feed it `nowMs` (the game
+// ticks it from performance.now() inside stepGame, headless probes can feed
+// synthetic time).
 //
-// Two trigger lanes, per the issue's "rare deterministic/reactive" wording:
-//   DETERMINISTIC — a seeded timeline: first sweep at 45-150 s after
-//     scheduler creation, then one every 150-300 s, event pick drawn from a
-//     seeded RNG. Same seed + same tick timeline ⇒ byte-identical event
-//     history, so a world's dream schedule is reproducible from its seed.
-//   REACTIVE — notifyScore() pulls the next sweep forward 20% per new
-//     250-point score band (floor: 15 s out), and force() fires a named
-//     event immediately (probes/demos); it is refused while one is active.
-//     A stalled world (no ticks for 5+ min — paused tab, sleeping device)
-//     re-baselines on resume: an overdue sweep fires at once (the world keeps
-//     its promise), a still-future one takes a 45 s breather first.
+// Cadence (issue #200): sweeps are RARE and intentional, not a loop.
+//   DETERMINISTIC — a seeded timeline: first sweep at 120-300 s after
+//     scheduler creation, then one every 600-720 s (10-12 min), event pick
+//     drawn from a seeded RNG. Same seed + same tick timeline ⇒ byte-identical
+//     event history, so a world's dream schedule is reproducible from its seed.
+//   REACTIVE — notifyScore() nudges the next sweep 8% per new 250-point score
+//     band, hard-floored at 120 s out: score can anticipate a sweep but can
+//     never make it constant (the pre-#200 20%-per-band / 15 s-floor lane
+//     converged to back-to-back sweeps under active play). force() fires a
+//     named event immediately (probes/demos); it is refused while one is
+//     active. A world that was away (no ticks for 5+ min) keeps its promise:
+//     an overdue sweep fires at once on resume; a still-future one KEEPS its
+//     seeded time — resuming never pulls a sweep forward (rarity is the
+//     contract, #200).
 //
 // Lifecycle ("fires and resolves cleanly"): idle → fired(def) → holds for the
-// event's durationMs (~90 s) → resolved(def) → idle. The scheduler owns only
+// event's durationMs (~30 s) → resolved(def) → idle. The scheduler owns only
 // the timeline; game.js owns applying/reverting the morph against a captured
-// baseline, and the node tests assert the resolve lands back on it.
+// baseline, and the node tests assert the resolve lands back on it. The
+// game.js side gates every activation on the persisted dreamsEnabled flag
+// (#200 no-leak contract), so the scheduler can never activate a sweep the
+// toggle has turned off.
 
 import { DREAM_REGISTRY } from "./data.js";
 
@@ -35,10 +42,8 @@ function mulberry32(seed) {
 }
 
 const SCORE_BAND = 250;        // points per reactive pull-forward band
-const PULL_FRACTION = 0.2;     // each new band pulls the next sweep 20% closer
-const PULL_FLOOR_MS = 15000;   // ...but never sooner than this
-const STALL_MS = 300000;       // no ticks for 5+ min ⇒ the world was away
-const STALE_PULL_MS = 45000;   // re-baseline breather before the next sweep
+const PULL_FRACTION = 0.08;    // each new band nudges the next sweep 8% closer (#200)
+const PULL_FLOOR_MS = 120000;  // ...but never sooner than 2 min out (#200 rarity floor)
 
 /**
  * @typedef {Object} DreamScheduler
@@ -59,19 +64,17 @@ const STALE_PULL_MS = 45000;   // re-baseline breather before the next sweep
 function createDreamScheduler(opts = {}) {
   const seed = Number.isFinite(opts.seed) ? (opts.seed | 0) : 1337;
   const rng = opts.rng || mulberry32(seed ^ 0x6762a5);
-  // Seeded schedule parameters: rare but guaranteed to arrive (first sweep
-  // 45-150 s in), then 150-300 s between sweeps.
-  const firstDelay = opts.firstDelayMs != null ? opts.firstDelayMs : 45000 + rng() * 105000;
-  const minGap = opts.minGapMs != null ? opts.minGapMs : 150000 + rng() * 150000;
+  // Seeded schedule parameters (#200): rare but guaranteed to arrive (first
+  // sweep 2-5 min in), then 10-12 min between sweeps.
+  const firstDelay = opts.firstDelayMs != null ? opts.firstDelayMs : 120000 + rng() * 180000;
+  const minGap = opts.minGapMs != null ? opts.minGapMs : 600000 + rng() * 120000;
   const ids = Object.keys(DREAM_REGISTRY);
 
   /** @type {{ def: Record<string, any>, startsAt: number, endsAt: number } | null} */
   let active = null;
   let nextAt = firstDelay;      // absolute scheduler-time of the next sweep
   let lastEndedAt = -1;
-  let lastSeenAt = -1;          // previous tick time (stall detection)
   let count = 0;                // sweeps fired so far
-  let stalePulls = 0;
   let lastBand = 0;
 
   function pick() {
@@ -90,20 +93,13 @@ function createDreamScheduler(opts = {}) {
 
   /**
    * Advance the timeline. Call once per game tick with wall ms.
+   * An overdue sweep fires at once — including right after a long pause
+   * (the world keeps its promise). A still-future sweep keeps its seeded
+   * time: resuming never pulls it forward (#200 rarity contract).
    * @param {number} nowMs
    */
   function tick(nowMs) {
     let fired = null, resolved = null;
-    // Stall lane: a world that was away (paused tab / sleeping device) for
-    // 5+ min re-baselines on resume. An overdue sweep is still overdue (it
-    // fires below — the world keeps its promise); a still-future one takes a
-    // short breather so the sweep doesn't land on the exact resume frame.
-    const stalled = lastSeenAt >= 0 && nowMs - lastSeenAt > STALL_MS;
-    lastSeenAt = nowMs;
-    if (stalled && !active && nextAt > nowMs + STALE_PULL_MS) {
-      nextAt = nowMs + STALE_PULL_MS;
-      stalePulls++;
-    }
     if (active && nowMs >= active.endsAt) {
       resolved = active.def;
       active = null;
@@ -152,8 +148,10 @@ function createDreamScheduler(opts = {}) {
   }
 
   /**
-   * Reactive score lane: every new SCORE_BAND band pulls the next sweep 20%
-   * closer (floored). Returns true when a pull-forward happened.
+   * Reactive score lane (#200 retune): every new SCORE_BAND band nudges the
+   * next sweep PULL_FRACTION closer, hard-floored at PULL_FLOOR_MS — score
+   * can anticipate a sweep but never make it constant. Returns true when a
+   * nudge happened.
    * @param {number} score
    * @param {number} nowMs
    */
@@ -178,7 +176,6 @@ function createDreamScheduler(opts = {}) {
       nextAt: Math.round(nextAt),
       nextInMs: Math.max(0, Math.round(nextAt - nowMs)),
       lastEndedAt,
-      stalePulls,
       scoreBand: lastBand,
       gapMs: Math.round(minGap),
     };
@@ -187,4 +184,4 @@ function createDreamScheduler(opts = {}) {
   return { tick, force, resolve, notifyScore, state, seed, minGapMs: minGap, firstDelayMs: firstDelay };
 }
 
-export { createDreamScheduler, mulberry32, SCORE_BAND, PULL_FRACTION, PULL_FLOOR_MS, STALL_MS, STALE_PULL_MS };
+export { createDreamScheduler, mulberry32, SCORE_BAND, PULL_FRACTION, PULL_FLOOR_MS };

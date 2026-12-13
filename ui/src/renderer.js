@@ -1,6 +1,6 @@
 // Voxel 3D diorama renderer: three.js scene, ground, worm, face, weather.
 // Theme decor + rigs are modules (src/decor, src/rigs); this file is engine.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, DREAM_MOOD_INTENSITY, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
 import { storageKey } from './preview-base.js';
@@ -5601,10 +5601,12 @@ import { createStoryFollow } from './story-follow.js';
         setMood(id) {
           // Dream-event sweeps (worm#67) ride the same blend machinery as
           // reactive moods: DREAM_MOODS entries have the palette/atmosphere
-          // shape and are validated here too.
+          // shape and are validated here too. Issue #200: a dream blend is
+          // capped at DREAM_MOOD_INTENSITY — the subtler presentation IS the
+          // intended style; reactive moods keep the full k=1 blend.
           if (id !== null && !MOODS[id] && !DREAM_MOODS[id]) return false;
           moodId = id;
-          moodTargetK = id ? 1 : 0;
+          moodTargetK = id ? (DREAM_MOODS[id] && !MOODS[id] ? DREAM_MOOD_INTENSITY : 1) : 0;
           return moodId;
         },
         get mood() { return { id: moodId, k: +moodK.toFixed(3) }; },

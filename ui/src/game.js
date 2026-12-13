@@ -15,7 +15,7 @@
 //     Feed — never map geometry.
 //   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
 //     beats) that exists purely so sim.replayTo can reproduce a run.
-import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin } from './data.js';
+import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin, DREAM_MOODS } from './data.js';
 import { storageKey } from './preview-base.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
 import { resolveArchitecture } from './architecture.js';
@@ -509,6 +509,10 @@ function newWorldSchedule() {
 }
 
 function dreamFruit() {
+  // #200 no-leak contract: the persisted toggle is the single source of
+  // truth — with dreams off the fruit field never reads a morph descriptor,
+  // even if a stale sweep object somehow outlived the toggle.
+  if (!game.dreamsEnabled) return null;
   return (game.dream && game.dream.fruit) || null;
 }
 
@@ -533,6 +537,9 @@ function emitDream(type, def) {
 // resolveDream restores — "fires and resolves cleanly".
 function applyDream(def, nowMs, forced = false) {
   if (!def || game.dream) return;
+  // #200 no-leak contract: a sweep can never apply while the toggle is off,
+  // no matter which lane (timeline, force, probe) reached here.
+  if (!game.dreamsEnabled) return;
   const prevWeather = game.env.weather;
   game.dream = {
     id: def.id,
@@ -577,17 +584,27 @@ function resolveDream() {
 
 // World-time dream clock: frozen with the world (the paused / game-over /
 // LLM-frozen returns above), so a sweep never resolves while the sim is
-// stopped. Resolve runs BEFORE fire in the same tick — the stall lane can do
+// stopped. Resolve runs BEFORE fire in the same tick — the timeline can do
 // both, and applying the new sweep first would overwrite the baseline the
 // old one restores.
 function tickDreams() {
+  // #200 no-leak contract: the persisted toggle is the single source of
+  // truth. Anything that outlived the toggle — an orphaned sweep object, a
+  // scheduler dropped behind the flag's back — is cleaned here, so the off
+  // state can never activate, hold, or re-fire a sweep.
+  if (!game.dreamsEnabled) {
+    if (game.dream) resolveDream();
+    if (game.dreamScheduler) game.dreamScheduler = null;
+    return;
+  }
   const sched = game.dreamScheduler;
   if (!sched) return;
   const now = performance.now();
   const r = sched.tick(now);
   if (r.resolved) resolveDream();
   if (r.fired) applyDream(r.fired, now);
-  // Reactive lane (#67): each new score band pulls the next sweep closer.
+  // Reactive lane (#67): each new score band nudges the next sweep closer
+  // (#200: nudged, floored — never a race toward constant).
   sched.notifyScore(game.score, now);
 }
 
@@ -699,7 +716,7 @@ function resetDirector() {
 
 // Toggle lane (main.js __directorToggle): session-level on/off for the
 // autonomous clock (the step gate above; no persisted preference — the
-// default is ON, like eco/dreams).
+// default is ON, like eco; dreams default OFF).
 function setDirectorEnabled(on) {
   game.directorEnabled = !!on;
   return { enabled: game.directorEnabled };
@@ -752,9 +769,27 @@ function setEcoEnabled(on) {
   return { on: next };
 }
 
+// Issue #200 no-leak contract: idempotent hard release of dream-owned
+// presentation state. resolveDream() restores the captured baseline when a
+// sweep is active; this ALSO clears a mood blend or audio rig left holding a
+// dream id with no sweep to restore it (a morph orphaned by an external
+// scheduler drop), so the off state is truly zero-presentation no matter how
+// the timeline was stopped. Reads the renderer/audio seams defensively: null
+// outside 3D mode, and both calls are no-ops when nothing dream-owned holds.
+function releaseDreamMorphs() {
+  if (rendererMode === "3d" && voxel3D && voxel3D.mood && DREAM_MOODS[voxel3D.mood.id]) {
+    voxel3D.setMood(null);
+  }
+  // sfx._dreamKey is the audio rig's dream-override marker (audio.js owns
+  // the field; setDreamAudio(null) rebuilds the theme rig only when one is
+  // held, so the guarded call never churns a clean rig).
+  if (sfx._dreamKey) sfx.setDreamAudio(null);
+}
+
 /** Toggle world dream sweeps (persisted). Off resolves any active dream back
- *  to its captured baseline and stops the scheduler; On creates a fresh seeded
- *  scheduler. Leaves the main worm's species/brain and NPC ecosystem untouched. */
+ *  to its captured baseline, hard-releases any orphaned dream morph state,
+ *  and stops the scheduler; On creates a fresh seeded scheduler. Leaves the
+ *  main worm's species/brain and NPC ecosystem untouched. */
 function setDreamsEnabled(on) {
   const next = !!on;
   if (game.dreamsEnabled === next) return { on: next };
@@ -766,6 +801,7 @@ function setDreamsEnabled(on) {
     resolveDream(); // restore weather/mood/audio baseline if a sweep is active
     game.dreamScheduler = null;
     game.dream = null;
+    releaseDreamMorphs(); // #200: clear anything a previous path orphaned
   }
   return { on: next };
 }

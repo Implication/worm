@@ -325,7 +325,7 @@ const DREAM_REGISTRY = {
   SOLAR_FLARE: {
     id: "SOLAR_FLARE", label: "Solar Flare",
     blurb: "A corona of warm light floods the world — fruit ripens twice as fast.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "EMBERFALL",
     mood: {
       palette: { bg: "#1a0e02", grid: "#3a2408", head: "#fde68a", body: "#f59e0b", food: "#fff7d6", rock: "#57432a", border: "#fb923c" },
@@ -337,7 +337,7 @@ const DREAM_REGISTRY = {
   NEON_BLACKOUT: {
     id: "NEON_BLACKOUT", label: "Neon Blackout",
     blurb: "The grid browns out — neon gutters, fruit goes scarce, the city holds its breath.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "FOG",
     mood: {
       palette: { bg: "#020408", grid: "#0a1220", head: "#155e75", body: "#1e293b", food: "#334155", rock: "#0f172a", border: "#164e63" },
@@ -349,7 +349,7 @@ const DREAM_REGISTRY = {
   BLOSSOM_MIGRATION: {
     id: "BLOSSOM_MIGRATION", label: "Blossom Migration",
     blurb: "A warm front of petals crosses the world — and the fruit migrates with it.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "PETALS",
     mood: {
       palette: { bg: "#160b14", grid: "#2c1626", head: "#f9a8d4", body: "#c4b5fd", food: "#fbcfe8", rock: "#3f2a3d", border: "#f0abfc" },
@@ -361,7 +361,7 @@ const DREAM_REGISTRY = {
   GLITCH_ECLIPSE: {
     id: "GLITCH_ECLIPSE", label: "Glitch Eclipse",
     blurb: "An eclipse of corrupted light — matter stutters and fruit teleports through the static.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "STORM",
     mood: {
       palette: { bg: "#05010d", grid: "#1b0530", head: "#22d3ee", body: "#6d28d9", food: "#34d399", rock: "#2a1042", border: "#a3e635" },
@@ -374,6 +374,11 @@ const DREAM_REGISTRY = {
 // Renderer-facing view: dream id -> mood blend target (same shape MOODS uses,
 // so setMood("SOLAR_FLARE") rides the existing palette-blend machinery).
 const DREAM_MOODS = Object.fromEntries(Object.entries(DREAM_REGISTRY).map(([k, v]) => [k, v.mood]));
+// Issue #200: the intended dream presentation is the SUBTLER one — the
+// renderer caps a dream's palette/atmosphere blend at this fraction of the
+// full morph (reactive moods keep their full-intensity blend). Keeps the
+// sweep readable against the theme without flooding the whole world.
+const DREAM_MOOD_INTENSITY = 0.55;
 // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
 const FRUIT_SHAPES = {
   amberFig: [[0.5,0.35,0.5,0,0.29,0,"food"], [0.38,0.16,0.38,0,0.52,0,"gold"], [0.19,0.13,0.19,0,0.65,0,"lite"], [0.21,0.06,0.14,0.11,0.73,0,"leaf"]],
@@ -591,4 +596,4 @@ function defaultCutawayOf(themeId) {
   return t && typeof t.buildingCutaway === "boolean" ? t.buildingCutaway : true;
 }
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf };
+export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, DREAM_MOOD_INTENSITY, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf };
