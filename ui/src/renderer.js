@@ -3669,8 +3669,7 @@ import { createStoryFollow } from './story-follow.js';
       /**
        * @typedef {Object} StoryEpisode
        * @property {string} subjectId planner candidate id of the motivated subject
-       * @property {string} kind "resident" | "weather"
-       * @property {number | null} residentId
+       * @property {string} kind "weather"
        * @property {string | null} weather
        * @property {number} ax anchor cell x (grid space, from the offer)
        * @property {number} ay anchor cell y
@@ -3693,12 +3692,6 @@ import { createStoryFollow } from './story-follow.js';
         if (sandOX === 1e9 || sandOY === 1e9) return false; // nothing loaded yet
         return Math.abs(gx - sandOX) <= SAND_HALF && Math.abs(gy - sandOY) <= SAND_HALF;
       }
-      function storyResident(id) {
-        const cast = game.sandbox && game.residents && game.residents.residents;
-        if (!Array.isArray(cast)) return null;
-        for (const r of cast) if (r && r.id === id) return r;
-        return null;
-      }
       function storyFrontWeather() {
         const d = game.director;
         if (!d || typeof d.snapshot !== "function") return null;
@@ -3707,28 +3700,16 @@ import { createStoryFollow } from './story-follow.js';
       }
       /** Is the episode's subject still live (and filmable) right now? */
       function storySubjectLive(ep) {
-        if (!game.sandbox) return false; // residents and fronts are sandbox-only
-        if (ep.kind === "resident") {
-          const r = storyResident(ep.residentId);
-          return !!r && storyInWindow(r.pos.x, r.pos.y);
-        }
+        if (!game.sandbox) return false; // weather fronts are sandbox-only
         if (ep.kind === "weather") {
           return storyFrontWeather() === ep.weather && storyInWindow(ep.ax, ep.ay);
         }
         return false;
       }
-      /** Live subject ids for the motivation context (bounded: cast + ≤1 front). */
+      /** Live subject ids for the motivation context (bounded: ≤1 front). */
       function storySubjects() {
         const out = [];
         if (!game.sandbox) return out;
-        const cast = game.residents && game.residents.residents;
-        if (Array.isArray(cast)) {
-          for (const r of cast) {
-            if (r && Number.isFinite(r.id) && storyInWindow(r.pos.x, r.pos.y)) {
-              out.push(`story:resident:${r.id}`);
-            }
-          }
-        }
         const fw = storyFrontWeather();
         // The front's anchor window check happens at grant time (the anchor
         // rides the queued entry); front activity is the liveness signal here.
@@ -3737,11 +3718,6 @@ import { createStoryFollow } from './story-follow.js';
       }
       /** Planner candidate for a live story episode (frozen value copy). */
       function storyCandidate(ep) {
-        if (ep.kind === "resident") {
-          const r = storyResident(ep.residentId);
-          if (!r) return null;
-          return Object.freeze({ id: ep.subjectId, x: r.pos.x - cx, y: 0.4, z: r.pos.y - cz });
-        }
         if (ep.kind === "weather" && Number.isFinite(ep.ax) && Number.isFinite(ep.ay)) {
           return Object.freeze({ id: ep.subjectId, x: ep.ax - cx, y: 0.4, z: ep.ay - cz });
         }
@@ -5265,17 +5241,13 @@ import { createStoryFollow } from './story-follow.js';
             const grant = storyFollow.motivation(storyNow, { worldKey: storyWk, subjects: storySubjects() });
             if (grant) {
               let filmable = false;
-              if (grant.kind === "resident") {
-                const r = storyResident(grant.residentId);
-                filmable = !!r && storyInWindow(r.pos.x, r.pos.y);
-              } else if (grant.kind === "weather") {
+              if (grant.kind === "weather") {
                 filmable = storyFrontWeather() === grant.weather && storyInWindow(grant.x, grant.y);
               }
               if (filmable) {
                 storyEpisode = {
                   subjectId: grant.id,
                   kind: grant.kind,
-                  residentId: grant.residentId ?? null,
                   weather: grant.weather ?? null,
                   ax: grant.x,
                   ay: grant.y,

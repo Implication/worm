@@ -37,9 +37,8 @@
 // the renderer's knowledge and reaches the planner through the candidate
 // list; this module only decides WHICH story the next selection may frame.
 
-/** Event kinds A6 follows. Resident milestones and weather fronts. */
+/** Event kinds A6 follows. Weather fronts only (resident follow disabled). */
 export const STORY_KIND = Object.freeze({
-  RESIDENT: "resident",
   WEATHER: "weather",
 });
 
@@ -61,14 +60,10 @@ export const STORY_LIMITS = Object.freeze({
 });
 
 /**
- * @typedef {"resident" | "weather"} StoryKindValue
+ * @typedef {"weather"} StoryKindValue
  *
  * @typedef {Object} StoryEvent
  * @property {StoryKindValue} kind
- * @property {number} [residentId] resident cast id (kind === "resident")
- * @property {string} [name] display name, carried for probes
- * @property {string} [archetype] carried for probes
- * @property {string} [milestone] milestone kind, carried for probes
  * @property {string} [weather] front weather id (kind === "weather")
  * @property {boolean} [peak] front at peak intensity
  * @property {number} x anchor cell x (finite, required)
@@ -79,10 +74,6 @@ export const STORY_LIMITS = Object.freeze({
  * @typedef {Object} StoryEntry
  * @property {string} id subject id — doubles as the planner candidate id
  * @property {StoryKindValue} kind
- * @property {number} [residentId]
- * @property {string} [name]
- * @property {string} [archetype]
- * @property {string} [milestone]
  * @property {string} [weather]
  * @property {boolean} [peak]
  * @property {number} x
@@ -115,30 +106,16 @@ function fin(v) {
 function storyOf(evt) {
   if (!evt || typeof evt !== "object") return null;
   const kind = evt.kind;
-  if (kind !== STORY_KIND.RESIDENT && kind !== STORY_KIND.WEATHER) return null;
+  if (kind !== STORY_KIND.WEATHER) return null;
   // World anchor: an event without a located, finite anchor can never
   // motivate a shot (unlocated infrastructure events are rejected here).
   if (!fin(evt.x) || !fin(evt.y)) return null;
-  const base = {
+  if (typeof evt.weather !== "string" || evt.weather.length === 0) return null;
+  return {
     kind,
     x: evt.x,
     y: evt.y,
     worldKey: typeof evt.worldKey === "string" ? evt.worldKey : "",
-  };
-  if (kind === STORY_KIND.RESIDENT) {
-    if (!fin(evt.residentId)) return null; // no actor, no story
-    return {
-      ...base,
-      id: `story:resident:${evt.residentId}`,
-      residentId: evt.residentId,
-      name: typeof evt.name === "string" ? evt.name : "",
-      archetype: typeof evt.archetype === "string" ? evt.archetype : "",
-      milestone: typeof evt.milestone === "string" ? evt.milestone : "",
-    };
-  }
-  if (typeof evt.weather !== "string" || evt.weather.length === 0) return null;
-  return {
-    ...base,
     id: `story:weather:${evt.weather}`,
     weather: evt.weather,
     peak: evt.peak === true,

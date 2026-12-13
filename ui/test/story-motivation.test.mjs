@@ -26,7 +26,7 @@ import assert from "node:assert/strict";
 import { createShotPlanner, MOTION, SHOT_DEFAULTS as D } from "../src/shot-planner.js";
 
 const SEED = 121;
-const STORY_ID = "story:resident:2";
+const STORY_ID = "story:weather:HURRICANE";
 
 const BASE_CANDIDATES = Object.freeze([
   Object.freeze({ id: "worm", x: 0, y: 0, z: 0, radius: 1.2 }),
@@ -158,14 +158,14 @@ test("motivation never changes an in-flight shot; it takes the next selection", 
 test("unusable motivation leaves the schedule byte-identical", () => {
   // A subject that is not a live candidate can never apply: the draws and the
   // resolutions are untouched.
-  const withBad = run({ grid: GRID_45S, scenario: () => ({ motivation: { id: "story:resident:999" } }) });
+  const withBad = run({ grid: GRID_45S, scenario: () => ({ motivation: { id: "story:weather:UNKNOWN" } }) });
   const plain = run({ grid: GRID_45S, scenario: () => ({}) });
   for (let i = 0; i < GRID_45S.length; i++) {
     assert.equal(sampleKey(withBad.samples[i]), sampleKey(plain.samples[i]),
       `t=${GRID_45S[i]}: an unusable motivation changed the schedule`);
   }
   // A raw string motivation behaves the same (input shape tolerance).
-  const withStr = run({ grid: uniformGrid(0, 10, 10), scenario: () => ({ motivation: "story:resident:999" }) });
+  const withStr = run({ grid: uniformGrid(0, 10, 10), scenario: () => ({ motivation: "story:weather:UNKNOWN" }) });
   const plain10 = run({ grid: uniformGrid(0, 10, 10), scenario: () => ({}) });
   for (let i = 0; i < withStr.samples.length; i++) {
     assert.equal(sampleKey(withStr.samples[i]), sampleKey(plain10.samples[i]));

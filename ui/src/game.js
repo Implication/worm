@@ -489,19 +489,9 @@ function appendResidentMilestones(milestones) {
       milestone: m.milestone,
       detail: m.detail,
     }, { seed: game.sandbox ? game.seed : null }));
-    // worm#125 (A6): a resident's life milestone is live news — offer it (with
-    // its located anchor) to the camera's story queue. The renderer decides
-    // whether the resident is filmable (in cast + inside the streamed window)
-    // when it grants; this seam only forwards what already happened.
-    storyOffer({
-      kind: "resident",
-      residentId: m.residentId,
-      name: m.name,
-      archetype: m.archetype,
-      milestone: m.milestone,
-      x: m.x,
-      y: m.y,
-    });
+    // Resident-worm camera follow is intentionally disabled (worm#125):
+    // Observe mode stays calm on weather fronts, quiet wides, and the main worm
+    // rather than chasing floating resident voxel boxes.
   }
 }
 
