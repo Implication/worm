@@ -589,6 +589,91 @@ test("freezeLandmarkPose carries the outcome ring read-only", () => {
   assert.throws(() => { frozen.recent_outcomes.push(outcomeFixture()); }, TypeError);
 });
 
+// ---- worm#177 weather-bay fields (consumed by worm#181 / I4) ---------------
+// The additive v2 wire fields landmark_wire() has published since #177:
+// prep, affected, bays, renewed_module, repair.bay and last_scar.bay/seam.
+// They are OPTIONAL here (absent ⇒ normalized exactly like the Rust
+// #[serde(default)]s) so pre-#177 fixtures keep validating; whole fields are
+// strict-when-present (a malformed one rejects the block — the same
+// whole-block fail-safe as the outcome ring), while the additive subfield
+// strings (repair.bay, scar.bay/seam) normalize leniently to "" so a drifted
+// bay degrades to "no bay-scoped response" instead of darkening the lane.
+
+test("the #177 weather-bay fields are additive, bounded and strictly typed (worm#181 consumption)", () => {
+  // Present + valid ⇒ accepted and carried into the pose.
+  const full = validateLandmarkBlock(landmarkFixture({
+    phase: "REPAIRING",
+    repair: { work: 120, target: 360, weather: "HURRICANE", bay: "BRIDGE_SPAN" },
+    prep: { weather: "SNOW", kind: "THAW", ms_done: 10000, target_ms: 30000 },
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "CORE_EAST", seam: "seam:1:2" },
+    affected: { bay: "BRIDGE_SPAN", reason: "HURRICANE", phase: "REPAIRING", seam: "seam:1:2" },
+    bays: ["WORK_DECK", "CORE_WEST", "CORE_EAST", "BRIDGE_SPAN", "CROWN", "GLAZING"],
+    renewed_module: "EAST_WING",
+  }), "CYBER", SEED);
+  assert.ok(full, "the full #177 block must validate");
+  assert.equal(full.repair.bay, "BRIDGE_SPAN");
+  assert.deepEqual(full.prep, { weather: "SNOW", kind: "THAW", ms_done: 10000, target_ms: 30000 });
+  assert.equal(full.last_scar.bay, "CORE_EAST");
+  assert.equal(full.last_scar.seam, "seam:1:2");
+  assert.deepEqual(full.affected, { bay: "BRIDGE_SPAN", reason: "HURRICANE", phase: "REPAIRING", seam: "seam:1:2" });
+  assert.equal(full.bays.length, 6);
+  assert.equal(full.renewed_module, "EAST_WING");
+
+  // Absent (a pre-#177 block) ⇒ normalized to the additive defaults.
+  const pre177 = landmarkFixture({
+    repair: { work: 120, target: 360, weather: "STORM" },
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2 },
+  });
+  const okPre = validateLandmarkBlock(pre177, "CYBER", SEED);
+  assert.ok(okPre, "a pre-#177 block must still validate");
+  assert.equal(okPre.prep, null);
+  assert.deepEqual(okPre.affected, { bay: "", reason: null, phase: "", seam: null });
+  assert.deepEqual(okPre.bays, []);
+  assert.equal(okPre.renewed_module, "");
+  assert.equal(okPre.repair.bay, "");
+  assert.equal(okPre.last_scar.bay, "");
+  assert.equal(okPre.last_scar.seam, "");
+
+  // Whole fields are strict-when-present: a malformed one rejects the block.
+  const bad = [
+    [landmarkFixture({ prep: { weather: "SNOW", kind: "TEAPOT", ms_done: 0, target_ms: 30000 } }), "unknown prep kind"],
+    [landmarkFixture({ prep: { weather: "TEAPOT", kind: "THAW", ms_done: 0, target_ms: 30000 } }), "unknown prep weather"],
+    [landmarkFixture({ prep: { weather: "SNOW", kind: "THAW", ms_done: -1, target_ms: 30000 } }), "negative prep ms_done"],
+    [landmarkFixture({ prep: { weather: "SNOW", kind: "THAW", ms_done: 1.5, target_ms: 30000 } }), "non-integer prep ms_done"],
+    [landmarkFixture({ prep: "nope" }), "prep not an object"],
+    [landmarkFixture({ affected: { bay: "CORE_WEST", reason: "TEAPOT", phase: "WORKING", seam: null } }), "unknown affected reason"],
+    [landmarkFixture({ affected: { bay: 5, reason: null, phase: "WORKING", seam: null } }), "non-string affected bay"],
+    [landmarkFixture({ affected: "nope" }), "affected not an object"],
+    [landmarkFixture({ bays: "nope" }), "bays not an array"],
+    [landmarkFixture({ bays: ["WORK_DECK", 5] }), "bays with a non-string entry"],
+  ];
+  for (const [block, label] of bad) {
+    assert.equal(validateLandmarkBlock(block, "CYBER", SEED), null, `must reject: ${label}`);
+  }
+
+  // An explicit null on an optional whole field normalizes like absence.
+  const okNull = validateLandmarkBlock(landmarkFixture({ prep: null, bays: null }), "CYBER", SEED);
+  assert.ok(okNull);
+  assert.equal(okNull.prep, null);
+  assert.deepEqual(okNull.bays, []);
+});
+
+test("freezeLandmarkPose carries the #177 weather-bay fields read-only", () => {
+  const pose = validateLandmarkBlock(landmarkFixture({
+    prep: { weather: "SNOW", kind: "THAW", ms_done: 0, target_ms: 30000 },
+    affected: { bay: "CORE_WEST", reason: null, phase: "WORKING", seam: null },
+    bays: ["WORK_DECK", "CORE_WEST"],
+    renewed_module: "WEST_WING",
+  }), "CYBER", SEED);
+  const frozen = freezeLandmarkPose(pose);
+  assert.ok(Object.isFrozen(frozen.prep));
+  assert.ok(Object.isFrozen(frozen.affected));
+  assert.ok(Object.isFrozen(frozen.bays));
+  assert.throws(() => { frozen.prep.kind = "CLEAN"; }, TypeError);
+  assert.throws(() => { frozen.affected.bay = "CROWN"; }, TypeError);
+  assert.throws(() => { frozen.bays.push("CROWN"); }, TypeError);
+});
+
 test("pose sampler: outcome-ring churn is provenance — never an install, never eased progress", () => {
   const s = createLandmarkPoseSampler({ durationMs: 1000 });
   const p1 = freezeLandmarkPose(landmarkFixture({ revision: 1, pieces: 1 }));

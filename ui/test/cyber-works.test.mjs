@@ -94,6 +94,8 @@ for (let i = 0; i < 6; i++) {
 
 // ---- Real H3 wire pose shape (landmark-view.js validated pose) ------------
 const stage = (index, work, target) => ({ index, name: WORKS_STAGE_NAMES[index], work, target });
+// The bay vocabulary the #177 wire carries (parity: src/landmark.rs cyber_profile v2).
+const BAYS = ["WORK_DECK", "CORE_WEST", "CORE_EAST", "BRIDGE_SPAN", "CROWN", "GLAZING"];
 const pose = (over) => ({
   version: 2,
   profile: "CYBER",
@@ -105,14 +107,25 @@ const pose = (over) => ({
   revision: 0,
   hold: { elapsed_ms: 0, duration_ms: 900_000 },
   repair: null,
+  prep: null,
   last_scar: null,
   last_change: null,
+  affected: { bay: "", reason: null, phase: "WORKING", seam: null },
+  bays: [...BAYS],
+  renewed_module: "",
   recent_outcomes: [],
   crew_beat: 15_000,
   ...over,
 });
+// A #176-shaped bounded outcome (the H4 actor facts the I4 arrival honors).
+const outcome = (over) => ({
+  id: "out:1:1", action: "STAGE_COMPLETE", detail: "sees the stage through",
+  resident_id: 1, resident_name: "Wren", archetype: "HERO",
+  change_id: "chg:1:1:stage", cycle: 1, revision: 1, at_ms: 1000, delay_ms: 0,
+  ...over,
+});
 
-function makeCtx(gameOverrides) {
+function makeCtx(gameOverrides, ctxOverrides = {}) {
   // Clean slate: the cityWorks singleton is shared across tests — restore
   // the static meshes' visibility before each rig takes the stage.
   for (const m of staticMeshes) m.visible = true;
@@ -131,6 +144,7 @@ function makeCtx(gameOverrides) {
     game,
     tmpColor,
     reducedMotion: () => false,
+    ...ctxOverrides,
   };
   const rig = createCyberWorksRig(THREE, ctx);
   return { rig, game, sceneGroups };
@@ -267,4 +281,225 @@ test("a duplicate pose reference costs nothing: state is stable frame to frame",
   const b = rig.debug().seq;
   assert.equal(a.phase, b.phase);
   assert.equal(a.stageFrac, b.stageFrac);
+});
+
+// ===========================================================================
+// worm#181 (I4) — the weather-bay responses on the tower rig. The rig must
+// wire the PURE weather machine to the tower art: feed it the SAME frozen pose
+// the sequence uses plus the ambient weather key, render the sample's
+// tower-scoped surfaces (bay lighting, guide lamps, storm stays, the repair
+// brace, the sign trial, the clearance arrival), and clear every temporary
+// light/load on a theme switch. Scenery only — no worm input in either
+// direction. (The pure response logic is locked by works-weather.test.mjs.)
+// ===========================================================================
+const part = (rig, name) => rig.group.children.find((c) => c.name === name);
+const wdebug = (rig) => rig.debug().weather;
+
+test("I4: a storm shutdown dims the bay, stays the exposed cladding, retreats the crew", () => {
+  let p = pose({
+    phase: "REPAIRING",
+    repair: { work: 0, target: 360, weather: "STORM", bay: "BRIDGE_SPAN" },
+    affected: { bay: "BRIDGE_SPAN", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "STORM" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  step();
+  // The weather machine installs off the SAME pose the sequence consumes.
+  assert.equal(wdebug(rig).installed, true, "the weather machine installs off the pose");
+  assert.equal(wdebug(rig).phase, "REPAIRING");
+  for (let i = 0; i < 30; i++) step();
+  const w = wdebug(rig);
+  assert.ok(w.shutdown > 0.9, `the storm shuts the bay down (shutdown=${w.shutdown})`);
+  assert.ok(w.bayLight < 0.1, `the bay goes dark (bayLight=${w.bayLight})`);
+  assert.ok(w.stays > 0.9, `stays lash on confirmed damage (stays=${w.stays})`);
+  assert.equal(w.stayBay, "BRIDGE_SPAN");
+  // The rig renders the storm stays on the exposed bay.
+  assert.equal(part(rig, "works-stays").visible, true, "storm stays render on the tower");
+  // The crew retreats (the sequence owns the retreat; the bay is dark + stayed).
+  assert.equal(rig.debug().seq.crewMode, "shelter", "the crew retreats on the shutdown");
+});
+
+test("I4: rain lights the guide lamps on the affected bay; they fade when it clears", () => {
+  let p = pose({ affected: { bay: "GLAZING", reason: "RAIN", phase: "WORKING", seam: null } });
+  const { rig, game } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "RAIN" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 20; i++) step();
+  assert.ok(wdebug(rig).lamps > 0.9, "guide lamps come on for the rain");
+  assert.equal(part(rig, "works-lamps").visible, true, "the guide lamps render");
+  // The rain stops: the transient LOCAL surface fades and never persists.
+  game.env.weather = "CLEAR";
+  for (let i = 0; i < 20; i++) step();
+  assert.ok(wdebug(rig).lamps < 0.1, "the lamps fade when the rain stops");
+  assert.equal(part(rig, "works-lamps").visible, false, "the guide lamps hide when the rain stops");
+});
+
+test("I4: the brace survives after weather clears; local weather alone never damages", () => {
+  // A scar from a PAST front under clear skies now — the no-storm control.
+  let p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "CORE_WEST", seam: "seam:1:2" },
+    affected: { bay: "CORE_WEST", reason: null, phase: "WORKING", seam: "seam:1:2" },
+  });
+  const { rig, game } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "CLEAR" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 20; i++) step();
+  let w = wdebug(rig);
+  assert.equal(w.shutdown, 0, "no live storm — the bay is not shut down");
+  assert.ok(w.bayLight > 0.9, "the bay is lit under clear skies");
+  assert.equal(part(rig, "works-brace").visible, true, "the physical aftermath (brace) shows");
+  // Local weather churn alone never adds a scar / damage / shutdown.
+  for (const key of ["STORM", "HURRICANE", "CLEAR"]) {
+    game.env.weather = key;
+    for (let i = 0; i < 15; i++) step();
+  }
+  w = wdebug(rig);
+  assert.equal(w.shutdown, 0, "local weather never forces a server shutdown");
+  assert.equal(w.phase, "WORKING", "the phase is the server's, not the local weather's");
+  assert.equal(part(rig, "works-brace").visible, true, "the brace persists (server work state)");
+});
+
+test("I4: a rival diversion misroutes the sign trial; the next delivery corrects it", () => {
+  let p = pose({
+    affected: { bay: "BRIDGE_SPAN", reason: null, phase: "WORKING", seam: null },
+    recent_outcomes: [outcome({ id: "out:1:1", action: "DIVERTED_SHIPMENT", archetype: "VILLAIN", revision: 1, delay_ms: 90_000, change_id: "chg:1:1:stage" })],
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "CLEAR" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 10; i++) step();
+  let st = wdebug(rig).signTrial;
+  assert.equal(st.state, "misrouted", "the diversion misroutes the sign trial");
+  assert.ok(st.wrongBay && st.wrongBay !== "BRIDGE_SPAN" && st.wrongBay !== "WORK_DECK",
+    `a deterministic wrong bay is chosen (wrongBay=${st.wrongBay})`);
+  assert.ok(st.tilt > 0.9, "the misrouted sign hangs out of level");
+  assert.equal(part(rig, "works-sign").visible, true, "the sign trial renders");
+  // The NEXT delivery (a stage completion) visibly corrects it.
+  p = pose({
+    affected: { bay: "BRIDGE_SPAN", reason: null, phase: "WORKING", seam: null },
+    recent_outcomes: [
+      outcome({ id: "out:1:1", action: "DIVERTED_SHIPMENT", archetype: "VILLAIN", revision: 1, delay_ms: 90_000 }),
+      outcome({ id: "out:1:2", action: "STAGE_COMPLETE", archetype: "HERO", revision: 2, change_id: "chg:1:2:stage" }),
+    ],
+  });
+  for (let i = 0; i < 30; i++) step();
+  st = wdebug(rig).signTrial;
+  assert.equal(st.state, "delivered", "the sign trial is delivered");
+  assert.equal(st.wrongBay, null, "the misroute is cleared");
+  assert.ok(st.tilt < 0.1, "the sign hangs level again");
+});
+
+test("I4: a HERO safety line arrives BEFORE the bay light returns", () => {
+  let p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 0, target: 360, weather: "STORM", bay: "CORE_EAST" },
+    affected: { bay: "CORE_EAST", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "STORM" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 15; i++) step();
+  assert.ok(wdebug(rig).bayLight < 0.1, "the bay is dark during the storm");
+  // Clearance: the scar is assigned and a HERO COMPLETED_REPAIR arrives.
+  p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "CORE_EAST", seam: "seam:1:2" },
+    affected: { bay: "CORE_EAST", reason: "STORM", phase: "WORKING", seam: "seam:1:2" },
+    recent_outcomes: [outcome({ id: "out:1:2", action: "COMPLETED_REPAIR", archetype: "HERO", revision: 2, change_id: "chg:1:2:repair" })],
+  });
+  step();
+  let w = wdebug(rig);
+  assert.equal(w.arrival.kind, "SAFETY_LINE", "a HERO arrives with a safety line");
+  assert.equal(w.arrival.outcomeId, "out:1:2", "the arrival honors the actual outcome id");
+  assert.ok(!w.arrival.complete, "the arrival is still settling");
+  assert.ok(w.bayLight < 0.2, "the light has NOT returned yet");
+  assert.equal(part(rig, "works-arrival").visible, true, "the arrival renders walking in");
+  // After the arrival settles, the light returns and the brace is placed.
+  for (let i = 0; i < 40; i++) step();
+  w = wdebug(rig);
+  assert.ok(w.arrival.complete, "the arrival settles");
+  assert.ok(w.bayLight > 0.9, "the light returns after the arrival");
+  assert.equal(part(rig, "works-brace").visible, true, "the lasting repair seam is visible");
+});
+
+test("I4: a theme switch clears every temporary light/load", () => {
+  const p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 0, target: 360, weather: "STORM", bay: "CROWN" },
+    affected: { bay: "CROWN", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig, game } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "STORM" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 20; i++) step();
+  assert.ok(wdebug(rig).stays > 0.9, "the storm stays are live before the switch");
+  assert.equal(part(rig, "works-stays").visible, true);
+  game.env.theme = "EERIE";
+  rig.update(0, ts + 100);
+  assert.equal(rig.debug().active, false);
+  assert.equal(rig.debug().weather, null, "the weather state is dropped on retirement");
+  for (const n of ["works-lamps", "works-stays", "works-brace", "works-sign", "works-arrival"]) {
+    assert.equal(part(rig, n).visible, false, `${n} is cleared on the theme switch`);
+  }
+});
+
+test("I4: reduced motion settles the arrival promptly (no long ease)", () => {
+  let p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 0, target: 360, weather: "STORM", bay: "CROWN" },
+    affected: { bay: "CROWN", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx(
+    { landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "STORM" } },
+    { reducedMotion: () => true },
+  );
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 5; i++) step();
+  p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "CROWN", seam: "seam:1:2" },
+    affected: { bay: "CROWN", reason: "STORM", phase: "WORKING", seam: "seam:1:2" },
+    recent_outcomes: [outcome({ id: "out:1:2", action: "COMPLETED_REPAIR", archetype: "HERO", revision: 2 })],
+  });
+  for (let i = 0; i < 10; i++) step();   // a short settle is enough
+  const w = wdebug(rig);
+  assert.ok(w.arrival.complete, "reduced motion: the arrival settles without a long ease");
+  assert.ok(w.bayLight > 0.9, "reduced motion: the light returns promptly");
+});
+
+test("I4: a shutdown during the hoist releases cleanly on clearance", () => {
+  let p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 50, target: 360, weather: "HURRICANE", bay: "BRIDGE_SPAN" },
+    affected: { bay: "BRIDGE_SPAN", reason: "HURRICANE", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "HURRICANE" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 15; i++) step();
+  assert.ok(wdebug(rig).shutdown > 0.9, "mid-lift: the storm shuts the bay down");
+  // Clearance mid-lift: the shutdown releases, the brace is placed.
+  p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "HURRICANE", cycle: 1, revision: 2, bay: "BRIDGE_SPAN", seam: "seam:1:2" },
+    affected: { bay: "BRIDGE_SPAN", reason: "HURRICANE", phase: "WORKING", seam: "seam:1:2" },
+    recent_outcomes: [outcome({ id: "out:1:2", action: "COMPLETED_REPAIR", archetype: "KEEPER", revision: 2 })],
+  });
+  for (let i = 0; i < 50; i++) step();
+  const w = wdebug(rig);
+  assert.ok(w.shutdown < 0.1, "the shutdown releases on clearance");
+  assert.ok(w.arrival.complete, "the keeper's splice arrives");
+  assert.equal(part(rig, "works-brace").visible, true, "the brace survives the mid-lift exit");
 });
