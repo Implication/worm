@@ -27,14 +27,16 @@ import assert from "node:assert/strict";
 import {
   SERVER_WORLD_SYNC_MS, livingBlock, ledgerEntries, feedRows,
   hydrateLedger, hydrateFeed, createServerWorldSync,
+  landmarkOutcomeId, landmarkOutcomeEvent,
 } from "../src/server-world.js";
 import {
   LANDMARK_THEMES, LANDMARK_WIRE_VERSION, LANDMARK_POSE_EASE_MS,
   landmarkSupported, landmarkSiteId, validateLandmarkBlock, freezeLandmarkPose,
-  createLandmarkPoseSampler,
+  createLandmarkPoseSampler, landmarkOutcomeAnchor,
 } from "../src/landmark-view.js";
 import { createWorldLedger } from "../src/world-ledger.js";
 import { createChronicle } from "../src/chronicle.js";
+import { buildFeedEntries } from "../src/world-feed.js";
 
 const SEED = 1337;
 
@@ -108,6 +110,16 @@ function landmarkFixture(overrides = {}) {
     // before the first recorded transition); pre-#176 blocks omit it.
     recent_outcomes: [],
     crew_beat: 40,
+    // worm#177 (v2): the additive work-bay fields ride the same block. The
+    // validator type-checks only the fields it consumes and ignores the
+    // rest; the baseline here is the front-inactive shape (no affected
+    // front, no prep queue, nothing renewed yet) with the fixed bays
+    // vocabulary. Keeping them on the fixture is what caught the v1/v2
+    // wire-version drift in worm#178's live evidence.
+    bays: ["WORK_DECK", "CORE_WEST", "CORE_EAST", "BRIDGE_SPAN", "CROWN", "GLAZING"],
+    affected: null,
+    prep: null,
+    renewed_module: null,
     ...overrides,
   };
 }
@@ -624,6 +636,7 @@ test("the #177 weather-bay fields are additive, bounded and strictly typed (worm
     repair: { work: 120, target: 360, weather: "STORM" },
     last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2 },
   });
+  delete pre177.bays;
   const okPre = validateLandmarkBlock(pre177, "CYBER", SEED);
   assert.ok(okPre, "a pre-#177 block must still validate");
   assert.equal(okPre.prep, null);
@@ -641,6 +654,11 @@ test("the #177 weather-bay fields are additive, bounded and strictly typed (worm
     [landmarkFixture({ prep: { weather: "SNOW", kind: "THAW", ms_done: -1, target_ms: 30000 } }), "negative prep ms_done"],
     [landmarkFixture({ prep: { weather: "SNOW", kind: "THAW", ms_done: 1.5, target_ms: 30000 } }), "non-integer prep ms_done"],
     [landmarkFixture({ prep: "nope" }), "prep not an object"],
+    [landmarkFixture({ prep: { weather: "SNOW", kind: "THAW", ms_done: 30001, target_ms: 30000 } }), "prep exceeds target"],
+    [landmarkFixture({ repair: { work: 0, target: 360, weather: "STORM", bay: 7 } }), "non-string repair bay"],
+    [landmarkFixture({ last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: 7 } }), "non-string scar bay"],
+    [landmarkFixture({ last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, seam: [] } }), "non-string scar seam"],
+    [landmarkFixture({ renewed_module: 7 }), "non-string renewed module"],
     [landmarkFixture({ affected: { bay: "CORE_WEST", reason: "TEAPOT", phase: "WORKING", seam: null } }), "unknown affected reason"],
     [landmarkFixture({ affected: { bay: 5, reason: null, phase: "WORKING", seam: null } }), "non-string affected bay"],
     [landmarkFixture({ affected: "nope" }), "affected not an object"],
@@ -1144,4 +1162,416 @@ test("arena landmark poll honors the preview prefix (apiPath)", async () => {
     if (origLocation === undefined) delete globalThis.location;
     else globalThis.location = origLocation;
   }
+});
+
+// ---------------------------------------------------------------------------
+// worm#178 (epic H leaf 5): landmark milestone feed rows
+// ---------------------------------------------------------------------------
+
+/** A confirmed outcome with a distinct id (for ring sequences). */
+function outcomeAt(revision, extra = {}) {
+  return outcomeFixture({
+    id: `out:1:${revision}`,
+    revision,
+    change_id: `chg:1:${revision}:stage`,
+    ...extra,
+  });
+}
+
+/** Pose block whose top-level revision tracks the newest outcome. */
+function landmarkBlockWithOutcomes(outcomes, extra = {}) {
+  const rev = outcomes.length ? Math.max(...outcomes.map((o) => o.revision)) : 1;
+  return landmarkFixture({ revision: rev, recent_outcomes: outcomes, ...extra });
+}
+
+test("landmarkOutcomeId: namespaced stable id from (site, outcome), bounded", () => {
+  const pose = { site_id: "cyber:1337" };
+  assert.equal(landmarkOutcomeId(pose, { id: "out:1:1" }), "lm:cyber:1337:out:1:1");
+  // Missing/invalid pieces never fabricate an id.
+  assert.equal(landmarkOutcomeId(pose, {}), null);
+  assert.equal(landmarkOutcomeId(pose, { id: "" }), null);
+  assert.equal(landmarkOutcomeId(pose, { id: 42 }), null);
+  assert.equal(landmarkOutcomeId({}, { id: "out:1:1" }), null);
+  // The namespace is bounded like the outcome id itself — an oversized id
+  // cannot smuggle an unbounded key into the chronicle.
+  assert.equal(landmarkOutcomeId(pose, { id: "o".repeat(60) }), null);
+  assert.equal(landmarkOutcomeId(pose, { id: "o".repeat(30) }), "lm:cyber:1337:" + "o".repeat(30));
+});
+
+test("landmarkOutcomeEvent: strict conversion to a validated feed row", () => {
+  const pose = { site_id: "cyber:1337" };
+  const outcome = outcomeAt(1, { detail: "completes the bounded repair" });
+  const ev = landmarkOutcomeEvent(outcome, pose, SEED, 1_797_000_000_000);
+  assert.ok(ev, "a valid outcome converts");
+  assert.equal(ev.kind, "LANDMARK_MILESTONE");
+  assert.equal(ev.id, "lm:cyber:1337:out:1:1");
+  assert.equal(ev.seed, SEED);
+  assert.equal(ev.t, 1_797_000_000_000);
+  // The anchor is deterministic and NEVER the forbidden (0,0) origin.
+  const anchor = landmarkOutcomeAnchor("cyber:1337");
+  assert.equal(ev.x, anchor.x);
+  assert.equal(ev.y, anchor.y);
+  assert.ok(!(ev.x === 0 && ev.y === 0), "never a (0,0) focus fallback");
+  assert.equal(ev.data.site, "cyber:1337");
+  assert.equal(ev.data.resident, "Test Resident");
+  assert.equal(ev.data.action, "STAGE_COMPLETE");
+  assert.equal(ev.data.detail, "completes the bounded repair");
+  // Strict typing: any non-conforming field voids the whole row (the feed
+  // lane never guesses at malformed wire data).
+  const bad = [
+    { id: "" }, { id: "o".repeat(60) },
+    { action: "NOT_A_VERB" }, { action: 7 },
+    { resident_name: 42 }, { resident_name: "r".repeat(41) },
+    { archetype: 7 }, { detail: {} },
+    { cycle: 0 }, { cycle: "1" },
+    { revision: -1 }, { at_ms: "1000" }, { delay_ms: -1 },
+  ];
+  for (const patch of bad) {
+    assert.equal(landmarkOutcomeEvent({ ...outcome, ...patch }, pose, SEED, 1), null,
+      `voids on ${JSON.stringify(patch)}`);
+  }
+  assert.equal(landmarkOutcomeEvent(null, pose, SEED, 1), null);
+  assert.equal(landmarkOutcomeEvent(outcome, null, SEED, 1), null);
+  assert.equal(landmarkOutcomeEvent(outcome, { site_id: 42 }, SEED, 1), null);
+  // A nameless outcome still converts — the row stays nameless (no
+  // fabricated actor), and the empty name survives sanitization.
+  const nameless = landmarkOutcomeEvent(outcomeAt(1, { resident_name: "" }), pose, SEED, 1);
+  assert.ok(nameless);
+  assert.equal(nameless.data.resident, "");
+});
+
+test("landmarkOutcomeAnchor: deterministic per site, ring-bounded, never (0,0)", () => {
+  const a = landmarkOutcomeAnchor("cyber:1337");
+  assert.deepEqual(a, landmarkOutcomeAnchor("cyber:1337"), "deterministic");
+  assert.ok(Number.isInteger(a.x) && Number.isInteger(a.y));
+  // Golden record coordinates (FNV-1a ring hash) — pinning them documents
+  // the derivation; any change here must be deliberate.
+  assert.deepEqual(a, { x: -15, y: 25 });
+  const r = Math.hypot(a.x, a.y);
+  assert.ok(r >= 24 && r < 64, `ring-bounded away from the arena origin (r=${r.toFixed(1)})`);
+  // Different sites land on different record anchors (not required to be
+  // far apart — just not the same fabricated spot).
+  const b = landmarkOutcomeAnchor("garden:42");
+  assert.deepEqual(b, { x: 6, y: -28 });
+  assert.notDeepEqual(a, b);
+});
+
+test("driver: history hydration is silent; only genuinely new confirmed outcomes go live", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  // Joining mid-project: the ring already holds two outcomes — both are
+  // OLD NEWS. They record silently as history; none may go "live".
+  let snap = worldSnapshot("CYBER", SEED,
+    livingWithLandmark(landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)])));
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => snap }),
+  });
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeHistory, 2, "the pre-existing ring is history");
+  assert.equal(sync.state.landmarkOutcomeLive, 0, "old news never goes live");
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 2);
+  // Duplicate sync of the SAME ring: every id is already seen — zero new
+  // rows, zero relabels (the chronicle id dedup is the backstop).
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeLive, 0);
+  assert.equal(sync.state.landmarkOutcomeSkipped, 2, "both ids skipped as duplicates");
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 2,
+    "no duplicate rows");
+  // A NEW confirmed outcome while THIS driver watches IS live news: o3 is
+  // genuinely new (the carried o2 stays deduped — skipped, never re-appended).
+  snap = worldSnapshot("CYBER", SEED,
+    livingWithLandmark(landmarkBlockWithOutcomes([outcomeAt(2), outcomeAt(3)])));
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeLive, 1, "the fresh outcome is live");
+  assert.equal(sync.state.landmarkOutcomeHistory, 2, "history does not grow");
+  assert.equal(sync.state.landmarkOutcomeSkipped, 3, "the carried outcome is skipped");
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 3);
+  // …and re-syncing the same ring changes nothing more.
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeLive, 1);
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 3);
+});
+
+test("driver: re-enabling Chronicle keeps previously observed outcomes historical", async () => {
+  const chron = createChronicle({ storage: memStorage(), enabled: false });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, chron };
+  let block = landmarkBlockWithOutcomes([outcomeAt(1)]);
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () =>
+      worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  assert.equal(chron.events().length, 0);
+  chron.setEnabled(true);
+  block = landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)]);
+  await sync.syncNow();
+  assert.equal(chron.events().length, 2);
+  assert.equal(sync.state.landmarkOutcomeHistory, 1, "the retried catch-up row stays history");
+  assert.equal(sync.state.landmarkOutcomeLive, 1, "only the new outcome is live");
+});
+
+test("driver: a failed row append does not block the ring or turn retries into live news", async () => {
+  const chron = createChronicle({ storage: memStorage() });
+  const append = chron.append;
+  let failing = true;
+  chron.append = (ev) => {
+    if (failing && ev.id.endsWith("out:1:1")) throw new Error("temporary append failure");
+    return append(ev);
+  };
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, chron };
+  const block = landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)]);
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () =>
+      worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  assert.equal(sync.state.ok, true, "feed errors never break pose publication");
+  assert.equal(chron.events().length, 1, "the second outcome still records");
+  assert.equal(sync.state.landmarkOutcomeHistory, 1);
+  failing = false;
+  await sync.syncNow();
+  assert.equal(chron.events().length, 2, "the failed row retries successfully");
+  assert.equal(sync.state.landmarkOutcomeHistory, 2);
+  assert.equal(sync.state.landmarkOutcomeLive, 0, "both first-observed outcomes stay history");
+});
+
+test("driver: observing without a Chronicle retains history provenance until recording is available", async () => {
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, chron: null };
+  let block = landmarkBlockWithOutcomes([outcomeAt(1)]);
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () =>
+      worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  game.chron = chron;
+  block = landmarkBlockWithOutcomes([outcomeAt(1), outcomeAt(2)]);
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeHistory, 1);
+  assert.equal(sync.state.landmarkOutcomeLive, 1, "the outcome observed after joining is live");
+});
+
+test("driver: watching from genesis — an outcome that arrives while watching is live", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  let block = landmarkFixture({ revision: 1, recent_outcomes: [] });
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeHistory, 0);
+  assert.equal(sync.state.landmarkOutcomeLive, 0);
+  // The project advances while the client watches: one new outcome.
+  block = landmarkBlockWithOutcomes([outcomeAt(1)]);
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeLive, 1, "a watched transition is live news");
+  assert.equal(sync.state.landmarkOutcomeHistory, 0);
+  // …and the same ring again changes nothing.
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkOutcomeLive, 1);
+  assert.equal(sync.state.landmarkOutcomeSkipped, 1);
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 1);
+});
+
+test("driver: wrong seed / wrong theme never leaks rows across worlds", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  // A snapshot built for ANOTHER world (garden:42) delivered to a CYBER:1337
+  // client: the H3 block validation rejects it, so no rows may appear.
+  const foreign = worldSnapshot("GARDEN", 42, livingWithLandmark(landmarkFixture({
+    profile: "GARDEN", theme: "GARDEN", site_id: "garden:42", seed: 42,
+    recent_outcomes: [outcomeAt(1)],
+  })));
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => foreign }),
+  });
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkApplied, 0, "the foreign pose is rejected");
+  assert.equal(sync.state.landmarkRejected, 1);
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 0,
+    "no rows for a world this client is not in");
+  assert.equal(sync.state.landmarkOutcomeLive, 0);
+});
+
+test("driver: same actor id in another world produces separate attributed rows", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  // World A: CYBER:1337, outcome out:1:1 by resident_id 1.
+  const snapA = worldSnapshot("CYBER", SEED, livingWithLandmark(landmarkBlockWithOutcomes([
+    outcomeAt(1, { resident_name: "Solene" }),
+  ])));
+  const syncA = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapA }),
+  });
+  await syncA.syncNow();
+  // The world key changes (same driver would re-key on the next poll; here
+  // we rebuild the driver like a world switch) — world B: GARDEN:42, the
+  // SAME actor id + outcome id must NOT collide with world A's row.
+  game.seed = 42;
+  game.env.theme = "GARDEN";
+  const snapB = worldSnapshot("GARDEN", 42, livingWithLandmark(landmarkBlockWithOutcomes([
+    outcomeAt(1, { resident_name: "Marrow" }),
+  ], { profile: "GARDEN", theme: "GARDEN", site_id: "garden:42", seed: 42 })));
+  const syncB = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapB }),
+  });
+  await syncB.syncNow();
+  const rows = chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE");
+  assert.equal(rows.length, 2, "both worlds record their own row");
+  assert.deepEqual(rows.map((e) => e.id).sort(),
+    ["lm:cyber:1337:out:1:1", "lm:garden:42:out:1:1"].sort(),
+    "outcome ids are namespaced per site — no cross-world collision");
+  assert.deepEqual(rows.map((e) => e.seed).sort((a, b) => a - b), [42, SEED],
+    "rows carry their world seed");
+  assert.deepEqual(rows.map((e) => e.data.resident).sort(), ["Marrow", "Solene"],
+    "each actor is attributed in its own world");
+});
+
+test("driver: landmark rows never write overlays or touch the scene lane", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: true, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  const snapshot = worldSnapshot("CYBER", SEED, livingWithLandmark(landmarkBlockWithOutcomes([
+    outcomeAt(1),
+  ])));
+  const sync = createServerWorldSync({
+    game,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  });
+  await sync.syncNow();
+  // Feed-only: the chronicle gained exactly the milestone row, nothing else.
+  assert.equal(chron.events().length, 1);
+  assert.equal(chron.overlayIndex().size, 0, "no overlay cell was stamped");
+  // The pose lane still works: the sampler installs one landmark, frozen.
+  assert.ok(sync.state.landmark, "pose hydration unaffected by the feed lane");
+  assert.ok(Object.isFrozen(sync.state.landmark));
+  assert.equal(sync.state.landmarkMeta.siteId, `cyber:${SEED}`);
+  // The row maps to a NON-spatial feed entry (no focus target — the site
+  // has no scene position yet; a click must never drive the camera to it).
+  const entries = buildFeedEntries(chron.events());
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].kind, "LANDMARK_MILESTONE");
+  assert.equal(entries[0].spatial, false);
+});
+
+test("driver: bounded — an oversized ring is rejected and the seen set stays ring-sized", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  // A ring larger than the server's bound (4) is a malformed snapshot: the
+  // H3 validator rejects the whole block — no rows, no seen growth.
+  const fat = worldSnapshot("CYBER", SEED, livingWithLandmark(landmarkBlockWithOutcomes(
+    [1, 2, 3, 4, 5].map((r) => outcomeAt(r)),
+  )));
+  const syncFat = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => fat }),
+  });
+  await syncFat.syncNow();
+  assert.equal(syncFat.state.landmarkApplied, 0);
+  assert.equal(chron.events().length, 0, "an oversized ring records nothing");
+  assert.equal(syncFat.landmarkDebug().outcomesSeen, 0);
+  // A legal sliding ring: the seen set never outgrows the ring bound even
+  // after many transitions (pruned to the current ring each sync).
+  let block = landmarkFixture({ revision: 1, recent_outcomes: [] });
+  const sync = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => worldSnapshot("CYBER", SEED, livingWithLandmark(block)) }),
+  });
+  await sync.syncNow(); // genesis: first sight, empty ring
+  for (let rev = 1; rev <= 6; rev++) {
+    // Ring slides: outcomes [max(1, rev-3) .. rev], newest last (oldest-first).
+    const outcomes = [];
+    for (let r = Math.max(1, rev - 3); r <= rev; r++) outcomes.push(outcomeAt(r));
+    block = landmarkBlockWithOutcomes(outcomes);
+    await sync.syncNow();
+    assert.ok(sync.landmarkDebug().outcomesSeen <= 4,
+      `seen set stays within the ring bound at rev ${rev}`);
+  }
+  assert.equal(sync.state.landmarkOutcomeHistory, 0, "the genesis ring is empty — no rows to classify");
+  assert.equal(sync.state.landmarkOutcomeLive, 6, "each of the six transitions went live once");
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 6);
+});
+
+test("driver: refresh replays no old news — a new driver reclassifies everything as history", async () => {
+  const store = memStorage();
+  const ledger = createWorldLedger({ storage: store });
+  const chron = createChronicle({ storage: store });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  const snapshot = worldSnapshot("CYBER", SEED, livingWithLandmark(landmarkBlockWithOutcomes([
+    outcomeAt(1), outcomeAt(2),
+  ])));
+  // Session 1: joins mid-project — two outcomes record as silent history.
+  const sync1 = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  });
+  await sync1.syncNow();
+  assert.equal(sync1.state.landmarkOutcomeHistory, 2);
+  assert.equal(sync1.state.landmarkOutcomeLive, 0);
+  // "Refresh": a brand-new driver over the SAME persisted chronicle and the
+  // SAME ring. The persisted rows dedup by id, and the fresh seen set marks
+  // everything as first sight — nothing may present as live news again.
+  const sync2 = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  });
+  await sync2.syncNow();
+  assert.equal(sync2.state.landmarkOutcomeLive, 0, "no stale notification after refresh");
+  assert.equal(sync2.state.landmarkOutcomeSkipped, 2, "the ring is deduped, not replayed");
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 2,
+    "the persisted rows stand alone — no duplicates");
+});
+
+test("driver: sandbox milestone rows coexist with the feed lane and a missing chron", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: true, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  const snapshot = worldSnapshot("CYBER", SEED, livingWithLandmark(landmarkBlockWithOutcomes([
+    outcomeAt(1),
+  ])));
+  const sync = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  });
+  await sync.syncNow();
+  // Sandbox: the milestone row is a CHRONICLE row only — the sandbox feed
+  // lane (serverFeedRow) is untouched by it, and no sandbox ledger entry
+  // is fabricated from a landmark outcome.
+  assert.equal(chron.events().filter((e) => e.kind === "LANDMARK_MILESTONE").length, 1);
+  assert.equal(sync.state.appliedFeed, 0);
+  assert.equal(sync.state.appliedLedger, 0);
+  // A client without a chronicle (the pre-chronicle boot path) must not
+  // crash on a ring: the lane simply records nothing.
+  const bare = { sandbox: true, seed: SEED, env: { theme: "CYBER" }, ledger, chron: null };
+  const syncBare = createServerWorldSync({
+    game: bare, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  });
+  await syncBare.syncNow();
+  assert.equal(syncBare.state.landmarkApplied, 1, "pose hydration still works without a chronicle");
+  assert.equal(syncBare.state.landmarkOutcomeHistory, 0);
+});
+
+test("driver: pre-#176 blocks (no outcomes ring) record nothing", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage() });
+  const game = { sandbox: false, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  // A landmark block WITHOUT the recent_outcomes key (pre-H4 server): the
+  // pose still hydrates; the feed lane finds no outcomes and records none.
+  const block = landmarkFixture();
+  delete block.recent_outcomes;
+  const snapshot = worldSnapshot("CYBER", SEED, livingWithLandmark(block));
+  const sync = createServerWorldSync({
+    game, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  });
+  await sync.syncNow();
+  assert.equal(sync.state.landmarkApplied, 1);
+  assert.equal(chron.events().length, 0, "no ring, no rows");
+  assert.equal(sync.state.landmarkOutcomeLive, 0);
+  assert.equal(sync.state.landmarkOutcomeHistory, 0);
 });

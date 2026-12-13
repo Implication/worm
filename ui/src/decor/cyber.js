@@ -470,19 +470,23 @@ export function build(ctx) {
   decorGroup.add(dashMesh);
 
   // Vending machines and lamps lining the avenue (faces toward x=5.5).
+  // worm#219: the emissive faces + lamp heads register as dead-ables so the
+  // blizzard grid blackout (and the EERIE broken-city pass) kill the street
+  // lighting along with the signs — the whole electrical grid, not just the
+  // towers. dmat() dedup means each shared material is one grid circuit.
   /** @type {[number, number, string][]} */
   const vendMachines = [[3.8, -12.3, CY], [7.2, -14.6, PK], [3.8, -17.2, PK], [7.2, -19.6, CY]];
   for (const [vx, vz, c] of vendMachines) {
     db(vx, -0.5, vz, 0.62, 0.95, 0.5, "#1a2340");
-    db(vx + (vx < 5.5 ? 0.32 : -0.32), -0.36, vz, 0.05, 0.62, 0.36, c, c, 1.7);
+    regDead(db(vx + (vx < 5.5 ? 0.32 : -0.32), -0.36, vz, 0.05, 0.62, 0.36, c, c, 1.7), 1.7);
   }
   for (const lx of [4.05, 6.95]) for (const lz of [-11.6, -15.4, -19.2]) {
     db(lx, -0.5, lz, 0.09, 1.75, 0.09, "#2a3352");
-    db(lx, 1.25, lz, 0.24, 0.12, 0.24, CY, CY, 2.0);
+    regDead(db(lx, 1.25, lz, 0.24, 0.12, 0.24, CY, CY, 2.0), 2.0);
   }
   for (const [lx2, lz2] of [[-2.5, 11.45], [9.5, 11.45], [1.2, 13.75], [-13.2, -2.5]]) {
     db(lx2, -0.5, lz2, 0.09, 1.75, 0.09, "#2a3352");
-    db(lx2, 1.25, lz2, 0.24, 0.12, 0.24, CY, CY, 2.0);
+    regDead(db(lx2, 1.25, lz2, 0.24, 0.12, 0.24, CY, CY, 2.0), 2.0);
   }
 
   // ---- Set dressing: the ground reads as a lived-in street, not a

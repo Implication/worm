@@ -561,6 +561,39 @@ test("the affected bay is validated against the wire vocabulary (never a phantom
   assert.equal(h2.at(0).bay, "CORE_WEST");
 });
 
+test("fresh confirmed poses do not reset the surface easing clock", () => {
+  const m = createWorksWeather({ seed: 1337 });
+  m.observePose(pose(), 0);
+  m.sample(0);
+  for (let t = 50; t <= 2000; t += 50) {
+    m.observePose(pose({ phase: "REPAIRING", revision: 1,
+      repair: { work: t / 50, target: 360, weather: "STORM", bay: "CORE_EAST" },
+      affected: { bay: "CORE_EAST", reason: "STORM", phase: "REPAIRING", seam: null } }), t);
+    m.sample(t);
+  }
+  const s = m.sample(2000);
+  assert.ok(s.shutdown > 0.99, "fresh pose references cannot freeze shutdown");
+  assert.ok(s.stays > 0.99, "confirmed damage settles while polls keep arriving");
+  assert.ok(s.bayLight < 0.01, "the bay goes dark");
+});
+
+test("processed outcome IDs stay bounded to the accepted ring", () => {
+  const m = createWorksWeather();
+  m.observePose(pose(), 0);
+  for (let revision = 1; revision <= 100; revision++) {
+    const ring = Array.from({ length: Math.min(4, revision) }, (_, i) => {
+      const r = revision - i;
+      return outcome({ id: `out:1:${r}`, revision: r });
+    }).reverse();
+    m.observePose(pose({ revision, recent_outcomes: ring }), revision * 100);
+    m.sample(revision * 100);
+  }
+  assert.equal(m.debug().processed, 4);
+  assert.equal(m.observePose(pose({ revision: 100,
+    recent_outcomes: [outcome({ id: "out:1:1", revision: 1, action: "DIVERTED_SHIPMENT", delay_ms: 100 })] }), 11000).diverted, undefined,
+  "a pruned old outcome cannot replay below the revision watermark");
+});
+
 test("the sample is a frozen read-only snapshot", () => {
   const h = harness();
   h.observe(pose({ affected: { bay: "CROWN", reason: null, phase: "WORKING", seam: null } }), 0);

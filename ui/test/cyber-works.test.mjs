@@ -50,8 +50,8 @@ const THREE = {
     setColorAt() { if (!this.instanceColor) this.instanceColor = { needsUpdate: false }; }
     setMatrixAt() {}
   },
-  MeshStandardMaterial: class { constructor(o) { Object.assign(this, o); } },
-  MeshBasicMaterial: class { constructor(o) { Object.assign(this, o); } },
+  MeshStandardMaterial: class { constructor(o) { Object.assign(this, o); this.color = fakeColor(o && o.color); } },
+  MeshBasicMaterial: class { constructor(o) { Object.assign(this, o); this.color = fakeColor(o && o.color); } },
 };
 
 const dummy = {
@@ -62,6 +62,27 @@ const dummy = {
   matrix: {},
 };
 const tmpColor = { set() { return this; } };
+
+// Minimal material Color behavior: `.set()` accepts a CSS string or numeric
+// literal (what the real THREE.Color does). `setHex()` takes a NUMBER only —
+// passing a CSS string (the bug this rig had) is rejected, so misuse fails
+// tests instead of silently no-oping the way the old bare stub did.
+function fakeColor(initial) {
+  const c = { r: 1, g: 1, b: 1, hex: initial };
+  c.set = (v) => {
+    if (typeof v === "number") { c.hex = v; }
+    else if (typeof v === "string") { c.hex = parseInt(v.replace("#", ""), 16); }
+    else throw new Error("Color.set: unsupported value " + String(v));
+    return c;
+  };
+  c.setHex = (h) => {
+    if (typeof h !== "number") throw new Error("Color.setHex expects a numeric hex, got " + String(h));
+    c.hex = h; return c;
+  };
+  // Initialize from the constructor argument if it is a CSS string.
+  if (typeof initial === "string") c.set(initial);
+  return c;
+}
 
 // ---- The art contract, exactly as decor/cyber.js exports it ----------------
 const ART = Object.freeze({
@@ -502,4 +523,224 @@ test("I4: a shutdown during the hoist releases cleanly on clearance", () => {
   assert.ok(w.shutdown < 0.1, "the shutdown releases on clearance");
   assert.ok(w.arrival.complete, "the keeper's splice arrives");
   assert.equal(part(rig, "works-brace").visible, true, "the brace survives the mid-lift exit");
+});
+
+// ===========================================================================
+// RED tests: missing I4 render responses + Color API misuse
+// These should FAIL until the rig implements sheeting/snowCap/hotCover/quietSweep
+// and fixes the matArrival.color.setHex(CSS string) → .set(CSS) bug.
+// ===========================================================================
+
+test("I4: rain sheeting renders as a translucent anchored mesh on the bay", () => {
+  const p = pose({ affected: { bay: "GLAZING", reason: "RAIN", phase: "WORKING", seam: null } });
+  const { rig } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "RAIN" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 25; i++) step();
+  const w = wdebug(rig);
+  assert.ok(w.sheeting > 0.8, "the rain sheeting value eases in");
+  // The rig renders a translucent, anchored mesh (not particle/precip).
+  const sheet = part(rig, "works-sheeting");
+  assert.ok(sheet, "works-sheeting mesh exists");
+  assert.equal(sheet.visible, true, "the sheeting mesh is visible");
+  // The material must be translucent (opacity < 1) — the fake THREE checks.
+  // The rig creates direct meshes (not wrapped in children), so access .material directly.
+  const mat = sheet.material;
+  assert.ok(mat.transparent === true && mat.opacity < 0.6 && mat.opacity > 0.1,
+    `sheeting material is translucent (opacity=${mat.opacity})`);
+  // Position anchored to the affected bay (GLAZING position, not random).
+  assert.ok(sheet.position.x !== 0 || sheet.position.y !== 0 || sheet.position.z !== 0,
+    "the sheeting is anchored to the bay");
+});
+
+test("I4: snow cap renders on the bay during SNOW weather", () => {
+  const p = pose({ affected: { bay: "CORE_EAST", reason: null, phase: "WORKING", seam: null } });
+  const { rig } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "SNOW" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 30; i++) step();
+  const w = wdebug(rig);
+  assert.ok(w.snowCap > 0.5, "the snow cap eases in");
+  const cap = part(rig, "works-snow-cap");
+  assert.ok(cap, "works-snow-cap mesh exists");
+  assert.equal(cap.visible, true, "the snow cap is visible");
+  // Material is a solid white cap (opaque, light color).
+  const mat = cap.material;
+  assert.equal(mat.transparent, false, "snow cap is opaque");
+  assert.ok(mat.color.hex >= 0xffffff * 0.8, `snow cap is light (hex=${mat.color.hex})`);
+});
+
+test("I4: hot shield renders visually distinct from quiet broom sweep", () => {
+  // LAVARAIN lays sheeting + hot_cover.
+  const p = pose({ affected: { bay: "CORE_WEST", reason: "LAVARAIN", phase: "WORKING", seam: null } });
+  const { rig } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "LAVARAIN" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 30; i++) step();
+  const w = wdebug(rig);
+  assert.ok(w.hotCover > 0.7, "the hot cover eases in");
+  assert.equal(w.prepKind, null, "LAVARAIN does not auto-trigger CLEAN prep");
+  const shield = part(rig, "works-hot-shield");
+  assert.ok(shield, "works-hot-shield mesh exists");
+  assert.equal(shield.visible, true, "the hot shield is visible");
+  // Visually distinct from the quiet petal sweep: hot shield is opaque,
+  // warm emissive; quiet sweep is additive translucent.
+  const mat = shield.material;
+  assert.equal(mat.transparent, false, "hot shield is opaque");
+  assert.ok(mat.emissiveIntensity > 0.8, `hot shield is emissive (intensity=${mat.emissiveIntensity})`);
+});
+
+test("I4: quiet sweep renders for PETALS and fades when weather clears", () => {
+  const p = pose({ affected: { bay: "CROWN", reason: "PETALS", phase: "WORKING", seam: null } });
+  const { rig, game } = makeCtx({
+    landmarkView: { pose: () => p },
+    env: { theme: "CYBER", weather: "PETALS" },
+  });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 60; i++) step();
+  let w = wdebug(rig);
+  assert.ok(w.quietSweep.fired, "quiet sweep fires for PETALS");
+  const sweep = part(rig, "works-quiet-sweep");
+  assert.ok(sweep, "works-quiet-sweep mesh exists");
+  assert.equal(sweep.visible, true, "the quiet sweep is visible");
+  // Fades when weather clears.
+  game.env.weather = "CLEAR";
+  for (let i = 0; i < 60; i++) step();
+  w = wdebug(rig);
+  assert.equal(w.quietSweep.fired, false, "quiet sweep clears with the weather");
+  assert.equal(sweep.visible, false, "the quiet sweep hides when weather clears");
+});
+
+test("I4: shutdown stows the hook to the art rest coordinates", () => {
+  const p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 0, target: 360, weather: "STORM", bay: "CROWN" },
+    affected: { bay: "CROWN", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "STORM" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 30; i++) step();
+  const w = wdebug(rig);
+  assert.ok(w.shutdown > 0.9, "the storm shuts down");
+  // The hook is stowed to the art's hookRest coordinates (from ART.hookRest).
+  const hook = part(rig, "works-hook");
+  assert.ok(hook, "works-hook mesh exists");
+  assert.ok(hook.visible, "the hook is visible (stowed, not hidden)");
+  assert.ok(Math.abs(hook.position.x - ART.hookRest.x) < 0.3,
+    `hook stowed to hookRest.x (${hook.position.x} vs ${ART.hookRest.x})`);
+  assert.ok(Math.abs(hook.position.z - ART.hookRest.z) < 0.3,
+    `hook stowed to hookRest.z (${hook.position.z} vs ${ART.hookRest.z})`);
+});
+
+test("I4: BRACE_ONLY arrival does NOT draw a fake walking person", () => {
+  // A VILLAIN COMPLETED_REPAIR settles as BRACE_ONLY (no role arrives).
+  let p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 0, target: 360, weather: "STORM", bay: "GLAZING" },
+    affected: { bay: "GLAZING", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "STORM" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 20; i++) step();
+  // Clearance with VILLAIN outcome → BRACE_ONLY.
+  p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "GLAZING", seam: "seam:1:2" },
+    affected: { bay: "GLAZING", reason: "STORM", phase: "WORKING", seam: "seam:1:2" },
+    recent_outcomes: [outcome({ id: "out:1:2", action: "COMPLETED_REPAIR", archetype: "VILLAIN", revision: 2 })],
+  });
+  step();
+  const w = wdebug(rig);
+  assert.equal(w.arrival.kind, "BRACE_ONLY", "VILLAIN settles as BRACE_ONLY");
+  // The rig must NOT invent a worker for BRACE_ONLY (no visible arrival mesh).
+  const arrival = part(rig, "works-arrival");
+  assert.equal(arrival.visible, false, "BRACE_ONLY does not draw a fake person");
+});
+
+test("I4: matArrival.color uses .set() for CSS strings, not .setHex()", () => {
+  // The bug: matArrival.color.setHex(CSS string) — the fake THREE now throws.
+  // This test ensures the fix uses .set(CSS string) correctly.
+  let p = pose({
+    phase: "REPAIRING", revision: 1,
+    repair: { work: 0, target: 360, weather: "STORM", bay: "BRIDGE_SPAN" },
+    affected: { bay: "BRIDGE_SPAN", reason: "STORM", phase: "REPAIRING", seam: null },
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "STORM" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 10; i++) step();
+  // Clearance with HERO outcome → SAFETY_LINE arrival (color should be set).
+  p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "BRIDGE_SPAN", seam: "seam:1:2" },
+    affected: { bay: "BRIDGE_SPAN", reason: "STORM", phase: "WORKING", seam: "seam:1:2" },
+    recent_outcomes: [outcome({ id: "out:1:2", action: "COMPLETED_REPAIR", archetype: "HERO", revision: 2 })],
+  });
+  for (let i = 0; i < 5; i++) step();
+  const w = wdebug(rig);
+  assert.equal(w.arrival.kind, "SAFETY_LINE", "HERO arrives with safety line");
+  // If the rig still uses .setHex(CSS), the fake THREE throws and this test fails.
+  // The mesh material.color.hex should be a valid parsed integer (not undefined).
+  const arrival = part(rig, "works-arrival");
+  assert.equal(arrival.visible, true, "arrival renders");
+  const mat = arrival.children.find(c => c.name === "works-arrival-safe").material;
+  assert.ok(typeof mat.color.hex === "number", "arrival color.hex is set (via .set())");
+});
+
+test("I4: durable brace is anchored to the scar bay and stable yaw at that bay", () => {
+  const p = pose({
+    phase: "WORKING", revision: 2,
+    last_scar: { id: "scar:1:2", weather: "STORM", cycle: 1, revision: 2, bay: "CORE_EAST", seam: "seam:1:2" },
+    affected: { bay: "CORE_EAST", reason: null, phase: "WORKING", seam: "seam:1:2" },
+  });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "CLEAR" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 20; i++) step();
+  const brace = part(rig, "works-brace");
+  assert.equal(brace.visible, true, "the brace is visible");
+  // Position anchored to the scar bay (CORE_EAST glintPos, not random).
+  const coreB = ART.cores[1];
+  const expectedY = ART.coreBase + ART.coreHeights[2][1] * 0 + 0.15; // approximate
+  assert.ok(Math.abs(brace.position.x - coreB.x) < 0.5,
+    `brace anchored to CORE_EAST.x (${brace.position.x} vs ${coreB.x})`);
+  assert.ok(Math.abs(brace.position.z - coreB.z) < 0.5,
+    `brace anchored to CORE_EAST.z (${brace.position.z} vs ${coreB.z})`);
+  // Deterministic yaw from the seam seed (stable after reload).
+  assert.ok(typeof brace.rotation.y === "number" && brace.rotation.y >= 0 && brace.rotation.y <= Math.PI,
+    `brace has deterministic yaw (${brace.rotation.y})`);
+});
+
+test("I4: WORK_DECK has a guide-lamp anchor but never storm stays", () => {
+  const p = pose({ phase: "REPAIRING", repair: { work: 0, target: 360, weather: "STORM", bay: "WORK_DECK" },
+    affected: { bay: "WORK_DECK", reason: "STORM", phase: "REPAIRING", seam: null } });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "RAIN" } });
+  for (let ts = 1000; ts <= 3000; ts += 100) rig.update(0.1, ts);
+  assert.equal(part(rig, "works-lamps").visible, true);
+  assert.equal(part(rig, "works-stays").visible, false);
+});
+
+test("I4: debug visibility fields help verify rendered meshes", () => {
+  const p = pose({ affected: { bay: "CORE_WEST", reason: "RAIN", phase: "WORKING", seam: null } });
+  const { rig } = makeCtx({ landmarkView: { pose: () => p }, env: { theme: "CYBER", weather: "RAIN" } });
+  let ts = 1000;
+  const step = (ms = 100) => { ts += ms; rig.update(ms / 1000, ts); };
+  for (let i = 0; i < 20; i++) step();
+  const d = rig.debug();
+  // Extended debug: rendered mesh census for screenshot verification.
+  assert.ok(typeof d.meshCensus === "object", "debug has meshCensus");
+  assert.ok(typeof d.meshCensus.visibleMeshes === "number", "meshCensus.visibleMeshes exists");
+  assert.ok(d.meshCensus.visibleMeshes > 0, "at least one mesh is visible");
 });

@@ -38,6 +38,14 @@ function paneRankOf(seed, i) {
   return ((z ^ (z >>> 16)) >>> 0) / 4294967296;
 }
 
+/** Recursive count of visible meshes under a node (debug census only). */
+function countVisible(node) {
+  let n = node.visible ? 1 : 0;
+  const kids = node.children;
+  if (kids) for (const c of kids) n += countVisible(c);
+  return n;
+}
+
 export function createCyberWorksRig(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor, reducedMotion } = ctx;
 
@@ -71,7 +79,15 @@ export function createCyberWorksRig(THREE, ctx) {
   const matStay = mat(new THREE.MeshStandardMaterial({ color: WSTEEL2, roughness: 0.55, metalness: 0.18, fog: false }));
   const matBrace = mat(new THREE.MeshStandardMaterial({ color: WARM, emissive: WARM, emissiveIntensity: 0.75, roughness: 0.6, fog: false }));
   const matSign = mat(new THREE.MeshStandardMaterial({ color: PK, emissive: PK, emissiveIntensity: 1.3, roughness: 0.5, fog: false }));
-  const matArrival = mat(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.8, metalness: 0.02, fog: false }));
+  const matArrival = mat(new THREE.MeshStandardMaterial({ color: WSTEEL2, roughness: 0.8, metalness: 0.02, fog: false }));
+  // Local front surfaces: translucent rain sheeting (an anchored film, NOT a
+  // particle system), the transient snow cap, the hot cover (opaque, emissive
+  // — visibly distinct from the quiet additive petal sweep) and the quiet
+  // sweep. All bounded static allocations; hidden on clear/retire.
+  const matSheeting = mat(new THREE.MeshBasicMaterial({ color: CY, fog: false, transparent: true, opacity: 0.34, depthWrite: false }));
+  const matSnow = mat(new THREE.MeshStandardMaterial({ color: "#e8eefc", roughness: 0.95, metalness: 0.0, fog: false, transparent: false }));
+  const matHot = mat(new THREE.MeshStandardMaterial({ color: "#7c2d12", emissive: "#f97316", emissiveIntensity: 1.1, roughness: 0.6, fog: false, transparent: false }));
+  const matQuiet = mat(new THREE.MeshBasicMaterial({ color: PK, fog: false, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
 
   // ---- State -------------------------------------------------------------
   let seq = null;          // pure state machine (lazy: needs art + seed)
@@ -245,14 +261,43 @@ export function createCyberWorksRig(THREE, ctx) {
     P.sign.visible = false;
     group.add(P.sign);
 
-    // Clearance arrival: the HERO safety-line / KEEPER diagonal-splice role
-    // walks in from the yard before the bay light returns.
+    // Rain sheeting: ONE translucent film anchored over the affected bay — a
+    // wet-shimmer surface, not a particle/precipitation system. Sits just off
+    // the bay face (outboard by ~0.3), never inside the column, so it is not
+    // buried. Hidden when the front clears.
+    P.sheeting = addMesh(group, matSheeting, 1.05, 0.95, 1.05, 0, 0, 0);
+    P.sheeting.name = "works-sheeting";
+    P.sheeting.visible = false;
+
+    // Transient snow cap: a pale slab over the exposed bay top (THAW prep
+    // recedes it; never persists as server state). Opaque (transparent:false).
+    P.snowCap = addMesh(group, matSnow, 1.15, 0.1, 1.15, 0, 0, 0);
+    P.snowCap.name = "works-snow-cap";
+    P.snowCap.visible = false;
+
+    // Hot cover: an opaque, warm-emissive shield over the bay (emberfall /
+    // lava rain / ashfall). Opaque (transparent:false) + emissive by design.
+    P.hotShield = addMesh(group, matHot, 0.95, 0.16, 0.95, 0, 0, 0);
+    P.hotShield.name = "works-hot-shield";
+    P.hotShield.visible = false;
+
+    // Quiet sweep: the additive petal settle band across the bay (PETALS).
+    P.quietSweep = addMesh(group, matQuiet, 0.8, 0.08, 0.8, 0, 0, 0);
+    P.quietSweep.name = "works-quiet-sweep";
+    P.quietSweep.visible = false;
+
+    // Role-specific repair hardware, not an invented local actor.
     P.arrival = new THREE.Group();
     P.arrival.name = "works-arrival";
-    addMesh(P.arrival, matArrival, 0.14, 0.34, 0.14, 0, 0.17, 0);
-    addMesh(P.arrival, matLamp, 0.11, 0.11, 0.11, 0, 0.4, 0);
     P.arrival.visible = false;
     group.add(P.arrival);
+    P.arrivalSafe = addMesh(P.arrival, matArrival, 0.08, 1.1, 0.08, 0, 0.55, 0);
+    P.arrivalSafe.name = "works-arrival-safe";
+    P.arrivalSafe.visible = false;
+    P.arrivalSplice = addMesh(P.arrival, matArrival, 0.5, 0.07, 0.07, 0, 0.22, 0);
+    P.arrivalSplice.name = "works-arrival-splice";
+    P.arrivalSplice.rotation.z = 0.78;   // diagonal splice (fixed bay-local yaw)
+    P.arrivalSplice.visible = false;
 
     parts = P;
   }
@@ -289,6 +334,10 @@ export function createCyberWorksRig(THREE, ctx) {
       parts.brace.visible = false;
       parts.sign.visible = false;
       parts.arrival.visible = false;
+      parts.sheeting.visible = false;
+      parts.snowCap.visible = false;
+      parts.hotShield.visible = false;
+      parts.quietSweep.visible = false;
       if (parts.panes) parts.panes.count = 0;
     }
   }
@@ -331,11 +380,31 @@ export function createCyberWorksRig(THREE, ctx) {
     const hA = s.coreH.a, hB = s.coreH.b;
     const cA = ART.cores[0], cB = ART.cores[1];
     switch (bay) {
+      case "WORK_DECK": return [ART.yard.x, ART.coreBase + 0.15, ART.yard.z];
       case "CORE_WEST": return [cA.x, ART.coreBase + hA + 0.15, cA.z];
       case "CORE_EAST": return [cB.x, ART.coreBase + hB + 0.15, cB.z];
       case "BRIDGE_SPAN": return [s.span.x, s.span.y + 0.3, s.span.z];
       case "GLAZING": return [cA.x + cA.w / 2 + 0.05, ART.coreBase + ART.glazeH * 0.6, cA.z];
       case "CROWN": return [cB.x, ART.coreBase + hB + 0.75, cB.z];
+      default: return null;
+    }
+  }
+
+  // ---- Bay surface anchors (worm#181 I4 local fronts) -----------------------
+  // Where a weather surface sits ON a bay. Deliberately offset ABOVE the
+  // current shaft top (or the span/girder) and slightly outboard, so a cover
+  // or film is never buried inside the column — every response stays visible
+  // at the same deterministic bay yaw (no random buried geometry).
+  function baySurfacePos(bay, s, ART) {
+    const hA = s.coreH.a, hB = s.coreH.b;
+    const cA = ART.cores[0], cB = ART.cores[1];
+    switch (bay) {
+      case "WORK_DECK": return [ART.yard.x, ART.coreBase + 0.12, ART.yard.z];
+      case "CORE_WEST": return [cA.x, ART.coreBase + hA + 0.05, cA.z];
+      case "CORE_EAST": return [cB.x, ART.coreBase + hB + 0.05, cB.z];
+      case "BRIDGE_SPAN": return [s.span.x, s.span.y + ART.girderH / 2 + 0.09, s.span.z];
+      case "GLAZING": return [cA.x + cA.w / 2 + 0.32, ART.coreBase + ART.glazeH * 0.6, cA.z];
+      case "CROWN": return [cB.x, ART.coreBase + hB + 0.72, cB.z];
       default: return null;
     }
   }
@@ -477,9 +546,30 @@ export function createCyberWorksRig(THREE, ctx) {
       P.brace.visible = false;
       P.sign.visible = false;
       P.arrival.visible = false;
+      P.sheeting.visible = false;
+      P.snowCap.visible = false;
+      P.hotShield.visible = false;
+      P.quietSweep.visible = false;
       matWarm.emissiveIntensity = 1.8;
       return;
     }
+
+    // Cable + hook: the trolley follows the load; the retract blends back to
+    // the jib rest point. A gentle seeded sway once detached. On a storm
+    // shutdown the hook STOWS to the art rest coordinates (retains the span
+    // pose) instead of hanging mid-air over an exposed bay.
+    const shutdown = w.shutdown;
+    const kStow = Math.max(s.slack, shutdown);
+    const cabX = s.span.x + (ART.hookRest.x - s.span.x) * kStow;
+    const cabZ = s.span.z + (ART.hookRest.z - s.span.z) * kStow;
+    const stowY = ART.hookRest.y + (s.cableBottom - ART.hookRest.y) * (1 - shutdown);
+    const len = Math.max(0.06, ART.cableTopY - stowY);
+    P.cable.scale.set(0.05, len, 0.05);
+    P.cable.position.set(cabX, ART.cableTopY - len / 2, cabZ);
+    const sway = kStow > 0.5 && shutdown < 0.5 ? 0.02 * Math.sin(s.swayPhase * Math.PI * 2) : 0;
+    P.hookBlock.position.set(cabX + sway, stowY - 0.07, cabZ);
+    P.hookLight.position.set(cabX + sway, stowY - 0.17, cabZ);
+    matPk.emissiveIntensity = 0.7 + 1.3 * s.hookLight;
 
     // --- Bay lighting: dark on shutdown; returns only after the arrival ------
     // Guarded so the ordinary lit look is untouched: a normal working site sits
@@ -491,6 +581,10 @@ export function createCyberWorksRig(THREE, ctx) {
 
     // The affected bay position (responses ride the same bay as the glint).
     const bp = w.bay ? glintPos(w.bay, s, ART) : null;
+    // The scar bay is where the repair FINISHED — the arrival and brace anchor
+    // to w.brace.bay (last_scar.bay), NOT the current affected bay (a repair
+    // can finish in a different bay than the live front).
+    const scarBay = w.brace.bay || w.bay;
 
     // --- Guide lamps (RAIN / WETFOG) ---------------------------------------
     P.lamps.visible = w.lamps > 0.02 && Boolean(bp);
@@ -513,12 +607,16 @@ export function createCyberWorksRig(THREE, ctx) {
     // --- Durable repair brace (persistent across reload) -------------------
     P.brace.visible = w.brace.visible;
     if (P.brace.visible) {
+      // Anchored to the SCAR bay (last_scar.bay via w.brace.bay), never the
+      // current affected bay — a repair can finish in a different bay.
       const braceBay = w.brace.bay || w.bay;
-      const cp = braceBay ? glintPos(braceBay, s, ART) : null;
+      const cp = braceBay ? baySurfacePos(braceBay, s, ART) : null;
       if (cp) {
-        P.brace.position.set(cp[0], cp[1] - 0.2, cp[2]);
-        // Deterministic yaw from the seam seed: the SAME brace reads after reload.
-        P.brace.rotation.y = ((w.brace.seed % 1000) / 1000) * Math.PI;
+        P.brace.position.set(cp[0], cp[1] + 0.22, cp[2]);
+        // Deterministic yaw from the seam seed: the SAME brace reads after
+        // reload. Bounded to the bay-facing quadrant [0, PI/2] so the brace
+        // always faces out at the scar bay (stable, never buried/random).
+        P.brace.rotation.y = ((w.brace.seed % 1024) / 1024) * (Math.PI / 2);
       } else P.brace.visible = false;
     }
 
@@ -536,21 +634,81 @@ export function createCyberWorksRig(THREE, ctx) {
       } else P.sign.visible = false;
     }
 
-    // --- Clearance arrival (walks in from the yard before the light) -------
-    P.arrival.visible = w.arrival.fired;
-    if (P.arrival.visible) {
-      const end = bp || (ART.yard ? [ART.yard.x, ART.coreBase, ART.yard.z] : null);
+    // --- Clearance arrival: a bay-local role MARKER at the scar bay, NOT a
+    // walking person. SAFETY_LINE (HERO) = an anchored line post; KEEPER = a
+    // diagonal splice; BRACE_ONLY draws nothing (the server recorded no role,
+    // so the rig never invents a worker). Anchored to w.brace.bay (scar bay)
+    // above the current shaft top — never buried in the column.
+    const arr = w.arrival;
+    const hasRole = arr.fired && arr.kind !== "BRACE_ONLY";
+    P.arrival.visible = hasRole;
+    if (hasRole) {
+      const end = (scarBay && baySurfacePos(scarBay, s, ART)) || (ART.yard ? [ART.yard.x, ART.coreBase, ART.yard.z] : null);
       if (end && ART.yard) {
-        const t = w.arrival.progress;
-        const sx = ART.yard.x, sy = ART.coreBase, sz = ART.yard.z;
-        P.arrival.position.set(sx + (end[0] - sx) * t, sy + (end[1] - sy) * t, sz + (end[2] - sz) * t);
-        // Distinguish the role (guarded: the fake test material has no Color).
-        if (matArrival.color && typeof matArrival.color.setHex === "function") {
-          matArrival.color.setHex(
-            w.arrival.kind === "SAFETY_LINE" ? WARM2 : w.arrival.kind === "DIAGONAL_SPLICE" ? CY : WSTEEL2,
-          );
-        }
+        const t = arr.progress;
+        P.arrival.position.set(end[0], end[1] + 0.12, end[2]);
+        P.arrival.scale.set(1, Math.max(0.001, t), 1);
+        // Role geometry: safety-line post vs diagonal splice (never a humanoid).
+        P.arrivalSafe.visible = arr.kind === "SAFETY_LINE";
+        P.arrivalSplice.visible = arr.kind === "DIAGONAL_SPLICE";
+        // Color.set() accepts CSS strings (real THREE.Color); setHex takes a
+        // numeric hex only — never pass a CSS string to setHex.
+        P.arrivalSafe.material.color.set(arr.kind === "SAFETY_LINE" ? WARM2 : WSTEEL2);
       } else P.arrival.visible = false;
+    }
+
+    // --- Local front surfaces (transient; never persist) --------------------
+    // Anchored to the affected bay, offset above the shaft top / span so they
+    // are never buried in the column. All bounded static allocations; hidden
+    // on clear/retire. No precipitation system: the sheeting is one film.
+
+    // Rain sheeting: one translucent film on the bay face (RAIN/STORM/
+    // HURRICANE/LAVARAIN). Fades out as the front clears.
+    P.sheeting.visible = w.sheeting > 0.02;
+    if (P.sheeting.visible) {
+      const sp = baySurfacePos(w.bay, s, ART);
+      if (sp) {
+        P.sheeting.position.set(sp[0], sp[1], sp[2]);
+        P.sheeting.scale.set(1, Math.max(0.001, w.sheeting), 1);
+        matSheeting.opacity = 0.12 + 0.26 * w.sheeting;
+      } else P.sheeting.visible = false;
+    }
+
+    // Transient snow cap: a pale slab over the bay top (SNOW/SNOWSTORM; THAW
+    // prep recedes it toward 0). Opaque — distinct from every translucent
+    // surface.
+    P.snowCap.visible = w.snowCap > 0.02;
+    if (P.snowCap.visible) {
+      const sp = baySurfacePos(w.bay, s, ART);
+      if (sp) {
+        P.snowCap.position.set(sp[0], sp[1] + 0.06, sp[2]);
+        P.snowCap.scale.set(1, Math.max(0.001, w.snowCap), 1);
+      } else P.snowCap.visible = false;
+    }
+
+    // Hot cover: an opaque, warm-emissive shield over the bay (EMBERFALL/
+    // ASHFALL/LAVARAIN; CLEAN prep recedes it). Deliberately NOT the quiet
+    // sweep's additive pink — opaque ember-orange reads as a heat shield.
+    P.hotShield.visible = w.hotCover > 0.02;
+    if (P.hotShield.visible) {
+      const sp = baySurfacePos(w.bay, s, ART);
+      if (sp) {
+        P.hotShield.position.set(sp[0], sp[1] + 0.05, sp[2]);
+        P.hotShield.scale.set(1, Math.max(0.001, w.hotCover), 1);
+        matHot.emissiveIntensity = 0.5 + 0.9 * w.hotCover;
+      } else P.hotShield.visible = false;
+    }
+
+    // Quiet sweep: the additive petal settle band (PETALS). Rides the quiet
+    // progress across the bay, then parks as a steady low glow.
+    const qs = w.quietSweep;
+    P.quietSweep.visible = qs.fired;
+    if (P.quietSweep.visible) {
+      const sp = baySurfacePos(w.bay, s, ART);
+      if (sp) {
+        P.quietSweep.position.set(sp[0] - 0.5 + qs.progress, sp[1] + 0.1, sp[2]);
+        matQuiet.opacity = qs.progress >= 1 ? 0.22 : 0.3 + 0.25 * qs.progress;
+      } else P.quietSweep.visible = false;
     }
   }
 
@@ -606,6 +764,20 @@ export function createCyberWorksRig(THREE, ctx) {
       built,
       partCount: parts ? group.children.length : 0,
       paneCount: parts ? parts.panes.count : 0,
+      // Rendered-mesh census (screenshot verification: which I4 surfaces are
+      // actually on screen this frame).
+      meshCensus: parts ? {
+        visibleMeshes: countVisible(group),
+        lamps: parts.lamps.visible,
+        stays: parts.stays.visible,
+        brace: parts.brace.visible,
+        sign: parts.sign.visible,
+        arrival: parts.arrival.visible,
+        sheeting: parts.sheeting.visible,
+        snowCap: parts.snowCap.visible,
+        hotShield: parts.hotShield.visible,
+        quietSweep: parts.quietSweep.visible,
+      } : null,
       seq: seq ? seq.debug() : null,
       weather: weather ? weather.debug() : null,
     };

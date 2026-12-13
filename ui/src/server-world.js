@@ -41,12 +41,27 @@
 //   * historical replay (the timeline scrubber's review) suppresses live
 //     landmark reads; missing/invalid/offline data leaves the existing decor
 //     or the last safe same-world pose.
+//
+// worm#178 (epic H leaf 5) adds the landmark MILESTONE feed lane on the same
+// accepted-pose seam:
+//
+//   * every confirmed outcome in the pose's bounded `recent_outcomes` ring
+//     (worm#176) converts — strictly typed, never guessed — into exactly one
+//     `LANDMARK_MILESTONE` chronicle row, keyed by the server's stable
+//     `lm:<site>:<outcome>` id so the chronicle's id dedup is the backstop;
+//   * HISTORY HYDRATION IS SILENT: the ring a driver first sees for a world
+//     key records as history (catch-up), never as live news. Only an outcome
+//     that is genuinely new while the client watches classifies as live.
+//     A refresh re-marks everything as history — no stale notification;
+//   * rows are feed-only: a deterministic per-site RECORD anchor (never a
+//     focus target — the site has no scene position yet), no overlay writes,
+//     no replay/scrubber footprint, no worm interaction in either direction.
 
 import { makeEvent } from "./chronicle.js";
 import { apiPath } from "./preview-base.js";
 import {
   landmarkSupported, validateLandmarkBlock, freezeLandmarkPose,
-  createLandmarkPoseSampler,
+  createLandmarkPoseSampler, landmarkOutcomeAnchor, OUTCOME_ACTIONS,
 } from "./landmark-view.js";
 
 /** Sync cadence while the sandbox is on (ms). */
@@ -191,6 +206,97 @@ export function hydrateFeed(living, chron, seed, skipKinds = null) {
   return { applied, skipped, serverTotal: rows.length };
 }
 
+// ---------------------------------------------------------------------------
+// Landmark milestone feed lane (worm#178, epic H leaf 5)
+// ---------------------------------------------------------------------------
+
+/** Chronicle id namespace for landmark milestone rows. */
+const LANDMARK_MILESTONE_ID_PREFIX = "lm:";
+/** Chronicle caps an event id at 64 chars — the row id must fit inside. */
+const LANDMARK_MILESTONE_ID_MAX = 64;
+
+/**
+ * Stable, namespaced chronicle id for one outcome row: `lm:<site_id>:<outcome id>`.
+ *
+ * The (site, outcome) pair is the server's own stable identity for a
+ * confirmed transition (worm#176: `out:<cycle>:<revision>`), so the same
+ * transition re-synced always maps to the same id — the chronicle's id
+ * dedup is the backstop against duplicates. The site namespace keeps the
+ * same actor/outcome id in ANOTHER world from colliding with this one.
+ * Bounded like every chronicle id: an oversized outcome id voids the row
+ * rather than smuggling an unbounded key into the log.
+ *
+ * @param {{site_id?: any}|null|undefined} pose validated landmark pose
+ * @param {{id?: any}|null|undefined} outcome normalized ring entry
+ * @returns {string|null} the row id, or null when either piece is invalid
+ */
+export function landmarkOutcomeId(pose, outcome) {
+  if (!pose || typeof pose !== "object") return null;
+  if (typeof pose.site_id !== "string" || !pose.site_id) return null;
+  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return null;
+  if (typeof outcome.id !== "string" || !outcome.id) return null;
+  const id = `${LANDMARK_MILESTONE_ID_PREFIX}${pose.site_id}:${outcome.id}`;
+  return id.length <= LANDMARK_MILESTONE_ID_MAX ? id : null;
+}
+
+/**
+ * Strictly convert one normalized ring outcome into a LANDMARK_MILESTONE
+ * chronicle event. The outcome arrives already normalized by
+ * `validateLandmarkBlock`, but the feed lane re-checks every field's type
+ * and range: it never guesses at malformed wire data — one non-conforming
+ * field voids the whole row (null) and the driver counts it as skipped.
+ *
+ * The anchor is the site's deterministic RECORD coordinate
+ * (`landmarkOutcomeAnchor`) — never the (0,0) origin and never a focus
+ * target (world-feed marks these rows `noFocus`). The event carries the
+ * server's actor, verb, component and consequence verbatim; a nameless
+ * outcome stays nameless (no fabricated actor).
+ *
+ * @param {any} outcome normalized ring entry (LandmarkOutcome)
+ * @param {any} pose the accepted, frozen landmark pose
+ * @param {number} seed world seed (event seed attribution)
+ * @param {number} atMs arrival timestamp for the chronicle row (epoch ms)
+ * @returns {object|null} the normalized event, or null when void
+ */
+export function landmarkOutcomeEvent(outcome, pose, seed, atMs) {
+  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return null;
+  if (!pose || typeof pose !== "object") return null;
+  if (typeof pose.site_id !== "string" || !pose.site_id) return null;
+  const id = landmarkOutcomeId(pose, outcome);
+  if (!id) return null;
+  // Strict typing mirrors the ring validation, tightened to the row's own
+  // display bounds (the chronicle sanitizes again on append — this pass
+  // refuses instead of truncating, so a malformed row never half-lands).
+  if (typeof outcome.action !== "string" || !OUTCOME_ACTIONS.has(/** @type {any} */ (outcome.action))) return null;
+  if (typeof outcome.detail !== "string" || outcome.detail.length > 160) return null;
+  if (!Number.isInteger(outcome.resident_id) || outcome.resident_id < 0 || outcome.resident_id > 255) return null;
+  if (typeof outcome.resident_name !== "string" || outcome.resident_name.length > 40) return null;
+  if (typeof outcome.archetype !== "string" || !outcome.archetype || outcome.archetype.length > 16) return null;
+  if (typeof outcome.change_id !== "string" || !outcome.change_id || outcome.change_id.length > 64) return null;
+  if (!Number.isInteger(outcome.cycle) || outcome.cycle < 1) return null;
+  if (!Number.isInteger(outcome.revision) || outcome.revision < 0) return null;
+  if (!Number.isInteger(outcome.at_ms) || outcome.at_ms < 0) return null;
+  if (!Number.isInteger(outcome.delay_ms) || outcome.delay_ms < 0) return null;
+  if (!Number.isFinite(+seed)) return null;
+  const anchor = landmarkOutcomeAnchor(pose.site_id);
+  return makeEvent("LANDMARK_MILESTONE", anchor.x, anchor.y, {
+    site: pose.site_id,
+    outcome: outcome.id,
+    change: outcome.change_id,
+    resident: outcome.resident_name,
+    archetype: outcome.archetype,
+    action: outcome.action,
+    detail: outcome.detail,
+    cycle: outcome.cycle,
+    revision: outcome.revision,
+    delay: outcome.delay_ms,
+  }, {
+    id,
+    seed: Math.floor(+seed),
+    t: Number.isFinite(+atMs) ? Math.floor(+atMs) : Date.now(),
+  });
+}
+
 /**
  * @typedef {{ok: boolean, syncs: number, lastSyncMs: number, appliedLedger: number,
  *   appliedFeed: number, skippedLedger: number, skippedFeed: number,
@@ -200,6 +306,8 @@ export function hydrateFeed(living, chron, seed, skipKinds = null) {
  *   landmarkMeta: {siteId: string, theme: string, seed: number, revision: number,
  *     pieces: number, phase: string, receivedAtMs: number}|null,
  *   landmarkApplied: number, landmarkRejected: number, landmarkStale: number,
+ *   landmarkOutcomeHistory: number, landmarkOutcomeLive: number,
+ *   landmarkOutcomeSkipped: number,
  *   staleDrops: number}} ServerWorldSyncState
  */
 
@@ -255,6 +363,12 @@ export function createServerWorldSync(opts = {}) {
     landmarkApplied: 0,
     landmarkRejected: 0,
     landmarkStale: 0,
+    // worm#178 landmark milestone feed lane provenance: outcome rows recorded
+    // as silent history (first sight for this world key), as live news (genuinely
+    // new while watching), and skipped (duplicate/invalid — never re-notified).
+    landmarkOutcomeHistory: 0,
+    landmarkOutcomeLive: 0,
+    landmarkOutcomeSkipped: 0,
     staleDrops: 0,
   };
   const appliedIds = new Set();
@@ -278,6 +392,14 @@ export function createServerWorldSync(opts = {}) {
   let landmarkSite = null;
   let landmarkRevision = -1;
   let landmarkPieces = -1;
+  // worm#178 milestone feed lane state. `landmarkOutcomeSeen` holds the row
+  // ids of the CURRENT world's ring (pruned to the ring every sync ⇒ bounded
+  // by the server's ring cap); `landmarkOutcomeFirstSynced` marks whether this
+  // driver has already observed a ring for the current world key — the ring
+  // at first sight is catch-up HISTORY, later new outcomes are LIVE news.
+  /** @type {Map<string, boolean>} Row id → history classification at first observation. */
+  const landmarkOutcomeSeen = new Map();
+  let landmarkOutcomeFirstSynced = false;
 
   /** Current world key from live game state (null when unreadable). */
   function currentWorldKey() {
@@ -309,6 +431,72 @@ export function createServerWorldSync(opts = {}) {
     landmarkRevision = -1;
     landmarkPieces = -1;
     landmarkSampler.reset();
+    // worm#178: the milestone seen-set and first-sight mark belong to the
+    // OLD world — another world's outcomes can never leak dedup state here.
+    landmarkOutcomeSeen.clear();
+    landmarkOutcomeFirstSynced = false;
+  }
+
+  /**
+   * Record the accepted pose's bounded outcome ring as landmark milestone
+   * feed rows (worm#178). Called ONLY from `applyLandmark` after the pose is
+   * validated, monotonicity-gated and frozen — a stale or rejected pose never
+   * reaches here, so its ring can never append rows.
+   *
+   * History vs live: the ring this driver FIRST observes for the current
+   * world key is catch-up HISTORY (silent catch-up rows — the client joined
+   * mid-project and must not be notified about news that predates it). Every
+   * outcome that is genuinely new on a LATER sync while the client watches is
+   * LIVE news. The chronicle's id dedup (`lm:<site>:<outcome>`) is the
+   * backstop: a re-synced ring appends nothing, and a refresh (fresh driver,
+   * persisted chronicle) re-marks everything as history — no stale row, no
+   * stale notification.
+   *
+   * The seen-set is pruned to the current ring every sync, so it stays
+   * bounded by the server's ring cap no matter how many transitions pass.
+   *
+   * @param {import("./landmark-view.js").LandmarkPose} pose accepted frozen pose
+   * @param {number} seed world seed (row seed attribution)
+   */
+  function hydrateLandmarkOutcomes(pose, seed) {
+    const chron = game && game.chron;
+    const firstSight = !landmarkOutcomeFirstSynced;
+    landmarkOutcomeFirstSynced = true;
+    const ringIds = new Set();
+    for (const o of pose.recent_outcomes) {
+      const id = landmarkOutcomeId(pose, o);
+      if (!id) {
+        state.landmarkOutcomeSkipped++;
+        continue;
+      }
+      ringIds.add(id);
+      if (!landmarkOutcomeSeen.has(id)) landmarkOutcomeSeen.set(id, firstSight);
+      const history = landmarkOutcomeSeen.get(id);
+      if (!chron || typeof chron.append !== "function") continue;
+      const ev = landmarkOutcomeEvent(o, pose, seed, Date.now());
+      if (!ev) {
+        state.landmarkOutcomeSkipped++;
+        continue;
+      }
+      try {
+        if (chron.append(ev)) {
+          if (history) state.landmarkOutcomeHistory++;
+          else state.landmarkOutcomeLive++;
+        } else {
+          state.landmarkOutcomeSkipped++;
+        }
+      } catch {
+        // Keep first-observation provenance for retry; other rows still land.
+        state.landmarkOutcomeSkipped++;
+      }
+    }
+    // Prune to the current ring: ids evicted from the server ring can never
+    // come back (append-only server log + monotonic revisions), so dropping
+    // them bounds the seen-set at the ring cap without losing dedup that
+    // matters (the chronicle id dedup covers any pathological reappearance).
+    for (const id of landmarkOutcomeSeen.keys()) {
+      if (!ringIds.has(id)) landmarkOutcomeSeen.delete(id);
+    }
   }
 
   /**
@@ -353,6 +541,12 @@ export function createServerWorldSync(opts = {}) {
     });
     state.landmarkApplied++;
     landmarkSampler.observe(frozen, Date.now());
+    // worm#178: the milestone feed lane rides the SAME accepted-pose seam.
+    // Fail-open like the rest of the driver: a chronicle hiccup must never
+    // break the sync or the pose publication above.
+    try {
+      hydrateLandmarkOutcomes(frozen, seed);
+    } catch { /* feed lane must never break the landmark lane */ }
   }
 
   /**
@@ -557,6 +751,11 @@ export function createServerWorldSync(opts = {}) {
       rejected: state.landmarkRejected,
       stale: state.landmarkStale,
       staleDrops: state.staleDrops,
+      // Lifetime outcome totals; outcomesSeen below is current-world ring occupancy.
+      outcomesHistory: state.landmarkOutcomeHistory,
+      outcomesLive: state.landmarkOutcomeLive,
+      outcomesSkipped: state.landmarkOutcomeSkipped,
+      outcomesSeen: landmarkOutcomeSeen.size,
       error: state.error,
     }),
   };

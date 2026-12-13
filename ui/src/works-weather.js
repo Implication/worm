@@ -237,10 +237,10 @@ export function createWorksWeather(opts = {}) {
     cycle = 0; revision = 0; phase = "WORKING";
     bay = null; bays = []; renewedModule = ""; prepKind = null; prepTarget = 0;
     shutdownTarget = 0; stayBay = null; staysTarget = 0;
+    lastAtMs = 0;
+    localKey = null;
     brace = { visible: false, id: "", weather: "", bay: "", seam: "", seed: 0 };
     prevScarId = "";
-    localKey = null;
-    lastAtMs = 0;
   }
 
   /** Does the current local key drive the given response kind? */
@@ -461,6 +461,11 @@ export function createWorksWeather(opts = {}) {
         }
       }
 
+      const ringIds = new Set(outcomes.map((o) => o && o.id));
+      for (const id of processedIds) {
+        if (!ringIds.has(id)) processedIds.delete(id);
+      }
+
       // Clearance: the scar is assigned at repair completion, so a NEW scar id
       // appearing IS the clearance. The arriving role precedes the light.
       if (scarId && scarId !== prevScarId) {
@@ -470,7 +475,6 @@ export function createWorksWeather(opts = {}) {
       }
       prevScarId = scarId;
       lastPose = pose;
-      lastAtMs = t;
       return events;
     },
 
@@ -611,6 +615,7 @@ export function createWorksWeather(opts = {}) {
         snowCap: +snowCap.toFixed(3), hotCover: +hotCover.toFixed(3),
         stays: +stays.toFixed(3), prepProgress: +prepProgress.toFixed(3),
         arrival: { ...arrival }, signTrial: { ...signTrial },
+        quietSweep: { fired: localKey === "PETALS", progress: localKey === "PETALS" ? +approach(0, 1, Math.max(0, lastAtMs - quietSweepAt), TAU_QUIETSWEEP).toFixed(3) : 0 },
         processed: processedIds.size, localKey,
       };
     },

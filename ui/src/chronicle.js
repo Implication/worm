@@ -22,6 +22,14 @@
 //   spawn voxel obelisks/billboards (the pre-#109 monuments are gone; the
 //   chronicle-log entries stay so the feed can render them).
 //
+// Landmark project history (worm#178, epic H leaf 5) is READ-ONLY FEED
+// PROVENANCE, converted from the server's bounded recent_outcomes ring:
+//   LANDMARK_MILESTONE → one Living World Feed row per confirmed transition.
+//   The site is a server-side project with no scene position yet: x,y is a
+//   deterministic RECORD anchor, never a focus target. No terrain, no worm
+//   interaction, no replay input — the world owns the project; the renderer
+//   only records it.
+//
 // Determinism contract (the issue's acceptance criterion): the world is a
 // pure function of (seed, chronicle, ledger). Overlay footprints depend ONLY
 // on (kind, x, y, geometry data) — never on timestamps or store sequence — and
@@ -42,7 +50,7 @@ import { storageKey } from "./preview-base.js";
 /** Typed milestone kinds. Adding a kind = adding it here + a footprint rule
  *  (a kind MAY omit the footprint rule — GitOps, World Director, and Resident
  *  feed kinds are read-only and stamp no terrain). */
-const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE", "WORLD_JOURNAL", "WORM_DAMAGE"];
+const CHRONICLE_KINDS = ["HIGH_SCORE", "CRASH_SITE", "STUCK_ESCAPE", "MERGED_PR", "LLM_SURGE", "GITOPS_COMMIT", "WORLD_BUILD", "WORLD_REPAIR", "WORLD_FRONT", "WORLD_MATURE", "RESIDENT_MILESTONE", "WORLD_JOURNAL", "WORM_DAMAGE", "LANDMARK_MILESTONE"];
 
 // Stable numeric salts per kind (mixing material for geometry hashes).
 const KIND_SALT = {
@@ -52,6 +60,7 @@ const KIND_SALT = {
   RESIDENT_MILESTONE: 0x524553, // "RES"
   WORLD_JOURNAL: 0x574a4c, // "WJL"
   WORM_DAMAGE: 0x57444d, // "WDM" — worm building contact/damage (#204)
+  LANDMARK_MILESTONE: 0x4c4d4d, // "LMM" — landmark project outcome (#178)
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
@@ -204,6 +213,25 @@ function sanitizeData(kind, data) {
         large: !!d.large,
         authored: !!d.authored,
       };
+    case "LANDMARK_MILESTONE":
+      // Landmark project outcome (worm#178, epic H leaf 5): one row per
+      // confirmed server transition, converted from the bounded
+      // recent_outcomes ring. Feed-only provenance — the site is a
+      // server-side project with no scene position yet, so x,y is a
+      // deterministic RECORD anchor (never a focus target) and nothing
+      // here reaches world geometry, the worm, or the replay.
+      return {
+        site: str(d.site, 40),
+        outcome: str(d.outcome, 64),
+        change: str(d.change, 64),
+        resident: str(d.resident, 40),
+        archetype: str(d.archetype, 16),
+        action: str(d.action, 24),
+        detail: str(d.detail, 160),
+        cycle: clampInt(d.cycle, 0, 1e9),
+        revision: clampInt(d.revision, 0, 1e9),
+        delay: clampInt(d.delay, 0, 1e9),
+      };
     default:
       return null;
   }
@@ -300,8 +328,8 @@ function* footprint(ev) {
     default:
       // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE /
       // WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE /
-      // RESIDENT_MILESTONE / WORLD_JOURNAL: log + lore / read-only feed only
-      // — no terrain.
+      // RESIDENT_MILESTONE / WORLD_JOURNAL / WORM_DAMAGE /
+      // LANDMARK_MILESTONE: log + lore / read-only feed only — no terrain.
       break;
   }
 }
@@ -339,6 +367,18 @@ function buildOverlayIndex(events, safeRadius = SAFE_ZONE) {
   return map;
 }
 
+// Landmark action-key fallbacks (worm#178): the server's `detail` is already
+// a verb+component+consequence phrase for every recorded outcome, so these
+// only fire on a defensively-empty detail. Keys mirror landmark::OutcomeAction.
+const LANDMARK_ACTION_PHRASES = Object.freeze({
+  SECURED_HOLD: "secures a hold over the finished work",
+  COMPLETED_REPAIR: "completes the bounded repair",
+  STAGE_COMPLETE: "sees the stage through to its target",
+  RENEWED_SITE: "renews the site for the next cycle",
+  DIVERTED_SHIPMENT: "diverts a shipment away from the work",
+  ODD_DETAIL: "leaves one odd detail behind",
+});
+
 // Display lore for one event (billboards + HUD). Deterministic: built only
 // from sanitized geometry/display fields, never from wall-clock.
 function loreFor(ev) {
@@ -372,6 +412,16 @@ function loreFor(ev) {
     case "WORM_DAMAGE":
       return (d.large ? "worm crashed into a tower" : "worm damaged a building")
         + (d.amount > 1 ? ` (heavy impact, -${d.amount} tiers)` : d.authored ? " (downtown graze)" : "");
+    case "LANDMARK_MILESTONE": {
+      // Server actor + the server's own verb/component/consequence phrase,
+      // scoped to (site, cycle, revision). A nameless outcome stays nameless:
+      // the row never fabricates an actor, and a capped diversion delay is
+      // part of the consequence so it rides the row.
+      const phrase = d.detail || LANDMARK_ACTION_PHRASES[d.action] || "records a change at the landmark";
+      const actor = d.resident ? `${d.resident} ` : "";
+      const delay = d.delay > 0 ? ` · ${Math.max(1, Math.round(d.delay / 1000))}s delay` : "";
+      return `${actor}${phrase} at ${d.site || "the landmark"} · cycle ${d.cycle} · rev ${d.revision}${delay}`.slice(0, 200);
+    }
     default:
       return "";
   }

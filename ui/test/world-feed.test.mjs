@@ -9,8 +9,9 @@ import {
 } from "../src/world-feed.js";
 import { GITOPS_CHRONICLE, GITOPS_BRANCH } from "../src/chronicle-gitops.js";
 import { CHRONICLE_KINDS } from "../src/chronicle.js";
+import { landmarkOutcomeAnchor } from "../src/landmark-view.js";
 
-const TONES = ["accent", "warn", "ok", "gitops", "dim", "director", "journal"];
+const TONES = ["accent", "warn", "ok", "gitops", "dim", "director", "journal", "landmark"];
 
 /** Minimal event factory mirroring the ChronicleEvent shape (t = ms epoch). */
 function ev(kind, x, y, data = {}, opts = {}) {
@@ -117,6 +118,42 @@ test("World Journal rows render as spatial journal-tone feed entries (worm#112)"
   assert.equal(e.readOnly, false);
   assert.equal(e.x, 24);
   assert.equal(e.y, 16);
+});
+
+test("Landmark milestone rows are landmark-tone records that never focus the camera (worm#178)", () => {
+  // The landmark site is a REMOTE server-side project: it has no scene
+  // position today (the rig art leaves own that later), so the row is a
+  // record — spatial=false even though it carries a deterministic anchor.
+  // It must never become a (0,0) focus fallback.
+  const a = landmarkOutcomeAnchor("cyber:1337");
+  const entries = buildFeedEntries([
+    ev("LANDMARK_MILESTONE", a.x, a.y, {
+      site: "cyber:1337",
+      outcome: "out:1:1",
+      change: "chg:1:1:stage",
+      resident: "Solene the Steadfast",
+      archetype: "HERO",
+      action: "COMPLETED_REPAIR",
+      detail: "completes the bounded repair",
+      cycle: 1,
+      revision: 1,
+      delay: 0,
+    }, { t: 1_797_000_500_000 }),
+  ]);
+  assert.equal(entries.length, 1);
+  const e = entries[0];
+  assert.equal(e.kind, "LANDMARK_MILESTONE");
+  assert.equal(e.label, "Landmark");
+  assert.equal(e.tone, "landmark");
+  assert.equal(e.spatial, false, "a remote site never focuses the camera");
+  assert.equal(e.readOnly, false, "landmark rows are not GitOps history");
+  assert.equal(e.gitops, false);
+  // The record anchor is kept for the meta line but is never a focus
+  // target — and it is never the forbidden (0,0) origin.
+  assert.ok(e.x !== null && e.y !== null);
+  assert.ok(!(e.x === 0 && e.y === 0), "never the (0,0) fallback");
+  assert.ok(e.text.includes("Solene the Steadfast"), "lore names the server actor");
+  assert.ok(e.text.includes("completes the bounded repair"), "lore carries the verb phrase");
 });
 
 test("buildFeedEntries drops malformed input and tolerates empty logs", () => {
