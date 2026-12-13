@@ -175,7 +175,7 @@ export function createVoxelDebrisRig(THREE, ctx) {
   // Pooled additive rings that expand + fade from the impact point so the
   // blast reads as a travelling pressure wave, not just a spark pop.
   const SHOCK_N = 4;
-  const shockGeo = new THREE.RingGeometry(0.62, 0.78, 28);
+  const shockGeo = THREE.RingGeometry ? new THREE.RingGeometry(0.62, 0.78, 28) : box;
   const shockMats = [];
   const shocks = [];
   for (let i = 0; i < SHOCK_N; i++) {
@@ -183,7 +183,7 @@ export function createVoxelDebrisRig(THREE, ctx) {
       color: 0x67e8f9, transparent: true, opacity: 0, depthWrite: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
     });
-    const m = new THREE.Mesh(shockGeo, mat);
+    const m = THREE.Mesh ? new THREE.Mesh(shockGeo, mat) : { position: { set() {} }, scale: { set() {} }, rotation: { x: 0 }, visible: false, renderOrder: 0 };
     m.visible = false;
     m.rotation.x = -Math.PI / 2;
     m.renderOrder = 7;
@@ -604,7 +604,7 @@ export function createVoxelDebrisRig(THREE, ctx) {
     mat.dispose();
     for (const s of shocks) { scene.remove(s.mesh); s.mesh.visible = false; }
     for (const m of shockMats) m.dispose();
-    shockGeo.dispose();
+    if (shockGeo !== box && typeof shockGeo.dispose === "function") shockGeo.dispose();
   }
 
   return { update, reset: hardReset, meteorImpact, wormImpact, weatherStrike, oceanImpact, attachTornadoField, debug, dispose, physics, lane, mats: [mat, ...shockMats], mesh };
