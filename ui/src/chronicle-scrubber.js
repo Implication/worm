@@ -52,7 +52,11 @@ function copyWorld(dst, snap) {
 
 /**
  * @param {any} game live game object (world fields + replay + _runConfig)
- * @param {{ onRender?: () => void }} [hooks]
+ * @param {{ onRender?: () => void, onSeek?: (tick: number) => void }} [hooks]
+ *   onRender: the world was copied into `game` (renderer resyncs).
+ *   onSeek: a replay seek happened — every scrub step and the return to live.
+ *   worm#125 (A6) uses it to clear event-motivated camera stories: a rewind
+ *   must never carry stories from the run it left into the reviewed world.
  */
 export function createScrubber(game, hooks = {}) {
   let reviewing = false;
@@ -89,6 +93,7 @@ export function createScrubber(game, hooks = {}) {
         const world = sim.replayTo(config, game.replay.dirs(), t);
         copyWorld(game, snapshotWorld(world));
       }
+      if (hooks.onSeek) hooks.onSeek(t);
       if (hooks.onRender) hooks.onRender();
       return reviewTick;
     },
@@ -100,6 +105,7 @@ export function createScrubber(game, hooks = {}) {
       savedLive = null;
       reviewing = false;
       game.paused = wasPaused; // restore the pre-review pause state
+      if (hooks.onSeek) hooks.onSeek(maxTick()); // returning to live is a seek
       if (hooks.onRender) hooks.onRender();
       return true;
     },

@@ -53,6 +53,18 @@
 // blend of two capped rates is capped), the feedback pose stays exact for
 // takeover detection, reduced motion ignores hints, and frameless candidates
 // behave byte-identically to the pre-#124 schedule.
+//
+// worm#125 (A6 event-motivated follow): plan() accepts an optional
+// `motivation` input (a subject id, or { id } as granted by
+// ui/src/story-follow.js). At the next SELECTION event — the opening hold or
+// an arc — an available, non-recent motivated subject takes that selection,
+// so an occasional live event (resident milestone, weather front) frames the
+// next shot without ever interrupting the current one: the in-flight shot is
+// untouched and the event draw stream stays a pure function of the attempt
+// counter (the override resolves a draw differently, it never consumes extra
+// draws). Quiet phases inherit as usual, unavailable or repeated motivation
+// is ignored, reduced motion never applies it, and with no (or an unusable)
+// motivation the schedule is byte-identical to the pre-#125 planner.
 
 import { createRng } from "./rng.js";
 
@@ -313,6 +325,15 @@ export function createShotPlanner(opts = {}) {
     return f;
   }
 
+  // worm#125 (A6): the motivated subject id. Accepts the plain string id or
+  // the { id } shape story-follow grants; anything else is no motivation at
+  // all (the schedule then runs exactly as the pre-A6 planner would).
+  function sanitizeMotivation(raw) {
+    if (typeof raw === "string") return raw.length > 0 ? raw : null;
+    if (raw && typeof raw === "object" && typeof raw.id === "string" && raw.id.length > 0) return raw.id;
+    return null;
+  }
+
   function sanitizeCandidates(raw) {
     if (!Array.isArray(raw)) return [];
     const out = [];
@@ -367,7 +388,13 @@ export function createShotPlanner(opts = {}) {
   // elevation drift, distance drift. Unused draws (dead candidate branch,
   // quiet-phase candidate draw) are still consumed.
 
-  function makeEntry(from, valid) {
+  /**
+   * @param {Object} from starting pose (logical space)
+   * @param {Object[]} valid sanitized candidates
+   * @param {string | null} [motivation] worm#125: motivated subject id for
+   *   this selection event (null ⇒ the seeded pick stands)
+   */
+  function makeEntry(from, valid, motivation = null) {
     const phaseDraw = rng.next();
     const durDraw = rng.next();
     let drawIndex;
@@ -405,6 +432,14 @@ export function createShotPlanner(opts = {}) {
         const alt = valid.filter((c) => c.id !== String(lastSelectedId));
         const pool = valid.length >= 2 && alt.length ? alt : valid;
         targetId = pool[drawIndex % pool.length].id;
+        // worm#125 (A6): event motivation. An available, non-recent motivated
+        // subject takes THIS selection. The draw above was consumed either
+        // way — the stream stays a pure function of the attempt counter and
+        // only the resolution changes. Unavailable or repeating motivation
+        // leaves the seeded pick standing (byte-identical schedule).
+        if (motivation !== null && motivation !== String(lastSelectedId) && hasId(valid, motivation)) {
+          targetId = motivation;
+        }
       } else if (hasId(valid, lastSelectedId)) {
         targetId = String(lastSelectedId);
       } else {
@@ -489,8 +524,8 @@ export function createShotPlanner(opts = {}) {
     return needS;
   }
 
-  function startEntry(from, valid, anchorT = null) {
-    const entry = makeEntry(from, valid);
+  function startEntry(from, valid, anchorT = null, motivation = null) {
+    const entry = makeEntry(from, valid, motivation);
     if (!entry.targetId) {
       // No valid candidate: the attempt is dead (draws already consumed —
       // stream position stays a pure function of attempts). Hold wide.
@@ -628,7 +663,7 @@ export function createShotPlanner(opts = {}) {
     lastSelectedId = null;
   }
 
-  function resolveCooldown(valid) {
+  function resolveCooldown(valid, motivation = null) {
     const c = current;
     if (c.mode === "reanchor" && c.pausedEntry) {
       const e = c.pausedEntry;
@@ -667,7 +702,7 @@ export function createShotPlanner(opts = {}) {
       startReframe(c.pose, selectDeterministic(valid), valid);
       return;
     } else if (valid.length) {
-      startEntry({ ...c.pose }, valid);
+      startEntry({ ...c.pose }, valid, null, motivation);
       return;
     } else {
       startFallback(c.pose);
@@ -1002,8 +1037,9 @@ export function createShotPlanner(opts = {}) {
    * alias), `pose` (current/last commanded pose in display space — feedback
    * or takeover; distances outside the planner's [distMin, finalDistMax]
    * range read as in-range, not as a grab), `candidates` (stable candidate
-   * list).
-   * @param {{ t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput, candidates?: CandidateInput[] }} [input]
+   * list), `motivation` (worm#125: optional motivated subject id or { id } —
+   * applies to the next selection event only; see the module header).
+   * @param {{ t?: number, aspect?: number, motion?: string, prefersReducedMotion?: boolean, pose?: PoseInput, candidates?: CandidateInput[], motivation?: string | { id?: string } | null }} [input]
    * @returns {Shot} Frozen shot descriptor.
    */
   function plan(input = {}) {
@@ -1030,6 +1066,10 @@ export function createShotPlanner(opts = {}) {
 
     const valid = sanitizeCandidates(input.candidates);
     const pose = sanitizePose(input.pose);
+    // worm#125 (A6): sanitized once per frame; consumed only when a selection
+    // event is generated — the reduced-motion branch below returns before any
+    // generation, so motivation never applies under reduced motion.
+    const motivation = sanitizeMotivation(input.motivation);
 
     // 2. Motion preference transitions.
     if (reducedWanted && !reduced) enterReduced(valid);
@@ -1053,7 +1093,7 @@ export function createShotPlanner(opts = {}) {
       // the first frame.
       const from = pose ? poseToLogical(pose, aspect) : defaultPose();
       if (valid.length) {
-        startEntry(from, valid);
+        startEntry(from, valid, null, motivation);
         if (pose && current.kind === "entry" && current.entry.index === 0) {
           // Opening-hold pullback: a bounded ease from the viewer's distance
           // out to the wide establishing distance, with the target easing to
@@ -1176,17 +1216,17 @@ export function createShotPlanner(opts = {}) {
     // 7. Lifecycle expirations (fixed order; each transition lands in the
     //    future, so one call never cascades through several descriptors).
     if (current.kind === "cooldown" && internalT >= current.resumeAt) {
-      resolveCooldown(valid);
+      resolveCooldown(valid, motivation);
     } else if (current.kind === "reframe" && internalT >= current.holdUntil) {
       const poseNow = currentPose(valid);
-      if (valid.length) startEntry(poseNow, valid);
+      if (valid.length) startEntry(poseNow, valid, null, motivation);
       else startFallback(poseNow);
     } else if (current.kind === "fallback" && valid.length) {
       startCooldown(currentPose(valid), SHOT_PHASE.FALLBACK, null, "recover", internalT + D.cooldownS);
     } else if (current.kind === "entry" && internalT >= current.entry.endT) {
       // Chain on the logical timeline: the next shot starts exactly where
       // this one ends, so boundaries are rate-independent.
-      startEntry(goalPose(current.entry, valid), valid, current.entry.endT);
+      startEntry(goalPose(current.entry, valid), valid, current.entry.endT, motivation);
     }
 
     // 8. Output.
