@@ -14,7 +14,7 @@ import {
   GAP_MIN_TICKS, GAP_MAX_TICKS, SKIP_RETRY_TICKS,
   FRONT_MIN_TICKS, FRONT_MAX_TICKS, MAX_DT_TICKS,
   FRONT_COOLDOWN_MIN_TICKS, FRONT_COOLDOWN_MAX_TICKS,
-  DISTRICT_REPORT_CAP,
+  DISTRICT_REPORT_CAP, resolveThemeHopWeather,
 } from "../src/world-director.js";
 import { createWorldLedger, makeMutation } from "../src/world-ledger.js";
 import { resolveArchitecture } from "../src/architecture.js";
@@ -576,4 +576,122 @@ test("snapshot: schedule state, district report, and the front gate are inspecta
   assert.ok(snap.frontGate, "front gate evaluated");
   assert.equal(typeof snap.frontGate.peakOk, "boolean");
   assert.ok(Object.keys(snap.districts).length <= DISTRICT_REPORT_CAP);
+});
+
+// ---- worm#217: front persistence across theme hops and ledger switches ----
+
+test("resolveThemeHopWeather: CYBER(METEORS)→GARDEN→VOLCANO→CYBER restores the front", () => {
+  const front = { weather: "METEORS" };
+  // CYBER supports everything — the front is kept, not reset to the hint.
+  assert.equal(resolveThemeHopWeather("CYBER", "METEORS", front, false), "METEORS");
+  // GARDEN gates METEORS → its supported fallback (RAIN hint), front survives.
+  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", front, false), "RAIN");
+  // VOLCANO gates METEORS → its hint EMBERFALL.
+  assert.equal(resolveThemeHopWeather("VOLCANO", "METEORS", front, false), "EMBERFALL");
+  // Back to CYBER while the front is live → METEORS restored.
+  assert.equal(resolveThemeHopWeather("CYBER", "EMBERFALL", front, false), "METEORS");
+});
+
+test("resolveThemeHopWeather: supported hops keep the front, not the weatherHint", () => {
+  // SNOW is supported by GARDEN whose hint is RAIN — the front wins.
+  assert.equal(resolveThemeHopWeather("GARDEN", "RAIN", { weather: "SNOW" }, false), "SNOW");
+  // FOG front into VOLCANO (supported) stays FOG, not the EMBERFALL hint.
+  assert.equal(resolveThemeHopWeather("VOLCANO", "RAIN", { weather: "FOG" }, false), "FOG");
+  // A manual pick the target supports wins over the front.
+  assert.equal(resolveThemeHopWeather("GARDEN", "SNOW", { weather: "FOG" }, true), "SNOW");
+  // A manual pick the target does NOT support: the front branch resolves the
+  // theme fallback (same result the no-front path gives).
+  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", { weather: "FOG" }, true), "FOG");
+  // No front: the pre-#217 rules apply unchanged.
+  assert.equal(resolveThemeHopWeather("VOLCANO", "RAIN", null, false), "EMBERFALL");
+  assert.equal(resolveThemeHopWeather("GARDEN", "METEORS", null, false), "RAIN");
+  assert.equal(resolveThemeHopWeather("GARDEN", "RAIN", null, true), "RAIN");
+});
+
+test("theme hop on the same seed keeps the live front ticking (worm#217)", () => {
+  const dir = createWorldDirector({ ledger: recordingLedger(), chron: recordingChronicle() });
+  dir.force("WEATHER_FRONT");
+  const a = dir.step(ctxFor({ seed: SEED }));
+  assert.ok(a.fired && a.fired.lane === "WEATHER_FRONT");
+  const wA = a.fired.weather;
+  // Theme hops on the SAME seed: the front is untouched (world = seed).
+  dir.step(ctxFor({ seed: SEED, themeId: "GARDEN" }));
+  dir.step(ctxFor({ seed: SEED, themeId: "VOLCANO" }));
+  const snap = dir.snapshot();
+  assert.ok(snap.activeFront && snap.activeFront.weather === wA,
+    "the front survives theme hops on the same world");
+});
+
+test("per-ledger front persistence: a live front is restored on return (worm#217)", () => {
+  const dir = createWorldDirector({ ledger: recordingLedger(), chron: recordingChronicle() });
+  const A = SEED, B = SEED + 500;
+  dir.force("WEATHER_FRONT");
+  const a = dir.step(ctxFor({ seed: A, nowMs: BASE_MS }));
+  assert.ok(a.fired && a.fired.lane === "WEATHER_FRONT");
+  const wA = a.fired.weather;
+  const durA = a.fired.durationTicks;
+  // Hop to ledger B: A's front is remembered FOR A; B has no memory, so
+  // the visible weather resolves to the leaving front's baseline. The
+  // leaving resolution is NOT resync-flagged — it belongs to the old
+  // ledger, so the caller's match guard stays in force (a manual pick on
+  // display must survive; see the game-level contract in
+  // weather-menu-sync.test.mjs).
+  const hop = dir.step(ctxFor({ seed: B, nowMs: BASE_MS + 1000 }));
+  assert.ok(hop.resolved, "leaving a live front resolves it on the incoming ledger");
+  assert.equal(hop.resolved.weather, wA);
+  assert.equal(hop.resolved.baseline, "CLEAR");
+  assert.ok(!hop.resolved.resync, "the leaving resolution keeps the match guard (not resync-owned)");
+  assert.equal(hop.restored, null);
+  assert.equal(dir.snapshot().activeFront, null, "B runs with no front of its own");
+  // Return to A while its front is still inside its duration → restored.
+  const back = dir.step(ctxFor({ seed: A, nowMs: BASE_MS + 2000 }));
+  assert.ok(back.restored, "A's live front is restored on return");
+  assert.equal(back.restored.weather, wA);
+  assert.equal(back.restored.baseline, "CLEAR");
+  assert.equal(back.resolved, null);
+  const snap = dir.snapshot();
+  assert.equal(snap.activeFront.weather, wA);
+  // The restored front keeps its REMAINING tick budget, not a fresh one.
+  assert.ok(snap.activeFront.endsAt > 0 && snap.activeFront.endsAt <= durA,
+    "the restored front carries its remaining duration");
+});
+
+test("per-ledger front persistence: returning after expiry resolves to baseline (worm#217)", () => {
+  const dir = createWorldDirector({ ledger: recordingLedger(), chron: recordingChronicle() });
+  const A = SEED, B = SEED + 501;
+  dir.force("WEATHER_FRONT");
+  const a = dir.step(ctxFor({ seed: A, nowMs: BASE_MS, tickMs: 100 }));
+  const wA = a.fired.weather;
+  const durA = a.fired.durationTicks;
+  // Leave A (front remembered with endsAtMs = BASE_MS + durA*100).
+  const hop = dir.step(ctxFor({ seed: B, nowMs: BASE_MS + 1000, tickMs: 100 }));
+  assert.ok(hop.resolved, "leaving resolves A's front on B");
+  // Return to A AFTER the front's wall-clock window elapsed → baseline.
+  const back = dir.step(ctxFor({ seed: A, nowMs: BASE_MS + durA * 100 + 5000, tickMs: 100 }));
+  assert.ok(back.resolved, "the expired remembered front resolves on return");
+  assert.equal(back.resolved.weather, wA);
+  assert.equal(back.resolved.baseline, "CLEAR");
+  assert.equal(back.resolved.resync, true, "expired-while-away owns the boundary — caller restores unconditionally");
+  assert.equal(back.restored, null);
+  assert.equal(dir.snapshot().activeFront, null);
+});
+
+test("per-ledger front persistence: two ledgers keep independent fronts (worm#217)", () => {
+  const dir = createWorldDirector({ ledger: recordingLedger(), chron: recordingChronicle() });
+  const A = SEED, B = SEED + 502;
+  dir.force("WEATHER_FRONT");
+  const fa = dir.step(ctxFor({ seed: A, nowMs: BASE_MS }));
+  const wA = fa.fired.weather;
+  // Hop to B (A stashed, B clean), fire B's own front.
+  dir.step(ctxFor({ seed: B, nowMs: BASE_MS + 500 }));
+  dir.force("WEATHER_FRONT");
+  const fb = dir.step(ctxFor({ seed: B, nowMs: BASE_MS + 600 }));
+  assert.ok(fb.fired && fb.fired.lane === "WEATHER_FRONT");
+  const wB = fb.fired.weather;
+  // Hop back to A → A's front restored (not B's).
+  const backA = dir.step(ctxFor({ seed: A, nowMs: BASE_MS + 1000 }));
+  assert.ok(backA.restored && backA.restored.weather === wA, "A's own front returns");
+  // Hop to B again → B's own front restored (not A's).
+  const backB = dir.step(ctxFor({ seed: B, nowMs: BASE_MS + 1100 }));
+  assert.ok(backB.restored && backB.restored.weather === wB, "B's own front returns");
 });

@@ -61,7 +61,7 @@ import { createRng } from "./rng.js";
 import { hashCell, makeEvent } from "./chronicle.js";
 import { constructPlan, defaultArchitecture, placedAt } from "./architecture.js";
 import { makeMutation, resolveSlotState } from "./world-ledger.js";
-import { WEATHER_REGISTRY, isWeatherSupported, resolveThemeWeather } from "./data.js";
+import { WEATHER_REGISTRY, THEME_REGISTRY, isWeatherSupported, resolveThemeWeather } from "./data.js";
 import { WEATHER_COAT_PLANS } from "./weather-coats.js";
 
 /** The four proposal lanes, in canonical order. */
@@ -122,6 +122,19 @@ export const MAX_DT_TICKS = 64;
 
 /** Fired-proposal ring capacity (snapshot history). */
 export const HISTORY_CAP = 8;
+/** worm#217: default nominal director tick duration (ms) used to translate a
+ *  front's tick duration into its real-time cross-ledger persistence window
+ *  (endsAtMs) when the caller doesn't supply ctx.tickMs. The in-world front
+ *  schedule stays purely tick-based; this never touches scheduling — it only
+ *  decides whether a front remembered for an away ledger is still live or
+ *  has expired on return. Live callers pass the real tick duration
+ *  (SPEED_MS / directorSpeed) so the window matches the front's perceived
+ *  lifetime. */
+export const FRONT_TICK_MS = 1000 / 60;
+/** worm#217: cap on remembered per-world front records (LRU-evicted). The
+ *  store only ever holds fronts that were live when their world was left, so
+ *  this bounds long ledger-hopping sessions, not normal play. */
+export const FRONT_STORE_CAP = 32;
 /** Districts reported in a snapshot (readability; the full scan is internal). */
 export const DISTRICT_REPORT_CAP = 24;
 
@@ -160,6 +173,38 @@ function isPeakWeather(w) {
   return !!(p && p.peak);
 }
 
+/**
+ * worm#217: resolve the weather a theme hop should display.
+ *
+ * A live Director front owns the weather across a theme hop: the front's
+ * weather is kept/restored when the target theme supports it, and the
+ * target theme's supported fallback is rendered while it doesn't — the
+ * front itself is never cancelled by the hop, so returning to a theme that
+ * supports it restores the front. A manual player pick (weatherTouched)
+ * that the target theme still supports wins over the front. With no front
+ * the pre-#217 rules apply unchanged: unsupported current weather
+ * resolves through the theme, otherwise the theme's weatherHint applies
+ * unless the player touched weather.
+ *
+ * @param {string} themeId target theme
+ * @param {string} currentWeather the weather currently displayed
+ * @param {?{weather: string}} activeFront the director's live front (null = none)
+ * @param {boolean} weatherTouched a manual player pick is in effect
+ * @returns {string} the weather the hop should apply
+ */
+export function resolveThemeHopWeather(themeId, currentWeather, activeFront, weatherTouched) {
+  const curSupported = isWeatherSupported(themeId, currentWeather);
+  if (activeFront && !(weatherTouched && curSupported)) {
+    return resolveThemeWeather(themeId, activeFront.weather);
+  }
+  if (!curSupported) return resolveThemeWeather(themeId, currentWeather);
+  if (!weatherTouched) {
+    const hint = (THEME_REGISTRY[themeId] || {}).weatherHint;
+    if (hint) return hint;
+  }
+  return currentWeather;
+}
+
 function validFocus(f) {
   if (f && Number.isFinite(Number(f.x)) && Number.isFinite(Number(f.y))) {
     return { x: Math.floor(Number(f.x)), y: Math.floor(Number(f.y)) };
@@ -184,8 +229,16 @@ function validFocus(f) {
 /**
  * @typedef {object} DirectorStepResult
  * @property {?DirectorProposal} fired the proposal this tick (null otherwise)
- * @property {?{lane: string, weather: string, baseline: string, t: number}} resolved
- *   a front that expired this tick — the caller restores `baseline`
+ * @property {?{lane: string, weather: string, baseline: string, t: number, resync?: boolean}} resolved
+ *   a front that expired this tick, or a front resolved across a world
+ *   resync. `resync: true` marks the INCOMING ledger's own expired-while-
+ *   away resolution — the caller restores `baseline` unconditionally. A
+ *   resync WITHOUT the flag is the leaving ledger's front being dropped off
+ *   the new world — the caller keeps the match guard so a manual player
+ *   pick on display is never clobbered by another ledger's baseline.
+ * @property {?{lane: string, weather: string, baseline: string, t: number}} restored
+ *   worm#217: a remembered front adopted from the incoming world/ledger on a
+ *   resync — the caller applies `weather` (still inside its duration)
  * @property {number} appended ledger mutations appended this tick (0 or 1)
  * @property {?string} skipped why the proposal attempt found nothing to do
  */
@@ -244,13 +297,41 @@ export function createWorldDirector(opts = {}) {
   let skipped = 0;        // proposal attempts that found nothing actionable
   let forceQueued = false;
   let forceLane = null;   // null = draw; string = named lane
-  let front = null;       // { weather, baseline, startsAt, endsAt }
+  let front = null;       // { weather, baseline, startsAt, endsAt, endsAtMs }
+  // worm#217: per-world/ledger front memory. A front that is live when its
+  // world is left travels into this map keyed by the world's seed (world
+  // identity is the seed), carrying its remaining tick budget and its
+  // wall-clock end time. Returning to that ledger adopts the record back:
+  // still inside its duration ⇒ the front is restored; past its end time ⇒
+  // it resolves cleanly to its baseline. The wall clock enters ONLY through
+  // the caller-supplied ctx.nowMs (never Date.now inside the module) and
+  // ONLY for this cross-world expiry decision — in-world scheduling stays a
+  // pure function of the tick timeline, so ledger/chronicle determinism is
+  // untouched (fronts append no ledger marks; the WORLD_FRONT feed row is
+  // recorded at fire time only).
+  const frontsByWorld = new Map();
   // worm#202 calm window: no scheduled WEATHER_FRONT fires before this
   // director tick (armed on every front expiry; reset on world resync).
   let frontCooldownUntil = 0;
   const history = [];     // fired proposals, ring-bounded
   let lastStats = null;   // most recent scan (snapshot district report)
   let lastGate = null;    // most recent front-gate evaluation (debug)
+
+  function rememberFront(worldSeed, f) {
+    if (worldSeed === null || worldSeed === undefined) return;
+    const rec = {
+      weather: f.weather,
+      baseline: f.baseline,
+      remainingTicks: Math.max(0, Math.round(f.endsAt - clock)),
+      endsAtMs: f.endsAtMs,
+    };
+    // LRU: re-insert so the most recently remembered ledger evicts last.
+    frontsByWorld.delete(worldSeed);
+    frontsByWorld.set(worldSeed, rec);
+    while (frontsByWorld.size > FRONT_STORE_CAP) {
+      frontsByWorld.delete(frontsByWorld.keys().next().value);
+    }
+  }
 
   function resync(nextSeed, nextTheme) {
     if (nextSeed === seed) {
@@ -260,6 +341,11 @@ export function createWorldDirector(opts = {}) {
       if (nextTheme !== themeId) themeId = nextTheme;
       return null;
     }
+    // Leaving the old world: a live front is REMEMBERED for that ledger
+    // (worm#217), never silently dropped. What the new world shows is
+    // decided by the incoming ledger's own memory below.
+    const leaving = front;
+    if (leaving) rememberFront(seed, leaving);
     seed = nextSeed;
     themeId = nextTheme;
     rng = createRng((seed | 0) ^ DIRECTOR_SALT);
@@ -271,12 +357,43 @@ export function createWorldDirector(opts = {}) {
     lastStats = null;
     lastGate = null;
     history.length = 0;
-    const dropped = front;
     front = null;
     // NOTE: a queued force SURVIVES the resync — "fire one proposal now"
     // applies to whatever world is current when the next step runs (the
     // probe pattern: force right after a reseed must not be swallowed).
-    return dropped; // caller resolves it so the world's weather restores
+    // Adopt the incoming ledger's remembered front (worm#217). The
+    // incoming record governs the visible weather: live ⇒ restored,
+    // expired-while-away ⇒ resolves cleanly to its baseline. The leaving
+    // front's baseline belongs to the OLD ledger, so it never overrides
+    // the incoming ledger's own state.
+    const remembered = frontsByWorld.get(nextSeed);
+    if (remembered) {
+      frontsByWorld.delete(nextSeed);
+      if (ctxRef.nowMs >= remembered.endsAtMs) {
+        // Expired while away: this is the INCOMING ledger's own state
+        // transition, so it owns the world boundary — the caller restores
+        // the baseline unconditionally (resync: true), regardless of what
+        // weather the away ledger was showing.
+        return { resolved: { weather: remembered.weather, baseline: remembered.baseline, resync: true } };
+      }
+      front = {
+        weather: remembered.weather,
+        baseline: remembered.baseline,
+        startsAt: 0,
+        endsAt: remembered.remainingTicks,
+        endsAtMs: remembered.endsAtMs,
+      };
+      return { restored: { weather: front.weather, baseline: front.baseline } };
+    }
+    // No memory here: the old world's live front (if any) resolves to its
+    // baseline on the new world — the pre-#217 drop contract. NOT flagged
+    // resync: the leaving front belongs to the OLD ledger, so the caller
+    // keeps the match guard (a manual player pick on display is never
+    // clobbered by another ledger's baseline).
+    if (leaving) {
+      return { resolved: { weather: leaving.weather, baseline: leaving.baseline } };
+    }
+    return null;
   }
 
   // ---- world scan ------------------------------------------------------------
@@ -518,7 +635,17 @@ export function createWorldDirector(opts = {}) {
     const weather = gate.candidates[rng.pick(gate.candidates.length)];
     const durationTicks = Math.round(FRONT_MIN_TICKS + rng.next() * (FRONT_MAX_TICKS - FRONT_MIN_TICKS));
     const baseline = typeof ctxRef.weather === "string" ? ctxRef.weather : "CLEAR";
-    front = { weather, baseline, startsAt: clock, endsAt: clock + durationTicks };
+    // worm#217: the front's tick duration doubles as its wall-clock
+    // persistence window (ctx.tickMs = real ms per director tick) so a
+    // ledger switch away and back can decide restore-vs-expire from the
+    // caller-supplied nowMs alone. In-world expiry stays tick-based.
+    front = {
+      weather,
+      baseline,
+      startsAt: clock,
+      endsAt: clock + durationTicks,
+      endsAtMs: ctxRef.nowMs + durationTicks * ctxRef.tickMs,
+    };
     recordFeed("WORLD_FRONT", focus, a, { weather }, ctxRef);
     return {
       ok: true,
@@ -611,21 +738,30 @@ export function createWorldDirector(opts = {}) {
   // ---- public surface -----------------------------------------------------------
 
   function step(ctx) {
-    const out = { fired: null, resolved: null, appended: 0, skipped: null };
+    const out = { fired: null, resolved: null, restored: null, appended: 0, skipped: null };
     if (!ctx || typeof ctx !== "object") return out;
     ctxRef = {
       focus: validFocus(ctx.focus),
       weather: typeof ctx.weather === "string" ? ctx.weather : "CLEAR",
       nowMs: Number.isFinite(Number(ctx.nowMs)) ? Math.floor(Number(ctx.nowMs)) : 0,
+      tickMs: Number.isFinite(Number(ctx.tickMs)) && Number(ctx.tickMs) > 0
+        ? Number(ctx.tickMs) : FRONT_TICK_MS,
     };
     const nextSeed = Number.isFinite(Number(ctx.seed)) ? (Number(ctx.seed) | 0) : 0;
     const nextTheme = typeof ctx.themeId === "string" ? ctx.themeId : null;
-    const dropped = resync(nextSeed, nextTheme);
-    if (dropped) {
-      // A world resync drops an active front — emit its resolution so the
-      // caller restores the baseline weather instead of leaving the front's
-      // weather stuck on the new world.
-      out.resolved = { lane: "WEATHER_FRONT", weather: dropped.weather, baseline: dropped.baseline, t: Math.round(clock) };
+    const sw = resync(nextSeed, nextTheme);
+    if (sw) {
+      // A world resync moves an active front into its ledger's memory and
+      // adopts the incoming ledger's own front state: emit the resolution
+      // (baseline restore) or the restoration so the visible weather never
+      // carries one ledger's front onto another (worm#217).
+      if (sw.resolved) {
+        out.resolved = { lane: "WEATHER_FRONT", weather: sw.resolved.weather, baseline: sw.resolved.baseline, t: Math.round(clock) };
+        if (sw.resolved.resync) out.resolved.resync = true;
+      }
+      if (sw.restored) {
+        out.restored = { lane: "WEATHER_FRONT", weather: sw.restored.weather, baseline: sw.restored.baseline, t: Math.round(clock) };
+      }
     }
     const dtRaw = Number(ctx.dtTicks);
     const dt = Number.isFinite(dtRaw) ? Math.min(MAX_DT_TICKS, Math.max(0, dtRaw)) : 1;

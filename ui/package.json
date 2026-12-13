@@ -11,6 +11,7 @@
     "test": "node --test test/*.test.mjs",
     "smoke:visual": "node scripts/visual-smoke.mjs",
     "residents:e2e": "node scripts/residents-toggle-e2e.mjs",
+    "fronts:e2e": "node scripts/director-front-persist-e2e.mjs",
     "ambient:e2e": "node scripts/ambient-hud-e2e.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "evidence:preview": "node scripts/ci-preview-evidence.mjs"

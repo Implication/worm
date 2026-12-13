@@ -1,6 +1,7 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
 import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf } from './data.js';
+import { resolveThemeHopWeather } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
@@ -301,14 +302,15 @@ function applyWorld(patch, showFeedback = true) {
   }
   // Themes may carry their own primary weather (e.g. GARDEN -> RAIN, ARCTIC -> SNOW)
   // unless the user explicitly picked a weather supported by that theme.
+  // worm#217: a live World Director front owns the weather across a theme
+  // hop — it is kept/restored when the target theme supports it, and only
+  // temporarily rendered as the theme's supported fallback when it doesn't
+  // (the front itself survives, so returning to a supporting theme brings
+  // it back). resolveThemeHopWeather encodes the full precedence.
   if (patch.theme && !patch.weather) {
-    const curSupported = isWeatherSupported(patch.theme, game.env.weather);
-    if (!curSupported) {
-      patch = { ...patch, weather: resolveThemeWeather(patch.theme, game.env.weather) };
-    } else if (!weatherTouched) {
-      const hint = (THEME_REGISTRY[patch.theme] || {}).weatherHint;
-      if (hint) patch = { ...patch, weather: hint };
-    }
+    const activeFront = game.director ? game.director.snapshot().activeFront : null;
+    const resolved = resolveThemeHopWeather(patch.theme, game.env.weather, activeFront, weatherTouched);
+    if (resolved !== game.env.weather) patch = { ...patch, weather: resolved };
   }
   game.env = { ...game.env, ...patch };
   // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps
@@ -1382,6 +1384,22 @@ window.__phaseThroughToggle = (on) => {
   const r = setPhaseThrough(on === undefined ? !game.phaseThrough : !!on);
   syncEcoControls();
   return r;
+};
+
+// worm#217: weather-lane readback for e2e evidence — the live env pair plus
+// the director's active front (what a theme hop / ledger switch resolves
+// against) and the HUD read-backs (pill + menu selection). Read-only.
+window.__weatherState = () => {
+  const row = document.querySelector('.wc-row[data-attr="weather"]');
+  const on = row ? /** @type {HTMLElement} */ (row.querySelector(".wc-btn.wc-on")) : null;
+  const pill = document.getElementById("pill-weather");
+  return {
+    weather: game.env.weather,
+    theme: game.env.theme,
+    activeFront: game.director ? game.director.snapshot().activeFront : null,
+    pill: pill ? pill.textContent : null,
+    menuSelection: on ? on.dataset.val : null,
+  };
 };
 
 // Species / brain hooks (decoupled from dreams and NPC ecosystem).
