@@ -14,6 +14,9 @@ use std::time::Duration;
 
 mod autopilot_selftest;
 mod brains;
+/// Bounded landmark clock (worm#172): pure state + reducer for the epic H
+/// living-landmark projects. Not wired to HTTP/KV/rendering yet (H2/H3).
+pub mod landmark;
 mod weights;
 mod weights_director;
 mod world_journal;
