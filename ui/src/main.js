@@ -1,6 +1,7 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
 import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf } from './data.js';
+import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, toggleSfx } from './audio.js';
 import { showToast } from './toast.js';
@@ -79,18 +80,15 @@ function syncWorldUI() {
   sfx.syncAmbient();
   document.querySelectorAll(".wc-row").forEach((/** @type {HTMLElement} */ row) => {
     const attr = row.dataset.attr;
+    // worm#201: the weather row is owned by syncWeatherHud (selection +
+    // per-theme gating) — the same seam the director/dream weather morphs
+    // use, so the menu never drifts from game.env.weather.
+    if (attr === "weather") return;
     row.querySelectorAll(".wc-btn").forEach((/** @type {HTMLElement} */ b) => {
       b.classList.toggle("wc-on", b.dataset.val === game.env[attr]);
-      if (attr === "weather") {
-        const supported = isWeatherSupported(game.env.theme, b.dataset.val);
-        /** @type {HTMLButtonElement} */ (b).disabled = !supported;
-        b.classList.toggle("wc-disabled", !supported);
-        b.style.opacity = supported ? "" : "0.32";
-        b.style.cursor = supported ? "" : "not-allowed";
-        b.title = supported ? "" : `${b.dataset.val} is not enabled for ${game.env.theme}`;
-      }
     });
   });
+  syncWeatherHud(game.env.weather, game.env.theme);
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
   syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
 }

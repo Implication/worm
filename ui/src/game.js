@@ -23,6 +23,7 @@ import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashI
 import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
 import { createWeatherCoatDriver } from './weather-coats.js';
 import { createWorldDirector } from './world-director.js';
+import { syncWeatherHud } from './weather-hud.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep, runClassicPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
@@ -545,8 +546,7 @@ function applyDream(def, nowMs, forced = false) {
   // dream's weather key carries its own fogMul, so nothing here touches fog.
   if (def.weather && WEATHER_REGISTRY[def.weather]) {
     game.env.weather = def.weather;
-    const pill = document.getElementById("pill-weather");
-    if (pill) pill.textContent = def.weather;
+    syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
   }
   // Palette morph rides the renderer's mood blend (DREAM_MOODS view).
   if (rendererMode === "3d" && voxel3D) voxel3D.setMood(def.id);
@@ -567,8 +567,7 @@ function resolveDream() {
   game.dream = null;
   // Restore the captured baseline exactly: weather, mood blend, audio rig.
   game.env.weather = d.weather;
-  const pill = document.getElementById("pill-weather");
-  if (pill) pill.textContent = d.weather;
+  syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
   if (rendererMode === "3d" && voxel3D) voxel3D.setMood(null);
   sfx.setDreamAudio(null); // rebuilds the theme rig from the CURRENT theme
   showToast(`${d.def.label} fades — the world settles back.`);
@@ -604,8 +603,10 @@ function forceDream(id) {
 
 // ---- World Director proposal & weather seam (worm#108) ---------------------
 // A WEATHER_FRONT morphs env.weather — the renderer re-applies weather per
-// frame, so particles/fog/lighting follow automatically; only the HUD pill +
-// toast need syncing here. Spatial proposals (CONSTRUCT/REPAIR/MATURATION)
+// frame, so particles/fog/lighting follow automatically; the HUD pill, the
+// weather-menu selection and the toast are synced here (worm#201: every
+// weather writer funnels through syncWeatherHud so the menu never drifts
+// from the active state). Spatial proposals (CONSTRUCT/REPAIR/MATURATION)
 // announce themselves with a toast and a 3D particle/ripple burst right at the
 // affected slot so the player actually sees the world evolve.
 
@@ -622,8 +623,9 @@ function applyDirectorProposal(p) {
   if (!p) return;
   if (p.lane === "WEATHER_FRONT") {
     game.env.weather = p.weather;
-    const pill = document.getElementById("pill-weather");
-    if (pill) pill.textContent = p.weather;
+    // worm#201: sync the whole weather HUD — pill AND the menu selection —
+    // so the weather menu never shows a stale pick after a director front.
+    syncWeatherHud(game.env.weather, game.env.theme);
     showToast(`World Director — ${String(p.weather).toLowerCase()} front rolls in`);
     // worm#125 (A6): the front is live news — offer it (with its focus
     // anchor) to the camera's story queue. The renderer decides whether the
@@ -659,8 +661,7 @@ function resolveDirectorFront(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
   if (game.env.weather !== r.weather) return; // superseded — never clobber
   game.env.weather = r.baseline;
-  const pill = document.getElementById("pill-weather");
-  if (pill) pill.textContent = r.baseline;
+  syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
   showToast(`World Director — ${String(r.weather).toLowerCase()} front passes`);
 }
 
