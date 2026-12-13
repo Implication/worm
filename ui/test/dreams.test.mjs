@@ -10,7 +10,7 @@ import { createDreamScheduler } from "../src/dreams.js";
 
 const DEATH_KEYS = ["glitch", "pluckDown", "rumble", "bellDown", "warmDown", "sub"];
 
-test("registry holds the four dream events from the issue, ~90s each", () => {
+test("registry holds the four dream events from the issue, ~30s each", () => {
   const ids = Object.keys(DREAM_REGISTRY);
   assert.deepEqual(ids.sort(), ["BLOSSOM_MIGRATION", "GLITCH_ECLIPSE", "NEON_BLACKOUT", "SOLAR_FLARE"].sort());
   const labels = ids.map((id) => DREAM_REGISTRY[id].label);
@@ -20,7 +20,7 @@ test("registry holds the four dream events from the issue, ~90s each", () => {
   for (const id of ids) {
     const d = DREAM_REGISTRY[id];
     assert.equal(d.id, id);
-    assert.ok(d.durationMs >= 60000 && d.durationMs <= 120000, `${id} duration ${d.durationMs} not ~90s`);
+    assert.equal(d.durationMs, 30000, `${id} duration ${d.durationMs} must be 30s`);
     assert.ok(d.blurb.length > 10, `${id} needs a blurb`);
   }
 });
@@ -73,9 +73,9 @@ test("seeded determinism: same seed + same tick timeline ⇒ identical history",
 test("timeline: first sweep rare but guaranteed; gaps respect the seeded minimum", () => {
   for (const seed of [1, 7, 99, 1234]) {
     const sched = createDreamScheduler({ seed });
-    // #200 cadence: first sweep 2-5 min in, then 8-16 min between sweeps.
+    // #200 cadence: first sweep 2-5 min in, then 10-12 min between sweeps.
     assert.ok(sched.firstDelayMs >= 120000 && sched.firstDelayMs <= 300000, `firstDelay ${sched.firstDelayMs} out of 120-300s`);
-    assert.ok(sched.minGapMs >= 480000 && sched.minGapMs <= 960000, `minGap ${sched.minGapMs} out of 480-960s`);
+    assert.ok(sched.minGapMs >= 600000 && sched.minGapMs <= 720000, `minGap ${sched.minGapMs} out of 600-720s`);
     const fires = [];
     for (let t = 0; t <= 60 * 60 * 1000; t += 5000) {
       const r = sched.tick(t);
@@ -97,7 +97,7 @@ test("timeline: first sweep rare but guaranteed; gaps respect the seeded minimum
 test("lifecycle: fires once, holds, resolves cleanly — no stacking", () => {
   const sched = createDreamScheduler({ seed: 5, firstDelayMs: 10000, minGapMs: 60000 });
   let firedId = null, resolved = null, holds = 0;
-  for (let t = 0; t <= 150000; t += 1000) {
+  for (let t = 0; t <= 80000; t += 1000) {
     const r = sched.tick(t);
     if (r.fired) {
       assert.equal(firedId, null, "a second sweep fired before the first resolved");
@@ -111,9 +111,9 @@ test("lifecycle: fires once, holds, resolves cleanly — no stacking", () => {
   assert.ok(firedId, "event never fired");
   assert.ok(resolved, "event never resolved");
   assert.equal(resolved.id, firedId, "resolved event differs from fired event");
-  assert.ok(holds >= 80, `held for ~${holds}s of the ~90s sweep window`);
+  assert.ok(holds >= 25 && holds <= 35, `held for ~${holds}s of the 30s sweep window`);
   // After resolution the scheduler is idle.
-  const st = sched.state(200000);
+  const st = sched.state(80000);
   assert.equal(st.activeId, null);
   assert.ok(st.count >= 1);
 });
@@ -180,7 +180,7 @@ test("a resumed world keeps overdue promises; resuming never pulls a sweep forwa
   const fired = a.tick(10000).fired;
   assert.ok(fired, "first sweep at firstDelay");
   // Away for 20 min (no ticks), then resume: nextAt (endsAt+gap) is long past.
-  const resumeAt = 10000 + 90000 + 20 * 60 * 1000;
+  const resumeAt = 10000 + 30000 + 20 * 60 * 1000;
   const rA = a.tick(resumeAt);
   assert.ok(rA.resolved, "overdue dream resolved on resume");
   assert.ok(rA.fired, "overdue timeline fired on resume — promise kept");

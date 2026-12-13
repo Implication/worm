@@ -325,7 +325,7 @@ const DREAM_REGISTRY = {
   SOLAR_FLARE: {
     id: "SOLAR_FLARE", label: "Solar Flare",
     blurb: "A corona of warm light floods the world — fruit ripens twice as fast.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "EMBERFALL",
     mood: {
       palette: { bg: "#1a0e02", grid: "#3a2408", head: "#fde68a", body: "#f59e0b", food: "#fff7d6", rock: "#57432a", border: "#fb923c" },
@@ -337,7 +337,7 @@ const DREAM_REGISTRY = {
   NEON_BLACKOUT: {
     id: "NEON_BLACKOUT", label: "Neon Blackout",
     blurb: "The grid browns out — neon gutters, fruit goes scarce, the city holds its breath.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "FOG",
     mood: {
       palette: { bg: "#020408", grid: "#0a1220", head: "#155e75", body: "#1e293b", food: "#334155", rock: "#0f172a", border: "#164e63" },
@@ -349,7 +349,7 @@ const DREAM_REGISTRY = {
   BLOSSOM_MIGRATION: {
     id: "BLOSSOM_MIGRATION", label: "Blossom Migration",
     blurb: "A warm front of petals crosses the world — and the fruit migrates with it.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "PETALS",
     mood: {
       palette: { bg: "#160b14", grid: "#2c1626", head: "#f9a8d4", body: "#c4b5fd", food: "#fbcfe8", rock: "#3f2a3d", border: "#f0abfc" },
@@ -361,7 +361,7 @@ const DREAM_REGISTRY = {
   GLITCH_ECLIPSE: {
     id: "GLITCH_ECLIPSE", label: "Glitch Eclipse",
     blurb: "An eclipse of corrupted light — matter stutters and fruit teleports through the static.",
-    durationMs: 90000,
+    durationMs: 30000,
     weather: "STORM",
     mood: {
       palette: { bg: "#05010d", grid: "#1b0530", head: "#22d3ee", body: "#6d28d9", food: "#34d399", rock: "#2a1042", border: "#a3e635" },

@@ -5,7 +5,7 @@
 //
 // Cadence (issue #200): sweeps are RARE and intentional, not a loop.
 //   DETERMINISTIC — a seeded timeline: first sweep at 120-300 s after
-//     scheduler creation, then one every 480-960 s (8-16 min), event pick
+//     scheduler creation, then one every 600-720 s (10-12 min), event pick
 //     drawn from a seeded RNG. Same seed + same tick timeline ⇒ byte-identical
 //     event history, so a world's dream schedule is reproducible from its seed.
 //   REACTIVE — notifyScore() nudges the next sweep 8% per new 250-point score
@@ -19,7 +19,7 @@
 //     contract, #200).
 //
 // Lifecycle ("fires and resolves cleanly"): idle → fired(def) → holds for the
-// event's durationMs (~90 s) → resolved(def) → idle. The scheduler owns only
+// event's durationMs (~30 s) → resolved(def) → idle. The scheduler owns only
 // the timeline; game.js owns applying/reverting the morph against a captured
 // baseline, and the node tests assert the resolve lands back on it. The
 // game.js side gates every activation on the persisted dreamsEnabled flag
@@ -65,9 +65,9 @@ function createDreamScheduler(opts = {}) {
   const seed = Number.isFinite(opts.seed) ? (opts.seed | 0) : 1337;
   const rng = opts.rng || mulberry32(seed ^ 0x6762a5);
   // Seeded schedule parameters (#200): rare but guaranteed to arrive (first
-  // sweep 2-5 min in), then 8-16 min between sweeps.
+  // sweep 2-5 min in), then 10-12 min between sweeps.
   const firstDelay = opts.firstDelayMs != null ? opts.firstDelayMs : 120000 + rng() * 180000;
-  const minGap = opts.minGapMs != null ? opts.minGapMs : 480000 + rng() * 480000;
+  const minGap = opts.minGapMs != null ? opts.minGapMs : 600000 + rng() * 120000;
   const ids = Object.keys(DREAM_REGISTRY);
 
   /** @type {{ def: Record<string, any>, startsAt: number, endsAt: number } | null} */
