@@ -1214,6 +1214,10 @@ window.__voxelDebug = () => ({
   // worm#179: CYBER worksite sequence probe — what the animated hoist is
   // rendering from the confirmed pose (active/staticHidden/seq digest).
   works: voxel3D && voxel3D.cyberWorksDebug ? voxel3D.cyberWorksDebug() : null,
+  // worm#182: CYBER Sandbox landmark-site probe — anchor binding, cutaway and
+  // lifecycle digest for the streamed-window site rig (null off-theme / before
+  // the first confirmed pose). Same observability seam as `works` above.
+  site: voxel3D && voxel3D.cyberSiteDebug ? voxel3D.cyberSiteDebug() : null,
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
