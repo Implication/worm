@@ -100,3 +100,4 @@ Canonical platform documentation (Astro/Starlight) covering cluster architecture
 3. **Verify before pushing:** Follow [Build and test](#build-and-test) and run `cargo check --target wasm32-wasip2`.
 4. **Never commit `ui/dist/` or secrets.**
 5. **Keep working trees clean:** Commit or discard all changes when finishing a task.
+6. **Follow the issue template:** When filing GitHub issues, follow [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md) (`Goal`, `Start here`, `Work in scope`, `Acceptance evidence`, and `Delivery`).
