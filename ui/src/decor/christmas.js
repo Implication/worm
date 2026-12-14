@@ -1130,6 +1130,9 @@ const DOOR_SIDE = 0.55;      // extra half-width each side of the door
  */
 function obbOverlap(a, b) {
   const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
+  // World-space face normals of a box drawn with yaw=deg, matching `emit`'s
+  // transform (local +x -> (cos, -sin), local +z -> (sin, cos)) and three.js
+  // rotation.set(0, ry, 0).
   const e1a = [Math.cos(ar), -Math.sin(ar)], e2a = [Math.sin(ar), Math.cos(ar)];
   const e1b = [Math.cos(br), -Math.sin(br)], e2b = [Math.sin(br), Math.cos(br)];
   for (const [nx, nz] of [e1a, e2a, e1b, e2b]) {
@@ -1300,12 +1303,21 @@ function corridorBlocked(x, z, pad) {
  */
 function obbMTV(a, b) {
   const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
-  const e1a = [Math.cos(ar), -Math.sin(ar)], e2a = [Math.sin(ar), Math.cos(ar)];
-  const e1b = [Math.cos(br), -Math.sin(br)], e2b = [Math.sin(br), Math.cos(br)];
+  // SAT axes: the world-space face normals of each OBB. These MUST use the same
+  // convention as the overlap predicate the layout is validated against
+  // (verify-buildings.mjs): local x -> (cos r, sin r), local z -> (-sin r, cos r).
+  // A mismatched handedness here makes the pass "converge" while overlapping
+  // pairs remain — the exact failure this pass exists to prevent.
+  const e1a = [Math.cos(ar), Math.sin(ar)], e2a = [-Math.sin(ar), Math.cos(ar)];
+  const e1b = [Math.cos(br), Math.sin(br)], e2b = [-Math.sin(br), Math.cos(br)];
+  // Support function: the same one the validating predicate uses —
+  // pa = |nx*hx| + |nz*hz| (the support of the half-extent box in direction n).
+  // Using the rotated-box support here instead would disagree with the predicate
+  // for any deg != 0 and reproduce the "converged but still overlapping" bug.
   let minDepth = Infinity, bestAxis = null;
   for (const [nx, nz] of [e1a, e2a, e1b, e2b]) {
-    const pa = a.hx * Math.abs(nx * e1a[0] + nz * e1a[1]) + a.hz * Math.abs(nx * e2a[0] + nz * e2a[1]);
-    const pb = b.hx * Math.abs(nx * e1b[0] + nz * e1b[1]) + b.hz * Math.abs(nx * e2b[0] + nz * e2b[1]);
+    const pa = Math.abs(nx * a.hx) + Math.abs(nz * a.hz);
+    const pb = Math.abs(nx * b.hx) + Math.abs(nz * b.hz);
     const d = Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz);
     const depth = pa + pb - d;
     if (depth <= 0) return null;
@@ -1317,7 +1329,7 @@ function obbMTV(a, b) {
   return { dx: sign * nx * minDepth, dz: sign * nz * minDepth, depth: minDepth };
 }
 
-const SEPARATION_MAX_ITER = 12;
+const SEPARATION_MAX_ITER = 400;
 const SEPARATION_GAP = 0.02;   // small epsilon to avoid touching
 
 /**
@@ -1374,7 +1386,35 @@ function separateBuildings(footprints) {
           moved = true;
           continue;
         }
-        // Neither move is legal: leave this pair; it will be reported.
+        // Both candidate moves hit the railway, the pond, the worm arena or the
+        // board edge. Back off: try the same separation with progressively
+        // smaller steps so a partially blocked push can still make ground.
+        let placed = false;
+        for (const frac of [0.5, 0.25, 0.125]) {
+          const fx = items[i].x - mtv.dx * wA * (push / mtv.depth) * frac;
+          const fz = items[i].z - mtv.dz * wA * (push / mtv.depth) * frac;
+          const gx = items[j].x + mtv.dx * wB * (push / mtv.depth) * frac;
+          const gz = items[j].z + mtv.dz * wB * (push / mtv.depth) * frac;
+          const okAf = !corridorBlocked(fx, fz, Math.max(items[i].hx, items[i].hz))
+            && !waterBlocked(fx, fz) && !inWormPit(fx, fz);
+          const okBf = !corridorBlocked(gx, gz, Math.max(items[j].hx, items[j].hz))
+            && !waterBlocked(gx, gz) && !inWormPit(gx, gz);
+          if (okAf && okBf) {
+            items[i].x = fx; items[i].z = fz;
+            items[j].x = gx; items[j].z = gz;
+            moved = true; placed = true; break;
+          }
+          if (okAf) {
+            items[i].x = fx; items[i].z = fz;
+            moved = true; placed = true; break;
+          }
+          if (okBf) {
+            items[j].x = gx; items[j].z = gz;
+            moved = true; placed = true; break;
+          }
+        }
+        if (placed) continue;
+        // Neither full nor backed-off move is legal: leave this pair; it will be reported.
       }
     }
     if (!moved) break;
@@ -1796,6 +1836,11 @@ function allPlacements() {
   // Stage 2: separate interpenetrating buildings (deterministic MTV pass).
   const fp = footprintsFromPlacements(placements);
   const sep = separateBuildings(fp);
+  if (typeof globalThis !== "undefined" && globalThis.__XMAS_DEBUG__) {
+    globalThis.__XMAS_DEBUG__.prePass = fp.map((f) => ({ ...f }));
+    globalThis.__XMAS_DEBUG__.postPass = sep.items.map((f) => ({ ...f }));
+    globalThis.__XMAS_DEBUG__.sepResult = { converged: sep.converged, remaining: sep.remaining };
+  }
   // Stage 3: apply displacement to the placements.
   applySeparation(placements, sep.items);
   // Stage 4: keep trees clear of buildings (visual extents + clearance).
