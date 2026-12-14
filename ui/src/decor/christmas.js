@@ -625,14 +625,14 @@ const PLAN = [
   ["chalet", -13.6, -13.0, 0, 1.0],
   ["chalet", -7.2, -14.8, 0, 0.9],
   ["chalet", 7.2, -14.8, 0, 0.9],
-  ["chalet", 13.6, -13.0, 0, 1.0],
+  ["chalet", 12.15, -13.0, 0, 1.0],
   ["firGreat", 0, -12.4, 0, 2.3],
   ["fir", -4.0, -11.6, 0, 1.1],
   ["fir", 4.0, -11.6, 0, 1.1],
   ["fir", -10.6, -10.4, 0, 1.25],
   ["fir", 10.6, -10.4, 0, 1.25],
   ["fir", -17.4, -10.6, 0, 1.5],
-  ["fir", 17.4, -11.0, 0, 1.5],
+  ["fir", 20.9, -10.6, 0, 1.5],
 
   // lantern walk along the north edge of the square
   ["lantern", -11.4, -9.6, 0, 1],
@@ -678,7 +678,7 @@ const PLAN = [
   ["fir", -12.4, 14.2, 0, 1.3],
   ["fir", 2.6, 15.2, 0, 1.25],
   ["fir", 6.4, 14.6, 0, 1.1],
-  ["fir", 16.2, 13.4, 0, 1.35],
+  ["fir", 19.8, 13.4, 0, 1.35],
 ];
 
 // ---- Density fill ------------------------------------------------------
@@ -693,11 +693,11 @@ const FILL = [
   ["houseTall", -3.4, -17.8, -8, 1.0],
   ["houseTall", 3.8, -18.0, 8, 1.0],
   ["houseTall", 10.6, -18.6, 0, 1.05],
-  ["houseTall", 17.8, -16.2, -18, 1.0],
+  ["houseTall", 21.56, -17.57, -18, 1.0],
   ["cottage", -15.4, -11.6, 15, 1.0],
   ["cottage", -8.6, -12.6, -12, 0.95],
   ["cottage", 8.6, -12.6, 12, 0.95],
-  ["cottage", 15.4, -11.6, -15, 1.0],
+  ["cottage", 21.9, -12.75, -15, 1.0],
 
   // west flank: dwellings and yards running down the slope
   ["houseTall", -20.2, -2.0, 90, 0.95],
@@ -884,8 +884,6 @@ function crowdBlocked(x, z) {
   for (const [bx, bz, br] of CROWD_BLOCKED) {
     if (Math.hypot(x - bx, z - bz) < br) return true;
   }
-  // The railway corridor: the running line and its immediate verge.
-  if (x > 14.6 && z < 11.5) return true;
   return false;
 }
 
@@ -901,10 +899,14 @@ function walk(name, x0, z0, x1, z1, n, deg, base) {
     const h = ((i * 2654435761) ^ (x0 * 40503) ^ (z0 * 2246822519)) >>> 0;
     const x = x0 + (x1 - x0) * t + ((h >>> 3) % 9) * 0.18 - 0.72;
     const z = z0 + (z1 - z0) * t + ((h >>> 7) % 9) * 0.18 - 0.72;
-    if (crowdBlocked(x, z)) continue;
     const kind = CROWD_KINDS[h % CROWD_KINDS.length];
     const s = base + ((h >>> 11) % 100) / 500;
     const turn = deg + ((h >>> 15) % 60) - 30;
+    if (crowdBlocked(x, z)) continue;
+    // Nobody stands on the railway. The old guard here was
+    // `x > 14.6 && z < 11.5`, which missed the station spur entirely and
+    // left a gingerbread figure on the berth track at (13.4, 9.4).
+    if (inTrainCorridor(kind, x, z, turn, s)) continue;
     out.push([kind, x, z, turn, s]);
   }
   return out;
@@ -1033,6 +1035,48 @@ const TRACK = {
   pass: 10,                       // half-width of the gap carved through the range
 };
 
+// Protected railway right-of-way. A prop is inside the corridor when its OWN
+// footprint — rotated by its placement turn and scaled — reaches within
+// TRAIN_VERGE of the running line or the station spur.
+//
+// This is measured against the prop's nearest edge rather than its centre on
+// purpose. The village was authored before the through line existed, and a
+// centre-point test admits far less than a chalet's eave or a fat fir's
+// canopy actually reach: six hand-placed props and three generated firs ended
+// up over the rails, one fir growing straight through the locomotive at
+// (16.6, 7.4). Every placement path now consults this.
+const TRAIN_HALF = 1.3;             // widest train part (locomotive cab roof)
+const TRAIN_VERGE = 0.4;            // visible clear band beside the moving train
+const TRAIN_CORRIDOR = TRAIN_HALF + TRAIN_VERGE;
+
+/**
+ * True when a prop's rotated, scaled footprint reaches into the railway
+ * right-of-way (the through line or the station spur).
+ * @param {string} name prop key into PROPS
+ * @param {number} x
+ * @param {number} z
+ * @param {number} [deg] placement turn
+ * @param {number} [s] placement scale
+ * @returns {boolean}
+ */
+function inTrainCorridor(name, x, z, deg = 0, s = 1) {
+  const boxes = PROPS[name];
+  if (!boxes) return false;
+  let hx = 0, hz = 0;
+  for (const b of boxes) {
+    hx = Math.max(hx, Math.abs(b.x) + Math.abs(b.sx) / 2);
+    hz = Math.max(hz, Math.abs(b.z) + Math.abs(b.sz) / 2);
+  }
+  const a = (deg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+  const rx = (hx * c + hz * sn) * s;
+  const rz = (hx * sn + hz * c) * s;
+  const v = TRACK.v, h = TRACK.h;
+  if (z > v.z0 && z < v.z1 && Math.abs(x - v.x) - rx < TRAIN_CORRIDOR) return true;
+  if (x > h.x0 && x < h.x1 && Math.abs(z - h.z) - rz < TRAIN_CORRIDOR) return true;
+  return false;
+}
+
 function trackBoxes() {
   const out = [];
   const v = TRACK.v, vz = (v.z0 + v.z1) / 2, vlen = v.z1 - v.z0;
@@ -1073,7 +1117,7 @@ function pondBoxes() {
 /** @type {[number, number, number][]} */
 const RIDGE = [
   [-19.6, -14.0, 1.1], [-15.0, -17.4, 1.3], [-8.4, -18.2, 1.0], [-1.6, -18.8, 1.2],
-  [5.2, -18.4, 1.05], [11.8, -17.6, 1.25], [17.6, -15.6, 1.15], [20.4, -9.4, 1.0],
+  [5.2, -18.4, 1.05], [11.8, -17.6, 1.25], [21.2, -15.6, 1.15], [20.4, -9.4, 1.0],
   [21.0, -2.0, 1.2], [-21.0, -3.6, 1.1], [-20.6, 3.2, 1.3], [19.6, 6.6, 1.05],
 ];
 
@@ -1129,8 +1173,6 @@ function grovePlacements() {
     for (let z = -22; z <= 22; z += 3) {
       const r = Math.hypot(x, z);
       if (r < 15.5 || r > 23.5) continue;
-      // Keep the railway corridor and the station approach clear.
-      if (x > 14 && z > 8) continue;
       // A deterministic pseudo-random skip keeps the edge irregular.
       const h = ((x * 73856093) ^ (z * 19349663)) >>> 0;
       if (h % 100 < 45) continue;
@@ -1140,7 +1182,14 @@ function grovePlacements() {
       // two-and-a-half times the houses, and the ring read as a wall that
       // swallowed the square instead of framing it.
       const s = 0.85 + ((h >>> 7) % 100) / 140;
-      out.push(["fir", x + ((h >>> 3) % 7) * 0.2 - 0.6, z + ((h >>> 11) % 7) * 0.2 - 0.6, 0, s]);
+      const px = x + ((h >>> 3) % 7) * 0.2 - 0.6;
+      const pz = z + ((h >>> 11) % 7) * 0.2 - 0.6;
+      // The railway right-of-way. The previous guard here was
+      // `x > 14 && z > 8`, which only cleared the station approach quadrant
+      // and left firs on the through line everywhere south of it — including
+      // one at (16.6, 7.4) standing inside the locomotive.
+      if (inTrainCorridor("fir", px, pz, 0, s)) continue;
+      out.push(["fir", px, pz, 0, s]);
     }
   }
   return out;
@@ -1318,11 +1367,37 @@ export const XMAS_ART = Object.freeze({
   }),
   pond: Object.freeze({ ...POND }),
   track: Object.freeze({ v: Object.freeze({ ...TRACK.v }), h: Object.freeze({ ...TRACK.h }) }),
+  corridor: TRAIN_CORRIDOR,
   station: stationArt(),
   fir: greatFirArt(),
   props: Object.freeze(Object.keys(PROPS).sort()),
   counts: Object.freeze(countPlan()),
 });
+
+// Props that ARE the railway, and flat ground decals that cannot obstruct it.
+// A footpath crossing the rails at grade is normal village geography; a
+// chalet eave or a fir canopy hanging over them is not.
+const RAILWAY_OWN = new Set(["sleeper", "portal", "locomotive", "tender", "carriage"]);
+const FLAT_DECAL = new Set(["pathTile", "footprints", "footprints2", "drift"]);
+
+/**
+ * Report every solid prop whose rotated, scaled footprint reaches into the
+ * railway right-of-way. Empty means the train has a clear corridor.
+ *
+ * This exists because the village was authored before the through line was
+ * added: six hand-placed props and three generated firs sat over the rails,
+ * one fir growing straight through the locomotive at (16.6, 7.4). Asserted
+ * here so a future placement pass cannot put the train back underwater.
+ * @returns {{name: string, x: number, z: number}[]}
+ */
+export function trainCorridorViolations() {
+  const out = [];
+  for (const [name, x, z, deg, s] of allPlacements()) {
+    if (RAILWAY_OWN.has(name) || FLAT_DECAL.has(name)) continue;
+    if (inTrainCorridor(name, x, z, deg || 0, s || 1)) out.push({ name, x, z });
+  }
+  return out;
+}
 
 /**
  * Sample the ground annulus and report points that no slab covers. Empty

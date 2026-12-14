@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -316,6 +316,18 @@ test("the ground plane is continuous — no holes in the world", () => {
   const gaps = groundCoverageGaps(4);
   assert.deepEqual(gaps, [],
     `${gaps.length} uncovered ground points, first: ${JSON.stringify(gaps.slice(0, 5))}`);
+});
+
+test("the railway right-of-way is clear — nothing sits on the train", () => {
+  // The village was authored before the through line existed, and a
+  // centre-point clearance test admits far less than a chalet's eave or a
+  // fat fir's canopy actually reach. Ten solid props ended up over the
+  // rails, one fir growing straight through the locomotive at (16.6, 7.4).
+  // Clearance is measured against each prop's rotated, scaled footprint.
+  const hits = trainCorridorViolations();
+  assert.deepEqual(hits, [],
+    `${hits.length} props inside the ${XMAS_ART.corridor.toFixed(2)}u right-of-way: ` +
+    hits.map((h) => `${h.name}@(${h.x.toFixed(1)},${h.z.toFixed(1)})`).join(", "));
 });
 
 test("the snow plain reaches past the visible world so no slab edge shows", () => {
