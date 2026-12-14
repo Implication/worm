@@ -1,13 +1,18 @@
-// CYBER arcology massing rig (worm#264 / epic-P leaf 1).
+// CYBER arcology landmark rig (worm#264 P1 massing / worm#265 P2 authored
+// landmark).
 //
-// "Prove monumental arcology massing at normal gameplay zoom." The MASSING
-// STUDY rendered as a scenic background landmark — a dominant stepped central
-// spire, offset lower wings + side towers, structural voids, completed versus
-// skeletal sections and two tower cranes — authored from the pure ARC_PARTS
-// contract (src/arcology.js). Separate ownership, mirroring the #182
-// landmark-site rig: its own group / materials / instanced bays, never sharing
-// state with the Arena worksite rigs (#169/#179) or the landmark-site rig
-// (#182). The accepted small Night Shift worksite stays exactly as it is.
+// "Author the approved neon arcology and unfinished crown as a full-canvas
+// background landmark." The approved P1 massing study rendered as the
+// scenic landmark — a dominant stepped central spire, offset lower wings +
+// side towers, structural voids, completed versus skeletal sections and two
+// tower cranes — now extended with the P2 deck-and-aerial family (rear
+// terrace, cap-mounted framing towers, background spire, elevated connection
+// + vehicle motif),
+// authored from the pure ARC_PARTS contract (src/arcology.js). Separate
+// ownership, mirroring the #182 landmark-site rig: its own group /
+// materials / instanced bays, never sharing state with the Arena worksite
+// rigs (#169/#179) or the landmark-site rig (#182). The accepted small
+// Night Shift worksite stays exactly as it is.
 //
 // Visibility policy (documented per the issue):
 //   * ARENA   — fixed horizon backdrop (ARC_ARENA placement; never follows the
@@ -17,10 +22,13 @@
 //     streamed-window check the story lane uses. The anchor is a RENDERER-ONLY
 //     placement: the rig never moves it, it never follows the worm or camera.
 //
-// Staging: the renderer supplies `stage` ("early" | "near-complete", default
-// "near-complete") — a presentation choice for the stills, not server state.
-// The near-complete group (stage-1 cladding) toggles with it; both poses keep
-// the crown skeletal (visibly under construction).
+// Staging: the renderer supplies `stage` ("early" | "active" |
+// "near-complete", default "near-complete") — a presentation choice for the
+// stills, not server state. Monotone growth: the active group (stage-1) and
+// the near-complete group (stage-2) toggle with the pose, and the bay pool's
+// lit count tiers with it (prefix sums over the tier-ordered faces — the
+// instance buffers are written once). Every pose keeps the crown skeletal
+// (visibly under construction).
 //
 // SCENERY ONLY: no worm interaction in either direction (no collision, sensor,
 // path, scoring, hazard, terrain or progress input). The world owns progress;
@@ -39,7 +47,8 @@ import {
 // Bay palette (parity with the ARC_MATS cyan/magenta accent tones — owner
 // palette directive 2026-12-13: steady-state lights are cyan + magenta).
 const BAY_CY = "#22d3ee", BAY_PK = "#f472b6";
-/** Bay grid pitch + lit fraction (deterministic; ~150 bays across 7 faces). */
+/** Bay grid pitch + lit fraction (deterministic; ~145 bays across 10
+ *  tier-ordered faces — 85 early / 136 active / 145 near-complete). */
 const BAY_PITCH_X = 0.9, BAY_PITCH_Y = 1.15, BAY_LIT = 0.45;
 
 /** Deterministic [0,1) rank for bay lighting (splitmix64-style mix). */
@@ -64,7 +73,8 @@ function countVisible(node) {
  * @property {{x:number,y:number,gy:number}|null} anchor sandbox world anchor
  *   cell (null in arena mode / when inactive)
  * @property {boolean} cut true when the cutaway policy wants the massing faded
- * @property {string} stage "early" | "near-complete" (default near-complete)
+ * @property {string} stage "early" | "active" | "near-complete" (default
+ *   near-complete; unknown values fall back)
  */
 
 /**
@@ -105,7 +115,7 @@ export function createArcologyRig(THREE, ctx) {
   // ---- State -------------------------------------------------------------
   let built = false;        // art constructed from ARC_PARTS (lazy)
   let wasActive = false;
-  let parts = null;         // { near: Group, bays: InstancedMesh }
+  let parts = null;         // { active: Group, near: Group, bays: InstancedMesh, tierPrefix: number[] }
   let lastAnchor = null;    // {mode, x, y, gy} the group is currently placed at
   let lastStage = null;
   let ghost = 0;            // eased cutaway fade [0,1]
@@ -117,6 +127,7 @@ export function createArcologyRig(THREE, ctx) {
     // yBase is the part's BOTTOM face; the unit box centres at +sy/2.
     mesh.position.set(p.x, p.yBase + p.sy / 2, p.z);
     if (p.rz) mesh.rotation.z = p.rz;
+    if (p.ry) mesh.rotation.y = p.ry;   // P2 faceted corner panels
     mesh.name = p.id;
     parent.add(mesh);
     return mesh;
@@ -125,25 +136,34 @@ export function createArcologyRig(THREE, ctx) {
   /** One-time construction of every massing mesh + the instanced bay pool. */
   function buildArt() {
     const P = {};
-    // Stage-1 (near-complete) cladding lives in its own toggleable group.
+    // Staged additions live in their own toggleable groups (monotone growth:
+    // each pose is a strict superset of the previous one).
+    P.active = new THREE.Group();
+    P.active.name = "arcology-active";
+    group.add(P.active);
     P.near = new THREE.Group();
     P.near.name = "arcology-near";
     group.add(P.near);
     for (const p of ARC_PARTS) {
-      addMesh(p.stage === 1 ? P.near : group, matBy[p.mat], p);
+      const parent = p.stage === 0 ? group : p.stage === 1 ? P.active : P.near;
+      addMesh(parent, matBy[p.mat], p);
     }
 
     // Occupied bays: deterministic instanced sampling of the authored faces.
     // The contract faces are z-oriented (bands run along x); column pitch 0.9
     // keeps bays clear of the 0.45-wide neon band strips by construction (bands
     // sit between columns); lighting is a seeded rank, never a system RNG.
-    // Capacity ARC_BAY_MAX is a safety net (~150 land).
+    // Capacity ARC_BAY_MAX is a safety net (~145 land). Faces are TIER-ORDERED
+    // (contract), so tierPrefix[t] = the lit count once every face up to tier
+    // t is filled — the per-pose stage only moves InstancedMesh.count, the
+    // buffers are written exactly once.
     P.bays = new THREE.InstancedMesh(box, matBay, ARC_BAY_MAX);
     P.bays.name = "arcology-bays";
     P.bays.frustumCulled = false;
     group.add(P.bays);
     const seed = game.seed | 0;
     let n = 0;
+    const tierPrefix = [];
     for (const f of ARC_BAY_FACES) {
       if (n >= ARC_BAY_MAX) break;
       const sgn = f.face === "+z" ? 1 : -1;
@@ -166,10 +186,23 @@ export function createArcologyRig(THREE, ctx) {
           n++;
         }
       }
+      tierPrefix[f.tier ?? 0] = n;   // prefix over the tier-ordered faces
     }
     if (P.bays.instanceColor) P.bays.instanceColor.needsUpdate = true;
     P.bays.count = n;
+    P.tierPrefix = tierPrefix;
     parts = P;
+  }
+
+  /** Lit bay count for a pose tier (faces are tier-ordered; a tier with no
+   *  faces of its own inherits the highest prefix at or below it). */
+  function bayCountFor(tierIdx) {
+    const tp = parts ? parts.tierPrefix : null;
+    if (!tp) return 0;
+    for (let t = tierIdx; t >= 0; t--) {
+      if (Number.isFinite(tp[t])) return tp[t];
+    }
+    return 0;
   }
 
   /** Place the group for the current mode/anchor (arena fixed vs sandbox). */
@@ -186,7 +219,12 @@ export function createArcologyRig(THREE, ctx) {
   }
 
   function applyStage(stage) {
-    if (parts) parts.near.visible = stage === "near-complete";
+    if (parts) {
+      const idx = ARC_STAGES.indexOf(stage);
+      parts.active.visible = idx >= 1;
+      parts.near.visible = idx >= 2;
+      parts.bays.count = bayCountFor(idx);
+    }
     lastStage = stage;
   }
 
@@ -196,7 +234,8 @@ export function createArcologyRig(THREE, ctx) {
   // Emissive accents (bands, seams, bays, beacon) stay lit — only the solid
   // structure fades.
   function structuralMats() {
-    return [matBy.podium, matBy.navy, matBy.navy2, matBy.darker, matBy.steel, matBy.steel2];
+    return [matBy.podium, matBy.navy, matBy.navy2, matBy.darker, matBy.steel,
+      matBy.steel2, matBy.brass, matBy.teal];
   }
   function applyGhost(g) {
     const op = 1 - 0.78 * g;   // full cut -> 0.22 opacity
@@ -213,7 +252,7 @@ export function createArcologyRig(THREE, ctx) {
     if (!wasActive) return;
     wasActive = false;
     group.visible = false;
-    if (parts) parts.near.visible = false;
+    if (parts) { parts.active.visible = false; parts.near.visible = false; }
     if (ghost !== 0) { ghost = 0; ghostApplied = -1; applyGhost(0); }
   }
 

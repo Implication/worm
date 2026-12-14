@@ -1654,7 +1654,8 @@ import { createStoryFollow } from './story-follow.js';
         // Test-only stage seam (headless stills); the product default is
         // near-complete. Unknown values fall back to the default.
         const seam = typeof window !== "undefined" ? window.__arcologyStage : null;
-        arcologyState.stage = seam === "early" || seam === "near-complete" ? seam : "near-complete";
+        arcologyState.stage = seam === "early" || seam === "active" || seam === "near-complete"
+          ? seam : "near-complete";
         if (game.env.theme !== "CYBER" || !isCyberArcologyArch(game.arch)) return arcologyState;
         if (game.sandbox) {
           const anch = arcologyAnchorFor();
