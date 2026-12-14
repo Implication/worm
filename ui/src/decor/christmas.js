@@ -19,6 +19,13 @@
 // playfield surface the village is built on sits at y=0.
 const G = 0;
 
+// Great-fir cap: the plain template tips out at 3.52 (snow cap on the last
+// tier) and the star sits on that tip. The fir anchor's `h`/`starY` read
+// these, so the geometry and the M2/M3 contract cannot drift apart.
+const FIR_TIP = 3.52;
+const FIR_STAR_BASE = FIR_TIP - 0.02;
+const FIR_STAR_TOP = FIR_STAR_BASE + 0.5;
+
 // Palette: deep evergreen night, hearth amber, mulled-wine crimson, soft cream
 // snow, frosted spruce, timber cedar, warm key light.
 const SNOW = "#f1f5f9";        // soft cream snow
@@ -141,8 +148,45 @@ function awning() {
   return out;
 }
 
+// The decorated great fir: the same tree plus warm golden lights and a star
+// cap. Its own template rather than a scale test on `fir`, so the slope firs
+// stay bare and cheap and the ornament count is explicit. The glow boxes here
+// are what the `star`/lights anchor flags point at, and what M2's twinkle rig
+// and M3's kit hang off.
+function firLights() {
+  // Baubles set into the three visible foliage tiers, evenly spaced and
+  // angularly staggered so the pattern reads as a garland, not noise.
+  const tiers = [
+    { y: 1.05, r: 0.98, n: 8 },   // lower tier, half-width 1.05
+    { y: 1.95, r: 0.74, n: 6 },   // mid tier, half-width 0.8
+    { y: 2.62, r: 0.53, n: 5 },   // upper tier, half-width 0.575
+  ];
+  const out = [];
+  tiers.forEach((t, ti) => {
+    for (let i = 0; i < t.n; i++) {
+      const a = (i / t.n) * Math.PI * 2 + ti * 0.4;
+      const c = i % 2 ? GOLD : AMBER;
+      out.push(B(Math.cos(a) * t.r, G + t.y - 0.09, Math.sin(a) * t.r, 0.18, 0.18, 0.18, c, "g"));
+    }
+  });
+  return out;
+}
+
+// Star cap: a bright cube crossed by two bars so it reads as a star rather
+// than one more ornament even at distance.
+function firStar() {
+  return [
+    B(0, G + FIR_STAR_BASE, 0, 0.5, 0.5, 0.5, GOLD, "g"),
+    B(0, G + FIR_STAR_BASE + 0.17, 0, 0.92, 0.16, 0.16, GOLD, "g"),
+    B(0, G + FIR_STAR_BASE + 0.17, 0, 0.16, 0.16, 0.92, GOLD, "g"),
+  ];
+}
+
 // Small props, merged into PROPS so the table above stays readable.
+const FIR_LIGHTS = firLights();
+const FIR_STAR = firStar();
 Object.assign(PROPS, {
+  firGreat: [...PROPS.fir, ...FIR_LIGHTS, ...FIR_STAR],
   // Wrapped present, ~0.75 units tall: box, lid, two ribbon runs.
   giftRed: gift(CRIMSON, GOLD),
   giftGreen: gift(PINE_GREEN, CREAM),
@@ -190,19 +234,30 @@ function gift(body, ribbon) {
   ];
 }
 
+// Station contract: the numbers M2's train rig berths against. Named once and
+// read by both the template below and the anchors, so the platform edge the
+// train lines up with is the edge that is actually drawn.
+const STATION = {
+  deckY: 0.5,      // platform deck top — the train floor lines up here
+  canopyY: 2.5,    // canopy underside, the door-clearance height
+  signY: 2.62,     // top of the lit sign face
+  signZ: -2.05,    // sign face, on the track side of the platform
+  berthZ: -2.1,    // platform edge nearest the track bed (half the 4.2 deck)
+};
+
 // Station: platform, canopy, lit sign board, a crate left on the platform.
 // Authored with the platform edge facing -z (toward the track).
 PROPS.station = [
-  B(0, G, 0, 3.6, 0.5, 4.2, STONE),
+  B(0, G, 0, 3.6, STATION.deckY, 4.2, STONE),
   B(0, G + 0.5, -2.15, 3.6, 0.14, 0.24, SNOW),
   B(-1.2, G + 0.5, 0.6, 0.18, 2.0, 0.18, TIMBER),
   B(1.2, G + 0.5, 0.6, 0.18, 2.0, 0.18, TIMBER),
   B(-1.2, G + 0.5, -1.4, 0.18, 2.0, 0.18, TIMBER),
   B(1.2, G + 0.5, -1.4, 0.18, 2.0, 0.18, TIMBER),
-  B(0, G + 2.5, -0.4, 4.2, 0.34, 3.6, TIMBER_D),
+  B(0, G + STATION.canopyY, -0.4, 4.2, 0.34, 3.6, TIMBER_D),
   B(0, G + 2.82, -0.4, 3.9, 0.16, 3.3, SNOW),
   B(0, G + 2.2, -1.95, 2.6, 0.5, 0.16, CRIMSON),
-  B(0, G + 2.28, -2.05, 2.2, 0.34, 0.08, GOLD, "g"),
+  B(0, G + 2.28, STATION.signZ, 2.2, 0.34, 0.08, GOLD, "g"),
   B(0, G + 0.62, 1.2, 1.6, 0.12, 0.5, TIMBER_L),
   B(-1.35, G + 0.5, -1.0, 0.9, 0.9, 0.9, TIMBER),
   B(-1.35, G + 1.35, -1.0, 0.7, 0.14, 0.7, SNOW),
@@ -224,7 +279,7 @@ const PLAN = [
   ["chalet", -7.2, -14.8, 0, 0.9],
   ["chalet", 7.2, -14.8, 0, 0.9],
   ["chalet", 13.6, -13.0, 0, 1.0],
-  ["fir", 0, -12.4, 0, 2.3],
+  ["firGreat", 0, -12.4, 0, 2.3],
   ["fir", -4.0, -11.6, 0, 1.1],
   ["fir", 4.0, -11.6, 0, 1.1],
   ["fir", -10.6, -10.4, 0, 1.25],
@@ -368,11 +423,55 @@ function countPlan() {
   return c;
 }
 
+// World position of a prop-local (dx, dz) under the same yaw transform
+// `emit` uses, so anchor bearings stay correct if the plan ever rotates a
+// prop. Returns absolute world x/z, not the raw offset.
+function place(px, pz, dx, dz, deg) {
+  const ry = (deg * Math.PI) / 180, cos = Math.cos(ry), sin = Math.sin(ry);
+  return [px + dx * cos + dz * sin, pz - dx * sin + dz * cos];
+}
+
+// The station entry is part of the art contract: M2's train rig derives its
+// berth from it, so a plan that lost the station must fail loudly, not
+// silently hand M2 a zero-length seam.
+const STATION_PLAN = PLAN.find(([n]) => n === "station");
+if (!STATION_PLAN) throw new Error("christmas: PLAN must place the station (M2 berths on it)");
+
+function stationArt() {
+  const [, sx, sz, deg, s] = STATION_PLAN;
+  const [berthX, berthZ] = place(sx, sz, 0, STATION.berthZ * s, deg);
+  const [signX, signZ] = place(sx, sz, 0, STATION.signZ * s, deg);
+  return Object.freeze({
+    x: sx, z: sz, deg, scale: s,
+    deckY: G + STATION.deckY * s,
+    canopyY: G + STATION.canopyY * s,
+    signX, signY: G + STATION.signY * s, signZ,
+    berthX, berthZ,
+  });
+}
+
+// The decorated great fir is contract art too: M2's twinkle rig and M3's kit
+// need its position and star height without re-reading the PLAN table.
+const GREAT_FIR_PLAN = PLAN.find(([n]) => n === "firGreat");
+if (!GREAT_FIR_PLAN) throw new Error("christmas: PLAN must place the decorated great fir");
+
+function greatFirArt() {
+  const [, x, z, deg, s] = GREAT_FIR_PLAN;
+  return Object.freeze({
+    x, z, deg, scale: s,
+    height: FIR_STAR_TOP * s, tip: FIR_TIP * s,
+    starY: G + (FIR_STAR_BASE + 0.25) * s,
+    lights: FIR_LIGHTS.length, star: FIR_STAR.length,
+  });
+}
+
 export const XMAS_ART = Object.freeze({
   ground: G,
   reach: APRON_REACH,
   pond: Object.freeze({ ...POND }),
   track: Object.freeze({ v: Object.freeze({ ...TRACK.v }), h: Object.freeze({ ...TRACK.h }) }),
+  station: stationArt(),
+  fir: greatFirArt(),
   props: Object.freeze(Object.keys(PROPS).sort()),
   counts: Object.freeze(countPlan()),
 });
@@ -487,8 +586,14 @@ function writeAnchors(ctx) {
   });
 
   for (const [name, x, z, deg, s] of PLAN) {
-    if (name === "fir" && s >= 2) {
-      put(a.firs, { x, z, gy: G, h: 3.52 * s, crownY: G + 3.1 * s, star: 1 });
+    if (name === "firGreat") {
+      // The decorated tree: `star`/`lights` are counts of real glow geometry,
+      // not flags hoping something gets drawn. M2's twinkle rig and M3's kit
+      // address the star by starY, the garland by the tier lights.
+      put(a.firs, {
+        x, z, gy: G, h: FIR_STAR_TOP * s, crownY: G + 3.1 * s,
+        star: 1, starY: G + (FIR_STAR_BASE + 0.25) * s, lights: FIR_LIGHTS.length,
+      });
     } else if (name === "lantern") {
       put(a.lanterns, {
         x, z, gy: G, capY: G + 2.56 * s, flameY: G + 2.08 * s, phase: phase(x, z),
@@ -504,6 +609,19 @@ function writeAnchors(ctx) {
       });
     } else if (name === "snowman") {
       put(a.snowmen, { x, z, gy: G, h: 2.42 * s, headY: G + 1.79 * s });
+    } else if (name === "station") {
+      // M2's train rig: berthX/berthZ is the platform edge the train pulls up
+      // against, deckY the floor height it levels to, canopyY the clearance it
+      // stops under. signX/signZ is where the lit board faces the platform.
+      const [signX, signZ] = place(x, z, 0, STATION.signZ * s, deg);
+      const [berthX, berthZ] = place(x, z, 0, STATION.berthZ * s, deg);
+      put(a.station, {
+        x, z, gy: G,
+        deckY: G + STATION.deckY * s,
+        canopyY: G + STATION.canopyY * s,
+        signX, signY: G + STATION.signY * s, signZ,
+        berthX, berthZ, facing: deg,
+      });
     }
   }
 }

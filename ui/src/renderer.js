@@ -421,11 +421,14 @@ import { createStoryFollow } from './story-follow.js';
         return {
           ponds: xmasSlots(4, { w: 0, d: 0 }),                          // skating pond ice
           tracks: xmasSlots(4, { axis: 0, from: 0, to: 0 }),            // steam-train runs
-          firs: xmasSlots(4, { h: 0, crownY: 0, star: 0 }),             // decorated great fir
+          firs: xmasSlots(4, { h: 0, crownY: 0, star: 0, starY: 0, lights: 0 }),  // decorated great fir
           lanterns: xmasSlots(32, { capY: 0, flameY: 0, phase: 0 }),    // lantern walk
           stalls: xmasSlots(8, { facing: 0, awningY: 0, phase: 0 }),    // market stalls
           chalets: xmasSlots(8, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0 }),
           snowmen: xmasSlots(4, { h: 0, headY: 0 }),
+          station: xmasSlots(2, {                                       // the M2 train berth
+            deckY: 0, canopyY: 0, signX: 0, signY: 0, signZ: 0, berthX: 0, berthZ: 0, facing: 0,
+          }),
         };
       }
       const arenaChristmasAnchors = makeChristmasAnchors();
