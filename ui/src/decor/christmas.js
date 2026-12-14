@@ -2038,6 +2038,25 @@ const BUILDING_SEARCH_RADIUS = 26.0;
 // ridge backdrop growing straight through village houses.
 const TREE_KINDS = new Set(["fir", "firFar"]);
 
+// Gap wanted between a tree's canopy edge and the house's visual edge.
+const TREE_HOUSE_GAP = 0.5;
+
+/**
+ * Required distance from a tree's CENTRE to a building's footprint rect so the
+ * rendered canopy clears the rendered roof silhouette. The old check used a flat
+ * BUILDING_CLEARANCE from the tree's centre, which ignored both the tree's own
+ * canopy radius and the roof overhang, so big firs visually grew straight
+ * through houses while still "passing" clearance.
+ * @param {string} name prop name
+ * @param {number} s prop scale
+ * @returns {number} required centre-to-footprint distance
+ */
+function treeClearance(name, s) {
+  const h = propHalf(name);
+  const canopy = h ? Math.max(h.hx, h.hz) * (s || 1) : 0.6;
+  return canopy + ROOF_OVERHANG + TREE_HOUSE_GAP;
+}
+
 function distToBuilding(x, z, b) {
   const r = -((b.deg || 0) * Math.PI) / 180;
   const dx = x - b.x;
@@ -2068,7 +2087,7 @@ function applyBuildingClearance(placements, buildings) {
   if (placements.__cleared) return placements;
   // One sweep is not enough: moving a fir can vacate a spot another one needs,
   // and a blocked fir may become movable once its neighbour shifts.
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < 8; pass++) {
     if (clearOnce(placements, buildings) === 0) break;
   }
   Object.defineProperty(placements, '__cleared', { value: true, enumerable: false });
@@ -2085,10 +2104,11 @@ function clearOnce(placements, buildings) {
   for (let i = 0; i < placements.length; i++) {
     const [name, x, z, deg, s] = placements[i];
     if (!TREE_KINDS.has(name)) continue;
+    const need = treeClearance(name, s);
     let worst = null;
     for (const b of buildings) {
       const d = distToBuilding(x, z, b);
-      if (d >= BUILDING_CLEARANCE) continue;
+      if (d >= need) continue;
       if (!worst || d < worst.d) worst = { b, d };
     }
     if (!worst) continue;
@@ -2120,7 +2140,7 @@ function clearOnce(placements, buildings) {
       for (const angle of angles) {
         const ax = Math.cos(angle);
         const az = Math.sin(angle);
-        for (let r = BUILDING_CLEARANCE + BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
+        for (let r = need + BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
           const nx = anchor.x + ax * r;
           const nz = anchor.z + az * r;
           const key = `${name}|${nx}|${nz}`;
@@ -2133,7 +2153,7 @@ function clearOnce(placements, buildings) {
           let clearsAll = true;
           for (const other of buildings) {
             const d = distToBuilding(nx, nz, other);
-            if (d < BUILDING_CLEARANCE) { clearsAll = false; break; }
+            if (d < need) { clearsAll = false; break; }
           }
           if (!clearsAll) continue;
           placed = { x: nx, z: nz };
@@ -2151,10 +2171,11 @@ function clearOnce(placements, buildings) {
     }
   }
   let still = 0;
-  for (const [name, x, z] of placements) {
+  for (const [name, x, z, deg, s] of placements) {
     if (!TREE_KINDS.has(name)) continue;
+    const need = treeClearance(name, s);
     for (const b of buildings) {
-      if (distToBuilding(x, z, b) < BUILDING_CLEARANCE) { still++; break; }
+      if (distToBuilding(x, z, b) < need) { still++; break; }
     }
   }
   return still;
