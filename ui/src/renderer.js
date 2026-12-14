@@ -25,6 +25,7 @@ import { createVoxelDebrisRig } from './rigs/voxel-debris.js';
 import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
+import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
 import { createCameraShake, SHAKE } from './camera-shake.js';
@@ -4378,6 +4379,13 @@ import { createStoryFollow } from './story-follow.js';
         anchors: volcanoAnchors, arenaAnchors: arenaVolcanoAnchors,
       });
       const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
+      // worm#188 (J4): GARDEN lantern-walk sequence — a bough grows in tapered
+      // sections and a keeper carries one warm light up the finished walk to
+      // the shrine. Driven ONLY by the confirmed landmark pose through the
+      // read-only lane; self-gating (theme + arena + pose); thin binding that
+      // mirrors the CYBER works rig (worm#179).
+      const gardenWorksRig = createGardenWorksRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
       // mood color grading + horror FX hooks, built on three core classes only
       // (no addons — three is CDN-loaded, no import map). Falls back to a
@@ -5235,6 +5243,7 @@ import { createStoryFollow } from './story-follow.js';
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
+        gardenWorksRig.update(dt, ts);   // worm#188: GARDEN lantern-walk sequence (self-gating)
         cyberRig.update(dt, ts);
         cyberWorksRig.update(dt, ts);   // worm#179: worksite sequence (self-gating)
         cyberSiteRig.update(dt, ts, siteFrameState());   // worm#182: Sandbox landmark site (self-gating)
@@ -5575,7 +5584,7 @@ import { createStoryFollow } from './story-follow.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();
@@ -5858,6 +5867,9 @@ import { createStoryFollow } from './story-follow.js';
         arcologyAnchor: () => arcologyAnchorFor(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
+        // worm#188 (J4) GARDEN lantern-walk probe: rig lifecycle + the
+        // confirmed-pose digest it renders (null seq before first hydration).
+        gardenWorksDebug: () => gardenWorksRig.debug(),
         volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({
