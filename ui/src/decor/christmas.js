@@ -1643,7 +1643,6 @@ function allPlacements() {
   if (placementCache) return placementCache;
   placementCache = PLAN.concat(
     FILL,
-    TRAIN,
     rangePlacements(),
     crowdPlacements(),
     grovePlacements(),
@@ -1927,7 +1926,7 @@ export function residentRoster() {
   };
 }
 
-export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments };
+export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments, TRAIN };
 
 /**
  * Report every solid prop whose rotated, scaled footprint reaches into the

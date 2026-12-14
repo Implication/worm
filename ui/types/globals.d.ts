@@ -14,6 +14,7 @@ interface Window {
   __hurricaneDebug?: () => any;
   __hurricanePlace?: (i: number, x: number, z: number) => boolean;
   __xmasFolkDebug?: () => any;
+  __xmasTrainDebug?: () => any;
   __worldFeed?: () => any;
   __tunerState?: () => any;
   __tunerToggle?: () => Promise<boolean>;

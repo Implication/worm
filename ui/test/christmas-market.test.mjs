@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, TRAIN } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -255,9 +255,20 @@ test("art contract exports the station berth M2's train rig needs", () => {
 
 test("every authored prop is actually placed", () => {
   const placed = new Set(Object.keys(XMAS_ART.counts));
+  // The train consist is drawn by the running-train rig
+  // (src/rigs/christmas-train.js), not by the placement tables, so it is
+  // deliberately absent from the static counts. Assert the rig owns exactly
+  // the authored units and nothing else has slipped in there.
+  const rigOwned = ["carriage", "locomotive", "tender"];
   for (const prop of XMAS_ART.props) {
+    if (rigOwned.includes(prop)) continue;
     assert.ok(placed.has(prop), `${prop} is authored but never placed`);
   }
+  assert.deepEqual(
+    [...new Set(TRAIN.map(([k]) => k))].sort(),
+    rigOwned,
+    "the rig-owned consist is exactly the authored train units",
+  );
   assert.equal(XMAS_ART.counts.chalet, 4);
   assert.equal(XMAS_ART.counts.stall, 3);
   assert.equal(XMAS_ART.counts.lantern, 6);

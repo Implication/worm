@@ -19,6 +19,7 @@ import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from '
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createChristmasFolk } from './rigs/christmas-folk.js';
+import { createChristmasTrain } from './rigs/christmas-train.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
@@ -4371,6 +4372,13 @@ import { createStoryFollow } from './story-follow.js';
       // Constructed once; self-gates to CHRISTMAS the same way fireworks
       // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
       const xmasFolk = createChristmasFolk(THREE, { box, scene, game, tmpColor });
+      // issue #250: the through train runs instead of standing parked. The
+      // consist is no longer emitted by the placement tables — this rig owns
+      // it, so there is no static copy left ghosting the track behind it.
+      const xmasTrain = createChristmasTrain(THREE, {
+        box, scene, game,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+      });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
@@ -4423,6 +4431,7 @@ import { createStoryFollow } from './story-follow.js';
       window.__hurricaneDebug = () => hurricane.debug();
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       window.__xmasFolkDebug = () => xmasFolk.debug();
+      window.__xmasTrainDebug = () => xmasTrain.debug();
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem(storageKey("worm-clouds")) !== "0"); } catch (e) { /* private mode */ }
@@ -5268,6 +5277,7 @@ import { createStoryFollow } from './story-follow.js';
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
         xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
+        xmasTrain.update(dt, ts);  // issue #250: the through train runs (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
