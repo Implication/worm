@@ -101,6 +101,14 @@ interface Window {
   // sync (returns the sync promise).
   __serverWorld?: () => any;
   __serverWorldSync?: () => any;
+  // worm#274 force seam: debug hooks that trigger a server-owned world action
+  // (a weather front, or the landmark's next visible change) via
+  // POST /api/world/:theme/force, then re-poll. Resolve with the forced
+  // summary + the new landmark state, or an error envelope; fail-open when
+  // the server is unreachable. The server owns durable facts — these never
+  // fabricate progress client-side.
+  __forceWorldFront?: (weather: string) => Promise<{ ok: boolean, forced?: string | null, landmark?: any, reason?: string, status?: number, error?: string }>;
+  __forceLandmarkEvent?: () => Promise<{ ok: boolean, forced?: string | null, landmark?: any, reason?: string, status?: number, error?: string }>;
   // worm#68: Timeline Scrubber + spectator free-roam. These are objects with
   // methods (seek/enter/exit/replay; hop/toggle/state) for the headless e2e.
   __scrubber?: any;

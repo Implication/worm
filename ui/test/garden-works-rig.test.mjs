@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { GROWTH_ART, KEEPER_ROUTE, CHOCHIN_HOOK } from "../src/rigs/garden-works.js";
+import { GROWTH_ART, KEEPER_ROUTE, CHOCHIN_HOOK, STORM_ART, BAY_ANCHORS } from "../src/rigs/garden-works.js";
 import { CEDAR_ART } from "../src/decor/garden-cedar.js";
 import { WORKS_ART } from "../src/decor/garden-works.js";
 import { flattenGardenPlan } from "../src/garden-sequence.js";
@@ -28,6 +28,12 @@ for (const inst of WORKS_ART.installations) {
 const growthBoxes = [];
 for (const sec of GROWTH_ART.sections) {
   for (const b of sec.boxes) growthBoxes.push({ ...b, where: `growth:${sec.name}` });
+}
+// worm#190 (J5): the storm-and-repair LOCAL cedar surfaces. Same frozen-art
+// universe as the growth — they must touch, never pierce, the J1 cedar / J2 works.
+const stormSurfaces = [];
+for (const kind of ["beads", "snowCaps", "petals", "amberPools"]) {
+  for (const b of STORM_ART[kind]) stormSurfaces.push({ ...b, where: `storm:${kind}` });
 }
 
 /** Strict AABB intersection — face contact (equal edges) is NOT overlap. */
@@ -272,5 +278,89 @@ test("build plan: every installation seats after its predecessor", () => {
       firstIdx.get(inst.id) > lastIdx.get(pred),
       `${inst.id} seats before its predecessor ${pred} finishes`,
     );
+  }
+});
+
+// ============================================================================
+// worm#190 (J5): storm-and-repair geometry linters.
+// The LOCAL cedar responses are bounded surfaces that must TOUCH the frozen
+// art, never pierce it (the issue: "Do not duplicate global rain or rebuild
+// the canopy every frame"). The SERVER-layer splice anchors must seat on REAL
+// wood so the SAME branch and sockets read before and after.
+// ============================================================================
+
+// ---- 13. storm surfaces never pierce the frozen cedar ------------------------
+test("storm cedar surfaces do not pierce any cedar box", () => {
+  for (const s of stormSurfaces) {
+    for (const c of allCedarBoxes) {
+      assert.ok(!overlaps(s, c), `${s.where} pierces ${c.where}`);
+    }
+  }
+});
+
+// ---- 14. storm surfaces never pierce the frozen J2 works ---------------------
+test("storm cedar surfaces do not pierce any J2 works box", () => {
+  for (const s of stormSurfaces) {
+    for (const w of allWorksBoxes) {
+      assert.ok(!overlaps(s, w), `${s.where} pierces ${w.where}`);
+    }
+  }
+});
+
+// ---- 15. every bay anchor seats on a REAL top surface ------------------------
+// The durable lashed splice + arriving role anchor to the confirmed scar bay.
+// Each anchor must be a verified support surface of the frozen J1/J2 art — the
+// splice ALWAYS seats on real wood (same branch, same sockets, before/after).
+test("bay anchors seat on real frozen-art top surfaces", () => {
+  const TOL = 0.02;
+  for (const [bay, a] of Object.entries(BAY_ANCHORS)) {
+    let seated = null;
+    for (const b of [...allWorksBoxes, ...allCedarBoxes]) {
+      const top = b.yBase + b.sy;
+      if (
+        Math.abs(top - a.y) <= TOL &&
+        a.x >= b.x - b.sx / 2 - TOL && a.x <= b.x + b.sx / 2 + TOL &&
+        a.z >= b.z - b.sz / 2 - TOL && a.z <= b.z + b.sz / 2 + TOL
+      ) { seated = b; break; }
+    }
+    assert.ok(seated, `bay anchor ${bay} (${a.x}, ${a.y}, ${a.z}) does not seat on any frozen top surface`);
+  }
+  // The fallback bay (unknown scar bay) must be the crossing span — real wood.
+  assert.ok(BAY_ANCHORS.PLANK_CROSSING, "PLANK_CROSSING fallback anchor exists");
+});
+
+// ---- 16. snow caps + petals CONTACT their support (sit, never float) ---------
+test("snow caps sit on a spray top and petals rest on the rope top", () => {
+  const TOL = 0.02;
+  const contact = (s) => {
+    for (const b of [...allWorksBoxes, ...allCedarBoxes]) {
+      const top = b.yBase + b.sy;
+      if (
+        Math.abs(top - s.yBase) <= TOL &&
+        s.x >= b.x - b.sx / 2 - TOL && s.x <= b.x + b.sx / 2 + TOL &&
+        s.z >= b.z - b.sz / 2 - TOL && s.z <= b.z + b.sz / 2 + TOL
+      ) return true;
+    }
+    return false;
+  };
+  for (const s of STORM_ART.snowCaps) assert.ok(contact(s), `snowCap (${s.x}, ${s.yBase}, ${s.z}) floats — no spray top beneath`);
+  for (const s of STORM_ART.petals) assert.ok(contact(s), `petal (${s.x}, ${s.yBase}, ${s.z}) floats — no rope top beneath`);
+});
+
+// ---- 17. STORM_ART shape pins the rig slot map (regression guard) ------------
+// The rig writes fixed slots: beads 0..4, snow 5..8, petals 9..13, splice
+// 14..16, arrival 17..19 (20 stormLocal) + amber pools ride glow 9..12 (13).
+// Changing a surface count without the slot map would mis-index the batches.
+test("STORM_ART surface counts pin the rig slot map", () => {
+  assert.equal(STORM_ART.beads.length, 5, "bead count (stormLocal slots 0..4)");
+  assert.equal(STORM_ART.snowCaps.length, 4, "snow cap count (slots 5..8)");
+  assert.equal(STORM_ART.petals.length, 5, "petal count (slots 9..13)");
+  assert.equal(STORM_ART.amberPools.length, 4, "amber pool count (glow slots 9..12)");
+  for (const kind of ["beads", "snowCaps", "petals", "amberPools"]) {
+    assert.ok(Object.isFrozen(STORM_ART[kind]), `${kind} must be frozen`);
+    for (const b of STORM_ART[kind]) {
+      assert.ok(b.sx > 0 && b.sy > 0 && b.sz > 0, `${kind} surface must have positive size`);
+      assert.ok(typeof b.c === "string" && b.c.length > 0, `${kind} surface needs a palette color`);
+    }
   }
 });

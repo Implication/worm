@@ -2162,11 +2162,22 @@ impl World {
             landmark::front_signal_of(&f.weather, f.starts_at)
         });
         let after = landmark::advance(&before, &profile, elapsed, front);
+        self.commit_landmark_advance(before, after);
+    }
 
-        // Work opportunity: a real project transition — the reducer bumped
-        // a revision this tick (last_change ids are deterministic and
-        // monotonic, so a reloaded world sees the persisted id and never
-        // re-records the same transition).
+    /// Commit a landmark advance and record the bounded work outcome for a
+    /// real project transition (worm#176): a revision bump in the reducer's
+    /// delta (last_change ids are deterministic and monotonic, so a reloaded
+    /// world sees the persisted id and never re-records the same transition).
+    /// Shared by the tick path ([`World::step_living_landmark`]) and the
+    /// worm#274 force seam ([`World::force_next_landmark_event`]) so both
+    /// record outcomes identically. Returns the transition change, if one
+    /// landed.
+    fn commit_landmark_advance(
+        &mut self,
+        before: landmark::LandmarkState,
+        after: landmark::LandmarkState,
+    ) -> Option<landmark::Change> {
         let transition = match (&before.last_change, &after.last_change) {
             (b, a) if b.as_ref().map(|c| &c.id) != a.as_ref().map(|c| &c.id) => a.clone(),
             _ => None,
@@ -2189,9 +2200,74 @@ impl World {
         // the landmark itself, so the outcome must ride the state that is
         // actually being kept (the rotation and cycle gates live on the
         // living world alongside it).
-        if let (Some(change), Some(trigger)) = (transition, trigger) {
-            self.record_landmark_outcome(trigger, &change);
+        if let Some(trigger) = trigger {
+            if let Some(change) = transition.as_ref() {
+                self.record_landmark_outcome(trigger, change);
+            }
         }
+        transition
+    }
+
+    /// worm#274: force a weather front right now (debug/harness seam). This
+    /// bypasses the calm window and the director's RNG draw — the front is
+    /// placed at the current director clock with the natural maximum duration
+    /// ([`FRONT_MAX_TICKS`]), replacing any active front. The peak-front onset
+    /// chip cluster is intentionally NOT applied here: this seam demonstrates
+    /// the landmark weather effects and the ambient coat lane (both driven by
+    /// `director.front` on subsequent ticks), not the director's autonomous
+    /// onset burst. Returns `Err` for weather outside the [`FRONT_WEATHER`]
+    /// pool.
+    pub fn force_front(&mut self, weather: &str) -> Result<Front, String> {
+        if !FRONT_WEATHER.contains(&weather) {
+            return Err(format!("unknown front weather '{weather}'"));
+        }
+        let clock = self.living.director.clock;
+        let front = Front {
+            weather: weather.to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: clock,
+            ends_at: clock + FRONT_MAX_TICKS,
+        };
+        self.living.director.front = Some(front.clone());
+        // Chronicle + history mirror the autonomous path (exec_front) so the
+        // spectator feed and director history stay honest about the front.
+        let mut row = self.feed_row("WORLD_FRONT", 0, 0);
+        row.weather = Some(weather.to_string());
+        self.push_feed(row);
+        self.living.director.history.push(Proposal {
+            lane: "WEATHER_FRONT".to_string(),
+            t: clock,
+            sx: None,
+            sy: None,
+            bp: None,
+            weather: Some(weather.to_string()),
+            district: None,
+        });
+        self.trim_history();
+        Ok(front)
+    }
+
+    /// worm#274: force the landmark's next visible change right now
+    /// (debug/harness seam). Advances ONLY the landmark clock by the exact
+    /// milliseconds until the next revision-bumping transition (stage
+    /// completion, repair, or renewal) via [`landmark::ms_to_next_change`] and
+    /// the chunk-invariant reducer — the result is identical to stepping the
+    /// world there in ticks, but it never touches the wall clock or the worm
+    /// simulation. The real outcome is recorded through the same
+    /// rotation/shelter gates as the tick path. Returns the change that landed,
+    /// or `None` if the theme has no landmark (or nothing advanced).
+    pub fn force_next_landmark_event(&mut self) -> Option<landmark::Change> {
+        let profile = landmark::landmark_profile_for(&self.theme)?;
+        let before = match self.living.landmark.take() {
+            Some(s) => s,
+            None => landmark::genesis(&profile, &self.theme, self.seed),
+        };
+        let ms = landmark::ms_to_next_change(&before, &profile);
+        let front = self.living.director.front.as_ref().and_then(|f| {
+            landmark::front_signal_of(&f.weather, f.starts_at)
+        });
+        let after = landmark::advance(&before, &profile, ms, front);
+        self.commit_landmark_advance(before, after)
     }
 
     /// Coat + peak-damage lanes while a front is active (bounded writes —
@@ -3953,8 +4029,9 @@ mod tests {
 
         // Part B — lazy genesis at a young world: 20 ticks old (1_040 ms),
         // then 5 observed ticks. Correct elapsed-from-zero gives
-        // floor(5*52/250) = 1 work unit; a backdated genesis would charge
-        // floor(25*52/250) = 5 — the discriminator. (No proposal can fire
+        // floor(5*52*4/250) = 4 work units (worm#274's sparse band delivers
+        // 4× while the site is sparse); a backdated genesis would charge
+        // floor(25*52*4/250) = 20 — the discriminator. (No proposal can fire
         // before tick 70, so no front interferes.)
         let mut young = World::new("CYBER", 7, 0, 0);
         for t in 1..=20u64 {
@@ -3970,7 +4047,7 @@ mod tests {
         }
         let lm = y.living.landmark.as_ref().expect("genesis at first tick");
         assert_eq!(lm.phase, landmark::Phase::Working);
-        assert_eq!(lm.stage_work, 1, "elapsed must start at zero (no backdating)");
+        assert_eq!(lm.stage_work, 4, "elapsed must start at zero (no backdating)");
         assert_eq!(lm.pieces, 0);
         assert_eq!(lm.revision, 0);
         assert!(lm.last_change.is_none());
@@ -4135,7 +4212,7 @@ mod tests {
         let departed = w.living.landmark.clone().expect("landmark active");
         assert_eq!(departed.site.site_id, "cyber:1337");
         assert_eq!(departed.phase, landmark::Phase::Working);
-        assert_eq!(departed.stage_work, 20, "100 ticks = 5_200 ms = 20 units");
+        assert_eq!(departed.stage_work, 83, "100 ticks = 5_200 ms; worm#274 band 4× → 83 units");
 
         // Injected STORM front spanning the whole return window (a peak
         // front opens the one bounded repair; the front outlives the
@@ -4244,7 +4321,7 @@ mod tests {
         let oth = other.living.landmark.as_ref().expect("landmark active");
         assert_eq!(oth.site.site_id, "cyber:1338");
         assert_ne!(oth.site.site_id, departed.site.site_id);
-        assert_eq!(oth.stage_work, 20, "the other seed charged only its own elapsed");
+        assert_eq!(oth.stage_work, 83, "the other seed charged only its own elapsed");
         assert_eq!(oth.revision, 0);
         assert!(oth.recent_outcomes.is_empty());
     }
@@ -4389,7 +4466,7 @@ mod tests {
         // assertions are diversion-robust (work captured before the front).
         let mut s = World::new("GARDEN", 1337, 0, 1_000);
         s.living.director.next_at = u64::MAX / 2;
-        for t in 1..=14_000u64 {
+        for t in 1..=7_700u64 {
             s.advance_to(t * TICK_MS);
         }
         let lm = s.living.landmark.as_ref().expect("landmark");
@@ -4401,7 +4478,7 @@ mod tests {
             starts_at: 0,
             ends_at: 30_000,
         });
-        for t in 14_001..=14_500u64 {
+        for t in 7_701..=8_200u64 {
             s.advance_to(t * TICK_MS);
         }
         let mid = s.landmark_wire();
@@ -4412,7 +4489,7 @@ mod tests {
         let mid_lm = s.living.landmark.as_ref().expect("landmark");
         assert_eq!(mid_lm.stage_work, work_before,
             "in-flight crossing work is frozen (never erased) during the repair");
-        for t in 14_501..=16_500u64 {
+        for t in 8_201..=10_200u64 {
             s.advance_to(t * TICK_MS);
         }
         let wire = s.landmark_wire();
@@ -4430,7 +4507,7 @@ mod tests {
         // the wire (work proceeds; the mark is never a gate).
         let mut p = World::new("GARDEN", 1337, 0, 1_000);
         p.living.director.next_at = u64::MAX / 2;
-        for t in 1..=24_400u64 {
+        for t in 1..=18_000u64 {
             p.advance_to(t * TICK_MS);
         }
         let lm = p.living.landmark.as_ref().expect("landmark");
@@ -4442,7 +4519,7 @@ mod tests {
             starts_at: 0,
             ends_at: 30_000,
         });
-        p.advance_to(24_402 * TICK_MS);
+        p.advance_to(18_002 * TICK_MS);
         let wire = p.landmark_wire();
         assert_eq!(wire["dedication_marked"], serde_json::json!(true),
             "PETALS marks a ready dedication");
@@ -4473,8 +4550,9 @@ mod tests {
         assert_eq!(lm.profile, "GARDEN");
         assert_eq!(lm.phase, landmark::Phase::Working);
         assert_eq!(lm.stage, 0);
-        // floor(5*52/250) = 1 work unit — elapsed starts at zero.
-        assert_eq!(lm.stage_work, 1, "elapsed must start at zero (no backdating)");
+        // floor(5*52*4/250) = 4 work units (worm#274 band 4×) — elapsed
+        // starts at zero.
+        assert_eq!(lm.stage_work, 4, "elapsed must start at zero (no backdating)");
         assert_eq!(lm.pieces, 0);
         assert_eq!(lm.revision, 0);
         assert!(!lm.dedication_marked);
@@ -4565,16 +4643,34 @@ mod tests {
     // serde path the route uses, but the live Spin KV is deploy-side).
 
     /// Deterministic clock fixture: place the landmark one work unit short
-    /// of a cumulative stage boundary (`units` × WORK_DEN − TICK_MS always
-    /// lands remainder 198, so the next tick delivers exactly the last
-    /// unit and the boundary is crossed in one step). Recorded outcomes
+    /// of a cumulative stage boundary. worm#274: the sparse band delivers
+    /// the first `EARLY_BAND_PIECES` pieces at `EARLY_RATE_NUM`× the base
+    /// rate, so the elapsed that lands one unit short is no longer
+    /// `units × WORK_DEN − TICK_MS`. Invert the banded work curve instead:
+    /// the band covers `band_units = EARLY_BAND_PIECES × piece_work` units at
+    /// `EARLY_RATE_NUM`×, then base rate. We want cumulative work
+    /// `units − 1` with remainder `WORK_DEN − TICK_MS` (198), so the next
+    /// tick delivers exactly the last unit and the boundary is crossed in one
+    /// step (the tick's delivery — base 52 or banded 208 work-ms plus the
+    /// 198 remainder — lands the boundary unit exactly). Recorded outcomes
     /// ride along — the fixture repositions the clock, never the history.
     fn place_one_unit_before_boundary(w: &mut World, units: u64) {
         let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+        let target = units - 1;
+        let band_units = landmark::EARLY_BAND_PIECES * profile.piece_work;
+        let remainder = landmark::WORK_DEN - TICK_MS;
+        let elapsed = if target <= band_units {
+            // Entirely inside the band: work = elapsed × EARLY_RATE_NUM / WORK_DEN.
+            (target * landmark::WORK_DEN + remainder) / landmark::EARLY_RATE_NUM
+        } else {
+            // Band covers band_units at EARLY_RATE_NUM×, then base rate.
+            let band_ms = band_units * landmark::WORK_DEN / landmark::EARLY_RATE_NUM;
+            band_ms + (target - band_units) * landmark::WORK_DEN + remainder
+        };
         let mut s = landmark::advance(
             &landmark::genesis(&profile, "CYBER", w.seed),
             &profile,
-            units.saturating_mul(landmark::WORK_DEN).saturating_sub(TICK_MS),
+            elapsed,
             None,
         );
         let ring = w
@@ -4667,6 +4763,95 @@ mod tests {
             matches!(r.state.as_str(), "IDLE" | "WANDER" | "INVESTIGATE" | "VISIT" | "SHELTER")
                 && !r.sheltered
         }));
+    }
+
+    /// worm#274 force seam: `force_next_landmark_event` lands the landmark's
+    /// next visible transition exactly — the band-aware `ms_to_next_change`
+    /// computes the precise milliseconds and the chunk-invariant reducer
+    /// delivers them in one step, so a fresh site completes FOUNDATION (two
+    /// banded pieces) and records the real outcome through the same rotation
+    /// gates as the tick path.
+    #[test]
+    fn force_next_landmark_event_lands_exact_transition() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        // Genesis the lazy landmark so the pre-state assertions are defined.
+        let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+        w.living.landmark = Some(landmark::genesis(&profile, "CYBER", w.seed));
+        let lm = w.living.landmark.as_ref().expect("landmark");
+        assert_eq!(lm.revision, 0);
+        assert_eq!(lm.pieces, 0);
+        assert_eq!(lm.stage, 0);
+        assert!(landmark::early_cadence_active(lm), "a fresh site is in the early band");
+        make_cast_available(&mut w);
+        let change = w.force_next_landmark_event().expect("a transition lands");
+        let lm = w.living.landmark.as_ref().expect("landmark");
+        assert_eq!(lm.revision, 1, "FOUNDATION completed exactly");
+        assert_eq!(lm.stage, 1, "advanced to CORES — no overshoot into a second stage");
+        assert_eq!(lm.pieces, 2, "the two banded FOUNDATION pieces landed");
+        assert_eq!(change.kind, landmark::ChangeKind::Stage);
+        assert!(change.id.starts_with("chg:"), "deterministic change id: {}", change.id);
+        // The force path records the outcome through the same gates as the
+        // tick path (an available cast was ensured above).
+        let o = lm.recent_outcomes.last().expect("outcome recorded");
+        assert_eq!(o.change_id, change.id);
+    }
+
+    /// worm#274 force seam: `force_front` validates the weather against the
+    /// server front pool and places the front at the current director clock
+    /// with the natural maximum duration. AURORA is deliberately NOT in the
+    /// pool (it can never become a forced front); RAIN is.
+    #[test]
+    fn force_front_sets_the_front_and_validates_weather() {
+        let mut w = World::new("CYBER", 1337, 0, 1_000);
+        assert!(w.force_front("AURORA").is_err(), "AURORA is not a server front");
+        assert!(w.living.director.front.is_none(), "a rejected force changes nothing");
+        let f = w.force_front("RAIN").expect("RAIN is a valid front");
+        let active = w.living.director.front.as_ref().expect("front set");
+        assert_eq!(active.weather, "RAIN");
+        assert_eq!(active.starts_at, f.starts_at);
+        assert_eq!(active.ends_at - active.starts_at, FRONT_MAX_TICKS);
+        // The chronicle recorded the forced front (honest feed).
+        assert!(
+            w.living
+                .feed
+                .iter()
+                .any(|r| r.kind == "WORLD_FRONT" && r.weather.as_deref() == Some("RAIN")),
+            "the forced front rides the feed"
+        );
+    }
+
+    /// worm#274 pacing probe: on a sparse site the banded early cadence must
+    /// land the first visible piece well inside the ~30-60 s observation
+    /// window. Steps the real server world clock one TICK_MS tick at a time
+    /// with the director parked (proposal-free, so no front interferes) and
+    /// records the first tick the site shows a durable piece.
+    #[test]
+    fn first_visible_piece_lands_within_observation_window() {
+        let mut w = World::new("CYBER", 1337, 0, 0);
+        w.living.director.next_at = u64::MAX; // proposal-free: isolate the band
+        let p0 = w.living.landmark.as_ref().map(|l| l.pieces).unwrap_or(0);
+        assert_eq!(p0, 0, "a fresh site starts with no durable pieces");
+        let mut landed_ms: Option<u64> = None;
+        for t in 1..=1200u64 {
+            let now = t * TICK_MS;
+            w.advance_to(now);
+            let p = w.living.landmark.as_ref().map(|l| l.pieces).unwrap_or(0);
+            if p >= 1 {
+                landed_ms = Some(now);
+                break;
+            }
+        }
+        let ms = landed_ms.expect("the first piece lands inside the 1200-tick window");
+        // Band rate: EARLY_RATE_NUM (4) units per WORK_DEN (250) ms; one piece
+        // is piece_work (720) units => 45 000 ms. At 52 ms tick granularity the
+        // install lands on the first tick with elapsed >= 45 000 ms (tick 866 =
+        // 45 072 ms). The old base cadence needed 180 000 ms (3 min) for the
+        // same first piece — the whole point of worm#274.
+        assert!(
+            ms >= 44_000 && ms <= 46_000,
+            "first visible piece at {} ms (band lands ~45 s; base cadence was 180 s)",
+            ms
+        );
     }
 
     /// The cycle-complete stage bump is the hold trigger: the occupied hold
@@ -4962,12 +5147,12 @@ mod tests {
     fn pure_elapsed_catchup_records_no_actor() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
         let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
-        // Mid-stage fixture: 100 s elapsed → 400 units, far from any
-        // boundary (Foundation needs 1440).
+        // Mid-stage fixture: 25 s elapsed → 400 units at worm#274's band
+        // rate (4×), far from any boundary (Foundation needs 1440).
         let s = landmark::advance(
             &landmark::genesis(&profile, "CYBER", w.seed),
             &profile,
-            100_000,
+            25_000,
             None,
         );
         assert_eq!(s.stage_work, 400);
@@ -4976,10 +5161,10 @@ mod tests {
         w.living.director.next_at = u64::MAX / 2;
         make_cast_available(&mut w);
         for _ in 0..500 {
-            w.step(); // +26 s total: 504 units — still quiet work.
+            w.step(); // +26 s total: 816 units at the band rate — still quiet work.
         }
         let lm = w.living.landmark.as_ref().unwrap();
-        assert_eq!(lm.stage_work, 504);
+        assert_eq!(lm.stage_work, 816);
         assert_eq!(lm.revision, 0, "no transition → no outcome");
         assert!(lm.recent_outcomes.is_empty(), "no actor for pure elapsed");
         // Same-timestamp replay: zero elapsed is a strict no-op here too.
