@@ -1836,11 +1836,6 @@ function allPlacements() {
   // Stage 2: separate interpenetrating buildings (deterministic MTV pass).
   const fp = footprintsFromPlacements(placements);
   const sep = separateBuildings(fp);
-  if (typeof globalThis !== "undefined" && globalThis.__XMAS_DEBUG__) {
-    globalThis.__XMAS_DEBUG__.prePass = fp.map((f) => ({ ...f }));
-    globalThis.__XMAS_DEBUG__.postPass = sep.items.map((f) => ({ ...f }));
-    globalThis.__XMAS_DEBUG__.sepResult = { converged: sep.converged, remaining: sep.remaining };
-  }
   // Stage 3: apply displacement to the placements.
   applySeparation(placements, sep.items);
   // Stage 4: keep trees clear of buildings (visual extents + clearance).
