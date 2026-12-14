@@ -113,4 +113,16 @@ interface Window {
   // full-replacement pilot policy (sensors/act). Null default; product
   // behavior unchanged when unused. Returns true when the override is null.
   __pilotOverride?: (policy?: { sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null) => boolean;
+  // worm#264 (P1 massing study) headless-evidence seams. Null-by-default test
+  // surface; product behavior unchanged when unused.
+  /** Staged massing pose ("early" | "near-complete"); the renderer falls back
+   *  to near-complete for anything else. Presentation choice, never state. */
+  __arcologyStage?: string | null;
+  /** Writes the free-look camera pose (az/el/dist, clamped like user input);
+   *  returns the applied pose. Deterministic framing for the stills. */
+  __setCamPose?: (pose: { az?: number, el?: number, dist?: number }) => { az: number, el: number, dist: number } | null;
+  /** Teleports the worm head to a cell (body snapped to a straight trail) so a
+   *  driver can frame a far landmark; the landmark never moves. Returns the
+   *  new head cell + body length, or null when unavailable. */
+  __setWormCell?: (x: number, y: number) => { x: number, y: number, len: number } | null;
 }
