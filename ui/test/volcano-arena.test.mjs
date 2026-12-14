@@ -11,6 +11,7 @@ import { build as buildVolcano } from "../src/decor/volcano.js";
 import { build as buildGarden } from "../src/decor/garden.js";
 import { build as buildCyber } from "../src/decor/cyber.js";
 import { COLS, ROWS } from "../src/data.js";
+import * as volcanoSeasons from "../src/volcano-seasons.js";
 
 // ---------------------------------------------------------------------------
 // THREE stubs (class-shape only — same pattern as the other unit tests).
@@ -132,6 +133,9 @@ function makeCtx() {
   };
   return {
     THREE: THREE_STUB, box, dummy: new FakeObject3D(), decorGroup, decorMats: [], tmpColor: new FakeColor(), db,
+    // worm#185: production decor/index.js injects the seasonal still registry
+    // into ctx (decor modules stay import-free); mirror that ctx contract here.
+    volcanoSeasons,
   };
 }
 

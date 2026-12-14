@@ -342,71 +342,33 @@ export function build(ctx) {
   fernCluster(-6.3, -15.3, 0.62, 36, 4); fernCluster(9.9, -15.1, 0.62, 37, 4);
   fernCluster(17.3, 3.1, 0.62, 38, 3); fernCluster(-21.9, 10.2, 0.25, 39, 3);
 
-  // 4. THE MAIN VOLCANO PEAK (NW) — asymmetric terraced cone, recessed
-  //    glowing crater, braided cooling flows, ridge columns, mine cart.
+  // 4. THE MAIN VOLCANO PEAK (NW) — four seasonal stills (worm#185 / K1).
+  //    The pose registry (ui/src/volcano-seasons.js) is injected into ctx by
+  //    decor/index.js — decor modules stay import-free, exactly like
+  //    ctx.volcanoAnchors. The review seam picks the still: ctx.volcanoSeason
+  //    override, then ?volcanoSeason=<NAME>, then the product default. One
+  //    peak reshaped in place at PKX/PKZ: rim notch faces the harbor, one
+  //    switchback channel runs to the new curved shore, one fossil flow stays
+  //    visible through every pose. Stills only — no season controller ships.
+  const seasons = ctx.volcanoSeasons;
+  if (!seasons) throw new Error("decor/volcano: ctx.volcanoSeasons is required (decor/index.js injects it)");
   const PKX = -25, PKZ = -19;
-  for (let k = 0; k < 6; k++) {
-    const r = 7.5 - k * 1.02;
-    const y = 0.2 + k * 1.28;
-    const ox = PKX + k * 0.24, oz = PKZ - k * 0.14;      // asymmetric drift SE
-    const sy = k === 5 ? 0.8 : 1.46;
-    hexes.push([ox, y, oz, r * 2, sy, r * 2, k % 2 ? PAL.basalt : PAL.slate, k * 0.26]);
-    // Tier-lip ember accents (rig glow) on two middle tiers.
-    if (k === 2 || k === 4) {
-      add("magma", ox + r * 0.7, y + sy - 0.1, oz + r * 0.55, 1.1, 0.09, 0.6, "", 0xf59e0b, 0, phaseOf(ox, oz, k));
-      addCap(ox - r * 0.4, y + sy + 0.02, oz - r * 0.3, r * 0.8, r * 0.7);
-    }
-  }
-  // Crater: recessed bowl on the top tier, rim of hex columns, glow floor.
-  const crY = 0.2 + 5 * 1.28 + 0.8;                       // top tier surface
-  for (let k = 0; k < 7; k++) {
-    const ang = (k / 7) * TAU + 0.4;
-    hexes.push([PKX + 1.2 + Math.cos(ang) * 2.3, crY - 0.1, PKZ - 0.7 + Math.sin(ang) * 2.3,
-      0.85, 1.15, 0.85, k % 2 ? PAL.obsidian : PAL.basalt, ang]);
-  }
-  add("magma", PKX + 1.2, crY + 0.06, PKZ - 0.7, 3.0, 0.14, 3.0, "", 0xf59e0b, 0, phaseOf(PKX, PKZ, 1));
-  add("magma", PKX + 0.7, crY + 0.1, PKZ - 1.2, 1.2, 0.12, 1.0, "", 0xfde68a, 0, phaseOf(PKX + 1, PKZ, 2));
-  add("magma", PKX + 1.9, crY + 0.1, PKZ - 0.2, 0.9, 0.1, 1.3, "", 0xfde68a, 0, phaseOf(PKX + 2, PKZ, 3));
-  addVent(PKX + 1.2, crY + 0.5, PKZ - 0.7, 2.3, 0.6, 2.3, "crater");   // sx = crater radius
-  addVent(PKX + 1.2, crY + 1.1, PKZ - 0.7, 0.8, 0.8, 0.8, "steam");    // smoking summit
-
-  // Flank breakout vent.
-  addVent(PKX + 5.4, 3.6, PKZ + 3.2, 0.5, 0.35, 0.5, "crater");
-  add("magma", PKX + 5.4, 3.5, PKZ + 3.2, 0.6, 0.1, 0.6, "", 0xe86a2c, 0, phaseOf(PKX + 5, PKZ + 3, 4));
-
-  // Braided lava flows: staircase crust beds + heat-graded glow anchors.
-  const flows = [
-    { x: PKX + 2.2, z: PKZ + 1.6, dx: 1, dz: 0.55, seed: 11 },
-    { x: PKX + 0.6, z: PKZ + 2.4, dx: 0.35, dz: 1, seed: 12 },
-    { x: PKX - 1.8, z: PKZ + 1.2, dx: -0.8, dz: 0.7, seed: 13 },
-  ];
-  for (const f of flows) {
-    let px = f.x, pz = f.z;
-    for (let k = 0; k < 7; k++) {
-      const y = crY - 0.6 - k * 0.85;
-      if (y < 0.3) break;
-      const wSeg = 1.15 - k * 0.09;
-      // Crust bed step.
-      db(px, y - 0.12, pz, Math.abs(f.dx) > 0.5 ? wSeg + 0.5 : wSeg, 0.16, Math.abs(f.dz) > 0.5 ? wSeg + 0.5 : wSeg, PAL.crust);
-      // Glow: bright at the lip, cooling to ember down-slope.
-      const heat = 1 - k / 7;
-      add("magma", px, y + 0.02, pz, wSeg * 0.8, 0.1, wSeg * 0.8, "",
-        heat > 0.7 ? 0xfde68a : heat > 0.4 ? 0xf59e0b : 0xe86a2c, 0, phaseOf(px, pz, f.seed + k));
-      if (k % 2) db(px + 0.2, y + 0.02, pz - 0.15, wSeg * 0.5, 0.1, wSeg * 0.4, PAL.crust);
-      if (k < 6) {
-        // Join the terrace lips with a descending ribbon rather than floating steps.
-        const dx = f.dx * 1.15, dz = f.dz * 1.15;
-        db(px + dx / 2, y - 0.96, pz + dz / 2, Math.abs(dx) + 0.55, 0.88, Math.abs(dz) + 0.55, PAL.crust);
-        add("magma", px + dx / 2, y - 0.015, pz + dz / 2, 0.44, 0.08, Math.hypot(dx, dz), "", heatCol(heat), Math.atan2(dx,dz), phaseOf(px,pz));
-        add("magma", px + dx * 0.96, y - 0.39, pz + dz * 0.96, 0.68, 0.8, 0.68, "", heatCol(heat), 0, phaseOf(px,pz));
-        px += dx; pz += dz;
-      }
-    }
-    addVent(f.x, crY - 0.3, f.z, 0.4, 0.3, 0.4, "steam");
-  }
-  // Basalt ridge columns radiating down the cone.
-  for (let rIdx = 0; rIdx < 3; rIdx++) {
-    const ang = 0.6 + rIdx * 2.1;
+  const season = seasons.resolveSeamSeason(ctx.volcanoSeason ?? null, globalThis.location?.search ?? "");
+  const pose = seasons.volcanoPeakPose(season);
+  for (const h of pose.hexes) hexes.push([h.x, h.y, h.z, h.sx, h.sy, h.sz, h.color, h.yaw]);
+  for (const s of pose.stones) db(s.x, s.y, s.z, s.sx, s.sy, s.sz, s.color);
+  for (const f of pose.foams) foams.push([f.x, f.y, f.z, f.sx, f.sy, f.sz, f.color, 0]);
+  for (const m of pose.magma) add("magma", m.x, m.y, m.z, m.sx, m.sy, m.sz, "", N(m.color), 0, phaseOf(m.x, m.z));
+  for (const v of pose.vents) addVent(v.x, v.y, v.z, v.sx, v.sy, v.sz, v.kind);
+  for (const l of pose.lanterns) addLantern(l.x, l.y, l.z, l.sx, l.sy, l.sx, l.kind);
+  for (const w of pose.waters) addWater(w.x, w.y, w.z, w.sx, w.sz, w.kind);
+  for (const f of pose.flora) add("flora", f.x, f.y, f.z, f.sx, f.sy, f.sz, "fern", N(f.color), 0, phaseOf(f.x, f.z));
+  for (const c of pose.caps) addCap(c.x, c.y + 0.02, c.z, c.sx, c.sz);
+  // Basalt ridge columns radiating down the cone — re-angled clear of the
+  // channel corridor (az ~0.3-1.3), the fossil scar (az ~2.45-2.65), the fern
+  // terraces (az ~1.6-1.9) and the spring gullies (az ~3.7-3.9).
+  for (let rIdx = 0; rIdx < 4; rIdx++) {
+    const ang = [2.15, 3.2, 4.6, 5.8][rIdx];
     for (let k = 0; k < 6; k++) {
       const rr = 3.2 + k * 0.95;
       hexes.push([PKX + Math.cos(ang) * rr, 0.2 + Math.max(0, 2.6 - k * 0.5), PKZ + Math.sin(ang) * rr,
