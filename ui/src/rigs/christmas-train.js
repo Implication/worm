@@ -129,6 +129,14 @@ export function createChristmasTrain(THREE, ctx) {
   // recomputed from raw ts, so the hook cannot claim a position the reduced
   // motion path deliberately is not drawing.
   let drawnLocoZ = RUN_FROM + PHASE * CYCLE;
+  // World bounds of what the consist actually drew last frame, so a probe can
+  // tell "not drawn" apart from "drawn somewhere unexpected".
+  const bbox = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
+  function resetBbox() {
+    bbox.minX = Infinity; bbox.maxX = -Infinity;
+    bbox.minY = Infinity; bbox.maxY = -Infinity;
+    bbox.minZ = Infinity; bbox.maxZ = -Infinity;
+  }
 
   function update(dt, ts) {
     if (game.env.theme !== "CHRISTMAS") {
@@ -150,13 +158,21 @@ export function createChristmasTrain(THREE, ctx) {
     // The run is axis-aligned, so world placement is a plain offset of the
     // authored local box: no rotation, no per-part matrix chain.
     let i = 0;
+    resetBbox();
     for (let u = 0; u < CONSIST.length; u++) {
       const parts = variants.get(CONSIST[u]);
       if (!parts) continue;
       const unitZ = locoZ - COUPLING[u];
       for (const part of parts) {
+        const wx = TRACK_X + part.x;
+        const wz = unitZ + part.z;
+        if (u === 0) { bbox.minX = Math.min(bbox.minX, wx); bbox.maxX = Math.max(bbox.maxX, wx); }
+        bbox.minY = Math.min(bbox.minY, part.y - part.sy / 2);
+        bbox.maxY = Math.max(bbox.maxY, part.y + part.sy / 2);
+        bbox.minZ = Math.min(bbox.minZ, wz - part.sz / 2);
+        bbox.maxZ = Math.max(bbox.maxZ, wz + part.sz / 2);
         tmpM.compose(
-          tmpP.set(TRACK_X + part.x, part.y, unitZ + part.z),
+          tmpP.set(wx, part.y, wz),
           unitQ,
           unitS.set(part.sx, part.sy, part.sz),
         );
@@ -212,6 +228,11 @@ export function createChristmasTrain(THREE, ctx) {
       smoke: smokeMesh.count,
       locoZ: Math.round(drawnLocoZ * 100) / 100,
       consist: CONSIST.length,
+      bbox: {
+        x: [Math.round(bbox.minX * 100) / 100, Math.round(bbox.maxX * 100) / 100],
+        y: [Math.round(bbox.minY * 100) / 100, Math.round(bbox.maxY * 100) / 100],
+        z: [Math.round(bbox.minZ * 100) / 100, Math.round(bbox.maxZ * 100) / 100],
+      },
       activePuffs: smoke.filter((p) => p.active).length,
     };
   }
