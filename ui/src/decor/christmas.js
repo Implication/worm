@@ -1295,7 +1295,7 @@ function buildingFootprints() {
     if (!DOORFRONT[name]) continue;
     const h = propHalf(name);
     if (!h) continue;
-    out.push({ name, x, z, hx: h.hx * s, hz: h.hz * s, deg });
+    out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
   }
   return out;
 }
@@ -1344,39 +1344,6 @@ function obbMTV(a, b) {
 
 const SEPARATION_MAX_ITER = 400;
 const SEPARATION_GAP = 0.02;   // small epsilon to avoid touching
-
-/**
- * Compute the door apron for a building, as an OBB in world space.
- * @param {{name?: string, x:number, z:number, hx:number, hz:number, deg:number}} b building footprint
- * @returns {{x:number, z:number, hx:number, hz:number, deg:number} | null}
- */
-function doorApronOBB(b) {
-  const name = b.name;
-  if (!name) return null;
-  const df = DOORFRONT[name];
-  if (!df) return null;
-  const r = (b.deg || 0) * Math.PI / 180;
-  const fx = Math.sin(r), fz = Math.cos(r);
-  const cx = b.x + fx * (df.z + DOOR_APPROACH / 2);
-  const cz = b.z + fz * (df.z + DOOR_APPROACH / 2);
-  return { x: cx, z: cz, hx: df.w + DOOR_SIDE, hz: DOOR_APPROACH / 2, deg: b.deg };
-}
-
-/**
- * Check if a building position would place it inside another building's door apron.
- * @param {{name?: string, x:number, z:number, hx:number, hz:number, deg:number}} candidate the new position
- * @param {Array<{name?: string, x:number, z:number, hx:number, hz:number, deg:number}>} others other buildings
- * @returns {boolean} true if the candidate would block a door apron
- */
-function blocksDoorApron(candidate, others) {
-  for (const other of others) {
-    if (other === candidate) continue;
-    const apron = doorApronOBB(other);
-    if (!apron) continue;
-    if (obbOverlap(candidate, apron)) return true;
-  }
-  return false;
-}
 
 /**
  * Deterministic building-separation pass. Iterates until all interpenetrating
@@ -1862,89 +1829,6 @@ function portalPlacements() {
   return out;
 }
 
-/**
- * Resolve door apron violations by moving buildings that sit inside another
- * building's door apron. Iterates until no violations remain or cap reached.
- * @param {XmasPlacement[]} placements
- */
-function resolveDoorAprons(placements) {
-  const MAX_ITER = 50;
-  for (let iter = 0; iter < MAX_ITER; iter++) {
-    const footprints = footprintsFromPlacements(placements);
-    let moved = false;
-    // Check each building against all other buildings' aprons
-    for (let i = 0; i < footprints.length; i++) {
-      const fp = footprints[i];
-      // Find the placement entry for this footprint
-      let pIdx = -1;
-      for (let p = 0; p < placements.length; p++) {
-        const [name, x, z] = placements[p];
-        if (DOORFRONT[name] && Math.abs(x - fp.x) < 1e-6 && Math.abs(z - fp.z) < 1e-6) {
-          pIdx = p;
-          break;
-        }
-      }
-      if (pIdx < 0) continue;
-      // Check if this building is inside any other building's apron
-      let violates = false;
-      for (let j = 0; j < footprints.length; j++) {
-        if (i === j) continue;
-        const other = footprints[j];
-        const apron = doorApronOBB(other);
-        if (!apron) continue;
-        if (obbOverlap(fp, apron)) {
-          violates = true;
-          break;
-        }
-      }
-      if (!violates) continue;
-      // Try to move this building to a position that doesn't violate aprons
-      // Try directions around the building
-      const angles = [0, Math.PI / 4, Math.PI / 2, 3 * Math.PI / 4, Math.PI,
-                      5 * Math.PI / 4, 3 * Math.PI / 2, 7 * Math.PI / 4];
-      let placed = false;
-      for (const angle of angles) {
-        for (let r = 1.0; r <= 12.0; r += 0.5) {
-          const nx = fp.x + Math.cos(angle) * r;
-          const nz = fp.z + Math.sin(angle) * r;
-          // Check legality
-          if (corridorBlocked(nx, nz, Math.max(fp.hx, fp.hz))) continue;
-          if (waterBlocked(nx, nz)) continue;
-          if (inWormPit(nx, nz)) continue;
-          // Check it doesn't violate any apron
-          const candidate = { x: nx, z: nz, hx: fp.hx, hz: fp.hz, deg: fp.deg };
-          let apronOk = true;
-          for (let k = 0; k < footprints.length; k++) {
-            if (k === i) continue;
-            const apron = doorApronOBB(footprints[k]);
-            if (!apron) continue;
-            if (obbOverlap(candidate, apron)) { apronOk = false; break; }
-          }
-          if (!apronOk) continue;
-          // Check it doesn't overlap any other footprint
-          let footprintOk = true;
-          for (let k = 0; k < footprints.length; k++) {
-            if (k === i) continue;
-            if (obbOverlap(candidate, footprints[k])) { footprintOk = false; break; }
-          }
-          if (!footprintOk) continue;
-          // Found a valid position
-          placements[pIdx][1] = nx;
-          placements[pIdx][2] = nz;
-          moved = true;
-          placed = true;
-          // Rebuild footprints for next iteration since positions changed
-          break;
-        }
-        if (placed) break;
-      }
-      // If we moved, restart the iteration with fresh footprints
-      if (moved) break;
-    }
-    if (!moved) break;
-  }
-}
-
 /** @returns {XmasPlacement[]} */
 function allPlacements() {
   if (placementCache) return placementCache;
@@ -1967,28 +1851,7 @@ function allPlacements() {
   const sep = separateBuildings(fp);
   // Stage 3: apply displacement to the placements.
   applySeparation(placements, sep.items);
-  // Stage 4: resolve door apron violations (no building may sit in another's apron).
-  // This may create new footprint overlaps, so we iterate: resolve aprons, then re-separate.
-  for (let pass = 0; pass < 10; pass++) {
-    resolveDoorAprons(placements);
-    const fp = footprintsFromPlacements(placements);
-    const sep2 = separateBuildings(fp);
-    applySeparation(placements, sep2.items);
-    // Check if we're done
-    const footprints = footprintsFromPlacements(placements);
-    let hasApronViolation = false;
-    for (let i = 0; i < footprints.length; i++) {
-      for (let j = 0; j < footprints.length; j++) {
-        if (i === j) continue;
-        const apron = doorApronOBB(footprints[j]);
-        if (!apron) continue;
-        if (obbOverlap(footprints[i], apron)) { hasApronViolation = true; break; }
-      }
-      if (hasApronViolation) break;
-    }
-    if (!hasApronViolation) break;
-  }
-  // Stage 5: keep trees clear of buildings (visual extents + clearance).
+  // Stage 4: keep trees clear of buildings (visual extents + clearance).
   const postSep = footprintsFromPlacements(placements);
   applyBuildingClearance(placements, postSep);
   // Invalidate the resident walking network so it rebuilds with the new positions.
@@ -2009,7 +1872,7 @@ function footprintsFromPlacements(placements) {
     if (!DOORFRONT[name]) continue;
     const h = propHalf(name);
     if (!h) continue;
-    out.push({ name, x, z, hx: h.hx * s, hz: h.hz * s, deg });
+    out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
   }
   return out;
 }
@@ -2173,8 +2036,6 @@ const BUILDING_SEARCH_STEP = 0.25;
 const BUILDING_SEARCH_RADIUS = 26.0;
 // The pass must cover every tree kind. Clearing only `fir` left the `firFar`
 // ridge backdrop growing straight through village houses.
-// NOTE: firGreat is intentionally excluded — it is art contract (M2/M3 rig
-// derives star height and light positions from its fixed placement).
 const TREE_KINDS = new Set(["fir", "firFar"]);
 
 function distToBuilding(x, z, b) {
@@ -2221,14 +2082,11 @@ function clearOnce(placements, buildings) {
     if (TREE_KINDS.has(name)) taken.add(`${name}|${x}|${z}`);
   }
 
-  // Compute visual extents for each building (footprint + roof overhang)
-  const bVisual = buildings.map((b) => ({ ...b, hx: b.hx + ROOF_OVERHANG, hz: b.hz + ROOF_OVERHANG }));
-
   for (let i = 0; i < placements.length; i++) {
     const [name, x, z, deg, s] = placements[i];
     if (!TREE_KINDS.has(name)) continue;
     let worst = null;
-    for (const b of bVisual) {
+    for (const b of buildings) {
       const d = distToBuilding(x, z, b);
       if (d >= BUILDING_CLEARANCE) continue;
       if (!worst || d < worst.d) worst = { b, d };
@@ -2273,7 +2131,7 @@ function clearOnce(placements, buildings) {
           if (waterBlocked(nx - 0.45, nz) || waterBlocked(nx + 0.45, nz) || waterBlocked(nx, nz - 0.45) || waterBlocked(nx, nz + 0.45)) continue;
           if (inWormPit(nx, nz)) continue;
           let clearsAll = true;
-          for (const other of bVisual) {
+          for (const other of buildings) {
             const d = distToBuilding(nx, nz, other);
             if (d < BUILDING_CLEARANCE) { clearsAll = false; break; }
           }
@@ -2295,7 +2153,7 @@ function clearOnce(placements, buildings) {
   let still = 0;
   for (const [name, x, z] of placements) {
     if (!TREE_KINDS.has(name)) continue;
-    for (const b of bVisual) {
+    for (const b of buildings) {
       if (distToBuilding(x, z, b) < BUILDING_CLEARANCE) { still++; break; }
     }
   }
