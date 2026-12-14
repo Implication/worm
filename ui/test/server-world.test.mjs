@@ -676,6 +676,52 @@ test("the #177 weather-bay fields are additive, bounded and strictly typed (worm
   assert.deepEqual(okNull.bays, []);
 });
 
+test("worm#184 (J3): the GARDEN block with the LOAD prep step and the dedication mark validates", () => {
+  // GARDEN's snow front queues a LOAD prep step — the validator's prep
+  // vocabulary mirrors the serde enum, so LOAD must be accepted exactly
+  // like THAW/CLEAN (a drifted vocabulary would darken the whole lane).
+  const block = landmarkFixture({
+    profile: "GARDEN",
+    site_id: `garden:${SEED}`,
+    stage: { index: 0, name: "BOUGH", work: 720, target: 1440 },
+    bays: ["SIDE_BOUGH", "CRADLE_FORK", "LASHED_STAIR", "PLANK_CROSSING", "COPPER_ROOF", "LANTERN_SHRINE"],
+    renewed_module: "SIDE_WALK",
+    crew_beat: 15000,
+    prep: { weather: "SNOW", kind: "LOAD", ms_done: 10000, target_ms: 30000 },
+    dedication_marked: true,
+  });
+  const pose = validateLandmarkBlock(block, "GARDEN", SEED);
+  assert.ok(pose, "the GARDEN block with a LOAD prep step must validate");
+  assert.equal(pose.profile, "GARDEN");
+  assert.deepEqual(pose.prep, { weather: "SNOW", kind: "LOAD", ms_done: 10000, target_ms: 30000 });
+  assert.equal(pose.dedication_marked, true);
+  assert.equal(pose.bays.length, 6);
+  assert.equal(pose.renewed_module, "SIDE_WALK");
+
+  // The mark is additive: absent (pre-#184 block) ⇒ false; a drifted type
+  // rejects the whole block (strict-when-present discipline).
+  const unmarked = landmarkFixture({
+    profile: "GARDEN",
+    site_id: `garden:${SEED}`,
+    stage: { index: 0, name: "BOUGH", work: 0, target: 1440 },
+    bays: ["SIDE_BOUGH", "CRADLE_FORK", "LASHED_STAIR", "PLANK_CROSSING", "COPPER_ROOF", "LANTERN_SHRINE"],
+    renewed_module: "SIDE_WALK",
+  });
+  delete unmarked.dedication_marked;
+  const okUnmarked = validateLandmarkBlock(unmarked, "GARDEN", SEED);
+  assert.ok(okUnmarked, "a pre-#184 GARDEN block must still validate");
+  assert.equal(okUnmarked.dedication_marked, false);
+  assert.equal(
+    validateLandmarkBlock(landmarkFixture({
+      profile: "GARDEN",
+      site_id: `garden:${SEED}`,
+      dedication_marked: "yes",
+    }), "GARDEN", SEED),
+    null,
+    "must reject: non-boolean dedication mark",
+  );
+});
+
 test("freezeLandmarkPose carries the #177 weather-bay fields read-only", () => {
   const pose = validateLandmarkBlock(landmarkFixture({
     prep: { weather: "SNOW", kind: "THAW", ms_done: 0, target_ms: 30000 },

@@ -12,6 +12,10 @@ import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
 import { createCyberRig } from './rigs/cyber.js';
 import { createCyberWorksRig } from './rigs/cyber-works.js';
+import { createCyberSiteRig } from './rigs/cyber-site.js';
+import { createArcologyRig } from './rigs/arcology.js';
+import { findArcologySite, isCyberArcologyArch, arcologyWorldBounds, ARC_FOOTPRINT } from './arcology.js';
+import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from './landmark-site.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
@@ -1578,6 +1582,181 @@ import { createStoryFollow } from './story-follow.js';
             structCutMark[t] = 1;
           }
         }
+      }
+
+      // ---- worm#182 (I5): CYBER landmark site — anchor + cutaway state -------
+      // ONE reproducible world anchor per generation (theme + seed + resolved
+      // arch object). The arch object is replaced on any theme/style-override
+      // change, so its identity is the generation key; the scan is deterministic
+      // and bounded (landmark-site.js). Cached — never re-scanned per frame.
+      let siteAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
+      function siteAnchorFor() {
+        const seed = game.seed | 0;
+        if (siteAnchorCache.theme !== game.env.theme || siteAnchorCache.seed !== seed ||
+            siteAnchorCache.arch !== game.arch) {
+          siteAnchorCache = {
+            theme: game.env.theme, seed, arch: game.arch,
+            site: findLandmarkSite({ theme: game.env.theme, seed, arch: game.arch }),
+          };
+        }
+        return siteAnchorCache.site;
+      }
+      // Cutaway request, mirroring the worm#61 tall-structure policy: the site
+      // fades when a worm segment overlaps its footprint (Chebyshev <= 1 pad)
+      // OR the camera-to-worm sightline crosses its bounds. Scenery only — the
+      // fade never feeds collision/sensor/path state back to the world.
+      function siteCutawayFor(anch) {
+        if (!cutawayEnabled || !game.sandbox || !game.worm.length) return false;
+        const hw = SITE_FOOTPRINT.hw, hh = SITE_FOOTPRINT.hh;
+        for (const s of game.worm) {
+          if (Math.abs(s.x - anch.x) <= hw + 1 && Math.abs(s.y - anch.y) <= hh + 1) return true;
+        }
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const headS = game.worm[0];
+        const dx0 = (headS.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (headS.y - cz) - oz;
+        const wx = anch.x - cx, wz = anch.y - cz;
+        return rayHitsBox(ox, oy, oz, dx0, dy0, dz0,
+          wx - hw, anch.gy, wz - hh, wx + hw, anch.gy + SITE_HEIGHT, wz + hh);
+      }
+      // Per-frame site state (zero allocation): the anchor is window-gated
+      // through the same streamed-window check the story lane uses — never
+      // frame unloaded chunks. The rig re-gates (sandbox + theme + arch +
+      // pose) itself and owns hide/reset/dispose.
+      const siteState = { anchor: null, cut: false };
+      function siteFrameState() {
+        siteState.anchor = null; siteState.cut = false;
+        if (!game.sandbox || game.env.theme !== "CYBER" || !isCyberSiteArch(game.arch)) return siteState;
+        const anch = siteAnchorFor();
+        if (!anch || !storyInWindow(anch.x, anch.y)) return siteState;
+        siteState.anchor = anch;
+        siteState.cut = siteCutawayFor(anch);
+        return siteState;
+      }
+
+      // ---- worm#264 (P1 massing study): CYBER arcology — anchor + cutaway ----
+      // ONE reproducible world anchor per generation (theme + seed + resolved
+      // arch), same caching discipline as the landmark site. The ARENA mode is
+      // the fixed ARC_ARENA backdrop (no anchor, no scan). The stage is a
+      // presentation choice for the stills (test seam; product default
+      // near-complete) — never server state. Scenery only: the cut request is
+      // computed here; the rig never reads the worm.
+      let arcologyAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
+      function arcologyAnchorFor() {
+        const seed = game.seed | 0;
+        if (arcologyAnchorCache.theme !== game.env.theme || arcologyAnchorCache.seed !== seed ||
+            arcologyAnchorCache.arch !== game.arch) {
+          arcologyAnchorCache = {
+            theme: game.env.theme, seed, arch: game.arch,
+            site: findArcologySite({ theme: game.env.theme, seed, arch: game.arch }),
+          };
+        }
+        return arcologyAnchorCache.site;
+      }
+      // Cutaway request, mirroring the worm#61 tall-structure policy: the
+      // massing fades when a worm segment overlaps its footprint (sandbox) OR
+      // the camera-to-worm sightline crosses its world bounds.
+      function arcologyCutawayFor(mode, anchor) {
+        if (!cutawayEnabled || !game.worm.length) return false;
+        if (mode === "sandbox") {
+          const hw = ARC_FOOTPRINT.hw, hh = ARC_FOOTPRINT.hh;
+          for (const s of game.worm) {
+            if (Math.abs(s.x - anchor.x) <= hw + 1 && Math.abs(s.y - anchor.y) <= hh + 1) return true;
+          }
+        }
+        const b = arcologyWorldBounds(mode, anchor, cx, cz);
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const headS = game.worm[0];
+        const dx0 = (headS.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (headS.y - cz) - oz;
+        return rayHitsBox(ox, oy, oz, dx0, dy0, dz0, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1);
+      }
+      /** @type {{mode: "arena"|"sandbox", anchor: any, cut: boolean, stage: string}} */
+      const arcologyState = { mode: "arena", anchor: null, cut: false, stage: "near-complete" };
+      function arcologyFrameState() {
+        arcologyState.anchor = null; arcologyState.cut = false;
+        arcologyState.mode = game.sandbox ? "sandbox" : "arena";
+        // Test-only stage seam (headless stills); the product default is
+        // near-complete. Unknown values fall back to the default.
+        const seam = typeof window !== "undefined" ? window.__arcologyStage : null;
+        arcologyState.stage = seam === "early" || seam === "near-complete" ? seam : "near-complete";
+        if (game.env.theme !== "CYBER" || !isCyberArcologyArch(game.arch)) return arcologyState;
+        if (game.sandbox) {
+          const anch = arcologyAnchorFor();
+          if (!anch || !storyInWindow(anch.x, anch.y)) return arcologyState;
+          arcologyState.anchor = anch;
+          arcologyState.cut = arcologyCutawayFor("sandbox", anch);
+        } else {
+          arcologyState.cut = arcologyCutawayFor("arena", null);
+        }
+        return arcologyState;
+      }
+      // Screen-bounds evidence (worm#264 acceptance): project the massing world
+      // AABB through the ACTUAL camera -> normalized screen bounds + viewport
+      // share + crop flags, plus a same-distance ordinary-roofline reference
+      // and the worm head's screen position. Evidence-harness only (never per
+      // frame); the numbers come from the real projection, not a guess.
+      function arcologyProject(wx, wy, wz) {
+        const v = new THREE.Vector3(wx, wy, wz).project(camera);
+        return { x: (v.x + 1) / 2, y: (1 - v.y) / 2, z: v.z, inFront: v.z > -1 && v.z < 1 };
+      }
+      function arcologyScreenMetrics() {
+        const mode = game.sandbox ? "sandbox" : "arena";
+        const anchor = mode === "sandbox" ? arcologyAnchorFor() : null;
+        const themed = game.env.theme === "CYBER" && isCyberArcologyArch(game.arch);
+        const active = themed && (mode === "arena"
+          || Boolean(anchor && storyInWindow(anchor.x, anchor.y)));
+        if (!active) return { active: false, mode, themed };
+        const b = arcologyWorldBounds(mode, anchor, cx, cz);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let anyInFront = false, allInFront = true;
+        const corners = [];
+        for (const px of [b.x0, b.x1])
+          for (const py of [b.y0, b.y1])
+            for (const pz of [b.z0, b.z1]) {
+              const p = arcologyProject(px, py, pz);
+              corners.push(p);
+              if (p.inFront) {
+                anyInFront = true;
+                minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+                minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+              } else allInFront = false;
+            }
+        // Same-distance ordinary-roofline reference: the tallest ordinary CYBER
+        // structure class tops out ~11.5 units; project it at the massing's
+        // plan position so the height ratio is an honest apples-to-apples
+        // screen comparison (not a world-unit claim).
+        const refWorld = mode === "arena"
+          ? { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 }
+          : { x: anchor.x - cx, z: anchor.y - cz };
+        const roofRef = arcologyProject(refWorld.x, 11.5, refWorld.z);
+        const head = game.worm[0];
+        const wormScreen = head ? arcologyProject(head.x - cx, 0.45, head.y - cz) : null;
+        const centerX = (b.x0 + b.x1) / 2, centerZ = (b.z0 + b.z1) / 2;
+        const depth = Math.hypot(centerX - camera.position.x,
+          (b.y0 + b.y1) / 2 - camera.position.y, centerZ - camera.position.z);
+        const topScreen = arcologyProject(centerX, b.y1, centerZ);
+        // Honest viewport share: clip the projected bounds to the frame before
+        // area (the raw bbox product overstates when the massing overflows the
+        // frame — a cropped spire must not report share > 1).
+        const clipL = Math.max(0, minX), clipR = Math.min(1, maxX);
+        const clipT = Math.max(0, minY), clipB = Math.min(1, maxY);
+        const share = Math.max(0, clipR - clipL) * Math.max(0, clipB - clipT);
+        return {
+          active: true, mode, themed,
+          bounds: { left: minX, top: minY, right: maxX, bottom: maxY },
+          share: +share.toFixed(4),
+          croppedTop: !allInFront || corners.some((p) => p.inFront && p.y < 0),
+          croppedBottom: corners.some((p) => p.inFront && p.y > 1),
+          croppedLeft: corners.some((p) => p.inFront && p.x < 0),
+          croppedRight: corners.some((p) => p.inFront && p.x > 1),
+          anyInFront, allInFront,
+          depth: +depth.toFixed(2),
+          topScreen,
+          roofRef,
+          heightRatio: roofRef.inFront && topScreen.inFront && Math.abs(roofRef.y - topScreen.y) > 1e-6
+            ? +((1 - topScreen.y) / (1 - roofRef.y)).toFixed(2) : null,
+          wormScreen,
+          corners,
+        };
       }
 
       let sandShakeActive = false;
@@ -4164,6 +4343,23 @@ import { createStoryFollow } from './story-follow.js';
       // the read-only lane. Self-gating (theme + arena + pose); thin binding.
       const cyberWorksRig = createCyberWorksRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
+      // worm#182 (I5): CYBER landmark SITE in Sandbox — the same worksite
+      // sequence the Arena rig above runs, rendered at ONE reproducible world
+      // anchor in the streamed window instead of the fixed board origin.
+      // Separate ownership (own group/materials/sequence/weather machines);
+      // self-gating (sandbox + theme + arch + pose + window). The renderer
+      // supplies the cached anchor + cutaway request; the rig never reads the
+      // worm except through that cut request.
+      const cyberSiteRig = createCyberSiteRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
+      // worm#264 (P1 massing study): the CYBER arcology massing landmark — a
+      // monumental stepped-spire blockout at a fixed ARENA backdrop placement
+      // and ONE reproducible SANDBOX world anchor. Separate ownership (own
+      // group/materials/instanced bays); self-gating (theme + arch + mode +
+      // sandbox anchor + window). The renderer supplies the cached anchor +
+      // cutaway request + stage; the rig never reads the worm.
+      const arcologyRig = createArcologyRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
@@ -5066,6 +5262,8 @@ import { createStoryFollow } from './story-follow.js';
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
         cyberRig.update(dt, ts);
         cyberWorksRig.update(dt, ts);   // worm#179: worksite sequence (self-gating)
+        cyberSiteRig.update(dt, ts, siteFrameState());   // worm#182: Sandbox landmark site (self-gating)
+        arcologyRig.update(dt, ts, arcologyFrameState());   // worm#264: arcology massing (self-gating)
 
         // Storm lightning: brief global intensity spike on a random timer,
         // synced with a voxel bolt strike (weatherfx.fireBolt) so the
@@ -5410,6 +5608,8 @@ import { createStoryFollow } from './story-follow.js';
         emberSeams.dispose();
         hurricane.dispose();
         debrisRig.dispose();   // worm#218: voxel debris pool + instanced mesh
+        cyberSiteRig.dispose();   // worm#182: landmark site rig (owns + frees its own materials)
+        arcologyRig.dispose();   // worm#264: arcology massing rig (owns + frees its own materials)
         box.dispose();
         smoothHeadGeo.dispose();
         smoothBodyGeo.dispose();
@@ -5607,6 +5807,19 @@ import { createStoryFollow } from './story-follow.js';
         },
         get cameraOwnerState() { return camOwner.snapshot(); },
         get camDist() { return cam.dist; },
+        // worm#264 (P1 massing study): test-only camera pose seam — writes the
+        // free-look pose (az/el/dist) with the SAME clamps as user input, so a
+        // headless driver can frame the massing at normal gameplay zoom and at
+        // its extremes deterministically (the shot planner writes these fields
+        // the same way). Returns the applied pose. Product behavior unchanged
+        // when unused.
+        setCamPose(pose) {
+          const p = pose || {};
+          if (Number.isFinite(p.az)) cam.az = p.az;
+          if (Number.isFinite(p.el)) cam.el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, p.el));
+          if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(60, p.dist));
+          return { az: cam.az, el: cam.el, dist: cam.dist };
+        },
         // worm#198 read-only probe: live instance count of the shared NPC pool
         // (eco worms + named residents). Lets headless checks prove that a
         // gated lane allocates ZERO instances when off.
@@ -5657,6 +5870,17 @@ import { createStoryFollow } from './story-follow.js';
         // worm#179 worksite-sequence probe: animated hoist state + the
         // confirmed-pose digest it renders (null seq before first hydration).
         cyberWorksDebug: () => cyberWorksRig.debug(),
+        cyberSiteDebug: () => cyberSiteRig.debug(),
+        // worm#264 arcology massing probes: rig lifecycle census + honest
+        // screen-bounds metrics projected through the ACTUAL camera (bounds,
+        // viewport share, crop flags, same-distance roofline ratio, worm
+        // screen position). Evidence-harness surface; never called per frame.
+        arcologyDebug: () => arcologyRig.debug(),
+        arcologyScreen: () => arcologyScreenMetrics(),
+        // The deterministic anchor for the current generation (theme/seed/arch)
+        // — computed on demand, independent of window gating. The evidence
+        // harness teleports the viewer here; the landmark never moves.
+        arcologyAnchor: () => arcologyAnchorFor(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
         volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),

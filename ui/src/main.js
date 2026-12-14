@@ -1214,6 +1214,15 @@ window.__voxelDebug = () => ({
   // worm#179: CYBER worksite sequence probe — what the animated hoist is
   // rendering from the confirmed pose (active/staticHidden/seq digest).
   works: voxel3D && voxel3D.cyberWorksDebug ? voxel3D.cyberWorksDebug() : null,
+  // worm#182: CYBER Sandbox landmark-site probe — anchor binding, cutaway and
+  // lifecycle digest for the streamed-window site rig (null off-theme / before
+  // the first confirmed pose). Same observability seam as `works` above.
+  site: voxel3D && voxel3D.cyberSiteDebug ? voxel3D.cyberSiteDebug() : null,
+  // worm#264 (P1 massing study): arcology rig census + honest screen-bounds
+  // metrics projected through the ACTUAL camera (evidence harness).
+  arcology: voxel3D && voxel3D.arcologyDebug ? voxel3D.arcologyDebug() : null,
+  arcologyScreen: voxel3D && voxel3D.arcologyScreen ? voxel3D.arcologyScreen() : null,
+  arcologyAnchor: voxel3D && voxel3D.arcologyAnchor ? voxel3D.arcologyAnchor() : null,
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
@@ -1661,6 +1670,34 @@ window.onload = async () => {
   window.__pilotOverride = (policy) => {
     game.pilotOverride = policy === undefined ? null : policy;
     return game.pilotOverride === null;
+  };
+  // worm#264 (P1 massing study) headless-evidence seams. All null-by-default
+  // test surface — product behavior is unchanged when unused:
+  //  * __arcologyStage: plain property the renderer reads per frame ("early" |
+  //    "near-complete"); anything else falls back to near-complete. Drives the
+  //    staged massing stills (the presentation choice, never server state).
+  //  * __setCamPose: writes the free-look pose (az/el/dist, clamped like user
+  //    input) so a driver can frame the massing at normal gameplay zoom and
+  //    its extremes deterministically.
+  //  * __setWormCell: teleports the worm head to a cell (body snapped to a
+  //    straight trail behind it) so a driver can frame a FAR landmark — the
+  //    landmark never moves; the viewer does. Scenery framing only; the sim
+  //    keeps owning everything downstream of the state.
+  window.__setCamPose = (pose) => (voxel3D && voxel3D.setCamPose ? voxel3D.setCamPose(pose) : null);
+  window.__setWormCell = (x, y) => {
+    const hx = Math.floor(Number(x)), hy = Math.floor(Number(y));
+    if (!Number.isFinite(hx) || !Number.isFinite(hy) || !game.worm.length) return null;
+    const old = game.worm[0];
+    const dx = hx - old.x, dy = hy - old.y;
+    // Straight trail along the dominant axis from the old head to the new one.
+    const horiz = Math.abs(dx) >= Math.abs(dy);
+    const ax = horiz ? (Math.sign(dx) || 1) : 0;
+    const ay = horiz ? 0 : (Math.sign(dy) || 1);
+    for (let i = 0; i < game.worm.length; i++) {
+      game.worm[i].x = hx - ax * i;
+      game.worm[i].y = hy - ay * i;
+    }
+    return { x: hx, y: hy, len: game.worm.length };
   };
   // Deterministic step pump: headless virtual time starves rAF, so probes
   // drive stepGame() synchronously instead of waiting on frames.

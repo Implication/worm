@@ -10,8 +10,9 @@
 //! bounded `living.landmark` snapshot block; H3 (worm#175) reads it
 //! read-only. Downstream tasks use *these* names and rates, not another
 //! clock. Activation is the theme-policy seam [`landmark_profile_for`]:
-//! CYBER is the first (and so far only) activated profile; every other
-//! theme returns `None` (absent landmark) until its profile lands.
+//! CYBER is the first activated profile and GARDEN the second (worm#184,
+//! epic J leaf 3); every other theme returns `None` (absent landmark)
+//! until its profile lands.
 //!
 //! # Units and valid ranges
 //!
@@ -86,6 +87,66 @@
 //! repair first; the scar id (`scar:<cycle>:<revision>`) and change id
 //! (`chg:<cycle>:<revision>:<kind>`) are deterministic from state, so ids
 //! are stable across checkpoint round-trips.
+//!
+//! # GARDEN pacing (worm#184, epic J leaf 3 — the second activated profile)
+//!
+//! The old cedar stays permanent; each cycle the project grows a *side
+//! bough* and lets the builders work into it. Biological readiness and
+//! installed craft are distinct stages, and a structure can never precede
+//! its branch — the stage order below is the contract (renewal restarts at
+//! BOUGH, so the branch always leads):
+//!
+//! | Stage       | Socket (home bay) | Class    | Target work |
+//! |-------------|-------------------|----------|-------------|
+//! | BOUGH       | SIDE_BOUGH        | growth   | 1440        |
+//! | CRADLE      | CRADLE_FORK       | craft    | 720         |
+//! | STAIR       | LASHED_STAIR      | craft    | 720         |
+//! | CROSSING    | PLANK_CROSSING    | craft    | 720         |
+//! | ROOF        | COPPER_ROOF       | craft    | 1440        |
+//! | DEDICATION  | LANTERN_SHRINE    | festival | 720         |
+//!
+//! Pacing matches the CYBER v1 envelope (piece 3 min, cycle 24 min, hold
+//! 15 min, repair 90 s, crew beat 15 s, max gap 39 min), re-cut to the
+//! garden's growth → joinery → festival order: 8 pieces per cycle. Renewal
+//! renews ONE named module per cycle — SIDE_WALK, then FESTIVAL_LANTERN_
+//! ROUTE, cycling (deterministic by cycle number) — never the whole tree:
+//! the completed canopy, the old cedar and the durable scar persist.
+//!
+//! ## Front policy (profile-owned — worm#184)
+//!
+//! Every weather consequence is decided by the activated profile, never by
+//! the weather alone ([`LandmarkProfile::stage_effect`] and friends). The
+//! GARDEN table (the garden roster in `ui/src/data.js` excludes HURRICANE,
+//! ASHFALL and LAVARAIN — those map to NEUTRAL project behavior here):
+//!
+//! | Front      | Effect over the GARDEN stages                                |
+//! |------------|--------------------------------------------------------------|
+//! | RAIN       | BOUGH 2× rate (encourages growth); CRADLE/STAIR/CROSSING/    |
+//! |            | ROOF half rate (slows joinery); DEDICATION neutral            |
+//! | WETFOG     | holds CROSSING (the high crossing): the window is consumed   |
+//! |            | with no work and no prep charge — bounded, never a gate       |
+//! | PETALS     | marks the dedication when ready: durable `dedication_marked` |
+//! |            | with work proceeding at base rate — a celebration, not a gate |
+//! | SNOW       | loads the supports: bounded brush-off prep step (LOAD)       |
+//! | SNOWSTORM  | peak: bounded repair, then the LOAD prep after it            |
+//! | STORM      | peak: closes one exposed span — bounded repair ending in the |
+//! |            | durable pale splice (scar: named bay + seam)                 |
+//! | HURRICANE  | NEUTRAL (unsupported in the garden roster: no strip, no      |
+//! |            | repair, no prep)                                             |
+//! | ASHFALL    | NEUTRAL (no shield, no clean)                                |
+//! | LAVARAIN   | NEUTRAL (no shield, no clean)                                |
+//!
+//! Clear weather permits the braced repair: a cleared peak front leaves
+//! the durable pale splice (`last_scar` bay + `seam`), and *no stage ever
+//! requires a particular weather to finish* — every effect is bounded and
+//! work resumes when the front clears.
+//!
+//! Client-only atmosphere: FOG, FIREFLIES, METEORS and CLEAR are GARDEN
+//! display weathers outside the server front pool — they never reach the
+//! reducer (`front_signal_of` maps only the nine pool weathers), and the
+//! landmark block drives no client weather visuals. Scenery only: nothing
+//! here feeds worm sensors, collision, path, scoring, hazard, terrain or
+//! progress in either direction.
 use serde::{Deserialize, Serialize};
 
 /// Checkpoint schema version for the landmark block (H2 will persist this).
@@ -98,12 +159,18 @@ use serde::{Deserialize, Serialize};
 /// stage target — an underflow hazard). Old blobs are therefore dropped by
 /// the existing version gate in `World::from_checkpoint` (non-destructive
 /// regenesis at the next observed tick), never migrated. The state shape is
-/// otherwise additive (`prep`, scar/repair `bay`+`seam`).
+/// otherwise additive (`prep`, scar/repair `bay`+`seam`). worm#184 (J3)
+/// stays additive within v2: `dedication_marked` (serde-default) and the
+/// GARDEN profile; no persisted shape change.
 pub const LANDMARK_VERSION: u8 = 2;
 
-/// Base work rate denominator: 1 work unit per `WORK_DEN` ms. The numerator
-/// is fixed at 1 in v1 so segment delivery lands exactly on stage targets
-/// (a different numerator would need overshoot handling in `advance`).
+/// Base work rate denominator: 1 work unit per `WORK_DEN` ms at the base
+/// rate. worm#184 (J3) generalizes delivery to `num` units per
+/// `WORK_DEN * den` ms (the profile-owned stage effect): the integer carry
+/// threads both factors, and completion lands the carry within `num - 1`
+/// units of zero for the activated profiles' rate pairs, so segment
+/// delivery still lands exactly on stage targets (chunk-invariant, see
+/// [`advance`]).
 pub const WORK_DEN: u64 = 250;
 
 /// Bounded ring of recently applied front ids (identity dedupe). 8 covers
@@ -195,8 +262,9 @@ impl FrontWeather {
 
     /// worm#177 work item 2 — the continuous rate modifier: the work
     /// denominator multiplier while this front is observed over
-    /// `stage_name`. 1 = base rate. CYBER stage vocabulary (the only
-    /// activated profile): RAIN slows GLAZING, WETFOG puts BRIDGE_LIFT
+    /// `stage_name`. 1 = base rate. This is the CYBER table (worm#184:
+    /// reached through [`LandmarkProfile::stage_effect`], which owns each
+    /// profile's consequences): RAIN slows GLAZING, WETFOG puts BRIDGE_LIFT
     /// lifting on a guide line (both exactly half rate).
     pub fn rate_den_over(self, stage_name: &str) -> u64 {
         match (self, stage_name) {
@@ -221,14 +289,43 @@ impl FrontWeather {
 }
 
 /// The bounded prep step a front queues before stage work resumes
-/// (worm#177 work item 2). Wire-stable UPPERCASE.
+/// (worm#177: routine weather overhead — never stacked, no revision bump,
+/// no scar). Serde UPPERCASE on the wire. worm#184 (J3): the kind is
+/// profile-owned — CYBER keeps THAW/CLEAN; GARDEN adds LOAD (snow loads
+/// the supports). Additive: no pre-#184 block can carry LOAD (GARDEN had
+/// no landmark before this profile), so the validator stays strict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum PrepKind {
-    /// SNOW family: thaw/clear before work (SNOW, SNOWSTORM).
+    /// SNOW family: thaw/clear before work (SNOW, SNOWSTORM) — CYBER.
     Thaw,
-    /// ASHFALL/LAVARAIN: clean after shielding exposed work.
+    /// ASHFALL/LAVARAIN: clean after shielding exposed work — CYBER.
     Clean,
+    /// worm#184 (J3) GARDEN: snow *loads* the supports — the bounded
+    /// brush-off step charged before joinery resumes (SNOW, SNOWSTORM).
+    Load,
+}
+
+/// worm#184 (J3): what a front does to work over ONE stage for the
+/// activated profile. The weather's consequence is profile-owned: the
+/// same front means different things in different themes, and a front
+/// outside a theme's roster maps to the neutral `Rate { num: 1, den: 1 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageEffect {
+    /// Work delivery at `num` units per `WORK_DEN * den` ms (`num >= 1`,
+    /// `den >= 1`; num > 1 encourages, den > 1 slows). The integer carry
+    /// threads both factors, so delivery stays associative (see
+    /// [`advance`]).
+    Rate { num: u64, den: u64 },
+    /// The stage's work is held for the observed window: the window is
+    /// consumed with no stage work and no prep charge. Bounded by the
+    /// window cap and never a completion gate — work resumes when the
+    /// front clears (worm#184: WETFOG holds the GARDEN high crossing).
+    Hold,
+    /// Marks the stage's dedication when ready (worm#184: PETALS over the
+    /// GARDEN lantern dedication): the durable `dedication_marked`
+    /// celebration, with work proceeding at the base rate. Never a gate.
+    MarkDedication,
 }
 
 /// One known simulated front overlap handed to the reducer by the world
@@ -323,6 +420,85 @@ impl LandmarkProfile {
     pub fn prep_target_ms(&self) -> u64 {
         PREP_WORK.saturating_mul(WORK_DEN)
     }
+
+    // -- worm#184 (J3): profile-owned front policy --------------------------
+    //
+    // Every weather consequence is decided by the activated profile, never
+    // by the weather alone. CYBER delegates 1:1 to the worm#177 table (its
+    // snapshots are therefore unchanged); GARDEN gets the worm#184 table
+    // (HURRICANE/ASHFALL/LAVARAIN — outside the garden roster — map to
+    // NEUTRAL). A profile without a dedicated policy fails safe to NEUTRAL
+    // rather than inheriting another theme's consequences.
+
+    /// Whether this profile treats a front as peak (the bounded repair
+    /// trigger). CYBER: STORM/HURRICANE/SNOWSTORM (worm#177). GARDEN:
+    /// STORM/SNOWSTORM — HURRICANE is neutral there.
+    pub fn peak_front(&self, w: FrontWeather) -> bool {
+        match self.name {
+            "GARDEN" => matches!(w, FrontWeather::Storm | FrontWeather::Snowstorm),
+            "CYBER" => w.is_peak(),
+            _ => false,
+        }
+    }
+
+    /// Whether a front strips one unfinished panel for reinstallation.
+    /// CYBER: HURRICANE. GARDEN: never (unsupported → neutral).
+    pub fn strips_panel_front(&self, w: FrontWeather) -> bool {
+        match self.name {
+            "CYBER" => w.strips_panel(),
+            _ => false,
+        }
+    }
+
+    /// Whether a front shields exposed work for the whole window.
+    /// CYBER: ASHFALL/LAVARAIN. GARDEN: never (unsupported → neutral).
+    pub fn shields_front(&self, w: FrontWeather) -> bool {
+        match self.name {
+            "CYBER" => w.is_shield(),
+            _ => false,
+        }
+    }
+
+    /// The bounded prep step a front queues for this profile (once per
+    /// front id, never stacked). CYBER: SNOW family → Thaw, ASHFALL/
+    /// LAVARAIN → Clean (worm#177). GARDEN: SNOW family → Load (snow loads
+    /// the supports); everything else none.
+    pub fn prep_for(&self, w: FrontWeather) -> Option<PrepKind> {
+        match self.name {
+            "GARDEN" => match w {
+                FrontWeather::Snow | FrontWeather::Snowstorm => Some(PrepKind::Load),
+                _ => None,
+            },
+            "CYBER" => w.prep_kind(),
+            _ => None,
+        }
+    }
+
+    /// What a front does to work over `stage_name` for this profile.
+    /// CYBER: the worm#177 rate table (RAIN slows GLAZING, WETFOG puts
+    /// BRIDGE_LIFT on a guide line — both exactly half rate). GARDEN: the
+    /// worm#184 table (RAIN encourages BOUGH 2× and slows the joinery
+    /// stages; WETFOG holds CROSSING; PETALS marks a ready DEDICATION).
+    /// Unknown stage names and unsupported fronts are neutral.
+    pub fn stage_effect(&self, w: FrontWeather, stage_name: &str) -> StageEffect {
+        match self.name {
+            "GARDEN" => match (w, stage_name) {
+                (FrontWeather::Rain, "BOUGH") => StageEffect::Rate { num: 2, den: 1 },
+                (FrontWeather::Rain, "CRADLE")
+                | (FrontWeather::Rain, "STAIR")
+                | (FrontWeather::Rain, "CROSSING")
+                | (FrontWeather::Rain, "ROOF") => StageEffect::Rate { num: 1, den: 2 },
+                (FrontWeather::Wetfog, "CROSSING") => StageEffect::Hold,
+                (FrontWeather::Petals, "DEDICATION") => StageEffect::MarkDedication,
+                _ => StageEffect::Rate { num: 1, den: 1 },
+            },
+            "CYBER" => StageEffect::Rate {
+                num: 1,
+                den: w.rate_den_over(stage_name),
+            },
+            _ => StageEffect::Rate { num: 1, den: 1 },
+        }
+    }
 }
 
 /// CYBER v1 stage pacing (worm#172 targets, re-cut by worm#177 to the
@@ -389,17 +565,102 @@ pub const fn cyber_profile() -> LandmarkProfile {
     }
 }
 
+/// GARDEN v1 stage pacing (worm#184, epic J leaf 3). The old cedar stays
+/// permanent; each cycle grows a *side bough* and lets the builders work
+/// into it. Same measured envelope as CYBER v1 (piece 3 min, cycle 24 min,
+/// hold 15 min, repair 90 s, crew beat 15 s, max gap 39 min), re-cut to the
+/// garden's biological-readiness → installed-craft → festival order:
+///
+/// - BOUGH 2 / CRADLE 1 / STAIR 1 / CROSSING 1 / ROOF 2 / DEDICATION 1
+///   pieces → cycle = 8 pieces = 24 min,
+/// - a structure can never precede its branch (BOUGH is stage 0 and the
+///   stage order is the contract; renewal restarts at BOUGH),
+/// - renewal renews ONE named module (SIDE_WALK, then FESTIVAL_LANTERN_
+///   ROUTE, cycling) — never the whole tree; the completed canopy persists.
+pub const fn garden_profile() -> LandmarkProfile {
+    LandmarkProfile {
+        name: "GARDEN",
+        stages: &[
+            StageSpec {
+                name: "BOUGH",
+                target_work: 1440,
+            },
+            StageSpec {
+                name: "CRADLE",
+                target_work: 720,
+            },
+            StageSpec {
+                name: "STAIR",
+                target_work: 720,
+            },
+            StageSpec {
+                name: "CROSSING",
+                target_work: 720,
+            },
+            StageSpec {
+                name: "ROOF",
+                target_work: 1440,
+            },
+            StageSpec {
+                name: "DEDICATION",
+                target_work: 720,
+            },
+        ],
+        piece_work: 720,
+        hold_ms: 900_000,
+        repair_work: 360,
+        crew_activity_ms: 15_000,
+        // The site's stable named sockets (worm#184): one per stage — the
+        // garden's fixed composition. The old cedar itself is permanent
+        // scenery, never a work socket. CRADLE_FORK (lashed into a living
+        // fork under the canopy) and LANTERN_SHRINE (tucked into the fork)
+        // are sheltered; the rest are open to weather. Never renamed or
+        // extended across cycles.
+        bays: &[
+            "SIDE_BOUGH",
+            "CRADLE_FORK",
+            "LASHED_STAIR",
+            "PLANK_CROSSING",
+            "COPPER_ROOF",
+            "LANTERN_SHRINE",
+        ],
+        // One home socket per stage (parallel to `stages`): the bough
+        // extends first, the cradle lashes into the fork, the stair climbs
+        // to it, the crossing spans the gully, the roof covers the shrine,
+        // the lanterns are dedicated.
+        stage_bays: &[
+            "SIDE_BOUGH",
+            "CRADLE_FORK",
+            "LASHED_STAIR",
+            "PLANK_CROSSING",
+            "COPPER_ROOF",
+            "LANTERN_SHRINE",
+        ],
+        // Everything except the sheltered fork and shrine is open to
+        // weather (the high crossing is the exposed span).
+        exposed_bays: &["SIDE_BOUGH", "LASHED_STAIR", "PLANK_CROSSING", "COPPER_ROOF"],
+        // One module renewed per cycle (deterministic by cycle number): a
+        // side walk, then a new festival lantern route — never the tree.
+        renewal_modules: &["SIDE_WALK", "FESTIVAL_LANTERN_ROUTE"],
+    }
+}
+
 /// Theme-policy seam (worm#174, epic H rollout): which themes have an
-/// activated landmark profile. CYBER is the first leaf; the other profiles
-/// (GARDEN, VOLCANO, …) slot in here as their leaves land — everything else
-/// returns `None`, which the world wiring renders as an absent (`null`)
-/// `living.landmark`. The profile name must stay in sync with the theme
-/// name: `World::from_checkpoint` validates a loaded block against this
-/// seam and drops a mismatch (non-destructive regenesis next tick).
+/// activated landmark profile. CYBER is the first leaf and GARDEN the
+/// second (worm#184, epic J leaf 3 — slow branch growth separated from the
+/// builders' work); the other profiles (VOLCANO, …) slot in here as their
+/// leaves land — everything else returns `None`, which the world wiring
+/// renders as an absent (`null`) `living.landmark`. The profile name must
+/// stay in sync with the theme name: `World::from_checkpoint` validates a
+/// loaded block against this seam and drops a mismatch (non-destructive
+/// regenesis next tick).
 pub fn landmark_profile_for(theme: &str) -> Option<LandmarkProfile> {
     match theme {
         "CYBER" => Some(cyber_profile()),
-        // Seam for the remaining epic-H profiles — deliberately empty.
+        // worm#184 (epic J leaf 3): the GARDEN profile.
+        "GARDEN" => Some(garden_profile()),
+        // Seam for the remaining profiles — deliberately empty until they
+        // land.
         _ => None,
     }
 }
@@ -673,6 +934,14 @@ pub struct LandmarkState {
     pub prep: Option<PrepState>,
     /// The one durable scar (latest; retained across renewals).
     pub last_scar: Option<Scar>,
+    /// worm#184 (J3) GARDEN: the festival marked this site's lantern
+    /// dedication — a PETALS front observed while the dedication was under
+    /// work. Durable like the scar: renewal never clears it, and the
+    /// dedication completes without any weather (the mark is a celebration,
+    /// never a gate). Additive serde-default: pre-#184 blocks parse false
+    /// and CYBER never sets it.
+    #[serde(default)]
+    pub dedication_marked: bool,
     /// The last major change (None only before the first event).
     pub last_change: Option<Change>,
     /// Tiny bounded recent-outcomes ring (worm#176): the latest
@@ -739,6 +1008,7 @@ pub fn genesis(profile: &LandmarkProfile, theme: &str, seed: i32) -> LandmarkSta
         repair: None,
         prep: None,
         last_scar: None,
+        dedication_marked: false,
         last_change: None,
         recent_outcomes: Vec::new(),
         anchor_ms: 0,
@@ -803,20 +1073,30 @@ pub fn advance(
     //
     // - HURRICANE strips one unfinished panel (capped; completed pieces are
     //   never un-completed) before the peak repair diverts the window.
-    // - A prep step (SNOW thaw / ASHFALL-LAVARAIN clean) is queued once and
-    //   never stacked; it charges as elapsed before stage work resumes.
+    // - A prep step (SNOW thaw / ASHFALL-LAVARAIN clean; GARDEN: snow LOAD)
+    //   is queued once and never stacked; it charges as elapsed before
+    //   stage work resumes.
     // - A shield front (ASHFALL/LAVARAIN) shields exposed work for the whole
     //   window (per-window, id-independent); the queued clean step charges
     //   only once the shield clears ("shield exposed work then clean").
+    //
+    // worm#184 (J3): every consequence above is profile-owned — the
+    // activated profile decides what each front does (GARDEN maps
+    // HURRICANE/ASHFALL/LAVARAIN to neutral; see
+    // [`LandmarkProfile::stage_effect`] and friends).
     let was_working = s.phase == Phase::Working;
-    let shielded = front.map_or(false, |f| f.weather.is_shield());
+    let shielded = front.map_or(false, |f| profile.shields_front(f.weather));
     if let Some(f) = front {
         if !s.applied_fronts.contains(&f.id) {
             if was_working {
-                if f.weather.strips_panel() {
+                if profile.strips_panel_front(f.weather) {
                     strip_unfinished_panel(&mut s, profile);
                 }
-                if s.prep.is_none() && f.weather.prep_kind().is_some() {
+                // The prep kind is profile-owned (CYBER: THAW/CLEAN;
+                // GARDEN: LOAD — snow loads the supports). The state
+                // carries the weather; the wire derives the kind from the
+                // activated profile.
+                if s.prep.is_none() && profile.prep_for(f.weather).is_some() {
                     s.prep = Some(PrepState {
                         ms_done: 0,
                         weather: f.weather,
@@ -825,7 +1105,7 @@ pub fn advance(
                 // Peak fronts damage active work; the quiet hold is not
                 // interrupted and an in-flight repair does not stack. The
                 // repair names the affected bay (the crane parks on it).
-                if f.weather.is_peak() {
+                if profile.peak_front(f.weather) {
                     s.phase = Phase::Repairing;
                     s.repair = Some(RepairState {
                         work: 0,
@@ -847,16 +1127,39 @@ pub fn advance(
     while ms > 0 {
         match s.phase {
             Phase::Working => {
-                // worm#177: a shield front (ASHFALL/LAVARAIN) shields exposed
-                // work — the whole window is consumed with no stage work and
-                // no prep charge (bounded by the window cap). Exposed work
-                // resumes, and any queued prep charges, once it clears.
+                // worm#177: a shield front (profile-gated — CYBER
+                // ASHFALL/LAVARAIN; GARDEN maps both to neutral) shields
+                // exposed work — the whole window is consumed with no stage
+                // work and no prep charge (bounded by the window cap).
+                // Exposed work resumes, and any queued prep charges, once
+                // it clears.
                 if shielded {
                     break;
                 }
-                // worm#177: a queued prep step (thaw/clean) charges as elapsed
-                // before stage work resumes — routine overhead: no revision
-                // bump, no scar, never stacked.
+                // worm#184 (J3): the stage-keyed effect is profile-owned.
+                // HOLD (GARDEN: WETFOG over the high crossing) consumes the
+                // window with no work and no prep charge — bounded, never
+                // a completion gate. MARK (GARDEN: PETALS over a ready
+                // dedication) sets the durable celebration mark; work
+                // proceeds at the base rate alongside it (a celebration,
+                // never a gate).
+                let stage_name = profile.stages[s.stage].name;
+                let effect = front
+                    .map(|f| profile.stage_effect(f.weather, stage_name))
+                    .unwrap_or(StageEffect::Rate { num: 1, den: 1 });
+                if effect == StageEffect::Hold {
+                    break;
+                }
+                let rate = match effect {
+                    StageEffect::MarkDedication => {
+                        s.dedication_marked = true;
+                        StageEffect::Rate { num: 1, den: 1 }
+                    }
+                    other => other,
+                };
+                // worm#177: a queued prep step (thaw/clean/load) charges as
+                // elapsed before stage work resumes — routine overhead: no
+                // revision bump, no scar, never stacked.
                 if let Some(prep) = &s.prep {
                     let prep_target = profile.prep_target_ms();
                     let prep_remaining = prep_target.saturating_sub(prep.ms_done);
@@ -870,21 +1173,28 @@ pub fn advance(
                         continue; // window fully consumed by the prep step
                     }
                 }
-                // Base stage work at the front's rate denominator for the
-                // current stage (worm#177: RAIN slows GLAZING, WETFOG puts
-                // BRIDGE_LIFT on a guide line; otherwise full rate). The
-                // denominator threads the same integer carry; the remainder
-                // stays bounded (< WORK_DEN * SLOW_DEN) across rate changes.
-                let stage_name = profile.stages[s.stage].name;
-                let den = WORK_DEN * front.map_or(1, |f| f.weather.rate_den_over(stage_name));
+                // Stage work at the profile's rate for the current stage:
+                // `num` units per `WORK_DEN * den` ms with the integer carry
+                // threading both factors (worm#177: RAIN slows GLAZING,
+                // WETFOG puts BRIDGE_LIFT on a guide line; worm#184: RAIN
+                // encourages the GARDEN bough 2× and slows its joinery).
+                // num = 1 reproduces the worm#177 formula exactly (CYBER
+                // snapshots unchanged). The remainder stays bounded
+                // (< WORK_DEN * SLOW_DEN) across rate changes.
+                let StageEffect::Rate { num, den } = rate else {
+                    unreachable!("Hold broke above; MarkDedication normalized above")
+                };
+                let num = num.max(1);
+                let d = WORK_DEN.saturating_mul(den.max(1));
                 let target = profile.stages[s.stage].target_work;
                 let remaining = target - s.stage_work;
-                // ms needed to deliver `remaining` units with the carry.
-                let need = remaining.saturating_mul(den) - s.work_remainder;
-                let take = need.min(ms);
-                let n = take + s.work_remainder;
-                let work = n / den;
-                s.work_remainder = n % den;
+                // ms needed to deliver `remaining` units at this rate.
+                let need = remaining.saturating_mul(d).saturating_sub(s.work_remainder);
+                let need_ms = need.saturating_add(num - 1) / num; // ceil
+                let take = need_ms.min(ms);
+                let n = take.saturating_mul(num).saturating_add(s.work_remainder);
+                let work = n / d;
+                s.work_remainder = n % d;
                 let before = s.stage_work / profile.piece_work;
                 s.stage_work += work;
                 s.pieces += s.stage_work / profile.piece_work - before;
@@ -1483,10 +1793,12 @@ mod tests {
     // -- worm#174 wiring seams -------------------------------------------------
 
     #[test]
-    fn profile_seam_activates_cyber_only() {
+    fn profile_seam_activates_the_activated_profiles() {
         assert_eq!(landmark_profile_for("CYBER").map(|p| p.name), Some("CYBER"));
+        // worm#184 (epic J leaf 3): GARDEN activates at the same seam.
+        assert_eq!(landmark_profile_for("GARDEN").map(|p| p.name), Some("GARDEN"));
         // The seam stays closed for every other theme until its leaf lands.
-        for theme in ["GARDEN", "VOLCANO", "MATRIX", "ARCTIC", "DUSK", "christmas", ""] {
+        for theme in ["VOLCANO", "MATRIX", "ARCTIC", "DUSK", "christmas", ""] {
             assert!(landmark_profile_for(theme).is_none(), "{theme} must stay absent");
         }
     }
@@ -1941,5 +2253,681 @@ mod tests {
             json(&small),
             "rate-modified delivery must stay chunk-invariant"
         );
+    }
+
+    // -- worm#184 (J3): the GARDEN profile — slow branch growth --------------
+
+    fn gprofile() -> LandmarkProfile {
+        garden_profile()
+    }
+
+    fn ggenesis() -> LandmarkState {
+        super::genesis(&gprofile(), "GARDEN", 1337)
+    }
+
+    fn advg(s: &LandmarkState, ms: u64) -> LandmarkState {
+        super::advance(s, &gprofile(), ms, None)
+    }
+
+    fn advgf(s: &LandmarkState, ms: u64, front: FrontSignal) -> LandmarkState {
+        super::advance(s, &gprofile(), ms, Some(front))
+    }
+
+    /// Advance a calm GARDEN genesis to the start of `stage` (stage_work 0).
+    fn to_gstage(stage: usize) -> LandmarkState {
+        let p = gprofile();
+        let ms: u64 = p.stages[..stage]
+            .iter()
+            .map(|st| st.target_work * WORK_DEN)
+            .sum();
+        let s = advg(&ggenesis(), ms);
+        assert_eq!(s.stage, stage, "helper: reached stage {stage}");
+        s
+    }
+
+    #[test]
+    fn garden_profile_contract_and_pacing() {
+        // The seam activates GARDEN at the same place CYBER landed (J3).
+        let p = gprofile();
+        assert_eq!(p.name, "GARDEN");
+        // Stage order is the contract for J4/J5: biological readiness
+        // (BOUGH) leads, craft follows, the festival dedication closes.
+        let names: Vec<&str> = p.stages.iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            vec!["BOUGH", "CRADLE", "STAIR", "CROSSING", "ROOF", "DEDICATION"]
+        );
+        // Same measured envelope as CYBER v1 (documented pacing).
+        assert_eq!(p.cycle_work_ms(), 1_440_000, "cycle = 24 min");
+        assert_eq!(p.max_gap_ms(), 2_340_000, "cap = 39 min");
+        assert_eq!(720 * WORK_DEN, 180_000, "one piece = 3 min");
+        assert_eq!(p.hold_ms, 900_000, "hold = 15 min");
+        assert_eq!(p.repair_work, 360, "repair = 90 s");
+        assert_eq!(p.crew_activity_ms, 15_000);
+        assert_eq!(p.prep_target_ms(), 30_000);
+        // Stage/socket semantics: one stable named socket per stage; the
+        // garden's fixed composition. The old cedar is permanent scenery,
+        // never a work socket.
+        assert_eq!(p.bays.len(), 6);
+        assert_eq!(p.stage_bays.len(), p.stages.len());
+        for bay in p.stage_bays.iter().chain(p.exposed_bays.iter()) {
+            assert!(p.bays.contains(bay), "{bay} must be a named socket");
+        }
+        // Sheltered: the cradle fork and the lantern shrine; the rest (the
+        // high crossing included) are open to weather.
+        assert!(!p.is_exposed_bay("CRADLE_FORK"));
+        assert!(!p.is_exposed_bay("LANTERN_SHRINE"));
+        for exposed in ["SIDE_BOUGH", "LASHED_STAIR", "PLANK_CROSSING", "COPPER_ROOF"] {
+            assert!(p.is_exposed_bay(exposed), "{exposed} is open to weather");
+        }
+        // Renewal renews ONE module per cycle — never the whole tree.
+        assert_eq!(p.renewal_modules, &["SIDE_WALK", "FESTIVAL_LANTERN_ROUTE"]);
+        assert_eq!(renewed_module(&p, 1), "SIDE_WALK"); // defensive read
+        assert_eq!(renewed_module(&p, 2), "SIDE_WALK"); // first renewal
+        assert_eq!(renewed_module(&p, 3), "FESTIVAL_LANTERN_ROUTE");
+        assert_eq!(renewed_module(&p, 4), "SIDE_WALK"); // cycles back
+        // Genesis contract (mirrors the CYBER one).
+        let s = ggenesis();
+        assert_eq!(s.version, LANDMARK_VERSION);
+        assert_eq!(s.profile, "GARDEN");
+        assert_eq!(s.site.site_id, "garden:1337");
+        assert_eq!(s.phase, Phase::Working);
+        assert!(!s.dedication_marked, "worm#184: the mark starts unset");
+        assert!(s.last_scar.is_none());
+        assert!(s.prep.is_none());
+    }
+
+    #[test]
+    fn garden_early_mid_done_vectors() {
+        // Measured timeline (calm): BOUGH 6 min → CRADLE 3 → STAIR 3 →
+        // CROSSING 3 → ROOF 6 → DEDICATION 3 = 24 min cycle, 8 pieces.
+        let mut s = ggenesis();
+        // 1.5 min — early: mid-BOUGH, no piece yet.
+        s = advg(&s, 90_000);
+        assert_eq!(
+            (s.phase, s.stage, s.stage_work, s.pieces, s.revision),
+            (Phase::Working, 0, 360, 0, 0)
+        );
+        // 3 min — first durable piece (the bough's first installation).
+        s = advg(&s, 90_000);
+        assert_eq!((s.stage_work, s.pieces), (720, 1));
+        // 6 min — BOUGH done: the branch led; revision 1, CRADLE, pieces 2.
+        s = advg(&s, 180_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (1, 0, 2, 1));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:1:stage");
+        // 9 min — CRADLE done: revision 2, STAIR, pieces 3.
+        s = advg(&s, 180_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (2, 0, 3, 2));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:2:stage");
+        // 12 min — STAIR done: revision 3, CROSSING, pieces 4.
+        s = advg(&s, 180_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (3, 0, 4, 3));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:3:stage");
+        // 15 min — CROSSING done: revision 4, ROOF, pieces 5.
+        s = advg(&s, 180_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (4, 0, 5, 4));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:4:stage");
+        // 21 min — ROOF done: revision 5, DEDICATION, pieces 7.
+        s = advg(&s, 360_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (5, 0, 7, 5));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:5:stage");
+        // 24 min — DEDICATION done: cycle complete → quiet hold, pieces 8,
+        // rev 6 (6 stage completions).
+        s = advg(&s, 180_000);
+        assert_eq!(
+            (s.phase, s.cycle, s.stage_work, s.pieces, s.revision),
+            (Phase::Holding, 1, 720, 8, 6)
+        );
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:6:stage");
+        // 30 min — 6 min into the hold.
+        s = advg(&s, 360_000);
+        assert_eq!((s.phase, s.hold_elapsed_ms), (Phase::Holding, 360_000));
+        // 39 min — hold ends → renewal: cycle 2 restarts at BOUGH (the new
+        // side bough), rev 7, the completed canopy preserved (pieces 8).
+        s = advg(&s, 540_000);
+        assert_eq!(
+            (s.phase, s.cycle, s.stage, s.stage_work, s.hold_elapsed_ms),
+            (Phase::Working, 2, 0, 0, 0)
+        );
+        assert_eq!((s.pieces, s.revision), (8, 7));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:2:7:renewal");
+    }
+
+    #[test]
+    fn garden_structure_never_precedes_its_branch() {
+        // The acceptance contract: no roof before support, no structure
+        // ahead of its branch, no rollback of the trunk.
+        let p = gprofile();
+        // BOUGH (growth) is stage 0 — the branch always leads; every craft
+        // and festival stage sits behind it.
+        assert_eq!(p.stages[0].name, "BOUGH");
+        assert_eq!(p.stages.last().unwrap().name, "DEDICATION");
+        // Pieces installed at each stage start = the cumulative support
+        // count: the bough (2) before the cradle, the cradle+stair (4)
+        // before the crossing, the crossing (5) before the roof.
+        let at_stage_start = |stage: usize| -> u64 {
+            to_gstage(stage).pieces
+        };
+        assert_eq!(at_stage_start(0), 0);
+        assert_eq!(at_stage_start(1), 2, "bough installed before the cradle");
+        assert_eq!(at_stage_start(2), 3, "cradle before the stair");
+        assert_eq!(at_stage_start(3), 4, "stair before the crossing");
+        assert_eq!(at_stage_start(4), 5, "crossing (support) before the roof");
+        assert_eq!(at_stage_start(5), 7, "roof before the dedication");
+        // Renewal restarts at BOUGH (the branch leads again) and never
+        // rolls the trunk back: pieces are monotonic across renewals.
+        let mut s = ggenesis();
+        let mut prev_pieces = 0;
+        for _ in 0..3 {
+            s = advg(&s, p.max_gap_ms()); // one full cycle incl. hold
+            assert_eq!(s.stage, 0, "renewal restarts at the bough");
+            assert!(s.pieces >= prev_pieces, "no trunk rollback");
+            prev_pieces = s.pieces;
+        }
+        assert_eq!((s.cycle, s.pieces, s.revision), (4, 24, 21));
+    }
+
+    #[test]
+    fn garden_rain_encourages_growth_and_slows_joinery() {
+        // RAIN over BOUGH: growth encouraged (2× rate).
+        let calm_bough = advg(&ggenesis(), 60_000);
+        let rain_bough = advgf(&ggenesis(), 60_000, fr(1, FrontWeather::Rain));
+        assert_eq!(calm_bough.stage_work, 240);
+        assert_eq!(rain_bough.stage_work, 480, "RAIN doubles bough growth");
+        assert_eq!(
+            rain_bough.revision, calm_bough.revision,
+            "a rate modifier is not a major change"
+        );
+        // RAIN over the joinery stages: slowed to half rate.
+        for stage in [1, 2, 3, 4] {
+            let name = gprofile().stages[stage].name;
+            let calm = advg(&to_gstage(stage), 60_000);
+            let rain = advgf(&to_gstage(stage), 60_000, fr(1, FrontWeather::Rain));
+            assert_eq!(calm.stage_work, 240, "{name} calm");
+            assert_eq!(rain.stage_work, 120, "RAIN slows {name} joinery");
+        }
+        // RAIN over DEDICATION: neutral (the festival is not joinery).
+        let calm_ded = advg(&to_gstage(5), 60_000);
+        let rain_ded = advgf(&to_gstage(5), 60_000, fr(1, FrontWeather::Rain));
+        assert_eq!(rain_ded.stage_work, calm_ded.stage_work);
+        // After the front clears, the full rate resumes (never a gate).
+        let after = advg(&rain_bough, 60_000);
+        assert_eq!(after.stage_work, 720, "full rate resumes after RAIN");
+    }
+
+    #[test]
+    fn garden_wetfog_holds_the_high_crossing() {
+        // WETFOG holds CROSSING (the high crossing): the window is consumed
+        // with no work and no prep charge — bounded, never a gate.
+        let crossing = to_gstage(3);
+        let held = advgf(&crossing, 60_000, fr(1, FrontWeather::Wetfog));
+        assert_eq!(held.stage_work, 0, "the crossing is held");
+        assert_eq!(held.phase, Phase::Working, "a hold is not damage");
+        assert!(held.prep.is_none(), "no prep charge during the hold");
+        assert!(held.repair.is_none());
+        assert_eq!(held.revision, crossing.revision, "a hold is not a major change");
+        // Work resumes exactly when the front clears (no loss).
+        let resumed = advg(&held, 60_000);
+        assert_eq!(resumed.stage_work, 240, "work resumes after WETFOG");
+        // A longer hold is still bounded: the window is consumed, then work.
+        let long_hold = advgf(&crossing, 300_000, fr(1, FrontWeather::Wetfog));
+        assert_eq!(long_hold.stage_work, 0);
+        let after = advg(&long_hold, 60_000);
+        assert_eq!(after.stage_work, 240, "bounded hold, then work");
+        // WETFOG over any other stage: neutral (matches calm).
+        for stage in [0, 1, 2, 4, 5] {
+            let calm = advg(&to_gstage(stage), 60_000);
+            let fog = advgf(&to_gstage(stage), 60_000, fr(1, FrontWeather::Wetfog));
+            assert_eq!(
+                fog.stage_work, calm.stage_work,
+                "WETFOG is neutral outside the crossing"
+            );
+        }
+    }
+
+    #[test]
+    fn garden_petals_marks_a_ready_dedication() {
+        // PETALS over the DEDICATION under work: the durable festival mark,
+        // with work proceeding at the base rate (a celebration, not a gate).
+        let ded = to_gstage(5);
+        let calm = advg(&ded, 60_000);
+        let marked = advgf(&ded, 60_000, fr(1, FrontWeather::Petals));
+        assert!(marked.dedication_marked, "PETALS marks a ready dedication");
+        assert_eq!(marked.stage_work, calm.stage_work, "work proceeds");
+        assert_eq!(marked.revision, ded.revision, "the mark is not a major change");
+        assert!(marked.last_scar.is_none());
+        // PETALS over any other stage: no mark.
+        for stage in [0, 1, 2, 3, 4] {
+            let s = advgf(&to_gstage(stage), 60_000, fr(1, FrontWeather::Petals));
+            assert!(!s.dedication_marked, "no mark outside the dedication");
+        }
+        // PETALS during the quiet hold: no mark (the calm hold is never
+        // interrupted), and the hold runs to completion.
+        let holding = advg(&ggenesis(), 1_440_000);
+        assert_eq!(holding.phase, Phase::Holding);
+        let in_hold = advgf(&holding, 60_000, fr(1, FrontWeather::Petals));
+        assert!(!in_hold.dedication_marked);
+        assert_eq!(in_hold.phase, Phase::Holding);
+        // Durable like the scar: renewal never clears the mark.
+        let mut s = marked.clone();
+        s = advg(&s, 120_000); // dedication completes
+        assert_eq!(s.phase, Phase::Holding);
+        s = advg(&s, 900_000); // hold ends → renewal
+        assert_eq!(s.cycle, 2);
+        assert!(s.dedication_marked, "the mark survives renewal");
+        // A repeated PETALS id: idempotent (no observable re-marking).
+        let again = advgf(&marked, 60_000, fr(1, FrontWeather::Petals));
+        assert!(again.dedication_marked);
+        assert_eq!(again.stage_work, 480, "work simply continues");
+        // Serialization: the mark rides the checkpoint and pre-#184 blobs
+        // (no key) parse false — additive, serde-default.
+        let reloaded: LandmarkState = serde_json::from_str(&json(&marked)).unwrap();
+        assert!(reloaded.dedication_marked);
+        assert_eq!(json(&reloaded), json(&marked), "byte-stable");
+        let mut v: serde_json::Value = serde_json::from_str(&json(&marked)).unwrap();
+        v.as_object_mut().unwrap().remove("dedication_marked");
+        let pre184: LandmarkState = serde_json::from_value(v).unwrap();
+        assert!(!pre184.dedication_marked, "pre-#184 blob parses false");
+    }
+
+    #[test]
+    fn garden_snow_loads_supports_bounded() {
+        // SNOW loads the supports: the bounded LOAD prep step (30 s) charges
+        // as elapsed before joinery resumes; never stacked, never a gate.
+        assert_eq!(gprofile().prep_target_ms(), 30_000);
+        assert_eq!(
+            gprofile().prep_for(FrontWeather::Snow),
+            Some(PrepKind::Load),
+            "GARDEN snow loads the supports"
+        );
+        assert_eq!(serde_json::to_string(&PrepKind::Load).unwrap(), "\"LOAD\"");
+        // A short SNOW window charges the prep partway (work delayed).
+        let s = advgf(&ggenesis(), 10_000, fr(1, FrontWeather::Snow));
+        assert_eq!(s.stage_work, 0, "prep delays all stage work");
+        assert_eq!(s.prep.as_ref().unwrap().ms_done, 10_000);
+        assert_eq!(s.prep.as_ref().unwrap().weather, FrontWeather::Snow);
+        // A second, different SNOW id does NOT restart the step.
+        let s2 = advgf(&s, 10_000, fr(2, FrontWeather::Snow));
+        assert_eq!(s2.prep.as_ref().unwrap().ms_done, 20_000, "never stacked");
+        // The prep completes and work resumes at full rate.
+        let s3 = advgf(&s2, 10_000, fr(2, FrontWeather::Snow));
+        assert!(s3.prep.is_none(), "prep complete");
+        assert_eq!(s3.stage_work, 0, "window fully consumed by the prep step");
+        let s4 = advg(&s3, 60_000);
+        assert_eq!(s4.stage_work, 240, "full rate after the load step");
+        // Routine overhead: no revision bump, no scar.
+        assert_eq!((s4.revision, s4.last_scar.is_some()), (0, false));
+        // SNOWSTORM: the bounded repair first, then the LOAD prep charges —
+        // no endless winter hold: progress always resumes.
+        let storm = advgf(&ggenesis(), 90_000, fr(1, FrontWeather::Snowstorm));
+        assert_eq!(storm.phase, Phase::Working, "repair finished in-window");
+        assert!(storm.last_scar.is_some(), "snowstorm left its brace");
+        assert!(storm.prep.is_some(), "the load step queued behind it");
+        let thawed = advg(&storm, 30_000);
+        assert!(thawed.prep.is_none(), "load step complete");
+        let working = advg(&thawed, 60_000);
+        assert_eq!(working.stage_work, 240, "work resumed — no winter hold");
+        // A very long SNOW window stays bounded: prep (30 s) + the full
+        // cycle fit inside the 39 min cap — the site renews, never strands.
+        let long = advgf(&ggenesis(), u64::MAX / 2, fr(1, FrontWeather::Snow));
+        assert_eq!(long.phase, Phase::Holding, "cycle completed, hold running");
+        assert_eq!((long.cycle, long.pieces, long.revision), (1, 8, 6));
+        assert!(long.prep.is_none(), "no stranded prep");
+    }
+
+    #[test]
+    fn garden_storm_closes_one_exposed_span() {
+        // STORM mid-crossing: the repair names PLANK_CROSSING (the exposed
+        // span under construction) and the cleared storm leaves the durable
+        // pale splice — the scar's bay + seam.
+        let crossing = to_gstage(3);
+        let s = advg(&crossing, 25_000); // 100 units in progress
+        assert_eq!(s.stage_work, 100);
+        let damaged = advgf(&s, 45_000, fr(1, FrontWeather::Storm));
+        assert_eq!(damaged.phase, Phase::Repairing);
+        assert_eq!(
+            damaged.repair.as_ref().unwrap().bay,
+            "PLANK_CROSSING",
+            "the storm closes the exposed span"
+        );
+        // Save/reload at a damaged crossing: byte-stable, resumes exactly.
+        let reloaded: LandmarkState = serde_json::from_str(&json(&damaged)).unwrap();
+        assert_eq!(json(&reloaded), json(&damaged));
+        let resumed = advg(&reloaded, 45_000);
+        let uninterrupted = advg(&damaged, 45_000);
+        assert_eq!(json(&resumed), json(&uninterrupted), "reload resumes exactly");
+        assert_eq!(resumed.phase, Phase::Working);
+        // The pale splice: deterministic scar id, named bay + seam (the
+        // helper's three stage completions put the repair at revision 4).
+        let scar = resumed.last_scar.as_ref().unwrap();
+        assert_eq!(scar.id, "scar:1:4");
+        assert_eq!(scar.weather, FrontWeather::Storm);
+        assert_eq!(scar.bay, "PLANK_CROSSING");
+        assert_eq!(scar.seam, "seam:1:4");
+        // In-flight crossing work is never erased by the repair.
+        assert_eq!(resumed.stage_work, 100, "in-progress work survives");
+        // A repeated storm id: no second repair, no second scar.
+        let again = advgf(&resumed, 60_000, fr(1, FrontWeather::Storm));
+        assert_eq!(again.revision, resumed.revision, "repeated id: one repair");
+        assert_eq!(again.last_scar.as_ref().unwrap().id, "scar:1:4");
+        assert_eq!(again.phase, Phase::Working);
+        // The repair names the bay under construction wherever it hits.
+        let bough_hit = advgf(&ggenesis(), 1_000, fr(2, FrontWeather::Storm));
+        assert_eq!(bough_hit.repair.as_ref().unwrap().bay, "SIDE_BOUGH");
+        let ded_hit = advgf(&to_gstage(5), 1_000, fr(3, FrontWeather::Storm));
+        assert_eq!(ded_hit.repair.as_ref().unwrap().bay, "LANTERN_SHRINE");
+    }
+
+    #[test]
+    fn garden_unsupported_fronts_map_to_neutral() {
+        // HURRICANE/ASHFALL/LAVARAIN are outside the garden roster
+        // (ui/src/data.js weatherSupport): neutral project behavior —
+        // no strip, no shield, no clean, no repair, no prep. Equal-duration
+        // traces match the calm control exactly.
+        for weather in [
+            FrontWeather::Hurricane,
+            FrontWeather::Ashfall,
+            FrontWeather::Lavarain,
+        ] {
+            let calm = advg(&ggenesis(), 60_000);
+            let front = advgf(&ggenesis(), 60_000, fr(1, weather));
+            // Neutral at equal duration: identical progress (the front
+            // identity is still recorded — the idempotence invariant).
+            assert_eq!(front.stage_work, calm.stage_work, "{weather:?} neutral work");
+            assert_eq!(front.pieces, calm.pieces);
+            assert_eq!(front.revision, calm.revision);
+            assert_eq!(front.phase, calm.phase);
+            assert_eq!(front.applied_fronts, vec![1], "{weather:?} identity recorded");
+            assert_eq!(front.phase, Phase::Working, "{weather:?} opens no repair");
+            assert!(front.prep.is_none(), "{weather:?} queues no prep");
+            assert!(front.last_scar.is_none(), "{weather:?} leaves no scar");
+            // Repeated ids stay neutral (still no effect, full work).
+            let twice = advgf(&front, 60_000, fr(1, weather));
+            let calm_twice = advg(&calm, 60_000);
+            assert_eq!(twice.stage_work, calm_twice.stage_work);
+            assert_eq!(twice.revision, 0);
+        }
+        // HURRICANE over the crossing: no hold either (WETFOG-only) and no
+        // repair — the span simply keeps building.
+        let crossing = to_gstage(3);
+        let calm = advg(&crossing, 60_000);
+        let hurricane = advgf(&crossing, 60_000, fr(1, FrontWeather::Hurricane));
+        assert_eq!(hurricane.stage_work, calm.stage_work);
+        assert_eq!(hurricane.phase, Phase::Working);
+    }
+
+    #[test]
+    fn garden_front_table_covers_every_server_front() {
+        // The acceptance table: all nine server FRONT_WEATHER entries,
+        // each at the stage its effect keys on, against the calm control.
+        // Unsupported (neutral) rows must equal calm exactly; supported
+        // rows must show their bounded effect; every row resumes work once
+        // the front clears (no stage ever requires a front to finish).
+        // (weather, stage, expected stage_work after a 60 s window)
+        let table: &[(FrontWeather, usize, u64)] = &[
+            (FrontWeather::Rain, 0, 480),      // growth encouraged 2×
+            (FrontWeather::Rain, 1, 120),      // joinery slowed half
+            (FrontWeather::Rain, 2, 120),
+            (FrontWeather::Rain, 3, 120),
+            (FrontWeather::Rain, 4, 120),
+            (FrontWeather::Rain, 5, 240),      // dedication neutral
+            (FrontWeather::Hurricane, 0, 240), // neutral
+            (FrontWeather::Ashfall, 0, 240),   // neutral (no shield)
+            (FrontWeather::Lavarain, 0, 240),  // neutral (no shield)
+            (FrontWeather::Petals, 0, 240),    // neutral outside dedication
+            (FrontWeather::Wetfog, 0, 240),    // neutral outside crossing
+            (FrontWeather::Wetfog, 5, 240),    // neutral outside crossing
+        ];
+        for (weather, stage, expected) in table {
+            let s = advgf(&to_gstage(*stage), 60_000, fr(1, *weather));
+            assert_eq!(
+                s.stage_work, *expected,
+                "{weather:?} over {} expected {expected}",
+                gprofile().stages[*stage].name
+            );
+            // The front clears: work resumes (never gated).
+            let resumed = advg(&s, 60_000);
+            assert!(
+                resumed.stage_work >= s.stage_work,
+                "{weather:?}: work never regresses after the front"
+            );
+        }
+        // Prep/repair/hold/mark rows (phase- or flag-level effects).
+        let snow = advgf(&to_gstage(0), 10_000, fr(1, FrontWeather::Snow));
+        assert_eq!(snow.stage_work, 0, "SNOW loads the supports");
+        assert_eq!(snow.prep.as_ref().unwrap().ms_done, 10_000);
+        let snowstorm = advgf(&to_gstage(0), 10_000, fr(1, FrontWeather::Snowstorm));
+        assert_eq!(snowstorm.phase, Phase::Repairing, "SNOWSTORM is peak");
+        let storm = advgf(&to_gstage(3), 10_000, fr(1, FrontWeather::Storm));
+        assert_eq!(storm.phase, Phase::Repairing, "STORM is peak");
+        let fog = advgf(&to_gstage(3), 60_000, fr(1, FrontWeather::Wetfog));
+        assert_eq!(fog.stage_work, 0, "WETFOG holds the high crossing");
+        let petals = advgf(&to_gstage(5), 60_000, fr(1, FrontWeather::Petals));
+        assert!(petals.dedication_marked, "PETALS marks the dedication");
+        assert_eq!(petals.stage_work, 240, "and work proceeds");
+    }
+
+    #[test]
+    fn garden_wet_dry_equal_duration_traces() {
+        // Equal-duration wet/dry traces: the same total elapsed delivers the
+        // same irreversible progress — the wet trace merely redistributes
+        // it (growth faster, joinery slower). No stage requires a front.
+        // DRY: a calm full cycle (24 min) + 12 min of hold = 36 min total.
+        let dry = advg(&advg(&ggenesis(), 1_440_000), 720_000);
+        assert_eq!(
+            (dry.phase, dry.cycle, dry.pieces, dry.revision),
+            (Phase::Holding, 1, 8, 6)
+        );
+        assert_eq!(dry.hold_elapsed_ms, 720_000);
+        // WET: RAIN over the whole 36 min (same front id every window).
+        // BOUGH 6 min at 2× = 3 min; the four joinery stages double; the
+        // dedication is neutral: 3 + 6 + 6 + 6 + 12 + 3 = 36 min exactly.
+        let total = 2_160_000u64;
+        let rain = fr(1, FrontWeather::Rain);
+        let wet_big = advgf(&ggenesis(), total, rain);
+        let mut wet_chunked = ggenesis();
+        for _ in 0..36 {
+            wet_chunked = advgf(&wet_chunked, 60_000, rain);
+        }
+        assert_eq!(json(&wet_big), json(&wet_chunked), "wet trace chunk-invariant");
+        assert_eq!(
+            (wet_big.phase, wet_big.cycle, wet_big.pieces, wet_big.revision),
+            (Phase::Holding, 1, 8, 6),
+            "the wet trace completes the same cycle"
+        );
+        assert_eq!(wet_big.hold_elapsed_ms, 0, "lands exactly at the hold start");
+        // MIXED: RAIN for the first 18 min, calm after — the cycle still
+        // completes without any particular weather (1_710_000 ms of work +
+        // 450 s of hold inside the same 36 min).
+        let mut mixed = ggenesis();
+        for _ in 0..18 {
+            mixed = advgf(&mixed, 60_000, rain);
+        }
+        assert_eq!((mixed.stage, mixed.stage_work), (3, 360), "mid-crossing at 18 min");
+        for _ in 0..18 {
+            mixed = advg(&mixed, 60_000);
+        }
+        assert_eq!(
+            (mixed.phase, mixed.cycle, mixed.pieces, mixed.revision),
+            (Phase::Holding, 1, 8, 6),
+            "no weather required to finish"
+        );
+        assert_eq!(mixed.hold_elapsed_ms, 450_000);
+        // The mixed trace is chunk-invariant across the rate change too.
+        let mixed_two = advg(&advgf(&ggenesis(), 1_080_000, rain), 1_080_000);
+        assert_eq!(json(&mixed), json(&mixed_two));
+    }
+
+    #[test]
+    fn garden_renewal_renews_one_module_not_the_tree() {
+        // Bounded festival renewal: one named module per cycle (side walk,
+        // then festival lantern route), the completed canopy and the durable
+        // scar persist — never a re-grounded site.
+        let p = gprofile();
+        // Damage the site first: a storm scar in cycle 1.
+        let mut s = advgf(&ggenesis(), 90_000, fr(1, FrontWeather::Storm));
+        let scar_id = s.last_scar.as_ref().unwrap().id.clone();
+        // Three full cycles (cap = one cycle incl. hold each). The storm
+        // repair already bumped revision once: 1 + 3×7 = 22.
+        for _ in 0..3 {
+            s = advg(&s, p.max_gap_ms());
+        }
+        assert_eq!((s.cycle, s.pieces, s.revision), (4, 24, 22));
+        // The scar survived every renewal (the pale splice persists).
+        assert_eq!(s.last_scar.as_ref().unwrap().id, scar_id);
+        assert_eq!(s.last_scar.as_ref().unwrap().bay, "SIDE_BOUGH");
+        // The renewal module is deterministic by cycle and never empty.
+        for cycle in 2..=5u64 {
+            let m = renewed_module(&p, cycle);
+            assert!(!m.is_empty());
+            assert!(p.renewal_modules.contains(&m));
+        }
+        assert_eq!(renewed_module(&p, 3), "FESTIVAL_LANTERN_ROUTE");
+        // Serialization stays bounded across arbitrarily many renewals.
+        let mut big = ggenesis();
+        for _ in 0..50 {
+            big = advg(&big, p.max_gap_ms());
+        }
+        assert_eq!((big.cycle, big.pieces, big.revision), (51, 400, 350));
+        let text = json(&big);
+        assert!(text.len() < 2048, "serialized state stays bounded: {}", text.len());
+        let reloaded: LandmarkState = serde_json::from_str(&text).unwrap();
+        assert_eq!(json(&reloaded), text, "checkpoint round-trip byte-stable");
+    }
+
+    #[test]
+    fn garden_cyber_policy_delegates_unchanged() {
+        // CYBER equivalence: every profile-owned consequence delegates 1:1
+        // to the worm#177 table, so CYBER snapshots at identical inputs are
+        // unchanged. GARDEN's Hold/Mark effects never leak into CYBER.
+        let cyber = profile();
+        let weathers = [
+            FrontWeather::Rain,
+            FrontWeather::Snow,
+            FrontWeather::Snowstorm,
+            FrontWeather::Storm,
+            FrontWeather::Hurricane,
+            FrontWeather::Petals,
+            FrontWeather::Ashfall,
+            FrontWeather::Wetfog,
+            FrontWeather::Lavarain,
+        ];
+        let mut stages: Vec<&str> = cyber.stages.iter().map(|s| s.name).collect();
+        stages.push("UNKNOWN_STAGE");
+        for w in weathers {
+            assert_eq!(cyber.peak_front(w), w.is_peak(), "{w:?} peak");
+            assert_eq!(cyber.strips_panel_front(w), w.strips_panel(), "{w:?} strip");
+            assert_eq!(cyber.shields_front(w), w.is_shield(), "{w:?} shield");
+            assert_eq!(cyber.prep_for(w), w.prep_kind(), "{w:?} prep");
+            for stage in &stages {
+                let effect = cyber.stage_effect(w, stage);
+                assert_eq!(
+                    effect,
+                    StageEffect::Rate {
+                        num: 1,
+                        den: w.rate_den_over(stage)
+                    },
+                    "CYBER {w:?} over {stage} must keep the worm#177 table"
+                );
+            }
+        }
+        // The GARDEN-only consequences never fire for CYBER.
+        assert_eq!(
+            cyber.stage_effect(FrontWeather::Wetfog, "BRIDGE_LIFT"),
+            StageEffect::Rate { num: 1, den: 2 }
+        );
+        assert_eq!(
+            cyber.stage_effect(FrontWeather::Rain, "GLAZING"),
+            StageEffect::Rate { num: 1, den: 2 }
+        );
+        // ...and GARDEN's neutral rows are neutral, not CYBER's effects.
+        let garden = gprofile();
+        assert!(!garden.peak_front(FrontWeather::Hurricane));
+        assert!(!garden.shields_front(FrontWeather::Ashfall));
+        assert!(!garden.shields_front(FrontWeather::Lavarain));
+        assert_eq!(garden.prep_for(FrontWeather::Ashfall), None);
+        assert_eq!(garden.prep_for(FrontWeather::Lavarain), None);
+    }
+
+    #[test]
+    fn garden_effects_keep_chunk_invariance() {
+        // Every worm#184 effect threads the same integer carry: one large
+        // vs many small advances is byte-identical (delivery stays
+        // associative under rate changes, holds, marks and prep).
+        let rain = fr(1, FrontWeather::Rain);
+        // 2× growth over BOUGH, odd carry-active total.
+        let big = advgf(&ggenesis(), 123_457, rain);
+        let mut small = ggenesis();
+        for _ in 0..7 {
+            small = advgf(&small, 17_636, rain); // 7 × 17_636 = 123_452
+        }
+        small = advgf(&small, 5, rain);
+        assert_eq!(json(&big), json(&small), "2× delivery chunk-invariant");
+        // A rate change at the stage boundary (BOUGH 2× → CRADLE half).
+        let big = advgf(&ggenesis(), 240_000, rain);
+        let mut small = advgf(&ggenesis(), 100_000, rain);
+        small = advgf(&small, 100_000, rain);
+        small = advgf(&small, 40_000, rain);
+        assert_eq!(json(&big), json(&small), "rate change chunk-invariant");
+        // WETFOG hold over the crossing.
+        let fog = fr(2, FrontWeather::Wetfog);
+        let crossing = to_gstage(3);
+        let big = advgf(&crossing, 123_457, fog);
+        let mut small = crossing;
+        for _ in 0..7 {
+            small = advgf(&small, 17_636, fog);
+        }
+        small = advgf(&small, 5, fog);
+        assert_eq!(json(&big), json(&small), "hold chunk-invariant");
+        // PETALS mark over the dedication.
+        let petals = fr(3, FrontWeather::Petals);
+        let ded = to_gstage(5);
+        let big = advgf(&ded, 123_457, petals);
+        let mut small = ded;
+        for _ in 0..7 {
+            small = advgf(&small, 17_636, petals);
+        }
+        small = advgf(&small, 5, petals);
+        assert_eq!(json(&big), json(&small), "mark chunk-invariant");
+        // SNOW load prep.
+        let snow = fr(4, FrontWeather::Snow);
+        let big = advgf(&ggenesis(), 45_000, snow);
+        let mut small = advgf(&ggenesis(), 20_000, snow);
+        small = advgf(&small, 20_000, snow);
+        small = advgf(&small, 5_000, snow);
+        assert_eq!(json(&big), json(&small), "prep chunk-invariant");
+    }
+
+    /// worm#184 acceptance: save/reload at a damaged crossing — the state
+    /// round-trips exactly (the durable scar, the additive dedication mark
+    /// and every counter survive), and post-reload work continues identically
+    /// to a world that never reloaded (no front re-application, no lost
+    /// carry).
+    #[test]
+    fn garden_save_reload_at_a_damaged_crossing() {
+        let mut s = to_gstage(3);
+        // STORM closes the exposed span; the bounded repair completes within
+        // the window and the pale splice is durable.
+        s = advgf(&s, 120_000, fr(1, FrontWeather::Storm));
+        assert_eq!(s.phase, Phase::Working, "the bounded repair completed");
+        let scar = s.last_scar.as_ref().expect("the pale splice is durable");
+        assert_eq!(scar.bay, "PLANK_CROSSING");
+        assert_eq!(scar.id, "scar:1:4");
+
+        // Save/reload: an exact round trip inside the same v2 shape.
+        let raw = serde_json::to_string(&s).unwrap();
+        let reloaded: LandmarkState = serde_json::from_str(&raw).expect("v2 round trip");
+        assert_eq!(reloaded, s, "save/reload at a damaged crossing is exact");
+
+        // Post-reload work continues identically: calm elapsed converges both
+        // copies (scar durable, mark preserved, no front re-applied).
+        let mut live = s.clone();
+        let mut after = reloaded.clone();
+        for _ in 0..10 {
+            live = advg(&live, 60_000);
+            after = advg(&after, 60_000);
+        }
+        assert_eq!(after, live, "the reloaded world converges with the live world");
+        assert_eq!(after.last_scar.as_ref().unwrap().id, "scar:1:4");
     }
 }
