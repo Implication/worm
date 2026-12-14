@@ -955,6 +955,19 @@ function hash2(x, z) {
   return ((x * 73856093) ^ (z * 19349663)) >>> 0;
 }
 
+// issue #250: the village apron slabs (5.6u wide, step 5) are dropped when
+// their CENTRE sits inside the board rect. Slabs straddling the arena edge
+// (centres at |x|=10/12.5, |z|=7.5/10) were kept and drew their far half
+// UNDER the arena field — with the apron's dimmer snow (#cbd8e3) showing
+// through the 0.04u seams between the 0.96-scale arena tiles as the torn,
+// stair-stepped boundary. Drop by FOOTPRINT overlap instead: a slab that
+// touches the board yields the whole tile to the arena field, whose own
+// tiles run edge-to-edge to |x|=10.5, |z|=7.5.
+/** @param {number} x @param {number} z @param {number} half @returns {boolean} */
+function apronOverlapsBoard(x, z, half) {
+  return Math.abs(x) - half <= BOARD_X && Math.abs(z) - half <= BOARD_Z;
+}
+
 /**
  * The ground plane as {x, z, size} rectangles, before they become boxes.
  * Exposed so the coverage contract can be asserted against the exact slabs
@@ -966,7 +979,7 @@ function groundSlabs() {
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
     for (let z = -30; z <= 30; z += APRON_STEP) {
-      if (Math.abs(x) <= BOARD_X && Math.abs(z) <= BOARD_Z) continue;
+      if (apronOverlapsBoard(x, z, 2.8)) continue;
       if (Math.hypot(x, z) > APRON_REACH) continue;
       out.push({ x, z, size: 5.6 });
     }
@@ -995,7 +1008,7 @@ function apronBoxes() {
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
     for (let z = -30; z <= 30; z += APRON_STEP) {
-      if (Math.abs(x) <= BOARD_X && Math.abs(z) <= BOARD_Z) continue;
+      if (apronOverlapsBoard(x, z, 2.8)) continue;
       if (Math.hypot(x, z) > APRON_REACH) continue;
       out.push(B(x, G - 1.2, z, 5.6, 1.2, 5.6, SNOW_D));
     }
