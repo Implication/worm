@@ -163,7 +163,10 @@ test("instance count stays in the flagship band", () => {
   const total = batches.reduce((n, b) => n + b.count, 0);
   // Widened with the countryside pass: the valley, the range and the far snow
   // plain are all instanced, so the whole expanded world is still three draws.
-  assert.ok(total >= 5000 && total <= 6400, `instance total ${total} outside 5000..6400`);
+  // Floor dropped by ~980 when the gingerbread folk left the static batches
+  // for rigs/christmas-folk.js — they are drawn by the resident rig now,
+  // not by the village, so they are counted there instead.
+  assert.ok(total >= 4700 && total <= 6400, `instance total ${total} outside 4700..6400`);
   assert.equal(total, christmasMarket.instances);
   const [structure, glow, ice] = batches.map((b) => b.count);
   assert.ok(glow >= 150, `expected a lit village, got ${glow}`);

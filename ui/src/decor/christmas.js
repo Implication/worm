@@ -1188,6 +1188,219 @@ function blocksDoorFront(name, x, z, deg = 0, s = 1) {
   return false;
 }
 
+// ---- Resident walk network --------------------------------------------
+// The gingerbread folk are the village's residents, so they need somewhere
+// to walk that is actually walkable. Rather than hand-authoring routes, the
+// village exposes its door aprons, market walks and haunts as nodes and the
+// rig walks a graph over them whose edges have been checked, once, against
+// the real geometry: an edge exists only if nothing solid stands along it.
+
+/**
+ * The same apron projection as `doorFrontage`, but also carrying the unit
+ * outward vector so a resident can be stood just outside the threshold.
+ * @returns {{x:number,z:number,hx:number,hz:number,deg:number,
+ *   doorX:number,doorZ:number,outX:number,outZ:number} | null}
+ */
+function doorApproach(name, x, z, deg = 0, s = 1) {
+  const df = DOORFRONT[name];
+  if (!df) return null;
+  const r = (deg * Math.PI) / 180;
+  const outX = Math.sin(r), outZ = Math.cos(r);
+  return {
+    ...doorFrontage(name, x, z, deg, s),
+    doorX: x + outX * df.z * s,
+    doorZ: z + outZ * df.z * s,
+    outX, outZ,
+  };
+}
+
+/** Solid building footprints, for keeping a walking line out of a wall. */
+function buildingFootprints() {
+  const out = [];
+  for (const table of [PLAN, FILL, CROFT_TABLE]) {
+    for (const [name, x, z, deg = 0, s = 1] of table) {
+      const h = propHalf(name);
+      if (!h) continue;
+      out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
+    }
+  }
+  const wh = propHalf("workshop");
+  if (wh) out.push({ x: WORKSHOP.x, z: WORKSHOP.z, hx: wh.hx * WORKSHOP.s, hz: wh.hz * WORKSHOP.s, deg: WORKSHOP.deg });
+  return out;
+}
+
+/** True when a point with this half-footprint is inside the railway right-of-way. */
+function corridorBlocked(x, z, pad) {
+  const v = TRACK.v, spur = TRACK.h;
+  if (z > v.z0 && z < v.z1 && Math.abs(x - v.x) - pad < TRAIN_CORRIDOR) return true;
+  if (x > spur.x0 && x < spur.x1 && Math.abs(z - spur.z) - pad < TRAIN_CORRIDOR) return true;
+  return false;
+}
+
+/**
+ * The skating pond is not a footpath. It is not a building either, so it
+ * never appeared in the footprint list — which let land-bound residents
+ * stride straight across the ice. Skaters own it; walkers go around, and
+ * give the edge a wide berth rather than shaving past it.
+ */
+const POND_BERTH = 0.45;
+
+function waterBlocked(x, z, pad = POND_BERTH) {
+  return Math.abs(x - POND.x) < POND.w / 2 + pad
+    && Math.abs(z - POND.z) < POND.d / 2 + pad;
+}
+
+/**
+ * Can a straight walking line reach from one point to the other without
+ * crossing a wall or the railway? Sampled rather than exact — a 0.4u step
+ * against a 0.22u walker is far finer than anything the camera resolves.
+ * @returns {boolean}
+ */
+function segmentWalkable(x0, z0, x1, z1, footprints) {
+  const len = Math.hypot(x1 - x0, z1 - z0);
+  const steps = Math.max(2, Math.ceil(len / 0.4));
+  const probe = { x: 0, z: 0, hx: 0.22, hz: 0.22, deg: 0 };
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    probe.x = x0 + (x1 - x0) * t;
+    probe.z = z0 + (z1 - z0) * t;
+    if (corridorBlocked(probe.x, probe.z, 0.22) || waterBlocked(probe.x, probe.z)) return false;
+    for (const fp of footprints) {
+      if (obbOverlap(fp, probe)) return false;
+    }
+  }
+  return true;
+}
+
+const LANE_DEFS = [
+  [-13.4, -9.6, 13.4, -9.6],   // north walk
+  [-13.4, 9.4, 13.4, 9.4],     // south walk
+  [12.2, -7.4, 12.2, 7.4],     // east walk
+  [-12.2, -7.4, -12.2, 7.4],   // west walk
+  [-12.0, -11.2, 12.0, -11.2], // second rank, at the chalet frontage
+];
+const STALL_FRONTS = [[11.0, -5.6], [11.0, -0.2], [11.0, 5.2]];
+const HAUNT_KINDS = ["stall", "pond", "station", "fir"];
+
+let networkCache = null;
+
+/**
+ * The village as a walking graph: nodes are door thresholds, market-walk
+ * stops, stall fronts, the pond rim, the station deck and the great fir;
+ * `adj[i]` lists the nodes reachable in a straight line from node i.
+ *
+ * Derived from the same tables the village is drawn from, so moving a
+ * dwelling takes its front door — and therefore its residents' routes —
+ * with it. Memoised: the graph is built once per process, not per frame.
+ * @returns {{nodes: {x:number,z:number,kind:string}[], adj: number[][]}}
+ */
+function residentGraph() {
+  if (networkCache) return networkCache;
+  const footprints = buildingFootprints();
+  const R = 0.22;
+  const probe = { x: 0, z: 0, hx: R, hz: R, deg: 0 };
+  const openAt = (x, z) => {
+    if (corridorBlocked(x, z, R) || waterBlocked(x, z)) return false;
+    probe.x = x; probe.z = z;
+    for (const fp of footprints) if (obbOverlap(fp, probe)) return false;
+    return true;
+  };
+
+  // The lattice is derived from open ground rather than from a drawn map of
+  // where a path ought to be. Every node here is a spot a resident can
+  // actually stand, which is the thing the first hand-placed walk grid got
+  // wrong: 23 of its nodes landed inside building footprints, so half the
+  // village had nowhere to go.
+  const nodes = [];
+  const STEP = 1.5, LIM = 15.0;
+  for (let gx = -LIM; gx <= LIM + 1e-6; gx += STEP) {
+    for (let gz = -LIM; gz <= LIM + 1e-6; gz += STEP) {
+      if (openAt(gx, gz)) nodes.push({ x: gx, z: gz, kind: "lane" });
+    }
+  }
+
+  // Semantic waypoints: meaning attaches to the nearest open tile instead
+  // of being asserted at a coordinate. A front door only becomes a node if
+  // there is ground outside it, which is exactly the contract the door
+  // frontage pass enforces from the other direction.
+  const semantic = [];
+  for (const [x, z] of STALL_FRONTS) semantic.push({ x, z, kind: "stall" });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    semantic.push({
+      x: POND.x + Math.cos(a) * (POND.w / 2 + 0.7),
+      z: POND.z + Math.sin(a) * (POND.d / 2 + 0.7),
+      kind: "pond",
+    });
+  }
+  semantic.push({ x: 11.4, z: 11.9, kind: "station" });
+  semantic.push({ x: XMAS_ART.fir.x, z: XMAS_ART.fir.z + 2.4, kind: "fir" });
+  for (const table of [PLAN, FILL]) {
+    for (const [name, x, z, deg = 0, s = 1] of table) {
+      if (!DOORFRONT[name]) continue;
+      if (Math.abs(x) > LIM || Math.abs(z) > LIM) continue;
+      const a = doorApproach(name, x, z, deg, s);
+      if (!a) continue;
+      // Step out of the front door and keep going until there is ground to
+      // stand on. The apron can still be closed by an abutting neighbour,
+      // and a door node inside a wall strands the resident behind it.
+      for (const d of [0.8, 1.5, 2.2, 3.0]) {
+        const px = a.doorX + a.outX * d, pz = a.doorZ + a.outZ * d;
+        if (openAt(px, pz)) { semantic.push({ x: px, z: pz, kind: "door" }); break; }
+      }
+    }
+  }
+  for (const s of semantic) {
+    let best = -1, bestD = 2.4;
+    for (let i = 0; i < nodes.length; i++) {
+      const d = Math.hypot(nodes[i].x - s.x, nodes[i].z - s.z);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0 && nodes[best].kind === "lane") nodes[best].kind = s.kind;
+  }
+
+  const adj = nodes.map(() => []);
+  const MAX_EDGE = 3.4;
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      if (Math.hypot(nodes[j].x - nodes[i].x, nodes[j].z - nodes[i].z) > MAX_EDGE) continue;
+      if (segmentWalkable(nodes[i].x, nodes[i].z, nodes[j].x, nodes[j].z, footprints)) {
+        adj[i].push(j);
+        adj[j].push(i);
+      }
+    }
+  }
+
+  // Keep only the largest connected component. A resident parked on an
+  // island would stand in one place forever, which reads as a bug rather
+  // than as a villager pausing to look at the view.
+  const seen = new Int32Array(nodes.length).fill(-1);
+  let bestComp = -1, bestSize = 0, cid = 0;
+  for (let start = 0; start < nodes.length; start++) {
+    if (seen[start] !== -1) continue;
+    const stack = [start];
+    seen[start] = cid;
+    let size = 0;
+    while (stack.length) {
+      const cur = stack.pop();
+      size++;
+      for (const nxt of adj[cur]) if (seen[nxt] === -1) { seen[nxt] = cid; stack.push(nxt); }
+    }
+    if (size > bestSize) { bestSize = size; bestComp = cid; }
+    cid++;
+  }
+  const keep = [];
+  for (let i = 0; i < nodes.length; i++) if (seen[i] === bestComp) keep.push(i);
+  const remap = new Map();
+  keep.forEach((old, ni) => remap.set(old, ni));
+
+  networkCache = {
+    nodes: keep.map((i) => nodes[i]),
+    adj: keep.map((i) => adj[i].filter((j) => remap.has(j)).map((j) => remap.get(j))),
+  };
+  return networkCache;
+}
+
 function trackBoxes() {
   const out = [];
   const v = TRACK.v, vz = (v.z0 + v.z1) / 2, vlen = v.z1 - v.z0;
@@ -1522,6 +1735,30 @@ export function doorFrontageViolations() {
 }
 
 /**
+ * One seam for the resident rig: the walking graph plus the roster of folk
+ * to put on it and the pond they skate on. Exported together so the rig
+ * never re-derives village layout and cannot drift from what is drawn.
+ *
+ * Positions in `walkers` are deliberately dropped — where a resident
+ * stands comes from the graph, not from the old static crowd layout. Only
+ * the variant and the scale carry over, so the crowd's mix of gingerbread
+ * types and heights is preserved.
+ * @returns {{graph: {nodes: {x:number,z:number,kind:string}[], adj: number[][]},
+ *   walkers: {kind: string, s: number}[], skaters: {s: number}[],
+ *   pond: {x: number, z: number, w: number, d: number}}}
+ */
+export function residentRoster() {
+  return {
+    graph: residentGraph(),
+    walkers: crowdPlacements().map(([kind, , , , s]) => ({ kind, s: s || 1 })),
+    skaters: FILL.filter(([n]) => n === "skateRed").map(([, , , , s]) => ({ s: s || 1 })),
+    pond: { x: POND.x, z: POND.z, w: POND.w, d: POND.d },
+  };
+}
+
+export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked };
+
+/**
  * Report every solid prop whose rotated, scaled footprint reaches into the
  * railway right-of-way. Empty means the train has a clear corridor.
  *
@@ -1614,6 +1851,10 @@ export function build(ctx) {
   for (const b of trackBoxes()) emit(b, 0, 0, 0, 1);
   for (const b of pondBoxes()) emit(b, 0, 0, 0, 1);
   for (const [name, x, z, deg, s] of allPlacements()) {
+    // Gingerbread folk are drawn by rigs/christmas-folk.js so they can
+    // walk the village. Baking them here would leave a static copy standing
+    // under every moving resident.
+    if (FOLK_OWN.has(name)) continue;
     const tmpl = PROPS[name];
     if (!tmpl) throw new Error("christmas: unknown prop '" + name + "'");
     const ry = (deg * Math.PI) / 180;

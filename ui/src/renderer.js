@@ -18,6 +18,7 @@ import { findArcologySite, isCyberArcologyArch, arcologyWorldBounds, ARC_FOOTPRI
 import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from './landmark-site.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
+import { createChristmasFolk } from './rigs/christmas-folk.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
@@ -4362,6 +4363,10 @@ import { createStoryFollow } from './story-follow.js';
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
+      // issue #251: gingerbread residents walk the Christmas village.
+      // Constructed once; self-gates to CHRISTMAS the same way fireworks
+      // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
+      const xmasFolk = createChristmasFolk(THREE, { box, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
@@ -5257,6 +5262,7 @@ import { createStoryFollow } from './story-follow.js';
         weatherFx.update(dt, ts);
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
+        xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
