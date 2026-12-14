@@ -1218,6 +1218,10 @@ window.__voxelDebug = () => ({
   // lifecycle digest for the streamed-window site rig (null off-theme / before
   // the first confirmed pose). Same observability seam as `works` above.
   site: voxel3D && voxel3D.cyberSiteDebug ? voxel3D.cyberSiteDebug() : null,
+  // worm#193 (J6): GARDEN Sandbox cedar-site probe — anchor binding + lifetime
+  // census for the streamed-window cedar site rig (null off-theme / before the
+  // first confirmed pose). Same observability seam as `site` above.
+  gardenSite: voxel3D && voxel3D.gardenSiteDebug ? voxel3D.gardenSiteDebug() : null,
   // worm#264 (P1 massing study): arcology rig census + honest screen-bounds
   // metrics projected through the ACTUAL camera (evidence harness).
   arcology: voxel3D && voxel3D.arcologyDebug ? voxel3D.arcologyDebug() : null,

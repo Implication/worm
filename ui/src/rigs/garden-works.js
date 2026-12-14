@@ -160,12 +160,14 @@ export const CHOCHIN_HOOK = Object.freeze([1, 0, 2, 3, -1, -1, -1]);
 
 // The plank team: work spots on REAL tops (flight-1 treads + mid-landing
 // deck); REPAIRING shelters them on the threshold slab (top y 0.20).
-const CREW_SPOTS = Object.freeze([
+// Exported so the Sandbox cedar site (rigs/garden-site.js, worm#193) REUSES
+// the reviewed spots instead of duplicating frozen coordinates.
+export const CREW_SPOTS = Object.freeze([
   Object.freeze({ x: 5.40, y: 1.42, z: 13.90 }),  // s3 — passes planks down
   Object.freeze({ x: 4.32, y: 2.02, z: 13.06 }),  // mid-landing — receives
   Object.freeze({ x: 5.96, y: 0.82, z: 14.38 }),  // s1 — passes planks up
 ]);
-const CREW_SHELTER = Object.freeze([
+export const CREW_SHELTER = Object.freeze([
   Object.freeze({ x: 6.30, y: 0.20, z: 15.05 }),
   Object.freeze({ x: 6.55, y: 0.20, z: 15.12 }),
   Object.freeze({ x: 6.80, y: 0.20, z: 15.05 }),
