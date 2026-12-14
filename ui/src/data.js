@@ -27,7 +27,14 @@ const THEME_REGISTRY = {
     atmosphere: { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
     chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
     fruits: ["datacore", "gem"],
-    weatherHint: "RAIN",
+    // worm#274: CYBER's baseline weather is AURORA — a CYBER-native,
+    // atmosphere-only spectacle (works-weather.js marks it `server: null`, so
+    // it is never a server front). The old RAIN baseline made the board read
+    // "almost always raining" and buried every non-rain front effect under
+    // constant rain; AURORA (rain: 0, auroraLight) clears the default lane so
+    // fronts land visibly when they do. GARDEN keeps RAIN on purpose (the
+    // rainy-garden solitude feel target, below).
+    weatherHint: "AURORA",
     audio: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.16, del: 0.1 }, death: "sub" },
   },
   MATRIX: {

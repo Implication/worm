@@ -13,9 +13,11 @@ import { buildThemeDecor } from './decor/index.js';
 import { createCyberRig } from './rigs/cyber.js';
 import { createCyberWorksRig } from './rigs/cyber-works.js';
 import { createCyberSiteRig } from './rigs/cyber-site.js';
+import { createGardenSiteRig } from './rigs/garden-site.js';
 import { createArcologyRig } from './rigs/arcology.js';
 import { findArcologySite, isCyberArcologyArch, arcologyWorldBounds, ARC_FOOTPRINT } from './arcology.js';
 import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from './landmark-site.js';
+import { findGardenSite, isGardenSiteArch, GARDEN_SITE_FOOTPRINT, GARDEN_SITE_HEIGHT } from './garden-site.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createChristmasFolk } from './rigs/christmas-folk.js';
@@ -27,6 +29,7 @@ import { createVoxelDebrisRig } from './rigs/voxel-debris.js';
 import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
+import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
 import { createCameraShake, SHAKE } from './camera-shake.js';
@@ -1639,6 +1642,57 @@ import { createStoryFollow } from './story-follow.js';
         return siteState;
       }
 
+      // ---- worm#193 (J6): GARDEN cedar site — anchor + cutaway state ---------
+      // ONE reproducible world anchor per generation (theme + seed + resolved
+      // arch), same caching discipline as the CYBER landmark site. The site is
+      // the SANDBOX sibling of the Arena cedar + lantern-walk assembly: the
+      // frozen J1/J2/J4/J5 contracts at the anchor, staged by the confirmed
+      // pose (garden-site.js). Scenery only: the cut request is computed here;
+      // the rig never reads the worm.
+      let gardenSiteAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
+      function gardenSiteAnchorFor() {
+        const seed = game.seed | 0;
+        if (gardenSiteAnchorCache.theme !== game.env.theme || gardenSiteAnchorCache.seed !== seed ||
+            gardenSiteAnchorCache.arch !== game.arch) {
+          gardenSiteAnchorCache = {
+            theme: game.env.theme, seed, arch: game.arch,
+            site: findGardenSite({ theme: game.env.theme, seed, arch: game.arch }),
+          };
+        }
+        return gardenSiteAnchorCache.site;
+      }
+      // Cutaway request, mirroring the worm#61 tall-structure policy: the site
+      // fades when a worm segment overlaps its footprint (Chebyshev <= 1 pad)
+      // OR the camera-to-worm sightline crosses its bounds. Scenery only — the
+      // fade never feeds collision/sensor/path state back to the world.
+      function gardenSiteCutawayFor(anch) {
+        if (!cutawayEnabled || !game.sandbox || !game.worm.length) return false;
+        const hw = GARDEN_SITE_FOOTPRINT.hw, hh = GARDEN_SITE_FOOTPRINT.hh;
+        for (const s of game.worm) {
+          if (Math.abs(s.x - anch.x) <= hw + 1 && Math.abs(s.y - anch.y) <= hh + 1) return true;
+        }
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const headS = game.worm[0];
+        const dx0 = (headS.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (headS.y - cz) - oz;
+        const wx = anch.x - cx, wz = anch.y - cz;
+        return rayHitsBox(ox, oy, oz, dx0, dy0, dz0,
+          wx - hw, anch.gy, wz - hh, wx + hw, anch.gy + GARDEN_SITE_HEIGHT, wz + hh);
+      }
+      // Per-frame site state (zero allocation): the anchor is window-gated
+      // through the same streamed-window check the story lane uses — never
+      // frame unloaded chunks. The rig re-gates (sandbox + theme + arch +
+      // pose) itself and owns hide/reset/dispose.
+      const gardenSiteState = { anchor: null, cut: false };
+      function gardenSiteFrameState() {
+        gardenSiteState.anchor = null; gardenSiteState.cut = false;
+        if (!game.sandbox || game.env.theme !== "GARDEN" || !isGardenSiteArch(game.arch)) return gardenSiteState;
+        const anch = gardenSiteAnchorFor();
+        if (!anch || !storyInWindow(anch.x, anch.y)) return gardenSiteState;
+        gardenSiteState.anchor = anch;
+        gardenSiteState.cut = gardenSiteCutawayFor(anch);
+        return gardenSiteState;
+      }
+
       // ---- worm#264 (P1 massing study): CYBER arcology — anchor + cutaway ----
       // ONE reproducible world anchor per generation (theme + seed + resolved
       // arch), same caching discipline as the landmark site. The ARENA mode is
@@ -1683,7 +1737,8 @@ import { createStoryFollow } from './story-follow.js';
         // Test-only stage seam (headless stills); the product default is
         // near-complete. Unknown values fall back to the default.
         const seam = typeof window !== "undefined" ? window.__arcologyStage : null;
-        arcologyState.stage = seam === "early" || seam === "near-complete" ? seam : "near-complete";
+        arcologyState.stage = seam === "early" || seam === "active" || seam === "near-complete"
+          ? seam : "near-complete";
         if (game.env.theme !== "CYBER" || !isCyberArcologyArch(game.arch)) return arcologyState;
         if (game.sandbox) {
           const anch = arcologyAnchorFor();
@@ -4358,6 +4413,15 @@ import { createStoryFollow } from './story-follow.js';
       // worm except through that cut request.
       const cyberSiteRig = createCyberSiteRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
+      // worm#193 (J6): the GARDEN cedar site — the SANDBOX sibling of the Arena
+      // cedar + lantern-walk assembly (rigs/garden-works.js), rendered at ONE
+      // reproducible world anchor in the streamed window instead of the fixed
+      // board origin. Separate ownership (own group/materials/sequence/storm
+      // machines); self-gating (sandbox + theme + arch + pose + window). The
+      // renderer supplies the cached anchor + cutaway request; the rig never
+      // reads the worm except through that cut request.
+      const gardenSiteRig = createGardenSiteRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       // worm#264 (P1 massing study): the CYBER arcology massing landmark — a
       // monumental stepped-spire blockout at a fixed ARENA backdrop placement
       // and ONE reproducible SANDBOX world anchor. Separate ownership (own
@@ -4419,6 +4483,13 @@ import { createStoryFollow } from './story-follow.js';
         anchors: volcanoAnchors, arenaAnchors: arenaVolcanoAnchors,
       });
       const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
+      // worm#188 (J4): GARDEN lantern-walk sequence — a bough grows in tapered
+      // sections and a keeper carries one warm light up the finished walk to
+      // the shrine. Driven ONLY by the confirmed landmark pose through the
+      // read-only lane; self-gating (theme + arena + pose); thin binding that
+      // mirrors the CYBER works rig (worm#179).
+      const gardenWorksRig = createGardenWorksRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
       // mood color grading + horror FX hooks, built on three core classes only
       // (no addons — three is CDN-loaded, no import map). Falls back to a
@@ -5281,9 +5352,11 @@ import { createStoryFollow } from './story-follow.js';
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
+        gardenWorksRig.update(dt, ts);   // worm#188: GARDEN lantern-walk sequence (self-gating)
         cyberRig.update(dt, ts);
         cyberWorksRig.update(dt, ts);   // worm#179: worksite sequence (self-gating)
         cyberSiteRig.update(dt, ts, siteFrameState());   // worm#182: Sandbox landmark site (self-gating)
+        gardenSiteRig.update(dt, ts, gardenSiteFrameState());   // worm#193: GARDEN cedar site (self-gating)
         arcologyRig.update(dt, ts, arcologyFrameState());   // worm#264: arcology massing (self-gating)
 
         // Storm lightning: brief global intensity spike on a random timer,
@@ -5621,7 +5694,7 @@ import { createStoryFollow } from './story-follow.js';
       function dispose() {
         postfx.dispose();
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();
@@ -5630,6 +5703,7 @@ import { createStoryFollow } from './story-follow.js';
         hurricane.dispose();
         debrisRig.dispose();   // worm#218: voxel debris pool + instanced mesh
         cyberSiteRig.dispose();   // worm#182: landmark site rig (owns + frees its own materials)
+        gardenSiteRig.dispose();   // worm#193: cedar site rig (owns + frees its own materials)
         arcologyRig.dispose();   // worm#264: arcology massing rig (owns + frees its own materials)
         box.dispose();
         smoothHeadGeo.dispose();
@@ -5892,6 +5966,9 @@ import { createStoryFollow } from './story-follow.js';
         // confirmed-pose digest it renders (null seq before first hydration).
         cyberWorksDebug: () => cyberWorksRig.debug(),
         cyberSiteDebug: () => cyberSiteRig.debug(),
+        // worm#193 GARDEN cedar-site probe: anchor binding + lifetime census
+        // (same shape as the CYBER landmark-site probe above).
+        gardenSiteDebug: () => gardenSiteRig.debug(),
         // worm#264 arcology massing probes: rig lifecycle census + honest
         // screen-bounds metrics projected through the ACTUAL camera (bounds,
         // viewport share, crop flags, same-distance roofline ratio, worm
@@ -5904,6 +5981,9 @@ import { createStoryFollow } from './story-follow.js';
         arcologyAnchor: () => arcologyAnchorFor(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
+        // worm#188 (J4) GARDEN lantern-walk probe: rig lifecycle + the
+        // confirmed-pose digest it renders (null seq before first hydration).
+        gardenWorksDebug: () => gardenWorksRig.debug(),
         volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({

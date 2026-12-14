@@ -1218,6 +1218,10 @@ window.__voxelDebug = () => ({
   // lifecycle digest for the streamed-window site rig (null off-theme / before
   // the first confirmed pose). Same observability seam as `works` above.
   site: voxel3D && voxel3D.cyberSiteDebug ? voxel3D.cyberSiteDebug() : null,
+  // worm#193 (J6): GARDEN Sandbox cedar-site probe — anchor binding + lifetime
+  // census for the streamed-window cedar site rig (null off-theme / before the
+  // first confirmed pose). Same observability seam as `site` above.
+  gardenSite: voxel3D && voxel3D.gardenSiteDebug ? voxel3D.gardenSiteDebug() : null,
   // worm#264 (P1 massing study): arcology rig census + honest screen-bounds
   // metrics projected through the ACTUAL camera (evidence harness).
   arcology: voxel3D && voxel3D.arcologyDebug ? voxel3D.arcologyDebug() : null,
@@ -1228,6 +1232,10 @@ window.__voxelDebug = () => ({
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
   volcano: voxel3D?.volcanoDebug?.() ?? null,
   garden: voxel3D && voxel3D.gardenDebug ? voxel3D.gardenDebug() : null,
+  // worm#188 (J4): GARDEN lantern-walk sequence probe — bough growth + keeper
+  // procession rendered from the confirmed pose (null off-theme / before the
+  // first confirmed pose). Same observability seam as `works` / `garden`.
+  gardenWorks: voxel3D && voxel3D.gardenWorksDebug ? voxel3D.gardenWorksDebug() : null,
   sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
   sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
@@ -1674,8 +1682,9 @@ window.onload = async () => {
   // worm#264 (P1 massing study) headless-evidence seams. All null-by-default
   // test surface — product behavior is unchanged when unused:
   //  * __arcologyStage: plain property the renderer reads per frame ("early" |
-  //    "near-complete"); anything else falls back to near-complete. Drives the
-  //    staged massing stills (the presentation choice, never server state).
+  //    "active" | "near-complete"); anything else falls back to near-complete.
+  //    Drives the staged landmark stills (the presentation choice, never
+  //    server state).
   //  * __setCamPose: writes the free-look pose (az/el/dist, clamped like user
   //    input) so a driver can frame the massing at normal gameplay zoom and
   //    its extremes deterministically.
@@ -1872,4 +1881,11 @@ window.onload = async () => {
   serverWorldSync.start();
   window.__serverWorld = () => ({ ...serverWorldSync.state, appliedIds: serverWorldSync.appliedIds.size });
   window.__serverWorldSync = () => serverWorldSync.syncNow();
+  // worm#274 force seam: debug hooks that trigger a server-owned world action
+  // (a weather front, or the landmark's next visible change) and re-poll. They
+  // POST to /api/world/:theme/force — the server owns durable facts and the
+  // client never fabricates progress. Resolve with the forced summary + the
+  // new landmark state, or an error envelope; fail-open when offline.
+  window.__forceWorldFront = (weather) => serverWorldSync.forceFront(weather);
+  window.__forceLandmarkEvent = () => serverWorldSync.forceNextEvent();
 };

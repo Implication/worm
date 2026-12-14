@@ -1,19 +1,20 @@
-// worm#264 (P1 massing study) — CYBER arcology rig: lifecycle contract.
-// The rig is the scenic massing landmark: separate ownership (own group /
-// materials / instanced bays), self-gating (theme + arch + mode consistency +
-// sandbox anchor), fixed Arena backdrop vs reproducible Sandbox world anchor,
-// staged poses (early / near-complete), the cutaway fade and reduced motion,
-// and explicit hide / reset / dispose. Scenery only: the rig never reads the
-// worm (the renderer passes a cut request) — locked here with a throwing worm
-// proxy.
+// worm#264 (P1 massing study) + worm#265 (P2 authored landmark) — CYBER
+// arcology rig: lifecycle contract. The rig is the scenic massing landmark:
+// separate ownership (own group / materials / instanced bays), self-gating
+// (theme + arch + mode consistency + sandbox anchor), fixed Arena backdrop vs
+// reproducible Sandbox world anchor, staged poses (early / active /
+// near-complete), the cutaway fade and reduced motion, and explicit hide /
+// reset / dispose. Scenery only: the rig never reads the worm (the renderer
+// passes a cut request) — locked here with a throwing worm proxy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createArcologyRig } from "../src/rigs/arcology.js";
 import {
-  ARC_PARTS, ARC_BAY_MAX, ARC_STAGES, ARC_PLINTH_H, ARC_ARENA, ARC_ARENA_GROUND_Y,
+  ARC_PARTS, ARC_BAY_FACES, ARC_BAY_MAX, ARC_STAGES, ARC_PLINTH_H, ARC_ARENA, ARC_ARENA_GROUND_Y,
   arcologyArtBounds,
 } from "../src/arcology.js";
+import { WORKS_STAGE_NAMES } from "../src/works-sequence.js";
 
 // ---- Stub THREE (same discipline as cyber-site.test.mjs) --------------------
 const vec3 = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } });
@@ -47,6 +48,7 @@ const THREE = {
     constructor(geo, material, count) {
       this.material = material;
       this.count = count;
+      this.visible = true;   // real THREE: InstancedMesh is an Object3D (visible by default)
       this.frustumCulled = true;
       this.instanceMatrix = { setUsage() {}, needsUpdate: false };
       this.instanceColor = null;
@@ -151,9 +153,10 @@ test("lazy build: first active frame constructs the massing, then places it", ()
   assert.equal(d.built, true);
   assert.equal(d.active, true);
   assert.equal(d.groupVisible, true);
-  // Bounded creation: stage-0 meshes + the near group + the bay pool.
+  // Bounded creation: stage-0 meshes + the active group + the near group +
+  // the bay pool.
   const stage0 = ARC_PARTS.filter((p) => p.stage === 0).length;
-  assert.equal(d.partCount, stage0 + 2, "group children = stage-0 meshes + near group + bays");
+  assert.equal(d.partCount, stage0 + 3, "group children = stage-0 meshes + active group + near group + bays");
   assert.ok(d.bayCount > 100 && d.bayCount <= ARC_BAY_MAX,
     `bay pool bounded and populated (${d.bayCount} <= ${ARC_BAY_MAX})`);
 });
@@ -202,18 +205,52 @@ test("generation change re-places at the new anchor (no stale placement)", () =>
 
 // ---- Staging -----------------------------------------------------------------
 
-test("stage toggles the near-complete cladding group; unknown stage defaults", () => {
+test("stage toggles the active + near-complete groups; bays tier with the pose; unknown stage defaults", () => {
+  // Independent bay-count formula (same discipline as arcology-site.test.mjs):
+  // prefix counts over the tier-ordered faces.
+  const faceCount = (f) => {
+    const cols = Math.max(1, Math.floor((2 * f.half - 0.2) / 0.9) + 1);
+    const rows = Math.max(1, Math.floor((f.y1 - f.y0 - 0.2) / 1.15) + 1);
+    return cols * rows;
+  };
+  const baysFor = (stage) => ARC_BAY_FACES
+    .filter((f) => (f.tier ?? 0) <= ARC_STAGES.indexOf(stage))
+    .reduce((sum, f) => sum + faceCount(f), 0);
+
   const { rig } = makeCtx();
+  const groupOf = (name) => rig.group.children.find((c) => c.name === name);
+
   rig.update(0.016, 100, sandboxState({ stage: "near-complete" }));
-  const near = rig.group.children.find((c) => c.name === "arcology-near");
+  const active = groupOf("arcology-active");
+  const near = groupOf("arcology-near");
+  assert.ok(active, "active group exists");
   assert.ok(near, "near-complete group exists");
+  assert.equal(active.visible, true);
   assert.equal(near.visible, true);
-  rig.update(0.016, 200, sandboxState({ stage: "early" }));
-  assert.equal(near.visible, false, "early pose hides the near-complete cladding");
-  assert.equal(rig.debug().stage, "early");
-  rig.update(0.016, 300, sandboxState({ stage: "not-a-stage" }));
+  assert.equal(rig.debug().bayCount, baysFor("near-complete"));
+  // Census = EVERY visible node under the rig group (the recursive count):
+  // root group + every part mesh (all visible at near-complete) + the two
+  // staged groups + the bay pool = ARC_PARTS.length + 4.
+  assert.equal(rig.debug().meshCensus.visibleMeshes,
+    ARC_PARTS.length + 4, "census counts every visible node");
+
+  rig.update(0.016, 200, sandboxState({ stage: "active" }));
+  assert.equal(active.visible, true, "active pose shows the active additions");
+  assert.equal(near.visible, false, "active pose hides the near-complete-only parts");
+  assert.equal(rig.debug().bayCount, baysFor("active"), "bays tier with the pose");
+  assert.equal(rig.debug().stage, "active");
+
+  rig.update(0.016, 300, sandboxState({ stage: "early" }));
+  assert.equal(active.visible, false, "early pose hides both staged groups");
+  assert.equal(near.visible, false);
+  assert.equal(rig.debug().bayCount, baysFor("early"), "early pose lights only ground-floor occupancy");
+  assert.ok(baysFor("early") < baysFor("active") && baysFor("active") < baysFor("near-complete"),
+    "occupancy grows monotonically across the pose ladder");
+
+  rig.update(0.016, 400, sandboxState({ stage: "not-a-stage" }));
   assert.equal(near.visible, true, "unknown stage falls back to near-complete");
-  assert.ok(ARC_STAGES.includes("near-complete") && ARC_STAGES.includes("early"));
+  assert.ok(ARC_STAGES.includes("early") && ARC_STAGES.includes("active")
+    && ARC_STAGES.includes("near-complete"));
 });
 
 test("re-activation after hide restores the stage visibility at the same placement", () => {
@@ -222,8 +259,10 @@ test("re-activation after hide restores the stage visibility at the same placeme
   rig.hide();
   assert.equal(rig.debug().groupVisible, false);
   rig.update(0.016, 200, sandboxState());
+  const active = rig.group.children.find((c) => c.name === "arcology-active");
   const near = rig.group.children.find((c) => c.name === "arcology-near");
   assert.equal(rig.debug().groupVisible, true);
+  assert.equal(active.visible, true, "re-activation re-applies the stage (no stale hide)");
   assert.equal(near.visible, true, "re-activation re-applies the stage (no stale hide)");
 });
 
@@ -307,6 +346,8 @@ test("the rig never reads the worm (throwing proxy proves it)", () => {
   rig.update(0.016, 100, sandboxState());
   rig.update(0.016, 200, sandboxState({ cut: true }));
   rig.update(0.016, 300, arenaState());
+  rig.update(0.016, 350, sandboxState({ stage: "active" }));
+  rig.update(0.016, 400, sandboxState({ stage: "early" }));
   rig.hide();
   rig.reset();
   rig.dispose();
@@ -325,4 +366,179 @@ test("identical inputs produce identical builds (deterministic bay pool)", () =>
   assert.deepEqual(da.meshCensus, db.meshCensus);
   assert.equal(da.topY, db.topY);
   assert.equal(da.topY, arcologyArtBounds().y1, "debug top matches the derived contract");
+});
+
+// =============================================================================
+// worm#266 (P3): the confirmed construction story lane. The rig consumes
+// game.landmarkView.pose() — the SAME confirmed server project the Night Shift
+// worksite consumes — as an ADDITIONAL visual presentation. With no confirmed
+// pose the P2 presentation seam stays byte-for-byte intact. These assert the
+// wiring AND the rendered result (named story meshes), not just counters (the
+// issue's acceptance criterion: a pose counter alone is insufficient).
+// =============================================================================
+
+/** A valid confirmed landmark pose at a given stage index / work fraction. */
+function poseAt(stageIdx, workFrac, over = {}) {
+  const target = 8;
+  return {
+    site_id: "cyber:1337",
+    stage: { index: stageIdx, name: WORKS_STAGE_NAMES[stageIdx], target, work: workFrac * target },
+    phase: "WORKING",
+    revision: 1,
+    pieces: 0,
+    cycle: 1,
+    ...over,
+  };
+}
+
+/** The named story mesh inside the rig's group (stub THREE records .visible). */
+function storyMesh(rig, name) {
+  const sg = rig.group.children.find((c) => c.name === "arcology-story");
+  return sg ? sg.children.find((c) => c.name === name) || null : null;
+}
+function storyVisible(rig, name) {
+  const m = storyMesh(rig, name);
+  return m ? m.visible : undefined;
+}
+
+test("the story lane builds only when a confirmed pose exists; else the seam lane stays intact", () => {
+  // No landmarkView at all (legacy P2 world) -> seam lane, story never built.
+  const seam = makeCtx();
+  seam.rig.update(0.016, 100, sandboxState({ stage: "active" }));
+  const ds = seam.rig.debug();
+  assert.equal(ds.story.built, false, "no pose source -> the story rig is never built");
+  assert.equal(ds.stage, "active", "the seam lane still drives the discrete stage");
+  const stage0 = ARC_PARTS.filter((p) => p.stage === 0).length;
+  assert.equal(ds.partCount, stage0 + 3, "seam-lane partCount is unchanged (no story group)");
+
+  // A pose source that returns null -> seam lane.
+  const nullPose = makeCtx({ landmarkView: { pose: () => null } });
+  nullPose.rig.update(0.016, 100, sandboxState({ stage: "early" }));
+  assert.equal(nullPose.rig.debug().story.built, false);
+  assert.equal(nullPose.rig.debug().stage, "early");
+
+  // A confirmed pose -> story lane built (bounded: exactly +1 story-group child).
+  const live = makeCtx({ landmarkView: { pose: () => poseAt(2, 0.6) } });
+  live.rig.update(0.016, 100, sandboxState());
+  const d = live.rig.debug();
+  assert.equal(d.story.built, true, "a confirmed pose builds the story rig");
+  assert.equal(d.story.visible, true);
+  assert.ok(d.story.meshCount >= 9, `story meshes are bounded but present (got ${d.story.meshCount})`);
+  assert.equal(d.partCount, stage0 + 4, "the story lane adds exactly one story group child");
+  assert.equal(d.story.active, true);
+  assert.equal(d.story.siteId, "cyber:1337");
+});
+
+test("bay lighting grows CONTINUOUSLY with the confirmed fraction, monotonic and finer than the 3 seams", () => {
+  // Total lit bays at full completion (tierF=5 -> bayFrac=1).
+  const full = makeCtx({ landmarkView: { pose: () => poseAt(4, 1) } });
+  full.rig.update(0.016, 100, sandboxState());
+  const T = full.rig.debug().bayCount;
+  assert.ok(T > 100 && T <= ARC_BAY_MAX, `total bays ~145 (got ${T})`);
+
+  // Each fresh rig observes exactly one confirmed fraction; the rig maps
+  // round(bayFrac * T) onto its instanced-bay pool.
+  const bayAt = (stageIdx, workFrac) => {
+    const h = makeCtx({ landmarkView: { pose: () => poseAt(stageIdx, workFrac) } });
+    h.rig.update(0.016, 100, sandboxState());
+    return h.rig.debug().bayCount;
+  };
+  const b0 = bayAt(0, 0);      // tierF 0.0
+  const b05 = bayAt(0, 0.5);   // tierF 0.5 (SAME discrete stage as b0)
+  const b1 = bayAt(0, 1);      // tierF 1.0 (SAME discrete stage)
+  const b2 = bayAt(1, 1);      // tierF 2.0
+  const b3 = bayAt(3, 0);      // tierF 3.0
+  const b5 = bayAt(4, 1);      // tierF 5.0
+  assert.equal(b0, 0, "an empty early site lights zero bays");
+  assert.equal(b5, T, "full completion lights every bay");
+  // Monotonic + CONTINUOUS: two poses in the SAME discrete stage light different
+  // counts (the seam lane could only ever give one discrete prefix per stage).
+  assert.ok(b0 < b05 && b05 < b1, `continuous growth within one stage (${b0} < ${b05} < ${b1})`);
+  assert.ok(b1 < b2 && b2 < b3 && b3 < b5, "monotonic across stages");
+  // Finer than the 3 discrete seams: many distinct counts, not 3.
+  const distinct = new Set([b0, b05, b1, b2, b3, b5]).size;
+  assert.ok(distinct >= 5, `the continuous lane yields many distinct bay counts (got ${distinct})`);
+  // Front-loaded / "sooner": the sparse early site is already visibly active.
+  assert.ok(b1 > 0, "the early tier lights bays as soon as confirmed work lands");
+});
+
+test("a live mid-lift pose renders the hoist load + work light; a held site goes dark", () => {
+  // BRIDGE_LIFT mid-travel (unseated): the slung load + cable + work light show.
+  const lift = makeCtx({ landmarkView: { pose: () => poseAt(2, 0.6) } });
+  lift.rig.update(0.016, 100, sandboxState());
+  assert.equal(storyVisible(lift.rig, "arc-story-load"), true, "mid-lift renders the slung load");
+  assert.equal(storyVisible(lift.rig, "arc-story-cable"), true);
+  assert.equal(storyVisible(lift.rig, "arc-story-worklight"), true, "WORKING lights the work face");
+  assert.equal(lift.rig.debug().story.seatConfirmed, false, "0.6 < descentEnd(0.82): not seated");
+
+  // HOLDING (occupied): the work face goes dark (a held site is not under construction).
+  const held = makeCtx({ landmarkView: { pose: () => poseAt(4, 1, { phase: "HOLDING" }) } });
+  held.rig.update(0.016, 100, sandboxState());
+  assert.equal(storyVisible(held.rig, "arc-story-worklight"), false, "HOLDING darkens the work face");
+  assert.equal(held.rig.debug().story.occupied, true);
+});
+
+test("a confirmed repair brace + durable scar render from the pose, never from local weather", () => {
+  // REPAIRING with a named bay + progress -> the brace shows on that bay.
+  const repair = makeCtx({ landmarkView: { pose: () => poseAt(3, 0.5, {
+    phase: "REPAIRING", revision: 2, pieces: 10,
+    repair: { bay: "CORE_WEST", work: 4, target: 8 },
+  }) } });
+  repair.rig.update(0.016, 100, sandboxState());
+  assert.equal(storyVisible(repair.rig, "arc-story-brace-a"), true, "confirmed REPAIRING renders the brace");
+  assert.equal(storyVisible(repair.rig, "arc-story-brace-b"), true);
+  assert.equal(repair.rig.debug().story.repairBay, "CORE_WEST");
+
+  // A durable last_scar renders the scar seam.
+  const scarred = makeCtx({ landmarkView: { pose: () => poseAt(3, 1, {
+    revision: 3, pieces: 12, last_scar: { id: "scar-1", bay: "CORE_EAST", seam: "weld" },
+  }) } });
+  scarred.rig.update(0.016, 100, sandboxState());
+  assert.equal(storyVisible(scarred.rig, "arc-story-scar"), true, "a durable scar renders");
+  assert.equal(scarred.rig.debug().story.scarId, "scar-1");
+
+  // Same RAIN weather, but a WORKING pose with no repair/scar facts -> no brace/scar.
+  // (The story lane reads ONLY the confirmed pose, never game.env.weather.)
+  const rainy = makeCtx({ env: { theme: "CYBER", weather: "RAIN" }, landmarkView: { pose: () => poseAt(3, 1) } });
+  rainy.rig.update(0.016, 100, sandboxState());
+  assert.equal(storyVisible(rainy.rig, "arc-story-brace-a"), false, "weather never fabricates a brace");
+  assert.equal(storyVisible(rainy.rig, "arc-story-scar"), false, "weather never fabricates a scar");
+});
+
+test("a world/seed change (site_id) resets the story and snaps to the new site", () => {
+  let cur = poseAt(4, 1);  // fully built site A
+  const h = makeCtx({ landmarkView: { pose: () => cur } });
+  h.rig.update(0.016, 100, sandboxState());
+  assert.equal(h.rig.debug().story.siteId, "cyber:1337");
+  const fullA = h.rig.debug().bayCount;
+  assert.ok(fullA > 100);
+  // Switch to a DIFFERENT mid-lift site B (different site_id): the machine
+  // resets and snaps to B's own confirmed construction — never a replay of A.
+  cur = { ...poseAt(2, 0.6), site_id: "cyber:9999" };
+  h.rig.update(0.016, 200, sandboxState());
+  const d = h.rig.debug();
+  assert.equal(d.story.siteId, "cyber:9999", "site_id change resets the story");
+  assert.equal(d.story.active, true);
+  assert.ok(d.bayCount > 0 && d.bayCount < fullA, `site B snaps to its own earlier construction (${d.bayCount} < ${fullA})`);
+  assert.equal(storyVisible(h.rig, "arc-story-load"), true, "site B's live hoist shows");
+  assert.ok(d.story.counters.siteChanges >= 1);
+});
+
+test("a return / late hydration snaps to the current construction without replaying", () => {
+  // A fresh rig whose FIRST pose is already a late, mid-construction site shows
+  // that result immediately (needSnap), never an arrival ease from empty.
+  const late = makeCtx({ landmarkView: { pose: () => poseAt(2, 0.6) } });
+  late.rig.update(0.016, 100, sandboxState());
+  const d = late.rig.debug();
+  assert.ok(d.story.counters.snaps >= 1, "first hydration snaps");
+  assert.ok(d.bayCount > 0, "the late site shows its confirmed construction at once");
+});
+
+test("the story lane is deterministic (identical poses -> identical bay counts)", () => {
+  const a = makeCtx({ landmarkView: { pose: () => poseAt(2, 0.6) } });
+  const b = makeCtx({ landmarkView: { pose: () => poseAt(2, 0.6) } });
+  a.rig.update(0.016, 100, sandboxState());
+  b.rig.update(0.016, 100, sandboxState());
+  assert.equal(a.rig.debug().bayCount, b.rig.debug().bayCount);
+  assert.equal(a.rig.debug().story.tierF, b.rig.debug().story.tierF);
 });

@@ -327,6 +327,8 @@ export function landmarkOutcomeEvent(outcome, pose, seed, atMs) {
  * @returns {{syncNow: (syncOpts?: {forceJournal?: boolean}) => Promise<ServerWorldSyncState>,
  *   requestJournal: () => Promise<ServerWorldSyncState>, start: () => ServerWorldSyncState,
  *   stop: () => ServerWorldSyncState, state: ServerWorldSyncState, appliedIds: Set<string>,
+ *   forceFront: (weather: string) => Promise<{ok: boolean, forced?: string|null, landmark?: any, reason?: string, status?: number, error?: string}>,
+ *   forceNextEvent: () => Promise<{ok: boolean, forced?: string|null, landmark?: any, reason?: string, status?: number, error?: string}>,
  *   landmarkPose: () => import("./landmark-view.js").LandmarkPose|null,
  *   landmarkInstall: () => import("./landmark-view.js").LandmarkInstallState,
  *   landmarkDebug: () => any}}
@@ -737,8 +739,51 @@ export function createServerWorldSync(opts = {}) {
     return state;
   }
 
+  // worm#274 force seam: POST a debug force to the server-owned world, then
+  // re-poll. The server owns durable facts — this only triggers a confirmed
+  // server-side action and refreshes the snapshot the renderer already reads;
+  // it never fabricates progress client-side. Fail-open: no game/fetch
+  // (offline / client-only) or a failed request returns an error envelope
+  // rather than throwing, matching the bridge's offline posture.
+  async function forceWorld(body) {
+    if (!game || !fetchFn) return { ok: false, reason: "no-server" };
+    const theme = game.env && typeof game.env.theme === "string" ? game.env.theme : null;
+    const seed = Number.isFinite(+game.seed) ? Math.floor(+game.seed) : 0;
+    if (!theme) return { ok: false, reason: "no-theme" };
+    let resp;
+    try {
+      resp = await fetchFn(
+        apiPath(`/api/world/${encodeURIComponent(theme)}/force?seed=${seed}`),
+        {
+          method: "POST",
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+    } catch (err) {
+      return { ok: false, reason: "fetch-error", error: String(err) };
+    }
+    if (!resp || !resp.ok) {
+      let detail = null;
+      try { detail = await resp.json(); } catch { /* non-JSON error body */ }
+      return { ok: false, reason: "http", status: resp ? resp.status : 0, detail };
+    }
+    const snap = await resp.json();
+    // Refresh the landmark lane so the renderer reflects the forced fact.
+    await syncNow();
+    return {
+      ok: true,
+      forced: snap && snap.forced ? snap.forced : null,
+      landmark: snap && snap.living ? snap.living.landmark : null,
+    };
+  }
+
   return {
     syncNow, requestJournal, start, stop, state, appliedIds,
+    // worm#274 debug force seam (server-owned): force a weather front or the
+    // landmark's next visible change, then resync (see forceWorld above).
+    forceFront: (weather) => forceWorld({ front: String(weather) }),
+    forceNextEvent: () => forceWorld({ event: "next" }),
     // worm#175 read-only landmark lane (rigs + probes): the frozen pose,
     // the eased install state and a bounded debug summary.
     landmarkPose: () => state.landmark,
