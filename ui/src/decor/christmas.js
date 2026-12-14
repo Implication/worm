@@ -1830,6 +1830,202 @@ function portalPlacements() {
 }
 
 /** @returns {XmasPlacement[]} */
+// Conifer coordinates solved offline against the module's own oracles
+// (blocksDoorFront, inTrainCorridor) plus each house's VISUAL silhouette —
+// footprint inflated by ROOF_OVERHANG, which is what the canopy actually
+// reads against. 85 firs overlapped a house silhouette; all 85 moved clear
+// with none unfixable and a worst-case shift of 5.06u, so the grove keeps
+// its authored shape. Buildings are deliberately NOT relocated here: door
+// aprons are derived from the authored tables, so moving a building would
+// strand its apron. Ordinals are stable because the generators are
+// deterministic and this table covers the conifer list exactly, in order.
+const SOLVED_TREES = [
+  [0, -12.4],
+  [-0.6, -12.2],
+  [1.94, -12.2],
+  [-14.52, -24.46],
+  [26.74903785313413, -17.298366566290245],
+  [-24, 5.26],
+  [26.71, -3.64],
+  [-13.98, -6.07],
+  [-14, -2.4],
+  [-13.6, 1.6],
+  [-24.17, 3.98],
+  [-13.2, 6.6],
+  [-24.39, -12.03],
+  [-23.3, 16.67],
+  [-13.95, 10],
+  [-10.7, 13.01],
+  [2.36, 13.78],
+  [6.17, 13.42],
+  [19.8, 13.4],
+  [-23.7, -7.01],
+  [-23.15, 5.26],
+  [-24.51, -8.16],
+  [-18.6, 18.64],
+  [-10.13, 13.1],
+  [-22.86, 15.97],
+  [-23.667320990446413, -15.711378043851314],
+  [-9.6, 13.45],
+  [-22.47, 16.8],
+  [-12.7, 21.9],
+  [-3.75, -24.18],
+  [-23.84, -16.61],
+  [-6.6, -24.45],
+  [-4.06, -23.52],
+  [24.86, -22.85],
+  [-1.33, -14.19],
+  [-1.72, 22.36],
+  [2.020006350294069, -24.165426523614673],
+  [-23.452156599317505, -15.657896824895872],
+  [-17.07, 19.1],
+  [7.23, 22.45],
+  [5, -24.5],
+  [26.72, -9.8],
+  [5.55, 22.38],
+  [7.58, 22.8],
+  [19.42, -22.33],
+  [11.4, 11.6],
+  [11.6, 13.6],
+  [13.4, -6.3999999999999995],
+  [13.4, 17.2],
+  [20.599999999999998, 11],
+  [-52.9, 4.65],
+  [-47.6, -18.99],
+  [-47.45, -6.83],
+  [-48.9, -4.65],
+  [-46.1, -3.2],
+  [-48, 16.3],
+  [-43.55, -3.9],
+  [-43.400000000000006, 15.7],
+  [-39.7, -13.2],
+  [-39.1, -8.9],
+  [-39.7, 24],
+  [-45.33, 32.83],
+  [-36.900000000000006, -12.6],
+  [-35.1, 3.0999999999999996],
+  [-37.8, 21.6],
+  [-38.01, 22.22],
+  [-32.300000000000004, -2.8],
+  [-32.300000000000004, -0.8999999999999999],
+  [-32, 12],
+  [-27.52, 26.2],
+  [-25.95, 31.26],
+  [-31.2, 40.4],
+  [-27.099999999999998, 0.9000000000000001],
+  [-24.95, 35.55],
+  [-24.13, -47.74],
+  [-26.35, -10.1],
+  [-28.06, -8.09],
+  [-27.61, -2.8],
+  [-23.099999999999998, 27.7],
+  [-19.4, 19.95],
+  [-19.4, 23.1],
+  [-20, 28],
+  [-20.3, 37.199999999999996],
+  [-20.9, 42.8],
+  [-18.83, 25.17],
+  [-17.73, -50.05],
+  [-16.07, -36.51],
+  [-15.82, -39.07],
+  [-12.299999999999999, -31.4],
+  [-11.399999999999999, -25.2],
+  [-13.23, 22.8],
+  [-11.399999999999999, 24.6],
+  [-11.399999999999999, 28.900000000000002],
+  [-10.799999999999999, 31.7],
+  [-13.2, 35.099999999999994],
+  [-11.7, 39.099999999999994],
+  [-11.399999999999999, 47.699999999999996],
+  [-9.2, -28.9],
+  [-7.7, 37.199999999999996],
+  [-6.8, 48.9],
+  [-2.8, -32.300000000000004],
+  [-4, 35.4],
+  [-2.8, 43.4],
+  [1.15, -47.1],
+  [-0.05, -34.8],
+  [0.35, 25.65],
+  [-0.30000000000000004, 27.7],
+  [-1.2, 34.8],
+  [-0.30000000000000004, 38.8],
+  [0.5999999999999999, 48.3],
+  [2.8, -51.1],
+  [4.6, -28.85],
+  [4.55, 24.7],
+  [4.3, 33.199999999999996],
+  [7.7, -24.9],
+  [8.9, 28.3],
+  [7.1000000000000005, 32.599999999999994],
+  [32.29, -18.47],
+  [27.1, 11.100000000000001],
+  [28.3, 15.100000000000001],
+  [28.900000000000002, 20.6],
+  [28.2, 22.7],
+  [32.35, -26.8],
+  [31.05, -16.9],
+  [31.35, -12.6],
+  [31.400000000000002, -9.2],
+  [32.599999999999994, 9.200000000000001],
+  [32.2, 16.45],
+  [30.45, 25.1],
+  [31.45, 33.65],
+  [42.01, -34.27],
+  [34.8, -16.9],
+  [36.599999999999994, -7.1000000000000005],
+  [35.4, -2.8],
+  [35.699999999999996, 3.7],
+  [36, 34.8],
+  [41.199999999999996, -24.9],
+  [41.199999999999996, -16.9],
+  [40, 8.3],
+  [37.15, 8.75],
+  [37.35, 31.96],
+  [42.59, -2.12],
+  [43.699999999999996, 0],
+  [44.599999999999994, 2.8],
+  [44, 9.200000000000001],
+  [48, -15.7],
+  [49.14, -13.41],
+  [49.7, -0.1],
+  [48, 7.7],
+  [53.85, -4],
+  [51.099999999999994, 3.7],
+  [-25.05, 0.47],
+  [-1.6655936233720219, -13.067388730659907],
+  [-1.45, -14.13],
+  [11.035998179803606, -6.164001820196397],
+  [25.82, -8.41],
+  [26.38, 2.24],
+  [26.4675, -17.17],
+  [25.61, -8.54],
+  [26.37, -2],
+  [-23.92, -7.43],
+  [-23.66, 3.97],
+  [19.41, 7.54],
+];
+
+/** Same predicate the solver used to select conifers — must match or ordinals drift. */
+const SOLVED_TREE_RE = /^(fir|pine|spruce|tree)/i;
+
+/**
+ * Rewrite conifer placements to their solved coordinates.
+ * @param {XmasPlacement[]} placements
+ */
+function applySolvedTreeLayout(placements) {
+  let ti = 0;
+  for (let i = 0; i < placements.length; i++) {
+    const [name, x, z, deg = 0, s = 1] = placements[i];
+    if (!SOLVED_TREE_RE.test(name)) continue;
+    if (ti >= SOLVED_TREES.length) throw new Error("SOLVED_TREES shorter than the conifer list");
+    const [nx, nz] = SOLVED_TREES[ti++];
+    placements[i] = [name, nx, nz, deg, s];
+  }
+  if (ti !== SOLVED_TREES.length) {
+    throw new Error(`SOLVED_TREES has ${SOLVED_TREES.length - ti} unused entries`);
+  }
+}
+
 function allPlacements() {
   if (placementCache) return placementCache;
   // Stage 1: build the placement list from all sources.
@@ -1854,6 +2050,11 @@ function allPlacements() {
   // Stage 4: keep trees clear of buildings (visual extents + clearance).
   const postSep = footprintsFromPlacements(placements);
   applyBuildingClearance(placements, postSep);
+  // Stage 5: conifers to their jointly-solved coordinates. Runs last so it is
+  // the final word on tree placement; the clearance pass above only guarantees
+  // a minimum gap, whereas these positions were solved directly against each
+  // house's visual silhouette plus the door-apron and railway oracles.
+  applySolvedTreeLayout(placements);
   // Invalidate the resident walking network so it rebuilds with the new positions.
   networkCache = null;
   placementCache = placements;
@@ -2376,7 +2577,7 @@ export function residentRoster() {
   };
 }
 
-export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments, TRAIN };
+export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments, TRAIN, inTrainCorridor, blocksDoorFront };
 
 /**
  * Report every solid prop whose rotated, scaled footprint reaches into the
