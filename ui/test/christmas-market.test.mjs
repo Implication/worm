@@ -161,10 +161,10 @@ test("the village draws exactly three named instanced batches", () => {
 test("instance count stays in the flagship band", () => {
   const { batches } = buildVillage();
   const total = batches.reduce((n, b) => n + b.count, 0);
-  assert.ok(total >= 450 && total <= 900, `instance total ${total} outside 450..900`);
+  assert.ok(total >= 2600 && total <= 3600, `instance total ${total} outside 2600..3600`);
   assert.equal(total, christmasMarket.instances);
   const [structure, glow, ice] = batches.map((b) => b.count);
-  assert.ok(glow >= 12, `expected lit windows/lanterns/sign, got ${glow}`);
+  assert.ok(glow >= 150, `expected a lit village, got ${glow}`);
   assert.ok(ice >= 2, `expected pond ice + shine, got ${ice}`);
 });
 
@@ -198,22 +198,29 @@ test("the great fir carries its golden lights and star in the glow batch", () =>
   assert.equal(aboveTip.length, f.star, "only the star cap sits above the tree tip");
 });
 
-test("the glow batch is fully accounted for", () => {
+test("the glow batch is warm hearth light only — zero cyan/magenta bleed", () => {
   const { batches } = buildVillage();
   const glow = batches[1];
-  // 4 chalets x 2 hearth windows + 6 lantern cores + 1 station sign
-  // + the great fir's lights and star. Nothing else glows in the village.
-  const expected = 4 * 2 + 6 * 1 + 1 * 1 + XMAS_ART.fir.lights + XMAS_ART.fir.star;
-  assert.equal(glow.count, expected,
-    `glow batch should be 8 hearths + 6 lanterns + 1 sign + fir lights (${expected}), got ${glow.count}`);
+  assert.ok(glow.count >= 150, `expected a lit village, got ${glow.count} glow instances`);
+  // Every lit instance must read as hearth amber / gold: red leads, blue is
+  // the smallest channel, and green is present enough to avoid a magenta cast.
+  for (const c of glow._colors) {
+    if (!c) continue;
+    assert.ok(c.r >= 0.55, `glow too dim for hearth light: ${JSON.stringify(c)}`);
+    assert.ok(c.r > c.b, `glow is blue-led, not warm: ${JSON.stringify(c)}`);
+    assert.ok(c.g >= 0.35, `glow has a teal/cyan cast: ${JSON.stringify(c)}`);
+  }
 });
 
 // ---- Art contract -----------------------------------------------------
 test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(XMAS_ART));
   assert.deepEqual(XMAS_ART.props, [
-    "bench", "chalet", "drift", "fir", "firFar", "firGreat", "giftGold", "giftGreen",
-    "giftRed", "lantern", "sleeper", "snowman", "stall", "station",
+    "barrel", "bench", "carriage", "chalet", "cottage", "crateStack", "drift",
+    "fence", "fir", "firFar", "firGreat", "giftGold", "giftGreen", "giftRed",
+    "gingerGold", "gingerGreen", "gingerHolly", "gingerRed", "gingerSanta",
+    "houseTall", "lantern", "locomotive", "mountain", "skateGreen", "skateRed",
+    "sleeper", "snowman", "stall", "station", "tender",
   ]);
   assert.equal(XMAS_ART.ground, 0, "village sits on the playfield surface");
   assert.equal(XMAS_ART.pond.x, -4.6);
