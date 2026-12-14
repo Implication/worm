@@ -136,6 +136,23 @@ const THEME_REGISTRY = {
     fruits: ["gift", "candyCane", "star"],
     audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
     weatherHint: "SNOW",
+    // issue #250: the village is a winter night, so the roster is the cold
+    // weathers plus AURORA over the ridge. Cyber/apocalyptic events (EERIE,
+    // EMBERFALL, LAVARAIN, ASHFALL, HURRICANE, METEORS) stay gated off —
+    // none of them belong over a Christmas market.
+    weatherSupport: ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA"],
+    // Theme-scoped overrides so the shared cold weathers keep the village's
+    // deep-evergreen-and-hearth-amber harmony instead of a generic winter look:
+    // the fill light stays mulled-wine/amber (the market's own glow) while the
+    // key goes snow-bright.
+    weatherOverrides: {
+      SNOW:      { fogColor: "#16222c", colorBlend: 0.45, lightTint: "#f2f7ff", lightBlend: 0.55, fillTint: "#fbbf24", fillBlend: 0.28, lightMul: 1.18 },
+      SNOWSTORM: { fogColor: "#1b2836", colorBlend: 0.62, lightTint: "#f6faff", lightBlend: 0.70, fillTint: "#dbeafe", fillBlend: 0.45, lightMul: 1.10 },
+      CLEAR:     { fogColor: "#0d1813", colorBlend: 0.16, lightTint: "#ffeed2", lightBlend: 0.24, fillTint: "#fbbf24", fillBlend: 0.40, lightMul: 1.12 },
+      FOG:       { fogColor: "#1c2724", colorBlend: 0.62, lightTint: "#dbe7e2", lightBlend: 0.40, fillTint: "#fbbf24", fillBlend: 0.34, lightMul: 0.70, decorFog: true },
+      WETFOG:    { fogColor: "#182428", colorBlend: 0.58, lightTint: "#cfe0e4", lightBlend: 0.38, fillTint: "#f59e0b", fillBlend: 0.32, lightMul: 0.76, decorFog: true, sheenKey: "wet" },
+      AURORA:    { fogColor: "#0b1a1c", colorBlend: 0.50, lightTint: "#b9f5e0", lightBlend: 0.42, fillTint: "#34d399", fillBlend: 0.50, lightMul: 0.85, rainColor: "#a7f3d0" },
+    },
   },
   HALLOWEEN: { headStyle: "pumpkin",
     palette: { bg: "#130a16", grid: "#2c1733", head: "#fb923c", body: "#7c3aed", food: "#f97316", rock: "#413449", border: "#a855f7" },

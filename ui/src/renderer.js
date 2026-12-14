@@ -408,6 +408,27 @@ import { createStoryFollow } from './story-follow.js';
       const gardenAnchors = makeGardenAnchors();
       const arenaGardenAnchors = makeGardenAnchors();
       const volcanoAnchors = makeVolcanoAnchors(), arenaVolcanoAnchors = makeVolcanoAnchors();
+      // issue #250: christmas village anchors — pond ice, the train track bed,
+      // chalet chimneys, lantern flames and stall awnings. Same contract as the
+      // garden anchors: preallocated slot arrays, `.n` is the live count, so a
+      // decor rebuild allocates nothing. M2 (rig) and M3 (sandbox kit) read these.
+      function xmasSlots(n, extra) {
+        return Object.assign(
+          Array.from({ length: n }, () => ({ x: 0, z: 0, gy: 0, ...(extra || {}) })),
+          { n: 0 });
+      }
+      function makeChristmasAnchors() {
+        return {
+          ponds: xmasSlots(4, { w: 0, d: 0 }),                          // skating pond ice
+          tracks: xmasSlots(4, { axis: 0, from: 0, to: 0 }),            // steam-train runs
+          firs: xmasSlots(4, { h: 0, crownY: 0, star: 0 }),             // decorated great fir
+          lanterns: xmasSlots(32, { capY: 0, flameY: 0, phase: 0 }),    // lantern walk
+          stalls: xmasSlots(8, { facing: 0, awningY: 0, phase: 0 }),    // market stalls
+          chalets: xmasSlots(8, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0 }),
+          snowmen: xmasSlots(4, { h: 0, headY: 0 }),
+        };
+      }
+      const arenaChristmasAnchors = makeChristmasAnchors();
       const volcanoKit = createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: volcanoAnchors });
       function hasIslandKit() {
         return game.env.theme === "VOLCANO" && game.arch?.volcano?.style === "archipelago";
@@ -4214,11 +4235,12 @@ import { createStoryFollow } from './story-follow.js';
         arenaGardenAnchors.waters.n = 0; arenaGardenAnchors.bridges.n = 0;
         arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
+        for (const list of Object.values(arenaChristmasAnchors)) list.n = 0;
         // worm#124: the arena anchor pools were just reset — stamp the new
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors });
       }
 
       function applyWorldLook() {
