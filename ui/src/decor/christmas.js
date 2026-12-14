@@ -1654,6 +1654,7 @@ function allPlacements() {
     sleeperPlacements(),
     RIDGE.map(([x, z, s]) => /** @type {XmasPlacement} */(["firFar", x, z, 0, s])),
   );
+  applyBuildingClearance(placementCache);
   return placementCache;
 }
 
@@ -1811,6 +1812,116 @@ function countPlan() {
   return c;
 }
 
+const BUILDING_CLEARANCE = 1.2;
+const BUILDING_SEARCH_STEP = 0.25;
+const BUILDING_SEARCH_RADIUS = 12.0;
+
+function distToBuilding(x, z, b) {
+  const r = -((b.deg || 0) * Math.PI) / 180;
+  const dx = x - b.x;
+  const dz = z - b.z;
+  const lx = dx * Math.cos(r) - dz * Math.sin(r);
+  const lz = dx * Math.sin(r) + dz * Math.cos(r);
+  const ex = Math.abs(lx) - b.hx;
+  const ez = Math.abs(lz) - b.hz;
+  if (ex > 0 && ez > 0) return Math.hypot(ex, ez);
+  return Math.max(ex, ez);
+}
+
+function closestPointOnBuilding(x, z, b) {
+  const r = ((b.deg || 0) * Math.PI) / 180;
+  const cos = Math.cos(r);
+  const sin = Math.sin(r);
+  const dx = x - b.x;
+  const dz = z - b.z;
+  const lx = dx * cos + dz * sin;
+  const lz = -dx * sin + dz * cos;
+  const cx = Math.max(-b.hx, Math.min(b.hx, lx));
+  const cz = Math.max(-b.hz, Math.min(b.hz, lz));
+  return { x: b.x + cx * cos - cz * sin, z: b.z + cx * sin + cz * cos };
+}
+
+// Apply the building-clearance pass exactly once, on first use of the cache.
+function applyBuildingClearance(placements) {
+  if (placements.__cleared) return placements;
+  const buildings = buildingFootprints();
+  const taken = new Set();
+  for (const [name, x, z] of placements) {
+    if (name === 'fir') taken.add(`fir|${x}|${z}`);
+  }
+
+  for (let i = 0; i < placements.length; i++) {
+    const [name, x, z, deg, s] = placements[i];
+    if (name !== 'fir') continue;
+    let worst = null;
+    for (const b of buildings) {
+      const d = distToBuilding(x, z, b);
+      if (d >= BUILDING_CLEARANCE) continue;
+      if (!worst || d < worst.d) worst = { b, d };
+    }
+    if (!worst) continue;
+
+    const { b } = worst;
+    const closest = closestPointOnBuilding(x, z, b);
+    let dx = x - closest.x;
+    let dz = z - closest.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) {
+      dx = x - b.x;
+      dz = z - b.z;
+      const centreLen = Math.hypot(dx, dz);
+      if (centreLen < 1e-6) { dx = 1; dz = 0; }
+      else { dx /= centreLen; dz /= centreLen; }
+    } else { dx /= len; dz /= len; }
+
+    let placed = null;
+    // Try the outward direction from the building, then a full ring around the
+    // building centre, then a ring around the fir's current position.
+    const anchors = [
+      { x: closest.x, z: closest.z },
+      { x: b.x, z: b.z },
+      { x, z },
+    ];
+    const angles = [Math.atan2(dz, dx)];
+    for (let a = 0; a < 2 * Math.PI; a += Math.PI / 12) angles.push(a);
+    for (const anchor of anchors) {
+      for (const angle of angles) {
+        const ax = Math.cos(angle);
+        const az = Math.sin(angle);
+        for (let r = BUILDING_CLEARANCE + BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
+          const nx = anchor.x + ax * r;
+          const nz = anchor.z + az * r;
+          const key = `fir|${nx}|${nz}`;
+          if (taken.has(key)) continue;
+          if (inTrainCorridor('fir', nx, nz, deg || 0, s || 1)) continue;
+          if (blocksDoorFront('fir', nx, nz, deg || 0, s || 1)) continue;
+          if (waterBlocked(nx, nz)) continue;
+          if (waterBlocked(nx - 0.45, nz) || waterBlocked(nx + 0.45, nz) || waterBlocked(nx, nz - 0.45) || waterBlocked(nx, nz + 0.45)) continue;
+          if (inWormPit(nx, nz)) continue;
+          let clearsAll = true;
+          for (const other of buildings) {
+            const d = distToBuilding(nx, nz, other);
+            if (d < BUILDING_CLEARANCE) { clearsAll = false; break; }
+          }
+          if (!clearsAll) continue;
+          placed = { x: nx, z: nz };
+          break;
+        }
+        if (placed) break;
+      }
+      if (placed) break;
+    }
+
+    if (placed) {
+      placements[i][1] = placed.x;
+      placements[i][2] = placed.z;
+      taken.add(`fir|${placed.x}|${placed.z}`);
+    }
+  }
+  Object.defineProperty(placements, '__cleared', { value: true, enumerable: false });
+  return placements;
+}
+
 // World position of a prop-local (dx, dz) under the same yaw transform
 // `emit` uses, so anchor bearings stay correct if the plan ever rotates a
 // prop. Returns absolute world x/z, not the raw offset.
@@ -1882,6 +1993,86 @@ const FLAT_DECAL = new Set(["pathTile", "footprints", "footprints2", "drift"]);
 const FOLK_OWN = new Set(["gingerRed", "gingerGreen", "gingerGold", "gingerSanta",
   "gingerHolly", "skateRed", "skateGreen", "skateGold"]);
 const BACKDROP = new Set(["mountain"]);
+
+// ---- Building clearance (legacy probe) -----------------------------------
+// `clearBuildings` below is a one-shot analysis probe (not wired into the
+// placement pipeline); it reports what `applyBuildingClearance` would move.
+
+function clearBuildings(instances) {
+  const buildings = buildingFootprints();
+  const moved = [];
+  const fixed = [];
+  const taken = new Set();
+  for (const inst of instances) {
+    if (inst.kind === 'fir') taken.add(`fir|${inst.x}|${inst.z}`);
+  }
+
+  for (const inst of instances) {
+    if (inst.kind !== 'fir') continue;
+    let worst = null;
+    for (const b of buildings) {
+      const d = distToBuilding(inst.x, inst.z, b);
+      if (d >= BUILDING_CLEARANCE) continue;
+      if (!worst || d < worst.d) worst = { b, d };
+    }
+    if (!worst) continue;
+
+    const { b } = worst;
+    const closest = closestPointOnBuilding(inst.x, inst.z, b);
+    let dx = inst.x - closest.x;
+    let dz = inst.z - closest.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) {
+      dx = inst.x - b.x;
+      dz = inst.z - b.z;
+      const centreLen = Math.hypot(dx, dz);
+      if (centreLen < 1e-6) {
+        dx = 1;
+        dz = 0;
+      } else {
+        dx /= centreLen;
+        dz /= centreLen;
+      }
+    } else {
+      dx /= len;
+      dz /= len;
+    }
+
+    let placed = null;
+    for (let r = BUILDING_CLEARANCE + BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
+      const nx = closest.x + dx * r;
+      const nz = closest.z + dz * r;
+      const key = `fir|${nx}|${nz}`;
+      if (taken.has(key)) continue;
+      if (corridorBlocked(nx, nz)) continue;
+      if (waterBlocked(nx, nz)) continue;
+      if (waterBlocked(nx - 0.45, nz) || waterBlocked(nx + 0.45, nz) || waterBlocked(nx, nz - 0.45) || waterBlocked(nx, nz + 0.45)) continue;
+      if (inWormPit(nx, nz)) continue;
+      if (distToBuilding(nx, nz, b) < BUILDING_CLEARANCE) continue;
+      let overlaps = false;
+      for (const other of buildings) {
+        if (other === b) continue;
+        if (distToBuilding(nx, nz, other) < 0.35) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) continue;
+      placed = { x: nx, z: nz };
+      break;
+    }
+
+    if (placed) {
+      moved.push({ kind: inst.kind, from: { x: inst.x, z: inst.z }, to: placed, dist: worst.d });
+      inst.x = placed.x;
+      inst.z = placed.z;
+      taken.add(`fir|${inst.x}|${inst.z}`);
+    } else {
+      fixed.push({ kind: inst.kind, x: inst.x, z: inst.z, dist: worst.d });
+    }
+  }
+  return { moved, fixed };
+}
 
 /**
  * Report every tree or yard-clutter prop standing in a dwelling's door
