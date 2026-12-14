@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -280,7 +280,12 @@ test("nothing intrudes onto the playfield", () => {
 
 test("everything stays inside the snow apron reach", () => {
   const { batches } = buildVillage();
-  const reach = XMAS_ART.reach + 3.2;   // slab half-width slack
+  // Far slabs are kept whenever their NEAREST point is inside the reach, so
+  // the centre can sit further out than that. Worst case is the diagonal
+  // corner: with both |x| and |z| past the half-size, nearest = sqrt2*(a-s2)
+  // and centre = a*sqrt2, so the centre may reach worldReach + s2*sqrt2.
+  const reach = XMAS_ART.worldReach
+    + (XMAS_ART.farSlab.size / 2) * Math.SQRT2 + 0.5;
   for (const b of batches) {
     for (const m of b._instances) {
       if (!m) continue;
@@ -301,6 +306,16 @@ test("the mountain range fills the horizon — no bare sky between peaks", () =>
     `bare sky at azimuths: ${XMAS_ART.horizon.high.join(", ")}`);
   assert.deepEqual(XMAS_ART.horizon.foothills, [],
     `bare sky between foothills at azimuths: ${XMAS_ART.horizon.foothills.join(", ")}`);
+});
+
+test("the ground plane is continuous — no holes in the world", () => {
+  // Culling far slabs by centre radius left 1764 uncovered points across
+  // r30..112, which rendered as uniformly black cells at the frame edges.
+  // Sampling the annulus against the slabs that actually get drawn keeps
+  // that from coming back.
+  const gaps = groundCoverageGaps(4);
+  assert.deepEqual(gaps, [],
+    `${gaps.length} uncovered ground points, first: ${JSON.stringify(gaps.slice(0, 5))}`);
 });
 
 test("the snow plain reaches past the visible world so no slab edge shows", () => {

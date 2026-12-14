@@ -480,23 +480,30 @@ PROPS.cottage = [
 ];
 
 // ---- Snowy mountain ----------------------------------------------------
-// Far-distance peaks: stepped rock with a snow cap and streaks down the
-// faces. Placed behind the ridge so the village has somewhere to sit
-// against instead of open sky. The base is kept narrow so a peak can stand at
-// the apron edge without swallowing the houses beside it.
+// Far-distance fill. At the distances these stand the camera never resolves
+// surface detail, only SILHOUETTE and the light/dark split, so the template
+// is built around two things: a dark rock lower two-thirds against a snow
+// cap that starts high enough to read, and vertical gullies rather than
+// scattered patches. The earlier version capped only the top ~20% and
+// scattered four small snow boxes on the faces, which at r=86 blurred into
+// a grey-and-white checkerboard wall instead of peaks.
+// Widest extent is +/-4.0 (the buttresses), which is what horizon coverage
+// is measured against.
 PROPS.mountain = [
-  B(0, G + 0.0, 0, 7.0, 2.6, 6.2, ROCK_D),
-  B(0, G + 2.2, 0, 5.8, 2.5, 5.2, ROCK),
-  B(0, G + 4.3, 0, 4.4, 2.3, 4.0, ROCK_L),
-  B(0, G + 6.2, 0, 3.0, 2.1, 2.8, ROCK_L),
-  B(0, G + 7.9, 0, 2.0, 1.7, 1.9, SNOW_D),
-  B(0, G + 9.2, 0, 1.1, 1.1, 1.1, SNOW),
-  B(-2.1, G + 3.4, 1.3, 1.2, 2.2, 1.1, SNOW_D),
-  B(1.9, G + 4.0, -1.2, 1.1, 2.4, 1.0, SNOW_D),
-  B(-1.0, G + 5.8, -1.4, 1.0, 2.0, 0.9, SNOW),
-  B(1.2, G + 6.4, 1.2, 0.9, 1.8, 0.8, SNOW),
-  B(-2.9, G + 1.4, -1.8, 1.4, 2.0, 1.3, ROCK_D),
-  B(2.8, G + 1.8, 1.6, 1.3, 1.8, 1.2, ROCK_D),
+  B(0, G + 0.0, 0, 7.0, 2.8, 6.2, ROCK_D),
+  B(0, G + 2.4, 0, 6.0, 2.6, 5.4, ROCK_D),
+  B(0, G + 4.6, 0, 4.9, 2.4, 4.4, ROCK),
+  B(0, G + 6.5, 0, 3.8, 2.1, 3.4, SNOW_D),   // snowline
+  B(0, G + 8.2, 0, 2.6, 1.9, 2.3, SNOW_D),
+  B(0, G + 9.7, 0, 1.4, 1.5, 1.3, SNOW),     // summit
+  // Snow gullies run down from the cap into the rock face — vertical runs,
+  // so they read as snow clinging to a slope rather than floating blocks.
+  B(-1.9, G + 5.4, 1.0, 0.9, 3.6, 0.8, SNOW_D),
+  B(1.7, G + 5.8, -0.9, 0.8, 3.4, 0.7, SNOW_D),
+  B(-0.7, G + 7.4, -1.3, 0.7, 2.8, 0.6, SNOW),
+  // Buttresses widen the foot so neighbouring peaks knit into a ridge.
+  B(-3.2, G + 1.2, -1.7, 1.6, 3.0, 1.5, ROCK_D),
+  B(3.1, G + 1.5, 1.5, 1.5, 2.8, 1.4, ROCK_D),
 ];
 
 // ---- Small fill: fences, crates, barrels -------------------------------
@@ -770,10 +777,15 @@ const TRAIN = [
 // arc = r * dtheta must stay under 7.0 * scale (the template's base width).
 /** @type {{r:number,n:number,sMin:number,sMax:number,northBoost:number,jit:number}[]} */
 const RANGE_BANDS = [
-  // near ridge: low forested foothills, gives the backdrop a first layer
-  { r: 56, n: 64, sMin: 1.25, sMax: 1.75, northBoost: 0.30, jit: 3 },
-  // high alpine wall: the far range behind everything
-  { r: 86, n: 56, sMin: 2.10, sMax: 2.75, northBoost: 0.55, jit: 3 },
+  // Near ridge: forested foothills, the first layer of the backdrop.
+  // The spread is deliberately wide (1.8x between shortest and tallest) so
+  // the skyline undulates. A narrow band like 1.25..1.75 puts every peak at
+  // the same height and the ring reads as a flat-topped wall, which is the
+  // defect the low-elevation screenshots showed.
+  { r: 56, n: 64, sMin: 1.15, sMax: 2.10, northBoost: 0.30, jit: 3 },
+  // High alpine wall: the far range. 2x height spread, with the north
+  // boosted hardest so the tallest mass sits behind the village.
+  { r: 86, n: 64, sMin: 1.70, sMax: 3.40, northBoost: 0.55, jit: 3 },
 ];
 
 // Deterministic bearing wobble, kept deliberately tiny. An earlier value of
@@ -818,7 +830,11 @@ function rangePlacements() {
   return rangeRecords().map((p) => ["mountain", p.x, p.z, p.rot, p.s]);
 }
 
-const MOUNTAIN_BASE_HALF = 3.5;   // half of the mountain template's 7.0 base
+// Half-width of the mountain template at its widest (the buttresses at
+// +/-4.0, conservatively taken as 3.9). Horizon coverage is measured with
+// this, not the 7.0 nominal base, because the buttresses are what knit
+// neighbouring peaks into a continuous ridge.
+const MOUNTAIN_BASE_HALF = 3.9;
 
 /**
  * Azimuth buckets (2.5deg each) where a band leaves bare sky showing, minus
@@ -922,20 +938,57 @@ const APRON_STEP = 5, APRON_REACH = 30;
 //   low elevation (el 18.3deg)      -> ground runs to the far clip
 // Stopping the snow at r=30 is exactly what left the void beyond the slab
 // edge, so the plain is carried out to WORLD_REACH in coarse LOD bands.
-const WORLD_REACH = 112;
-const FAR_BANDS = [
-  { from: 30, to: 62, step: 12, size: 12.7, h: 1.0 },
-  { from: 62, to: 112, step: 24, size: 24.8, h: 0.8 },
-];
+const WORLD_REACH = 136;
+// One continuous coarse grid instead of annulus-culled bands. Culling by
+// CENTRE radius left 1764 uncovered sample points across r30..112 (measured
+// with aproncover.py) — those were the uniformly-black cells in the
+// screenshots, holes in the ground plane, not sky. A slab is now dropped
+// only when it is entirely inside the near apron (redundant) or entirely
+// outside the world reach (unreachable), so the plane tiles with no gaps.
+// The top sits 0.15 under the near apron so overlap never z-fights.
+const FAR_PLAIN = { step: 16, size: 16.4 };
 
 // Deterministic per-cell hash: same world, same numbers, every run.
 function hash2(x, z) {
   return ((x * 73856093) ^ (z * 19349663)) >>> 0;
 }
 
-// Snow apron: chunky slabs near the village, then coarse LOD bands out to the
-// fog line, skipping the playfield itself. The tint alternates by hash so the
-// plain reads as wind-swept snow rather than one uniform sheet.
+/**
+ * The ground plane as {x, z, size} rectangles, before they become boxes.
+ * Exposed so the coverage contract can be asserted against the exact slabs
+ * that get drawn rather than a copy of the generation logic that can drift.
+ * @returns {{x:number,z:number,size:number}[]}
+ */
+function groundSlabs() {
+  /** @type {{x:number,z:number,size:number}[]} */
+  const out = [];
+  for (let x = -30; x <= 30; x += APRON_STEP) {
+    for (let z = -30; z <= 30; z += APRON_STEP) {
+      if (Math.abs(x) <= BOARD_X && Math.abs(z) <= BOARD_Z) continue;
+      if (Math.hypot(x, z) > APRON_REACH) continue;
+      out.push({ x, z, size: 5.6 });
+    }
+  }
+  const s2 = FAR_PLAIN.size / 2;
+  const lim = Math.ceil(WORLD_REACH / FAR_PLAIN.step) * FAR_PLAIN.step;
+  for (let x = -lim; x <= lim; x += FAR_PLAIN.step) {
+    for (let z = -lim; z <= lim; z += FAR_PLAIN.step) {
+      const ax = Math.abs(x), az = Math.abs(z);
+      // Entirely inside the near apron: redundant, drop it.
+      if (Math.hypot(ax + s2, az + s2) <= APRON_REACH) continue;
+      // Entirely beyond the world: unreachable, drop it.
+      if (Math.hypot(Math.max(ax - s2, 0), Math.max(az - s2, 0)) >= WORLD_REACH) continue;
+      out.push({ x, z, size: FAR_PLAIN.size });
+    }
+  }
+  return out;
+}
+
+// Snow apron: chunky slabs near the village, then one continuous coarse
+// plain out to the fog line, skipping the playfield itself. The tint
+// alternates by hash so the plain reads as wind-swept snow rather than one
+// uniform sheet. The far plain sits 0.05 under the near apron's top so the
+// two never z-fight where they overlap.
 function apronBoxes() {
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
@@ -945,17 +998,11 @@ function apronBoxes() {
       out.push(B(x, G - 1.2, z, 5.6, 1.2, 5.6, SNOW_D));
     }
   }
-  for (const band of FAR_BANDS) {
-    const lim = Math.ceil(band.to / band.step) * band.step;
-    for (let x = -lim; x <= lim; x += band.step) {
-      for (let z = -lim; z <= lim; z += band.step) {
-        const r = Math.hypot(x, z);
-        if (r < band.from || r > band.to) continue;
-        const h = hash2(x, z);
-        const c = h % 5 === 0 ? SNOW : (h % 3 === 0 ? "#dfe8f1" : SNOW_D);
-        out.push(B(x, G - band.h, z, band.size, band.h, band.size, c));
-      }
-    }
+  for (const s of groundSlabs()) {
+    if (s.size !== FAR_PLAIN.size) continue;
+    const h = hash2(s.x, s.z);
+    const c = h % 5 === 0 ? SNOW : (h % 3 === 0 ? "#dfe8f1" : SNOW_D);
+    out.push(B(s.x, G - 1.15, s.z, s.size, 1.0, s.size, c));
   }
   return out;
 }
@@ -1262,6 +1309,7 @@ export const XMAS_ART = Object.freeze({
   reach: WORLD_REACH,
   apronReach: APRON_REACH,
   worldReach: WORLD_REACH,
+  farSlab: Object.freeze({ ...FAR_PLAIN }),
   country: Object.freeze({ ...COUNTRY }),
   workshop: Object.freeze({ ...WORKSHOP }),
   horizon: Object.freeze({
@@ -1275,6 +1323,38 @@ export const XMAS_ART = Object.freeze({
   props: Object.freeze(Object.keys(PROPS).sort()),
   counts: Object.freeze(countPlan()),
 });
+
+/**
+ * Sample the ground annulus and report points that no slab covers. Empty
+ * means the ground plane is continuous.
+ *
+ * This exists because culling far slabs by CENTRE radius left 1764
+ * uncovered points across r30..112, which rendered as uniformly black
+ * cells at the frame edges — a hole in the world, not sky. The contract is
+ * asserted here so it cannot come back.
+ * @param {number} step sampling stride in world units
+ * @returns {[number, number][]}
+ */
+export function groundCoverageGaps(step = 4) {
+  const slabs = groundSlabs();
+  /** @type {[number, number][]} */
+  const gaps = [];
+  for (let x = -WORLD_REACH; x <= WORLD_REACH; x += step) {
+    for (let z = -WORLD_REACH; z <= WORLD_REACH; z += step) {
+      const r = Math.hypot(x, z);
+      if (r < 30 || r > WORLD_REACH) continue;
+      let covered = false;
+      for (const s of slabs) {
+        if (Math.abs(x - s.x) <= s.size / 2 && Math.abs(z - s.z) <= s.size / 2) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) gaps.push([x, z]);
+    }
+  }
+  return gaps;
+}
 
 // Live render state: rebuilt whenever the theme is (re)built. `batches` is the
 // draw-call budget — three, ever: structure, glow, ice.
