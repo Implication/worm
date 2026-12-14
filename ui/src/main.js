@@ -1881,4 +1881,11 @@ window.onload = async () => {
   serverWorldSync.start();
   window.__serverWorld = () => ({ ...serverWorldSync.state, appliedIds: serverWorldSync.appliedIds.size });
   window.__serverWorldSync = () => serverWorldSync.syncNow();
+  // worm#274 force seam: debug hooks that trigger a server-owned world action
+  // (a weather front, or the landmark's next visible change) and re-poll. They
+  // POST to /api/world/:theme/force — the server owns durable facts and the
+  // client never fabricates progress. Resolve with the forced summary + the
+  // new landmark state, or an error envelope; fail-open when offline.
+  window.__forceWorldFront = (weather) => serverWorldSync.forceFront(weather);
+  window.__forceLandmarkEvent = () => serverWorldSync.forceNextEvent();
 };
