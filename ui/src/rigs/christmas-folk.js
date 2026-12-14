@@ -324,8 +324,29 @@ export function createChristmasFolk(THREE, ctx) {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
+  /** Compact live state for the headless harness (cf. __cloudDebug). */
+  function debug() {
+    let moving = 0, idle = 0, skating = 0;
+    for (const f of folk) {
+      if (f.skating) skating++;
+      else if (f.moving) moving++;
+      else idle++;
+    }
+    return {
+      theme: game.env.theme,
+      instances: mesh.count,
+      walkers: WALKERS,
+      skaters: SKATERS,
+      moving,
+      idle,
+      skating,
+      positions: folk.map((f) => [Math.round(f.x * 100) / 100, Math.round(f.z * 100) / 100]),
+    };
+  }
+
   return {
     update,
+    debug,
     mats: [mat],
     mesh,
     state: { folk, graph, walkers: WALKERS, skaters: SKATERS },
