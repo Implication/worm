@@ -291,7 +291,12 @@ const SANDBOX_SKINS = {
     phase: { mode: "fade", color: "#fcd34d", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
   DUSK: { checkerDim: 0.8, traceTile: "#4c1d95", solidDim: 0.58, blockTint: 0.95, glowProps: true, headLight: 2.8,
     phase: { mode: "fade", color: "#e879f9", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
-  CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.6, blockTint: 0.9, glowProps: true, headLight: 1.5,
+  CHRISTMAS: { checkerDim: 0.84, traceTile: "#e8f2fb", solidDim: 0.6, blockTint: 0.9, glowProps: true, headLight: 1.5,
+    // Snow here reads as packed ground colour, never as a plate. The glow
+    // snow-pocket slab lies coplanar with the tile top (shimmers at grazing
+    // angles) and is fog-immune, so it stayed bright while the village around
+    // it was obscured — the "struggling to render" white tiles. issue #250 review.
+    snowPocket: false,
     phase: { mode: "fade", color: "#f8fafc", wire: null, shard: null, coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },
   HALLOWEEN: { checkerDim: 0.78, traceTile: "#581c87", solidDim: 0.55, blockTint: 0.92, glowProps: true, headLight: 4.0,
     phase: { mode: "wisp", color: "#c4b5fd", wire: null, shard: "#e9d5ff", coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 2, bodyDim: 0.7 } },

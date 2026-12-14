@@ -1145,11 +1145,15 @@ import { createStoryFollow } from './story-follow.js';
                     ventSlots[ventCount].wy = gy;
                     ventCount++;
                   }
-                } else if (st === ST.SNOW_POCKET && skin.glowProps && pi < SAND_GLOW_MAX) {
-                  // lit-snow pocket: a drift catching the district light
-                  dummy.position.set(x - cx, 0.025 + gy, y - cz);
+                } else if (st === ST.SNOW_POCKET && skin.glowProps && skin.snowPocket !== false && pi < SAND_GLOW_MAX) {
+                  // lit-snow pocket: a drift catching the district light.
+                  // The slab is sunk THROUGH the tile top rather than rested on
+                  // it: at centre 0.025 / thickness 0.05 its underside was
+                  // coplanar with the ground surface, which shimmered at
+                  // grazing angles under the glow material's polygonOffset.
+                  dummy.position.set(x - cx, 0.0 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
-                  dummy.scale.set(0.72 * shrink, 0.05, 0.72 * shrink);
+                  dummy.scale.set(0.72 * shrink, 0.14, 0.72 * shrink);
                   dummy.updateMatrix();
                   sandGlow.setMatrixAt(pi, dummy.matrix);
                   sandGlowC.set("#e0f2fe").lerp(sandCA.set(cpal.head), 0.18).multiplyScalar(0.5);

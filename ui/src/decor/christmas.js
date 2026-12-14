@@ -627,10 +627,10 @@ const PLAN = [
   ["chalet", 7.2, -14.8, 0, 0.9],
   ["chalet", 12.15, -13.0, 0, 1.0],
   ["firGreat", 0, -12.4, 0, 2.3],
-  ["fir", -4.0, -11.6, 0, 1.1],
-  ["fir", 4.0, -11.6, 0, 1.1],
-  ["fir", -11.52, -12.62, 0, 1.25],
-  ["fir", 11.52, -12.62, 0, 1.25],
+  ["fir", -0.6, -12.2, 0, 1.1],
+  ["fir", 3.8, -12.2, 0, 1.1],
+  ["fir", -14.52, -16.02, 0, 1.25],
+  ["fir", 12.92, -18.82, 0, 1.25],
   ["fir", -17.55, -10.23, 0, 1.5],
   ["fir", 24.1, -10.6, 0, 1.5],
 
@@ -673,7 +673,7 @@ const PLAN = [
   ["fir", -19.42, 6.32, 0, 1.7],
   ["fir", -13.2, 6.6, 0, 1.2],
   ["fir", -20.11, -7.94, 0, 1.9],
-  ["fir", -19.18, 9.04, 0, 1.6],
+  ["fir", -20.58, 8.84, 0, 1.6],
   ["fir", -15.6, 11.4, 0, 1.4],
   ["fir", -10.8, 14.2, 0, 1.3],
   ["fir", 2.6, 15.2, 0, 1.25],
@@ -1215,14 +1215,57 @@ function doorApproach(name, x, z, deg = 0, s = 1) {
 }
 
 /** Solid building footprints, for keeping a walking line out of a wall. */
+/**
+ * The village walkway, stated as geometry rather than discovered from the
+ * props. Four street legs plus a lane from every front door to the street.
+ * Anything planted inside this is a tree in the road: it gets moved out
+ * (or dropped if it cannot be), which is what keeps doors reachable and
+ * residents from having to shoulder through a conifer to get to work.
+ */
+const STREET_LEGS = [
+  [-16, -9.0, 16, -9.0],   // north walk, chalet frontage
+  [-16, 9.0, 16, 9.0],     // south walk, near bank
+  [-11.0, -16, -11.0, 16], // west walk
+  [11.0, -16, 11.0, 16],   // east walk
+];
+const STREET_HALF = 1.25;
+const LANE_HALF = 1.15;
+
+function closestOnSeg(px, pz, x0, z0, x1, z1) {
+  const dx = x1 - x0, dz = z1 - z0;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / len2));
+  const x = x0 + dx * t, z = z0 + dz * t;
+  return { x, z, d: Math.hypot(px - x, pz - z) };
+}
+
+function keepClearSegments() {
+  const segs = STREET_LEGS.map((s) => ({ x0: s[0], z0: s[1], x1: s[2], z1: s[3], half: STREET_HALF }));
+  for (const table of [PLAN, FILL]) {
+    for (const [name, x, z, deg = 0, s = 1] of table) {
+      if (!DOORFRONT[name]) continue;
+      const a = doorApproach(name, x, z, deg, s);
+      if (!a) continue;
+      let best = null, bd = Infinity;
+      for (const L of STREET_LEGS) {
+        const p = closestOnSeg(a.doorX, a.doorZ, L[0], L[1], L[2], L[3]);
+        if (p.d < bd) { bd = p.d; best = p; }
+      }
+      if (!best) continue;
+      segs.push({ x0: a.doorX, z0: a.doorZ, x1: best.x, z1: best.z, half: LANE_HALF });
+    }
+  }
+  return segs;
+}
+
+let placementCache = null;
 function buildingFootprints() {
   const out = [];
-  for (const table of [PLAN, FILL, CROFT_TABLE]) {
-    for (const [name, x, z, deg = 0, s = 1] of table) {
-      const h = propHalf(name);
-      if (!h) continue;
-      out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
-    }
+  for (const [name, x, z, deg = 0, s = 1] of allPlacements()) {
+    if (!DOORFRONT[name]) continue;
+    const h = propHalf(name);
+    if (!h) continue;
+    out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
   }
   const wh = propHalf("workshop");
   if (wh) out.push({ x: WORKSHOP.x, z: WORKSHOP.z, hx: wh.hx * WORKSHOP.s, hz: wh.hz * WORKSHOP.s, deg: WORKSHOP.deg });
@@ -1250,10 +1293,22 @@ function waterBlocked(x, z, pad = POND_BERTH) {
     && Math.abs(z - POND.z) < POND.d / 2 + pad;
 }
 
+// The worm's own arena. The square is where the worm plays, so it is not
+// resident ground: the walk network wraps the village instead of filling
+// the middle of it. Before this, 164 of 252 walk nodes sat inside the
+// board and the whole crowd wandered through the worm's path.
+// Half-extents are the playfield's own (22x16 cells); the margin keeps folk
+// off the lip rather than merely off the tiles.
+const PIT = { x: 10.5, z: 7.5, margin: 0.4 };
+function inWormPit(x, z) {
+  return Math.abs(x) <= PIT.x + PIT.margin && Math.abs(z) <= PIT.z + PIT.margin;
+}
+
 /**
  * Can a straight walking line reach from one point to the other without
- * crossing a wall or the railway? Sampled rather than exact — a 0.4u step
- * against a 0.22u walker is far finer than anything the camera resolves.
+ * crossing a wall, the railway, the ice or the worm's arena? Sampled
+ * rather than exact — a 0.4u step against a 0.22u walker is far finer
+ * than anything the camera resolves.
  * @returns {boolean}
  */
 function segmentWalkable(x0, z0, x1, z1, footprints) {
@@ -1265,6 +1320,7 @@ function segmentWalkable(x0, z0, x1, z1, footprints) {
     probe.x = x0 + (x1 - x0) * t;
     probe.z = z0 + (z1 - z0) * t;
     if (corridorBlocked(probe.x, probe.z, 0.22) || waterBlocked(probe.x, probe.z)) return false;
+    if (inWormPit(probe.x, probe.z)) return false;
     for (const fp of footprints) {
       if (obbOverlap(fp, probe)) return false;
     }
@@ -1301,72 +1357,165 @@ function residentGraph() {
   const probe = { x: 0, z: 0, hx: R, hz: R, deg: 0 };
   const openAt = (x, z) => {
     if (corridorBlocked(x, z, R) || waterBlocked(x, z)) return false;
+    if (inWormPit(x, z)) return false;
     probe.x = x; probe.z = z;
     for (const fp of footprints) if (obbOverlap(fp, probe)) return false;
     return true;
   };
 
-  // The lattice is derived from open ground rather than from a drawn map of
-  // where a path ought to be. Every node here is a spot a resident can
-  // actually stand, which is the thing the first hand-placed walk grid got
-  // wrong: 23 of its nodes landed inside building footprints, so half the
-  // village had nowhere to go.
+  // The walk network has three layers, all validated against the same
+  // openAt() ground truth, then fused by a proximity pass:
+  //
+  //   street — a nominal loop at the village street line. This is the layer
+  //            that *defines* the walkway: the clearance pass keeps trees
+  //            out of it and the candy-cane lining follows it.
+  //   lane   — open ground inside the village, so a route can leave the
+  //            street when the street alone cannot reach a door.
+  //   door / haunt — the places worth walking to.
+  //
+  // The earlier single-lattice attempt shattered into 18 components once
+  // the arena came out of the ground plane. The street loop plus the
+  // fuse-and-keep-largest pass below is what stops that recurring.
   const nodes = [];
-  const STEP = 1.5, LIM = 15.0;
-  for (let gx = -LIM; gx <= LIM + 1e-6; gx += STEP) {
-    for (let gz = -LIM; gz <= LIM + 1e-6; gz += STEP) {
-      if (openAt(gx, gz)) nodes.push({ x: gx, z: gz, kind: "lane" });
+  const adj = [];
+  const add = (x, z, kind) => { nodes.push({ x, z, kind }); adj.push([]); return nodes.length - 1; };
+  const link = (a, b) => {
+    if (a === b || a < 0 || b < 0) return;
+    if (!adj[a].includes(b)) { adj[a].push(b); adj[b].push(a); }
+  };
+
+  const STREET = [
+    { axis: "z", at: -9.0, from: -15, to: 15 },    // north walk, chalet frontage
+    { axis: "z", at: 9.0, from: -15, to: 15 },     // south walk, near bank
+    { axis: "x", at: -11.0, from: -15, to: 15 },   // west walk
+    { axis: "x", at: 11.0, from: -15, to: 15 },    // east walk (gaps: market stalls)
+  ];
+  const STREET_STEP = 1.4;
+  // Centre first, then alternating sides: the nominal line cuts through stall
+  // corners and building edges, so the street slides across its own width
+  // until it finds ground rather than being deleted by an obstacle.
+  const NUDGE = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6];
+  for (const leg of STREET) {
+    for (let a = leg.from; a <= leg.to + 1e-6; a += STREET_STEP) {
+      for (const d of NUDGE) {
+        const x = leg.axis === "z" ? a : leg.at + d;
+        const z = leg.axis === "z" ? leg.at + d : a;
+        if (openAt(x, z)) { add(x, z, "street"); break; }
+      }
     }
   }
 
-  // Semantic waypoints: meaning attaches to the nearest open tile instead
-  // of being asserted at a coordinate. A front door only becomes a node if
-  // there is ground outside it, which is exactly the contract the door
-  // frontage pass enforces from the other direction.
-  const semantic = [];
-  for (const [x, z] of STALL_FRONTS) semantic.push({ x, z, kind: "stall" });
+  const LATTICE_STEP = 1.4, LATTICE_LIM = 17.0;
+  for (let gx = -LATTICE_LIM; gx <= LATTICE_LIM + 1e-6; gx += LATTICE_STEP) {
+    for (let gz = -LATTICE_LIM; gz <= LATTICE_LIM + 1e-6; gz += LATTICE_STEP) {
+      if (openAt(gx, gz)) add(gx, gz, "lane");
+    }
+  }
+
+  const MAX_EDGE = 2.2;
+
+  // A stub on open ground is not yet a route. Lay a footpath from each stub
+  // toward the nearest existing node so outlying dwellings reach the street
+  // instead of sitting on an island the keep-largest pass would prune away.
+  const layFootpath = (fx, fz, kind, skip) => {
+    let target = -1, bestD = Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      if (i === skip) continue;
+      const d = Math.hypot(nodes[i].x - fx, nodes[i].z - fz);
+      if (d < bestD) { bestD = d; target = i; }
+    }
+    if (target < 0) return;
+    const base = Math.atan2(nodes[target].z - fz, nodes[target].x - fx);
+    // Direct line first, then a fan. A two-centimetre clip against a
+    // neighbour's corner should cost a gentle curve, not the whole route.
+    for (const off of [0, 0.3, -0.3, 0.6, -0.6, 0.95, -0.95]) {
+      let px = fx, pz = fz, ok = true;
+      for (let k = 0; k < 28; k++) {
+        const dx = nodes[target].x - px, dz = nodes[target].z - pz;
+        if (Math.hypot(dx, dz) <= MAX_EDGE) break;
+        const straight = Math.atan2(dz, dx);
+        const wobble = off * Math.max(0, 1 - k * 0.16);
+        const a = straight + wobble;
+        const nx = px + Math.cos(a) * 1.6, nz = pz + Math.sin(a) * 1.6;
+        if (!openAt(nx, nz) || !segmentWalkable(px, pz, nx, nz, footprints)) { ok = false; break; }
+        add(nx, nz, kind);
+        px = nx; pz = nz;
+      }
+      if (ok) return;
+    }
+  };
+
+  // Every dwelling gets a stub from its threshold outward. The stub is
+  // walked in steps until it finds ground, so a neighbour abutting the
+  // apron cannot strand the resident behind its own wall.
+  const stubbed = [];
+  for (const table of [PLAN, FILL]) {
+    for (const [name, x, z, deg = 0, s = 1] of table) {
+      if (!DOORFRONT[name]) continue;
+      const a = doorApproach(name, x, z, deg, s);
+      if (!a) continue;
+      for (const d of [0.8, 1.5, 2.2, 3.0, 3.8]) {
+        const px = a.doorX + a.outX * d, pz = a.doorZ + a.outZ * d;
+        if (!openAt(px, pz)) continue;
+        stubbed.push({ name, x, z, px, pz });
+        let last = add(px, pz, "door");
+        // Walk straight out from the threshold first — the one bearing that is
+        // guaranteed clear of the building. A stub hugging the wall cannot
+        // throw a straight rope to the street without clipping its own corner,
+        // which is what left nine dwellings with a door and no route.
+        for (let k = 0; k < 4; k++) {
+          const nx = nodes[last].x + a.outX * 1.4, nz = nodes[last].z + a.outZ * 1.4;
+          if (!openAt(nx, nz)) break;
+          if (!segmentWalkable(nodes[last].x, nodes[last].z, nx, nz, footprints)) break;
+          last = add(nx, nz, "path");
+        }
+        layFootpath(nodes[last].x, nodes[last].z, "path", last);
+        break;
+      }
+    }
+  }
+
+  // Haunts: the stall fronts, the pond rim, the station deck and the great
+  // fir. A haunt only counts where there is ground to stand on.
+  const haunts = [];
+  for (const [x, z] of STALL_FRONTS) haunts.push({ x, z, kind: "stall" });
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    semantic.push({
+    haunts.push({
       x: POND.x + Math.cos(a) * (POND.w / 2 + 0.7),
       z: POND.z + Math.sin(a) * (POND.d / 2 + 0.7),
       kind: "pond",
     });
   }
-  semantic.push({ x: 11.4, z: 11.9, kind: "station" });
-  semantic.push({ x: XMAS_ART.fir.x, z: XMAS_ART.fir.z + 2.4, kind: "fir" });
-  for (const table of [PLAN, FILL]) {
-    for (const [name, x, z, deg = 0, s = 1] of table) {
-      if (!DOORFRONT[name]) continue;
-      if (Math.abs(x) > LIM || Math.abs(z) > LIM) continue;
-      const a = doorApproach(name, x, z, deg, s);
-      if (!a) continue;
-      // Step out of the front door and keep going until there is ground to
-      // stand on. The apron can still be closed by an abutting neighbour,
-      // and a door node inside a wall strands the resident behind it.
-      for (const d of [0.8, 1.5, 2.2, 3.0]) {
-        const px = a.doorX + a.outX * d, pz = a.doorZ + a.outZ * d;
-        if (openAt(px, pz)) { semantic.push({ x: px, z: pz, kind: "door" }); break; }
-      }
-    }
-  }
-  for (const s of semantic) {
-    let best = -1, bestD = 2.4;
-    for (let i = 0; i < nodes.length; i++) {
-      const d = Math.hypot(nodes[i].x - s.x, nodes[i].z - s.z);
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    if (best >= 0 && nodes[best].kind === "lane") nodes[best].kind = s.kind;
+  haunts.push({ x: 11.4, z: 11.9, kind: "station" });
+  haunts.push({ x: XMAS_ART.fir.x, z: XMAS_ART.fir.z + 2.4, kind: "fir" });
+  for (const h of haunts) {
+    if (!openAt(h.x, h.z)) continue;
+    const hi = add(h.x, h.z, h.kind);
+    layFootpath(h.x, h.z, "path", hi);
   }
 
-  const adj = nodes.map(() => []);
-  const MAX_EDGE = 3.4;
+  // Fuse. A spatial hash keeps this linear-ish: with cell == MAX_EDGE every
+  // candidate pair is inside the 3x3 neighbourhood of one of the points.
+  const buckets = new Map();
+  const cellKey = (cx, cz) => cx * 4096 + cz;
+  nodes.forEach((n, i) => {
+    const k = cellKey(Math.floor(n.x / MAX_EDGE), Math.floor(n.z / MAX_EDGE));
+    const b = buckets.get(k);
+    if (b) b.push(i); else buckets.set(k, [i]);
+  });
   for (let i = 0; i < nodes.length; i++) {
-    for (let j = i + 1; j < nodes.length; j++) {
-      if (Math.hypot(nodes[j].x - nodes[i].x, nodes[j].z - nodes[i].z) > MAX_EDGE) continue;
-      if (segmentWalkable(nodes[i].x, nodes[i].z, nodes[j].x, nodes[j].z, footprints)) {
-        adj[i].push(j);
-        adj[j].push(i);
+    const n = nodes[i];
+    const cx = Math.floor(n.x / MAX_EDGE), cz = Math.floor(n.z / MAX_EDGE);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = buckets.get(cellKey(cx + dx, cz + dz));
+        if (!bucket) continue;
+        for (const j of bucket) {
+          if (j <= i) continue;
+          if (Math.hypot(nodes[j].x - n.x, nodes[j].z - n.z) > MAX_EDGE) continue;
+          if (segmentWalkable(n.x, n.z, nodes[j].x, nodes[j].z, footprints)) link(i, j);
+        }
       }
     }
   }
@@ -1398,6 +1547,26 @@ function residentGraph() {
     nodes: keep.map((i) => nodes[i]),
     adj: keep.map((i) => adj[i].filter((j) => remap.has(j)).map((j) => remap.get(j))),
   };
+  // Every edge is a stretch of walkway. Exported so the clearance pass can
+  // keep trees and clutter out of the street, and so the candy-cane lining
+  // follows the routes people actually walk instead of a decorative guess.
+  networkCache.corridors = [];
+  for (let i = 0; i < networkCache.nodes.length; i++) {
+    for (const j of networkCache.adj[i]) {
+      if (j <= i) continue;
+      networkCache.corridors.push([
+        networkCache.nodes[i].x, networkCache.nodes[i].z,
+        networkCache.nodes[j].x, networkCache.nodes[j].z,
+      ]);
+    }
+  }
+  // Which dwellings ended up with a threshold but no route to the street.
+  // A door off the network means nobody ever comes out of that house, which
+  // is the same visual defect as a blocked entrance.
+  const keptDoors = networkCache.nodes.filter((n) => n.kind === "door");
+  networkCache.unrouted = stubbed.filter(
+    (s) => !keptDoors.some((d) => Math.abs(d.x - s.px) < 1e-6 && Math.abs(d.z - s.pz) < 1e-6),
+  );
   return networkCache;
 }
 
@@ -1471,7 +1640,8 @@ function portalPlacements() {
 
 /** @returns {XmasPlacement[]} */
 function allPlacements() {
-  return PLAN.concat(
+  if (placementCache) return placementCache;
+  placementCache = PLAN.concat(
     FILL,
     TRAIN,
     rangePlacements(),
@@ -1485,6 +1655,7 @@ function allPlacements() {
     sleeperPlacements(),
     RIDGE.map(([x, z, s]) => /** @type {XmasPlacement} */(["firFar", x, z, 0, s])),
   );
+  return placementCache;
 }
 
 // Conifer grove: a deterministic fill of the outer band so no patch of apron
@@ -1756,7 +1927,7 @@ export function residentRoster() {
   };
 }
 
-export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked };
+export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments };
 
 /**
  * Report every solid prop whose rotated, scaled footprint reaches into the
