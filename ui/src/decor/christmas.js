@@ -1814,7 +1814,10 @@ function countPlan() {
 
 const BUILDING_CLEARANCE = 1.2;
 const BUILDING_SEARCH_STEP = 0.25;
-const BUILDING_SEARCH_RADIUS = 12.0;
+const BUILDING_SEARCH_RADIUS = 26.0;
+// The pass must cover every tree kind. Clearing only `fir` left the `firFar`
+// ridge backdrop growing straight through village houses.
+const TREE_KINDS = new Set(["fir", "firFar"]);
 
 function distToBuilding(x, z, b) {
   const r = -((b.deg || 0) * Math.PI) / 180;
@@ -1844,15 +1847,26 @@ function closestPointOnBuilding(x, z, b) {
 // Apply the building-clearance pass exactly once, on first use of the cache.
 function applyBuildingClearance(placements) {
   if (placements.__cleared) return placements;
+  // One sweep is not enough: moving a fir can vacate a spot another one needs,
+  // and a blocked fir may become movable once its neighbour shifts.
+  for (let pass = 0; pass < 5; pass++) {
+    if (clearOnce(placements) === 0) break;
+  }
+  Object.defineProperty(placements, '__cleared', { value: true, enumerable: false });
+  return placements;
+}
+
+/** One sweep over every fir. Returns how many still violate clearance. */
+function clearOnce(placements) {
   const buildings = buildingFootprints();
   const taken = new Set();
   for (const [name, x, z] of placements) {
-    if (name === 'fir') taken.add(`fir|${x}|${z}`);
+    if (TREE_KINDS.has(name)) taken.add(`${name}|${x}|${z}`);
   }
 
   for (let i = 0; i < placements.length; i++) {
     const [name, x, z, deg, s] = placements[i];
-    if (name !== 'fir') continue;
+    if (!TREE_KINDS.has(name)) continue;
     let worst = null;
     for (const b of buildings) {
       const d = distToBuilding(x, z, b);
@@ -1891,10 +1905,10 @@ function applyBuildingClearance(placements) {
         for (let r = BUILDING_CLEARANCE + BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
           const nx = anchor.x + ax * r;
           const nz = anchor.z + az * r;
-          const key = `fir|${nx}|${nz}`;
+          const key = `${name}|${nx}|${nz}`;
           if (taken.has(key)) continue;
-          if (inTrainCorridor('fir', nx, nz, deg || 0, s || 1)) continue;
-          if (blocksDoorFront('fir', nx, nz, deg || 0, s || 1)) continue;
+          if (inTrainCorridor(name, nx, nz, deg || 0, s || 1)) continue;
+          if (blocksDoorFront(name, nx, nz, deg || 0, s || 1)) continue;
           if (waterBlocked(nx, nz)) continue;
           if (waterBlocked(nx - 0.45, nz) || waterBlocked(nx + 0.45, nz) || waterBlocked(nx, nz - 0.45) || waterBlocked(nx, nz + 0.45)) continue;
           if (inWormPit(nx, nz)) continue;
@@ -1915,11 +1929,17 @@ function applyBuildingClearance(placements) {
     if (placed) {
       placements[i][1] = placed.x;
       placements[i][2] = placed.z;
-      taken.add(`fir|${placed.x}|${placed.z}`);
+      taken.add(`${name}|${placed.x}|${placed.z}`);
     }
   }
-  Object.defineProperty(placements, '__cleared', { value: true, enumerable: false });
-  return placements;
+  let still = 0;
+  for (const [name, x, z] of placements) {
+    if (!TREE_KINDS.has(name)) continue;
+    for (const b of buildings) {
+      if (distToBuilding(x, z, b) < BUILDING_CLEARANCE) { still++; break; }
+    }
+  }
+  return still;
 }
 
 // World position of a prop-local (dx, dz) under the same yaw transform

@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, TRAIN } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, TRAIN } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -546,4 +546,25 @@ test("weather contract is present on the CHRISTMAS theme", () => {
   for (const w of ["EERIE", "LAVARAIN", "EMBERFALL", "ASHFALL", "HURRICANE"]) {
     assert.ok(!roster.includes(w), `${w} must stay out of the village weather roster`);
   }
+});
+
+test("no tree grows inside a house yard", () => {
+  // Regression: the clearance pass matched only kind `fir`, so `firFar` ridge
+  // trees were exempt and a dozen sat inside house footprints while the suite
+  // stayed green. Assert across every tree kind, not one name.
+  const trees = allPlacements().filter((p) => /^fir/i.test(p[0]));
+  const buildings = buildingFootprints();
+  assert.ok(trees.some((t) => t[0] === "firFar"), "firFar trees must be in the set this covers");
+  const offenders = [];
+  for (const t of trees) {
+    for (const b of buildings) {
+      const a = (-(b.deg || 0) * Math.PI) / 180;
+      const dx = t[1] - b.x, dz = t[2] - b.z;
+      const lx = dx * Math.cos(a) - dz * Math.sin(a);
+      const lz = dx * Math.sin(a) + dz * Math.cos(a);
+      const d = Math.hypot(Math.max(Math.abs(lx) - b.hx, 0), Math.max(Math.abs(lz) - b.hz, 0));
+      if (d < 1.0) offenders.push(`${t[0]} @ ${t[1].toFixed(1)},${t[2].toFixed(1)} is ${d.toFixed(2)} from building @ ${b.x},${b.z}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });
