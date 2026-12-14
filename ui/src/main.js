@@ -1228,6 +1228,10 @@ window.__voxelDebug = () => ({
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
   volcano: voxel3D?.volcanoDebug?.() ?? null,
   garden: voxel3D && voxel3D.gardenDebug ? voxel3D.gardenDebug() : null,
+  // worm#188 (J4): GARDEN lantern-walk sequence probe — bough growth + keeper
+  // procession rendered from the confirmed pose (null off-theme / before the
+  // first confirmed pose). Same observability seam as `works` / `garden`.
+  gardenWorks: voxel3D && voxel3D.gardenWorksDebug ? voxel3D.gardenWorksDebug() : null,
   sheen: voxel3D ? voxel3D.sheenParams() : null,
   mood: voxel3D ? voxel3D.mood : null,
   sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
