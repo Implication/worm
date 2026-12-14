@@ -154,10 +154,19 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     // Headless worlds (worm#65): /api/world/:theme[/stream] — prefix-routed
-    // before the exact-match table below.
-    if method.as_str() == "GET" {
-        if let Some(rest) = path.strip_prefix("/api/world/") {
-            return world_route(rest, req.uri().query()).await;
+    // before the exact-match table below. worm#274: POST /api/world/:theme/force
+    // is the controlled debug/harness seam (force a weather front, or the
+    // landmark's next visible event).
+    if let Some(rest) = path.strip_prefix("/api/world/") {
+        match method.as_str() {
+            "GET" => return world_route(rest, req.uri().query()).await,
+            "POST" => {
+                if let Some(theme) = rest.strip_suffix("/force") {
+                    let query = req.uri().query().map(str::to_string);
+                    return world_force_route(theme, query.as_deref(), req).await;
+                }
+            }
+            _ => {}
         }
     }
     match (method.as_str(), path.as_str()) {
@@ -216,6 +225,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                     "GET /api/stats   in-component request counters",
                     "GET /api/world/:theme        headless world snapshot — ?seed=N (default: FNV-1a of the theme)",
                     "GET /api/world/:theme/stream spectator feed — ?since=<tick>&wait_ms=0..3000 (bounded long-poll)",
+                    "POST /api/world/:theme/force  worm#274 debug seam — {front:\"<WEATHER>\"} opens a front now, {event:\"next\"} lands the landmark's next visible change (?seed=N)",
                     "POST /api/prompt  {text} -> append to prompt board",
                     "GET /api/prompt   last 10 prompt-board entries"
                 ],
@@ -791,6 +801,142 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
         }
     }
     json(200, body)
+}
+
+/// worm#274: POST /api/world/:theme/force — the controlled debug/harness
+/// seam. Body: `{"front": "<WEATHER>"}` opens that weather front right now
+/// (bypassing the calm window), or `{"event": "next"}` advances the landmark
+/// clock to its next visible change. Both mutate the authoritative world and
+/// checkpoint it; the response is a fresh snapshot carrying a `forced` marker,
+/// so the renderer only ever shows confirmed server facts — progress is never
+/// faked client-side. See issue #274.
+async fn world_force_route(
+    theme: &str,
+    query: Option<&str>,
+    req: Request,
+) -> anyhow::Result<WasipResponse> {
+    stats::bump(&stats::WORLD);
+    if !known_theme(theme) {
+        return json(400, serde_json::json!({
+            "error": format!("unknown theme '{theme}'"),
+            "valid_themes": theme_values(),
+        }));
+    }
+    let seed = match query_param(query, "seed") {
+        Some(s) => match s.parse::<i32>() {
+            Ok(v) => v,
+            Err(_) => return json(400, serde_json::json!({"error": "seed must be a 32-bit integer"})),
+        },
+        None => default_seed(theme),
+    };
+    let body_bytes = read_body(req).await?;
+    let v: serde_json::Value = serde_json::from_slice(&body_bytes)?;
+    let front_want = v.get("front").and_then(|f| f.as_str()).map(str::to_string);
+    let event_want = v.get("event").and_then(|e| e.as_str()).map(str::to_string);
+    if front_want.is_some() && event_want.is_some() {
+        return json(400, serde_json::json!({"error": "provide either 'front' or 'event', not both"}));
+    }
+    if front_want.is_none() && event_want.is_none() {
+        return json(400, serde_json::json!({"error": "missing action: provide 'front' or 'event'"}));
+    }
+    if let Some(e) = event_want.as_deref() {
+        if e != "next" {
+            return json(400, serde_json::json!({
+                "error": format!("unsupported event '{e}' (only 'next' is supported)"),
+            }));
+        }
+    }
+
+    let key = format!("{theme}/{seed}");
+    let now_ms = monotonic_now_ms();
+    let mut persistence = "ok".to_string();
+
+    // Registered path (the common case: the world was served recently). Advance
+    // (lazy catch-up) + apply the force + build the snapshot + serialize the
+    // checkpoint in one tight, await-free lock scope; the KV save runs after
+    // the lock is released.
+    let mut forced: Option<String> = None;
+    let (mut body, checkpoint, registered) = {
+        let mut reg = WORLDS.lock().unwrap();
+        match reg.get_mut(&key) {
+            None => (serde_json::Value::Null, None, false),
+            Some(w) => {
+                w.last_seen_ms = now_ms;
+                let advanced = w.advance_to(now_ms);
+                w.wall_ms = wall_now_ms();
+                match apply_force(w, front_want.as_deref(), event_want.is_some()) {
+                    Ok(summary) => {
+                        forced = Some(summary);
+                        let body = w.snapshot(advanced, &persistence);
+                        let cp = Some(w.to_checkpoint()?);
+                        (body, cp, true)
+                    }
+                    Err(e) => return json(400, serde_json::json!({"error": e})),
+                }
+            }
+        }
+    };
+
+    if !registered {
+        // Transient path: first-touch force (KV is the source of truth). Load
+        // (or create), catch up on downtime, apply the force, checkpoint, and
+        // register for future requests if there is room.
+        let wall_now = wall_now_ms();
+        let mut world = match load_world(&key).await {
+            Ok(Some(mut w)) => {
+                w.recover(now_ms, wall_now);
+                w
+            }
+            Ok(None) => World::new(theme, seed, now_ms, wall_now),
+            Err(e) => {
+                persistence = format!("error: {e}");
+                World::new(theme, seed, now_ms, wall_now)
+            }
+        };
+        match apply_force(&mut world, front_want.as_deref(), event_want.is_some()) {
+            Ok(summary) => forced = Some(summary),
+            Err(e) => return json(400, serde_json::json!({"error": e})),
+        }
+        body = world.snapshot(0, &persistence);
+        let cp = world.to_checkpoint()?;
+        if let Err(e) = save_world(&key, &cp).await {
+            mark_kv_save_failed(&mut body, &e);
+        }
+        let mut reg = WORLDS.lock().unwrap();
+        if reg.len() < MAX_WORLDS && !reg.contains_key(&key) {
+            world.last_seen_ms = monotonic_now_ms();
+            reg.insert(key.clone(), world);
+        }
+    } else if let Some(cp) = checkpoint {
+        if let Err(e) = save_world(&key, &cp).await {
+            mark_kv_save_failed(&mut body, &e);
+        }
+    }
+
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("forced".into(), serde_json::json!(forced));
+    }
+    json(200, body)
+}
+
+/// Apply a worm#274 force action to a world and return a short summary of what
+/// was forced. `front` opens that weather; `next_event` advances the landmark
+/// to its next visible change. Exactly one should be set (the route validates).
+fn apply_force(w: &mut World, front: Option<&str>, next_event: bool) -> Result<String, String> {
+    if let Some(weather) = front {
+        let f = w.force_front(weather)?;
+        return Ok(format!(
+            "front {weather} opened (director clock {}..{})",
+            f.starts_at, f.ends_at
+        ));
+    }
+    if next_event {
+        return match w.force_next_landmark_event() {
+            Some(change) => Ok(format!("landmark event {} landed", change.id)),
+            None => Err("landmark could not advance (no landmark for this theme?)".to_string()),
+        };
+    }
+    Err("no action provided".to_string())
 }
 
 /// Same-origin proxy for inference activity: {ok, engine, workers, deferred,

@@ -208,6 +208,48 @@ pub const PREP_WORK: u64 = 120;
 pub const PANEL_WORK: u64 = 360;
 
 // ---------------------------------------------------------------------------
+// worm#274 sparse-material acceleration — an explicit early-cadence band
+// ---------------------------------------------------------------------------
+//
+// Owner feedback (worm#274): a fresh site shows no movement for minutes, so
+// the build story never reads as *happening*. The short-term fix is a
+// sparse-material band: while a site has installed fewer than
+// [`EARLY_BAND_PIECES`] durable pieces, work is delivered at
+// [`EARLY_RATE_NUM`] units per `WORK_DEN * den` ms (the front's `den` still
+// threads), so the first visible pieces land inside a ~30–60 s observation
+// window instead of every 3 min. With `piece_work = 720` and `WORK_DEN = 250`,
+// one piece takes `720 * 250 / 4 = 45 000 ms` (45 s) inside the band.
+//
+// The band is deliberately narrow and bounded:
+// - It is keyed on the *durable-piece count* (`pieces`), which is monotonic,
+//   so it only ever applies to a genuinely sparse (fresh) site — a renewal
+//   keeps the completed pieces and never re-enters the band.
+// - It never overlaps the front-slowed CYBER stages: RAIN over GLAZING and
+//   WETFOG over BRIDGE_LIFT both start at piece 4+, past the band, so the
+//   early build is never buried by the rain baseline (the worm#177 weather
+//   story still applies once the site is no longer sparse).
+// - Delivery stays integer and associative: the band caps each delivery at
+//   the exact ms that lands the `EARLY_BAND_PIECES`-th piece, so the split
+//   point is a pure function of state and chunk-invariance is preserved (see
+//   [`advance`] and `one_large_vs_many_small_advances_agree`).
+// - No persisted shape change: the band is derived from `pieces`, so
+//   `LANDMARK_VERSION` stays 2 and old blobs replay unchanged.
+
+/// While `pieces < EARLY_BAND_PIECES` the site is *sparse* and work is
+/// delivered at [`EARLY_RATE_NUM`]× the stage rate (worm#274). 3 durable
+/// pieces of early momentum before the cadence settles to the profile's
+/// base rate.
+pub const EARLY_BAND_PIECES: u64 = 3;
+
+/// Work units delivered per `WORK_DEN * den` ms while the site is sparse
+/// (worm#274). 4 = the first pieces land every 45 s (a ~30–60 s window)
+/// instead of every 3 min. The front's `den` multiplier still threads
+/// (num = stage_num × EARLY_RATE_NUM, den unchanged), and `den >= 1` keeps
+/// `WORK_DEN * den >= EARLY_RATE_NUM` for every profile rate pair, so a
+/// band-capped delivery lands the boundary piece exactly.
+pub const EARLY_RATE_NUM: u64 = 4;
+
+// ---------------------------------------------------------------------------
 // Weather fronts — explicit simulated input
 // ---------------------------------------------------------------------------
 
@@ -1184,14 +1226,49 @@ pub fn advance(
                 let StageEffect::Rate { num, den } = rate else {
                     unreachable!("Hold broke above; MarkDedication normalized above")
                 };
-                let num = num.max(1);
+                let num_stage = num.max(1);
                 let d = WORK_DEN.saturating_mul(den.max(1));
+                // worm#274: sparse-material acceleration — while the site is
+                // sparse (fewer than EARLY_BAND_PIECES durable pieces) deliver
+                // work at EARLY_RATE_NUM units per WORK_DEN ms so the first
+                // visible pieces land inside a ~30-60 s observation window.
+                // The band accelerates the UNMODIFIED baseline rate only: it
+                // applies when the stage effect is the plain Rate{1,1} — i.e.
+                // no front, or a front that maps to neutral for this stage
+                // (so "neutral == calm" stays exactly true). It NEVER scales a
+                // rate-modifying front: that front owns the rate, and scaling a
+                // slowdown's num would corrupt it (RAIN over joinery is
+                // num:1 den:2 — at the band's 4× that would be a 2× *speedup*,
+                // inverting the weather effect). A promoting front (num>1) is
+                // already faster than base and needs no band.
+                let early = s.pieces < EARLY_BAND_PIECES && num == 1 && den == 1;
+                let num = if early {
+                    num_stage.saturating_mul(EARLY_RATE_NUM)
+                } else {
+                    num_stage
+                };
                 let target = profile.stages[s.stage].target_work;
                 let remaining = target - s.stage_work;
                 // ms needed to deliver `remaining` units at this rate.
                 let need = remaining.saturating_mul(d).saturating_sub(s.work_remainder);
                 let need_ms = need.saturating_add(num - 1) / num; // ceil
-                let take = need_ms.min(ms);
+                let mut take = need_ms.min(ms);
+                if early {
+                    // Cap the delivery so the band ends exactly at the
+                    // EARLY_BAND_PIECES-th piece: deliver the units up to that
+                    // boundary, then resume at base rate. `u_band` is a pure
+                    // function of state (completed stage targets are multiples
+                    // of piece_work, so total mod piece_work == stage_work mod
+                    // piece_work), which keeps delivery associative across
+                    // chunk sizes — the split point never depends on how the
+                    // window was sliced.
+                    let u_band = (EARLY_BAND_PIECES - s.pieces) * profile.piece_work
+                        - (s.stage_work % profile.piece_work);
+                    let need_band =
+                        u_band.saturating_mul(d).saturating_sub(s.work_remainder);
+                    let ms_band = need_band.saturating_add(num - 1) / num; // ceil
+                    take = take.min(ms_band);
+                }
                 let n = take.saturating_mul(num).saturating_add(s.work_remainder);
                 let work = n / d;
                 s.work_remainder = n % d;
@@ -1271,6 +1348,79 @@ pub fn advance(
         }
     }
     s
+}
+
+/// worm#274 force seam: the elapsed ms from the current state until the next
+/// *durable change* (a revision bump) — the exact landing point [`advance`]
+/// would reach, computed without delivering work. It mirrors the reducer's
+/// delivery arithmetic (base rate, no front), so advancing by exactly this
+/// amount lands the next change and stops there — never overshooting into the
+/// following stage. Returns the ms until: a stage completion (Working), the
+/// repair completion + scar (Repairing), or the renewal (Holding).
+///
+/// Assumes no active front (the force seam requires this): Hold/Shield effects
+/// consume the window with no work, so a landing under a front is not a fixed
+/// ms. Pure — no clock, no RNG; the caller owns the advance.
+pub fn ms_to_next_change(state: &LandmarkState, profile: &LandmarkProfile) -> u64 {
+    debug_assert_eq!(
+        state.profile, profile.name,
+        "state/profile mismatch: state was created with {:?}",
+        state.profile
+    );
+    debug_assert_eq!(state.version, LANDMARK_VERSION, "unsupported landmark version");
+    match state.phase {
+        Phase::Working => {
+            // Base rate, no front: num = 1, den = 1 (d = WORK_DEN).
+            let num_stage = 1u64;
+            let d = WORK_DEN;
+            let early = state.pieces < EARLY_BAND_PIECES;
+            let num = if early {
+                num_stage.saturating_mul(EARLY_RATE_NUM)
+            } else {
+                num_stage
+            };
+            let target = profile.stages[state.stage].target_work;
+            let remaining = target - state.stage_work;
+            let need = remaining.saturating_mul(d).saturating_sub(state.work_remainder);
+            let need_ms = need.saturating_add(num - 1) / num; // ceil
+            if !early {
+                return need_ms;
+            }
+            let u_band = (EARLY_BAND_PIECES - state.pieces) * profile.piece_work
+                - (state.stage_work % profile.piece_work);
+            let need_band = u_band.saturating_mul(d).saturating_sub(state.work_remainder);
+            let ms_band = need_band.saturating_add(num - 1) / num; // ceil
+            if ms_band >= need_ms {
+                // Stage boundary first (or coincident): land the stage completion.
+                need_ms
+            } else {
+                // Band boundary first: deliver u_band at the early rate (landing
+                // the EARLY_BAND_PIECES-th piece exactly), then the remainder at
+                // the base rate. Piece boundaries in between never bump the
+                // revision, so the next durable change is the stage completion.
+                let carry_after =
+                    (ms_band.saturating_mul(num).saturating_add(state.work_remainder)) % d;
+                let rem_after = remaining - u_band;
+                let need_after = rem_after.saturating_mul(d).saturating_sub(carry_after);
+                let need_after_ms = need_after.saturating_add(num_stage - 1) / num_stage;
+                ms_band + need_after_ms
+            }
+        }
+        Phase::Repairing => {
+            let repair = state.repair.as_ref().expect("repairing without repair state");
+            let remaining = profile.repair_work - repair.work;
+            // Repair delivery is base rate (num = 1): need = remaining*WORK_DEN - carry.
+            remaining.saturating_mul(WORK_DEN).saturating_sub(state.work_remainder)
+        }
+        Phase::Holding => profile.hold_ms.saturating_sub(state.hold_elapsed_ms),
+    }
+}
+
+/// worm#274: whether the site is currently in the sparse-material early
+/// cadence band (fewer than [`EARLY_BAND_PIECES`] durable pieces). Exposed for
+/// the force seam and tests; the band itself lives inside [`advance`].
+pub fn early_cadence_active(state: &LandmarkState) -> bool {
+    state.pieces < EARLY_BAND_PIECES
 }
 
 impl LandmarkState {
@@ -1401,48 +1551,56 @@ mod tests {
 
     #[test]
     fn early_mid_done_vectors() {
+        // worm#274: the sparse-material early-cadence band (pieces < 3 at 4×
+        // rate) lands the first three pieces every 45 s; the cadence then
+        // settles to the profile's base rate (one piece per 3 min). Vectors
+        // are cumulative elapsed (ms).
         let mut s = genesis();
-        // 1.5 min — early: mid-FOUNDATION, no piece yet.
-        s = adv(&s, 90_000);
-        assert_eq!(
-            (s.phase, s.stage, s.stage_work, s.pieces, s.revision),
-            (Phase::Working, 0, 360, 0, 0)
-        );
-        // 3 min — first durable piece.
-        s = adv(&s, 90_000);
+        // 45 s — the FIRST visible piece lands inside the ~30–60 s window
+        // (worm#274 acceptance): one FOUNDATION piece at the band rate.
+        s = adv(&s, 45_000);
         assert_eq!((s.stage_work, s.pieces), (720, 1));
-        // 6 min — FOUNDATION done: revision 1, CORES, pieces 2.
-        s = adv(&s, 180_000);
+        // 90 s — FOUNDATION done: revision 1, CORES, pieces 2.
+        s = adv(&s, 45_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (1, 0, 2, 1));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:1:stage");
-        // 15 min — CORES + BRIDGE_LIFT done: revision 3, GLAZING, pieces 5.
-        s = adv(&s, 540_000);
+        // 135 s — the band's third piece (CORES first piece); the band ends here.
+        s = adv(&s, 45_000);
+        assert_eq!((s.stage_work, s.pieces), (720, 3));
+        // 315 s — CORES done (base rate now): revision 2, BRIDGE_LIFT, pieces 4.
+        s = adv(&s, 180_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (2, 0, 4, 2));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:2:stage");
+        // 495 s — BRIDGE_LIFT done: revision 3, GLAZING, pieces 5.
+        s = adv(&s, 180_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (3, 0, 5, 3));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:3:stage");
-        // 24 min — GLAZING + CROWN_TEST done: cycle complete → quiet hold,
-        // pieces 8, rev 5 (5 stage completions).
-        s = adv(&s, 540_000);
+        // 855 s — GLAZING done: revision 4, CROWN_TEST, pieces 7.
+        s = adv(&s, 360_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (4, 0, 7, 4));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:4:stage");
+        // 1035 s — CROWN_TEST done: cycle complete → quiet hold, pieces 8,
+        // rev 5 (5 stage completions). The band pulled the cycle in from
+        // 24 min to 17.25 min.
+        s = adv(&s, 180_000);
         assert_eq!(
             (s.phase, s.cycle, s.stage_work, s.pieces, s.revision),
             (Phase::Holding, 1, 720, 8, 5)
         );
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:5:stage");
-        // 30 min — 6 min into the hold.
-        s = adv(&s, 360_000);
-        assert_eq!((s.phase, s.hold_elapsed_ms), (Phase::Holding, 360_000));
-        // 39 min — hold ends → renewal: cycle 2, rev 6, core preserved.
-        s = adv(&s, 540_000);
+        // 1935 s — hold ends (15 min) → renewal: cycle 2, rev 6, core preserved.
+        s = adv(&s, 900_000);
         assert_eq!(
             (s.phase, s.cycle, s.stage, s.stage_work, s.hold_elapsed_ms),
             (Phase::Working, 2, 0, 0, 0)
         );
         assert_eq!((s.pieces, s.revision), (8, 6));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:2:6:renewal");
-        // Piece cadence check: 8 pieces over 24 min = one per 3 min (2–4 min band).
-        let t = adv(&genesis(), 180_000);
-        assert_eq!(t.pieces, 1);
-        let t = adv(&t, 180_000);
-        assert_eq!(t.pieces, 2); // 6 min
+        // Piece cadence check (worm#274): the first three pieces land every
+        // 45 s inside the sparse band; the fourth settles to the base 3 min.
+        assert_eq!(adv(&genesis(), 45_000).pieces, 1); // first piece @ 45 s
+        assert_eq!(adv(&genesis(), 135_000).pieces, 3); // band: 3 pieces by 135 s
+        assert_eq!(adv(&genesis(), 315_000).pieces, 4); // base cadence resumes
     }
 
     // -- chunk invariance (one large vs many small) --------------------------
@@ -1462,8 +1620,12 @@ mod tests {
             "large vs chunked delivery must agree"
         );
 
-        // Sub-cap round number spanning stage boundaries and a renewal.
-        let total = 2_300_000u64; // < cap (2_340_000)
+        // Sub-cap round number spanning stage boundaries into the quiet hold.
+        // worm#274: the banded first cycle completes at 1_035_000 ms and the
+        // renewal lands at 1_935_000 ms, so 1_900_000 sits inside the hold
+        // (and stays < the 2_340_000 cap) — the same "just short of renewal"
+        // window the base cadence occupied at 2_300_000.
+        let total = 1_900_000u64;
         let big = adv(&genesis(), total);
         let mut small = genesis();
         let step = 60_000u64;
@@ -1478,7 +1640,7 @@ mod tests {
             json(&small),
             "chunked delivery across phases must agree"
         );
-        // 2_300_000 ms < renewal point (2_340_000): cycle complete, hold in progress.
+        // 1_900_000 ms < renewal point (1_935_000): cycle complete, hold in progress.
         assert_eq!(small.phase, Phase::Holding);
         assert_eq!(small.cycle, 1);
     }
@@ -1497,9 +1659,12 @@ mod tests {
             json(&small),
             "front coverage must not break chunk invariance"
         );
-        // The front triggered exactly one bounded repair (rev 1) and the
-        // Foundation stage then completed (rev 2) — no duplicate damage.
-        assert_eq!(big.revision, 2);
+        // The front triggered exactly one bounded repair (rev 1), then the
+        // storm's plain-rate mapping let worm#274's sparse band accelerate the
+        // early stages — Foundation, Cores and Bridge-lift completed (rev 2-4)
+        // — with no duplicate damage. The band is baseline-rate-gated; a Storm
+        // maps to the plain Rate{1,1} for these stages, so it applies here.
+        assert_eq!(big.revision, 4);
         assert_eq!(big.last_scar.as_ref().unwrap().id, "scar:1:1");
     }
 
@@ -1554,17 +1719,22 @@ mod tests {
             json(&many),
             "excess beyond the cap is discarded"
         );
-        // One capped advance from genesis = exactly one cycle + hold → renewal.
+        // worm#274: the cap is sized for the *base* cycle (2_340_000 ms), but
+        // the banded first cycle renews at 1_935_000 ms, so one capped advance
+        // from genesis = one banded cycle + hold + a 405_000 ms overshoot into
+        // cycle 2 (FOUNDATION done, 180 into CORES). Still bounded, no stranding.
         assert_eq!(
             (one.phase, one.cycle, one.stage, one.pieces, one.revision),
-            (Phase::Working, 2, 0, 8, 6)
+            (Phase::Working, 2, 1, 10, 7)
         );
         // Repeated capped advances compose deterministically (3 cycles).
         let mut s = genesis();
         for _ in 0..3 {
             s = adv(&s, cap.saturating_mul(1_000));
         }
-        assert_eq!((s.cycle, s.pieces, s.revision), (4, 24, 18));
+        // Each capped advance ends 405_000 ms into the next cycle, so cycle 4's
+        // FOUNDATION is already done: 26 pieces / 19 revisions (not 24 / 18).
+        assert_eq!((s.cycle, s.pieces, s.revision), (4, 26, 19));
     }
 
     #[test]
@@ -1653,15 +1823,19 @@ mod tests {
     #[test]
     fn long_storm_is_bounded_and_does_strand_nothing() {
         // One advance with an absurd elapsed + a long-lived storm front.
+        // worm#274: the storm maps to the plain rate for these stages, so the
+        // sparse band accelerates cycle 1 (17.25 min instead of 24). With the
+        // 90 s repair first, the capped 39-min window now also fits the hold
+        // and the renewal — bounded, and never strands.
         let s = advf(&genesis(), u64::MAX / 2, peak(9));
-        // Repair (90 s) consumed first, then base work ran to the cap.
-        assert_eq!(s.revision, 6); // repair + 5 stage completions
-        assert_eq!(s.pieces, 8);
-        assert_eq!(s.cycle, 1);
-        assert_eq!(s.phase, Phase::Holding);
+        assert_eq!(s.revision, 7); // repair + 5 stages + renewal
+        assert_eq!(s.pieces, 9);
+        assert_eq!(s.cycle, 2);
+        assert_eq!(s.phase, Phase::Working);
         assert!(s.hold_elapsed_ms <= profile().hold_ms);
         assert_eq!(s.last_scar.as_ref().unwrap().id, "scar:1:1");
-        // Progress resumes on the next window (no stranding).
+        // Progress resumes on the next window (no stranding): still cycle 2,
+        // the band-free base rate carrying on through GLAZING.
         let s2 = adv(&s, profile().hold_ms - s.hold_elapsed_ms);
         assert_eq!((s2.phase, s2.cycle), (Phase::Working, 2));
         // A second storm in the new cycle damages again → replaces the scar.
@@ -1669,20 +1843,23 @@ mod tests {
         assert_eq!(s3.phase, Phase::Repairing);
         let s3 = adv(&s3, 60_000); // repair finishes (360 units total)
         assert_eq!(s3.phase, Phase::Working);
-        // rev 7 = repair + 5 stage bumps + renewal; this repair → 8.
-        assert_eq!(s3.last_scar.as_ref().unwrap().id, "scar:2:8");
+        // s2 carried the revision to 10 (FOUNDATION / CORES / BRIDGE_LIFT on
+        // top of s's 7); this repair → 11, in cycle 2.
+        assert_eq!(s3.last_scar.as_ref().unwrap().id, "scar:2:11");
     }
 
     #[test]
     fn repair_freezes_but_never_erases_inflight_work() {
-        let s = adv(&genesis(), 100_000); // 400 units into Foundation
+        // worm#274: 25 s at the sparse-band rate delivers 400 units (the base
+        // cadence needed 100 s for the same 400); the site is still sparse.
+        let s = adv(&genesis(), 25_000); // 400 units into Foundation
         assert_eq!(s.stage_work, 400);
         let s = advf(&s, 90_000, peak(4)); // repair consumes the window
         assert_eq!(s.phase, Phase::Working);
         assert_eq!(s.stage_work, 400, "stage work frozen across repair");
         assert_eq!(s.pieces, 0);
         // Work resumes exactly where it left off (carry intact).
-        let s = adv(&s, 80_000); // +320 units → 720 = first piece boundary
+        let s = adv(&s, 20_000); // band rate: +320 units → 720 = first piece boundary
         assert_eq!(s.stage_work, 720);
         assert_eq!(s.pieces, 1);
     }
@@ -1749,7 +1926,11 @@ mod tests {
         for _ in 0..50 {
             s = adv(&s, cap);
         }
-        assert_eq!((s.cycle, s.pieces, s.revision), (51, 400, 300));
+        // worm#274: the banded first cycle renews at 1_935_000 ms, so the
+        // 2_340_000 cap now carries 405_000 ms past it — the final state sits
+        // 405_000 ms into cycle 51 (FOUNDATION done: +2 pieces, +1 revision).
+        // The bound itself (O(1) state, no growth with cycle count) is unchanged.
+        assert_eq!((s.cycle, s.pieces, s.revision), (51, 402, 301));
         let blob = json(&s);
         assert!(
             blob.len() < 2048,
@@ -1913,15 +2094,23 @@ mod tests {
     }
 
     /// Advance a calm genesis to the start of `stage` (stage_work 0). Used to
-    /// place a front over a specific construction stage.
+    /// place a front over a specific construction stage. worm#274: the early
+    /// cadence band changes the *timing* of the early stages, so the helper
+    /// walks stage by stage with [`ms_to_next_change`] (band-aware, lands
+    /// exactly on each stage boundary) instead of one base-rate jump — the
+    /// landing state (stage, stage_work 0, cumulative pieces, revision) is
+    /// unchanged; only the elapsed time to get there differs.
     fn to_stage(stage: usize) -> LandmarkState {
         let p = profile();
-        let ms: u64 = p.stages[..stage]
-            .iter()
-            .map(|st| st.target_work * WORK_DEN)
-            .sum();
-        let s = adv(&genesis(), ms);
+        let mut s = genesis();
+        let mut guard = 0;
+        while s.stage < stage {
+            assert!(guard < 64, "helper: runaway advancing to stage {stage}");
+            s = adv(&s, super::ms_to_next_change(&s, &p));
+            guard += 1;
+        }
         assert_eq!(s.stage, stage, "helper: reached stage {stage}");
+        assert_eq!(s.stage_work, 0, "helper: landed on a stage boundary");
         s
     }
 
@@ -1981,7 +2170,9 @@ mod tests {
         assert!(s3.prep.is_none(), "prep complete");
         assert_eq!(s3.stage_work, 0, "window fully consumed by the prep step");
         let s4 = adv(&s3, 60_000);
-        assert_eq!(s4.stage_work, 240, "full rate after the thaw step");
+        // worm#274: the site is still sparse (pieces < 3), so work resumes at
+        // the early-cadence band rate (4× base): 60 s = 960 units.
+        assert_eq!(s4.stage_work, 960, "work resumes after the thaw step");
     }
 
     #[test]
@@ -2003,7 +2194,8 @@ mod tests {
             assert!(s2.prep.is_none(), "{weather:?} clean step complete");
             assert_eq!(s2.stage_work, 0, "clean step consumed the window");
             let s3 = adv(&s2, 60_000);
-            assert_eq!(s3.stage_work, 240, "{weather:?} work resumes after clean");
+            // worm#274: still sparse (pieces < 3) → early-cadence band rate.
+            assert_eq!(s3.stage_work, 960, "{weather:?} work resumes after clean");
         }
     }
 
@@ -2011,8 +2203,10 @@ mod tests {
     fn hurricane_strips_one_unfinished_panel_capped() {
         // HURRICANE strips at most PANEL_WORK of *in-progress* work; completed
         // pieces are never un-completed and the monotonic counter is intact.
+        // worm#274: the setups advance at the sparse-band rate (4× base), so
+        // the ms that deliver N units are `N * WORK_DEN / EARLY_RATE_NUM`.
         // Case 1: in-progress work below the cap → all of it stripped.
-        let s = adv(&genesis(), 1000 * WORK_DEN); // 1000 units: 1 piece + 280 in progress
+        let s = adv(&genesis(), 1000 * WORK_DEN / EARLY_RATE_NUM); // 1000 units: 1 piece + 280 in progress
         assert_eq!((s.stage_work, s.pieces), (1000, 1));
         let s2 = advf(&s, 1_000, fr(1, FrontWeather::Hurricane));
         assert_eq!(
@@ -2022,7 +2216,7 @@ mod tests {
         assert_eq!(s2.pieces, 1, "completed piece never un-completed");
         assert_eq!(s2.phase, Phase::Repairing, "hurricane is a peak front");
         // Case 2: in-progress work above the cap → the strip is capped.
-        let s = adv(&genesis(), 1400 * WORK_DEN); // 1400 units: 1 piece + 680 in progress
+        let s = adv(&genesis(), 1400 * WORK_DEN / EARLY_RATE_NUM); // 1400 units: 1 piece + 680 in progress
         let s2 = advf(&s, 1_000, fr(1, FrontWeather::Hurricane));
         assert_eq!(s2.stage_work, 1400 - PANEL_WORK, "strip capped at PANEL_WORK");
         assert_eq!(s2.pieces, 1);
@@ -2030,7 +2224,9 @@ mod tests {
         // resumes and re-delivers past the strip point (bounded redelivery).
         let s3 = adv(&s2, 90_000); // repair finishes
         assert_eq!(s3.phase, Phase::Working);
-        let s4 = adv(&s3, 60_000);
+        // worm#274: measured inside FOUNDATION (the band completes it fast),
+        // a short window re-delivers past the 1040 strip point.
+        let s4 = adv(&s3, 10_000);
         assert!(
             s4.stage_work > 1400 - PANEL_WORK,
             "stripped panel reinstalled"
@@ -2091,10 +2287,12 @@ mod tests {
         assert_eq!(s2.revision, 1, "exactly one repair bump");
         assert!(s2.last_scar.is_some());
         // The repair finished with 10 s of leftover window, which already
-        // resumed work; the next calm window adds a full 240 on top.
-        assert_eq!(s2.stage_work, 40, "repair-completion residual resumed work");
+        // resumed work; worm#274: the site is still sparse, so that residual
+        // runs at the band rate (10 s = 160 units, not 40).
+        assert_eq!(s2.stage_work, 160, "repair-completion residual resumed work");
         let s3 = adv(&s2, 60_000);
-        assert_eq!(s3.stage_work, 280, "plain work resumes at full rate");
+        // The next calm window adds a full band-rate 960 on top (160 + 960).
+        assert_eq!(s3.stage_work, 1120, "plain work resumes at the band rate");
     }
 
     #[test]
@@ -2227,9 +2425,12 @@ mod tests {
             }
             // After the front clears, work resumes — no permanent stall, and
             // stage work never regresses below the during-front value.
+            // worm#274: the resumed (calm) window is band-accelerated and can
+            // carry an early stage past a piece boundary (stage_work resets but
+            // pieces advance), so progress is pieces-advanced OR work-advanced.
             let after = adv(&s, win);
             assert!(
-                after.stage_work >= s.stage_work,
+                after.pieces > s.pieces || after.stage_work >= s.stage_work,
                 "{weather:?} work never regresses after the front"
             );
         }
@@ -2274,14 +2475,20 @@ mod tests {
     }
 
     /// Advance a calm GARDEN genesis to the start of `stage` (stage_work 0).
+    /// worm#274: band-aware stage-by-stage walk via [`ms_to_next_change`]
+    /// (same rationale as the CYBER `to_stage` helper — the landing state is
+    /// unchanged, only the elapsed time to get there differs).
     fn to_gstage(stage: usize) -> LandmarkState {
         let p = gprofile();
-        let ms: u64 = p.stages[..stage]
-            .iter()
-            .map(|st| st.target_work * WORK_DEN)
-            .sum();
-        let s = advg(&ggenesis(), ms);
+        let mut s = ggenesis();
+        let mut guard = 0;
+        while s.stage < stage {
+            assert!(guard < 64, "helper: runaway advancing to stage {stage}");
+            s = advg(&s, super::ms_to_next_change(&s, &p));
+            guard += 1;
+        }
         assert_eq!(s.stage, stage, "helper: reached stage {stage}");
+        assert_eq!(s.stage_work, 0, "helper: landed on a stage boundary");
         s
     }
 
@@ -2339,39 +2546,38 @@ mod tests {
 
     #[test]
     fn garden_early_mid_done_vectors() {
-        // Measured timeline (calm): BOUGH 6 min → CRADLE 3 → STAIR 3 →
-        // CROSSING 3 → ROOF 6 → DEDICATION 3 = 24 min cycle, 8 pieces.
+        // worm#274: the sparse-material early-cadence band (pieces < 3 at 4×
+        // rate) lands the first three pieces every 45 s; the cadence then
+        // settles to the base rate. Measured timeline (calm), cumulative ms:
+        // BOUGH (2 pieces, band) → CRADLE (1 piece, band boundary) → STAIR →
+        // CROSSING → ROOF (2) → DEDICATION = 8 pieces, cycle 17.25 min.
         let mut s = ggenesis();
-        // 1.5 min — early: mid-BOUGH, no piece yet.
-        s = advg(&s, 90_000);
-        assert_eq!(
-            (s.phase, s.stage, s.stage_work, s.pieces, s.revision),
-            (Phase::Working, 0, 360, 0, 0)
-        );
-        // 3 min — first durable piece (the bough's first installation).
-        s = advg(&s, 90_000);
+        // 45 s — the FIRST visible piece (the bough's first installation)
+        // lands inside the ~30–60 s window (worm#274 acceptance).
+        s = advg(&s, 45_000);
         assert_eq!((s.stage_work, s.pieces), (720, 1));
-        // 6 min — BOUGH done: the branch led; revision 1, CRADLE, pieces 2.
-        s = advg(&s, 180_000);
+        // 90 s — BOUGH done: the branch led; revision 1, CRADLE, pieces 2.
+        s = advg(&s, 45_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (1, 0, 2, 1));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:1:stage");
-        // 9 min — CRADLE done: revision 2, STAIR, pieces 3.
-        s = advg(&s, 180_000);
+        // 135 s — CRADLE done exactly at the band boundary (its single piece
+        // is the band's third): revision 2, STAIR, pieces 3; the band ends.
+        s = advg(&s, 45_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (2, 0, 3, 2));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:2:stage");
-        // 12 min — STAIR done: revision 3, CROSSING, pieces 4.
+        // 315 s — STAIR done (base rate now): revision 3, CROSSING, pieces 4.
         s = advg(&s, 180_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (3, 0, 4, 3));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:3:stage");
-        // 15 min — CROSSING done: revision 4, ROOF, pieces 5.
+        // 495 s — CROSSING done: revision 4, ROOF, pieces 5.
         s = advg(&s, 180_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (4, 0, 5, 4));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:4:stage");
-        // 21 min — ROOF done: revision 5, DEDICATION, pieces 7.
+        // 855 s — ROOF done: revision 5, DEDICATION, pieces 7.
         s = advg(&s, 360_000);
         assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (5, 0, 7, 5));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:5:stage");
-        // 24 min — DEDICATION done: cycle complete → quiet hold, pieces 8,
+        // 1035 s — DEDICATION done: cycle complete → quiet hold, pieces 8,
         // rev 6 (6 stage completions).
         s = advg(&s, 180_000);
         assert_eq!(
@@ -2379,18 +2585,20 @@ mod tests {
             (Phase::Holding, 1, 720, 8, 6)
         );
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:6:stage");
-        // 30 min — 6 min into the hold.
-        s = advg(&s, 360_000);
-        assert_eq!((s.phase, s.hold_elapsed_ms), (Phase::Holding, 360_000));
-        // 39 min — hold ends → renewal: cycle 2 restarts at BOUGH (the new
-        // side bough), rev 7, the completed canopy preserved (pieces 8).
-        s = advg(&s, 540_000);
+        // 1935 s — hold ends (15 min) → renewal: cycle 2 restarts at BOUGH
+        // (the new side bough), rev 7, the completed canopy preserved.
+        s = advg(&s, 900_000);
         assert_eq!(
             (s.phase, s.cycle, s.stage, s.stage_work, s.hold_elapsed_ms),
             (Phase::Working, 2, 0, 0, 0)
         );
         assert_eq!((s.pieces, s.revision), (8, 7));
         assert_eq!(s.last_change.as_ref().unwrap().id, "chg:2:7:renewal");
+        // Piece cadence check (worm#274): the first three pieces land every
+        // 45 s inside the sparse band; the fourth settles to the base 3 min.
+        assert_eq!(advg(&ggenesis(), 45_000).pieces, 1); // first piece @ 45 s
+        assert_eq!(advg(&ggenesis(), 135_000).pieces, 3); // band: 3 pieces by 135 s
+        assert_eq!(advg(&ggenesis(), 315_000).pieces, 4); // base cadence resumes
     }
 
     #[test]
@@ -2416,10 +2624,14 @@ mod tests {
         assert_eq!(at_stage_start(5), 7, "roof before the dedication");
         // Renewal restarts at BOUGH (the branch leads again) and never
         // rolls the trunk back: pieces are monotonic across renewals.
+        // worm#274: cycle 1 runs in the sparse band and is 405_000 ms shorter
+        // than the base cycle (banded BOUGH+CRADLE), so a max_gap advance from
+        // genesis would overshoot into cycle 2. Consume the banded cycle
+        // explicitly; base-rate cycles then align one max_gap == one cycle.
         let mut s = ggenesis();
         let mut prev_pieces = 0;
-        for _ in 0..3 {
-            s = advg(&s, p.max_gap_ms()); // one full cycle incl. hold
+        for advance in [p.max_gap_ms() - 405_000, p.max_gap_ms(), p.max_gap_ms()] {
+            s = advg(&s, advance);
             assert_eq!(s.stage, 0, "renewal restarts at the bough");
             assert!(s.pieces >= prev_pieces, "no trunk rollback");
             prev_pieces = s.pieces;
@@ -2429,17 +2641,27 @@ mod tests {
 
     #[test]
     fn garden_rain_encourages_growth_and_slows_joinery() {
-        // RAIN over BOUGH: growth encouraged (2× rate).
+        // RAIN over BOUGH: growth encouraged at 2× the base rate.
+        // worm#274: the sparse band accelerates the *calm* baseline (a plain
+        // Rate{1,1} stage effect), but a promoting front owns its own rate —
+        // the band never scales it. So during the sparse phase a calm BOUGH
+        // window (4× banded = 960) outpaces a RAIN window (2× base = 480);
+        // RAIN's promotion is measured against the 240-unit base rate, not
+        // the banded calm. Past the band (pieces >= 3) the calm baseline is
+        // un-banded and RAIN's 2× is strictly faster again.
         let calm_bough = advg(&ggenesis(), 60_000);
         let rain_bough = advgf(&ggenesis(), 60_000, fr(1, FrontWeather::Rain));
-        assert_eq!(calm_bough.stage_work, 240);
-        assert_eq!(rain_bough.stage_work, 480, "RAIN doubles bough growth");
+        assert_eq!(calm_bough.stage_work, 960, "calm BOUGH is band-accelerated");
+        assert_eq!(rain_bough.stage_work, 480, "RAIN doubles bough growth (2× base 240)");
         assert_eq!(
             rain_bough.revision, calm_bough.revision,
             "a rate modifier is not a major change"
         );
-        // RAIN over the joinery stages: slowed to half rate.
-        for stage in [1, 2, 3, 4] {
+        // RAIN over the joinery stages: slowed to half rate. Stages 2-4 sit
+        // past the sparse band (pieces >= 3), so calm and RAIN are both
+        // band-free here. CRADLE (stage 1) is in the band — its calm baseline
+        // is accelerated — so its slowdown is covered by the front table.
+        for stage in [2, 3, 4] {
             let name = gprofile().stages[stage].name;
             let calm = advg(&to_gstage(stage), 60_000);
             let rain = advgf(&to_gstage(stage), 60_000, fr(1, FrontWeather::Rain));
@@ -2450,9 +2672,10 @@ mod tests {
         let calm_ded = advg(&to_gstage(5), 60_000);
         let rain_ded = advgf(&to_gstage(5), 60_000, fr(1, FrontWeather::Rain));
         assert_eq!(rain_ded.stage_work, calm_ded.stage_work);
-        // After the front clears, the full rate resumes (never a gate).
+        // After the front clears, work resumes (never a gate): the banded calm
+        // carries BOUGH past its first piece, so progress advances.
         let after = advg(&rain_bough, 60_000);
-        assert_eq!(after.stage_work, 720, "full rate resumes after RAIN");
+        assert!(after.pieces > rain_bough.pieces, "work resumes after RAIN");
     }
 
     #[test]
@@ -2554,7 +2777,7 @@ mod tests {
         assert!(s3.prep.is_none(), "prep complete");
         assert_eq!(s3.stage_work, 0, "window fully consumed by the prep step");
         let s4 = advg(&s3, 60_000);
-        assert_eq!(s4.stage_work, 240, "full rate after the load step");
+        assert_eq!(s4.stage_work, 960, "full rate after the load step");
         // Routine overhead: no revision bump, no scar.
         assert_eq!((s4.revision, s4.last_scar.is_some()), (0, false));
         // SNOWSTORM: the bounded repair first, then the LOAD prep charges —
@@ -2566,12 +2789,17 @@ mod tests {
         let thawed = advg(&storm, 30_000);
         assert!(thawed.prep.is_none(), "load step complete");
         let working = advg(&thawed, 60_000);
-        assert_eq!(working.stage_work, 240, "work resumed — no winter hold");
+        // worm#274: the resumed window is band-accelerated (pieces still 0),
+        // so work resumes faster than the 240-unit base rate.
+        assert_eq!(working.stage_work, 960, "work resumed — no winter hold");
         // A very long SNOW window stays bounded: prep (30 s) + the full
         // cycle fit inside the 39 min cap — the site renews, never strands.
         let long = advgf(&ggenesis(), u64::MAX / 2, fr(1, FrontWeather::Snow));
-        assert_eq!(long.phase, Phase::Holding, "cycle completed, hold running");
-        assert_eq!((long.cycle, long.pieces, long.revision), (1, 8, 6));
+        // worm#274: the band shortens cycle 1, so the capped window now fits
+        // prep + a full banded cycle + hold + renewal + part of cycle 2 —
+        // bounded and still building, never strands.
+        assert_eq!(long.phase, Phase::Working, "bounded: renewed into cycle 2");
+        assert_eq!((long.cycle, long.pieces, long.revision), (2, 10, 8));
         assert!(long.prep.is_none(), "no stranded prep");
     }
 
@@ -2645,7 +2873,10 @@ mod tests {
             let twice = advgf(&front, 60_000, fr(1, weather));
             let calm_twice = advg(&calm, 60_000);
             assert_eq!(twice.stage_work, calm_twice.stage_work);
-            assert_eq!(twice.revision, 0);
+            // worm#274: the band can carry BOUGH to completion inside this
+            // window, so the revision is no longer pinned at 0 — the invariant
+            // is that a repeated neutral front tracks the calm control exactly.
+            assert_eq!(twice.revision, calm_twice.revision);
         }
         // HURRICANE over the crossing: no hold either (WETFOG-only) and no
         // repair — the span simply keeps building.
@@ -2664,19 +2895,24 @@ mod tests {
         // rows must show their bounded effect; every row resumes work once
         // the front clears (no stage ever requires a front to finish).
         // (weather, stage, expected stage_work after a 60 s window)
+        // worm#274: a neutral (Rate{1,1}) front over an early stage is
+        // band-accelerated exactly like the calm control, so the neutral rows
+        // at BOUGH (pieces 0) carry the banded 960 — "neutral == calm" still
+        // holds, both are banded. Rows at pieces >= 3, or rate-modifying
+        // fronts (Rain), are band-free and keep their base-rate values.
         let table: &[(FrontWeather, usize, u64)] = &[
-            (FrontWeather::Rain, 0, 480),      // growth encouraged 2×
-            (FrontWeather::Rain, 1, 120),      // joinery slowed half
+            (FrontWeather::Rain, 0, 480),      // growth encouraged 2× (band-free)
+            (FrontWeather::Rain, 1, 120),      // joinery slowed half (band-free)
             (FrontWeather::Rain, 2, 120),
             (FrontWeather::Rain, 3, 120),
             (FrontWeather::Rain, 4, 120),
-            (FrontWeather::Rain, 5, 240),      // dedication neutral
-            (FrontWeather::Hurricane, 0, 240), // neutral
-            (FrontWeather::Ashfall, 0, 240),   // neutral (no shield)
-            (FrontWeather::Lavarain, 0, 240),  // neutral (no shield)
-            (FrontWeather::Petals, 0, 240),    // neutral outside dedication
-            (FrontWeather::Wetfog, 0, 240),    // neutral outside crossing
-            (FrontWeather::Wetfog, 5, 240),    // neutral outside crossing
+            (FrontWeather::Rain, 5, 240),      // dedication neutral (pieces >= 3)
+            (FrontWeather::Hurricane, 0, 960), // neutral — banded like calm
+            (FrontWeather::Ashfall, 0, 960),   // neutral (no shield) — banded
+            (FrontWeather::Lavarain, 0, 960),  // neutral (no shield) — banded
+            (FrontWeather::Petals, 0, 960),    // neutral outside dedication — banded
+            (FrontWeather::Wetfog, 0, 960),    // neutral outside crossing — banded
+            (FrontWeather::Wetfog, 5, 240),    // neutral outside crossing (pieces >= 3)
         ];
         for (weather, stage, expected) in table {
             let s = advgf(&to_gstage(*stage), 60_000, fr(1, *weather));
@@ -2685,10 +2921,13 @@ mod tests {
                 "{weather:?} over {} expected {expected}",
                 gprofile().stages[*stage].name
             );
-            // The front clears: work resumes (never gated).
+            // The front clears: work resumes (never gated). worm#274: the
+            // resumed (calm) window is band-accelerated and can carry an early
+            // stage past a piece boundary — which resets stage_work but
+            // advances pieces — so progress is pieces-advanced OR work-advanced.
             let resumed = advg(&s, 60_000);
             assert!(
-                resumed.stage_work >= s.stage_work,
+                resumed.pieces > s.pieces || resumed.stage_work >= s.stage_work,
                 "{weather:?}: work never regresses after the front"
             );
         }
@@ -2709,16 +2948,19 @@ mod tests {
 
     #[test]
     fn garden_wet_dry_equal_duration_traces() {
-        // Equal-duration wet/dry traces: the same total elapsed delivers the
-        // same irreversible progress — the wet trace merely redistributes
-        // it (growth faster, joinery slower). No stage requires a front.
-        // DRY: a calm full cycle (24 min) + 12 min of hold = 36 min total.
+        // Equal-duration wet/dry traces: the wet trace merely redistributes
+        // progress (growth faster, joinery slower) and lands exactly at the
+        // cycle-1 hold start; no stage requires a front. worm#274: the sparse
+        // band accelerates the *calm* baseline, so the DRY trace is no longer
+        // duration-equal to WET — it completes cycle 1 early and renews.
+        // DRY: a calm full cycle. Band-accelerated cycle 1 (~17 min of work)
+        // + hold renews, so by 36 min the calm trace is already into cycle 2.
         let dry = advg(&advg(&ggenesis(), 1_440_000), 720_000);
         assert_eq!(
             (dry.phase, dry.cycle, dry.pieces, dry.revision),
-            (Phase::Holding, 1, 8, 6)
+            (Phase::Working, 2, 9, 7)
         );
-        assert_eq!(dry.hold_elapsed_ms, 720_000);
+        assert_eq!(dry.hold_elapsed_ms, 0, "band-accelerated: already renewed");
         // WET: RAIN over the whole 36 min (same front id every window).
         // BOUGH 6 min at 2× = 3 min; the four joinery stages double; the
         // dedication is neutral: 3 + 6 + 6 + 6 + 12 + 3 = 36 min exactly.
@@ -2767,10 +3009,12 @@ mod tests {
         // Damage the site first: a storm scar in cycle 1.
         let mut s = advgf(&ggenesis(), 90_000, fr(1, FrontWeather::Storm));
         let scar_id = s.last_scar.as_ref().unwrap().id.clone();
-        // Three full cycles (cap = one cycle incl. hold each). The storm
+        // Three full cycles. worm#274: cycle 1 runs in the sparse band and is
+        // 405_000 ms shorter than the base cycle, so consume it explicitly;
+        // base-rate cycles then align one max_gap == one cycle. The storm
         // repair already bumped revision once: 1 + 3×7 = 22.
-        for _ in 0..3 {
-            s = advg(&s, p.max_gap_ms());
+        for advance in [p.max_gap_ms() - 405_000, p.max_gap_ms(), p.max_gap_ms()] {
+            s = advg(&s, advance);
         }
         assert_eq!((s.cycle, s.pieces, s.revision), (4, 24, 22));
         // The scar survived every renewal (the pale splice persists).
@@ -2784,8 +3028,11 @@ mod tests {
         }
         assert_eq!(renewed_module(&p, 3), "FESTIVAL_LANTERN_ROUTE");
         // Serialization stays bounded across arbitrarily many renewals.
+        // worm#274: consume the banded cycle 1 first so the base-rate advances
+        // below land on renewal boundaries.
         let mut big = ggenesis();
-        for _ in 0..50 {
+        big = advg(&big, p.max_gap_ms() - 405_000);
+        for _ in 0..49 {
             big = advg(&big, p.max_gap_ms());
         }
         assert_eq!((big.cycle, big.pieces, big.revision), (51, 400, 350));
