@@ -14,6 +14,9 @@
 // the anchor pools the kit rigs read, and J2 (worm#186) builds the shrine
 // into its exported `gardenCedar` seam.
 import { buildGreatCedar } from "./garden-cedar.js";
+// worm#186 (J2): the timber works (stair, crossing, veranda, sanctuary) fit
+// into the cedar's real living forks via the gardenCedar bearing seam above.
+import { buildGardenWorks } from "./garden-works.js";
 
 const VERM = "#d94336";        // shrine vermillion
 const TILE = "#222830";        // dark kawara slate roof tile
@@ -527,4 +530,10 @@ export function build(ctx) {
   // batches, no anchor-pool writes, no db() meshes. ctx.cedarPose is a
   // review-only seam; the product always renders the shipping pose (3).
   buildGreatCedar(ctx);
+
+  // worm#186 (J2): the timber works fitted into the cedar's real forks —
+  // five material batches (timber/stone/copper/fiber/glow), no anchor-pool
+  // writes, no db() meshes. ctx.worksPose is a review-only seam; the product
+  // always renders the shipping pose (3, occupied shrine).
+  buildGardenWorks(ctx);
 }
