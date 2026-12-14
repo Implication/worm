@@ -36,6 +36,13 @@
 //     additive weather→work-bay fields already on the v2 wire; they are
 //     optional here (absent ⇒ normalized to null/[]/"" exactly like the
 //     Rust #[serde(default)]s) so pre-#177 fixtures keep validating.
+//   * worm#187 (K2, consumed by K3/worm#189): `last_shelf` is the one
+//     previous cooled shelf retained on a VOLCANO cycle wrap — optional +
+//     additive (absent/null ⇒ normalized to null exactly like the Rust
+//     #[serde(default)]; pre-#187 blocks and CYBER/GARDEN never set it),
+//     LANDMARK_WIRE_VERSION stays 2. Read together with `renewed_module`
+//     (the current channel) it reconstructs the island's land story from
+//     the snapshot alone.
 
 /**
  * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
@@ -117,6 +124,7 @@ const LANDMARK_OUTCOME_RING_MAX = 4;
  * @property {string[]} bays worm#177: the site's fixed named-bay vocabulary (parity: cyber_profile().bays)
  * @property {string} renewed_module worm#177: the module renewed this cycle ("" when none) — provenance for the art leaves
  * @property {boolean} dedication_marked worm#184 (J3): the durable festival mark on a ready GARDEN lantern dedication (PETALS observed while the dedication was under work); false on CYBER and on pre-#184 blocks (additive)
+ * @property {{id: string, channel: string, cycle: number, revision: number}|null} last_shelf worm#187 (K2): the one previous cooled shelf retained on a VOLCANO cycle wrap — the ending cycle's channel (tongue), now basalt; null on CYBER/GARDEN, before the first wrap and on pre-#187 blocks (additive). With `renewed_module` (the current channel) it reconstructs the island's land story from the snapshot alone (K3/worm#189)
  * @property {LandmarkOutcome[]} recent_outcomes bounded outcome ring (oldest first; normalized to [] when the wire omits it — pre-#176 blocks)
  * @property {number} crew_beat derived visual beat (never gates work)
  */
@@ -254,6 +262,23 @@ export function validateLandmarkBlock(block, theme, seed) {
   // observed under PETALS) — optional + additive (absent ⇒ false, exactly
   // like the Rust #[serde(default)]); present ⇒ strictly boolean.
   if (block.dedication_marked != null && typeof block.dedication_marked !== "boolean") return null;
+  // worm#187 (K2): the one previous cooled shelf retained on a VOLCANO
+  // cycle wrap — optional + additive (absent/null ⇒ normalized to null,
+  // exactly like the Rust #[serde(default)]; pre-#187 blocks and
+  // CYBER/GARDEN never set it); present ⇒ strictly bounded and typed
+  // (parity: landmark::Shelf — id/channel strings, cycle ≥ 1, uint
+  // revision). Read with `renewed_module` (the current channel) it
+  // reconstructs the island's land story from the snapshot alone (K3).
+  /** @type {{id: string, channel: string, cycle: number, revision: number}|null} */
+  let shelf = null;
+  if (block.last_shelf != null) {
+    const sh = block.last_shelf;
+    if (!sh || typeof sh !== "object" || Array.isArray(sh)) return null;
+    if (typeof sh.id !== "string" || !sh.id) return null;
+    if (typeof sh.channel !== "string" || !sh.channel) return null;
+    if (!isUint(sh.cycle) || sh.cycle < 1 || !isUint(sh.revision)) return null;
+    shelf = { id: sh.id, channel: sh.channel, cycle: sh.cycle, revision: sh.revision };
+  }
   // worm#177: the fixed named-bay vocabulary + the renewed module — both
   // optional + additive (absent ⇒ [] / ""); present ⇒ strictly typed.
   /** @type {string[]} */
@@ -323,6 +348,7 @@ export function validateLandmarkBlock(block, theme, seed) {
     bays,
     renewed_module: renewedModule,
     dedication_marked: block.dedication_marked === true,
+    last_shelf: shelf,
     recent_outcomes: outcomes,
     crew_beat: block.crew_beat,
   };
@@ -350,6 +376,9 @@ export function freezeLandmarkPose(pose) {
     affected: pose.affected ? { ...pose.affected } : { bay: "", reason: null, phase: "", seam: null },
     bays: Array.isArray(pose.bays) ? [...pose.bays] : [],
     renewed_module: typeof pose.renewed_module === "string" ? pose.renewed_module : "",
+    // worm#187 (K2): the previous cooled shelf (additive) — deep-copied so
+    // the frozen pose is read-only at EVERY level, like the rest of the shape.
+    last_shelf: pose.last_shelf ? { ...pose.last_shelf } : null,
     recent_outcomes: (pose.recent_outcomes || []).map((o) => ({ ...o })),
   };
   if (copy.stage) Object.freeze(copy.stage);
@@ -360,6 +389,7 @@ export function freezeLandmarkPose(pose) {
   if (copy.last_change) Object.freeze(copy.last_change);
   Object.freeze(copy.affected);
   Object.freeze(copy.bays);
+  if (copy.last_shelf) Object.freeze(copy.last_shelf);
   copy.recent_outcomes.forEach((/** @type {any} */ o) => Object.freeze(o));
   Object.freeze(copy.recent_outcomes);
   return Object.freeze(copy);

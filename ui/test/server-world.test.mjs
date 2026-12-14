@@ -722,6 +722,64 @@ test("worm#184 (J3): the GARDEN block with the LOAD prep step and the dedication
   );
 });
 
+test("worm#187 (K2): the VOLCANO shelf validates, normalizes and freezes read-only", () => {
+  // The one previous cooled shelf retained on a VOLCANO cycle wrap —
+  // additive (absent ⇒ null, exactly like the Rust #[serde(default)]);
+  // present ⇒ strictly bounded and typed. Read with `renewed_module` (the
+  // current channel) it reconstructs the island's land story from the
+  // snapshot alone (K3/worm#189).
+  const block = landmarkFixture({
+    profile: "VOLCANO",
+    site_id: `volcano:${SEED}`,
+    stage: { index: 0, name: "SPRING_RUNOFF", work: 0, target: 1440 },
+    cycle: 2,
+    bays: ["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"],
+    renewed_module: "TONGUE_EAST",
+    last_shelf: { id: "shelf:1:5", channel: "TONGUE_EAST", cycle: 1, revision: 5 },
+  });
+  const pose = validateLandmarkBlock(block, "VOLCANO", SEED);
+  assert.ok(pose, "the VOLCANO block with the cooled shelf must validate");
+  assert.deepEqual(pose.last_shelf, {
+    id: "shelf:1:5", channel: "TONGUE_EAST", cycle: 1, revision: 5,
+  });
+  // Snapshot-only reconstruction (what K3 reads): previous + current channel.
+  assert.equal(
+    [pose.last_shelf.channel, pose.renewed_module].join("+"),
+    "TONGUE_EAST+TONGUE_EAST",
+  );
+
+  // Additive discipline: absent (pre-#187 block) and explicit null both
+  // normalize to null — CYBER/GARDEN never set it.
+  const unshelfed = landmarkFixture({ profile: "VOLCANO", site_id: `volcano:${SEED}` });
+  const okUnshelfed = validateLandmarkBlock(unshelfed, "VOLCANO", SEED);
+  assert.ok(okUnshelfed, "a pre-#187 VOLCANO block must still validate");
+  assert.equal(okUnshelfed.last_shelf, null);
+  const okNull = validateLandmarkBlock(landmarkFixture({ last_shelf: null }), "CYBER", SEED);
+  assert.ok(okNull);
+  assert.equal(okNull.last_shelf, null);
+
+  // Strict-when-present: a drifted shape rejects the whole block (the
+  // landmark lane would darken — never render a half-valid shelf).
+  const bad = [
+    [landmarkFixture({ last_shelf: "shelf" }), "shelf not an object"],
+    [landmarkFixture({ last_shelf: [] }), "shelf an array"],
+    [landmarkFixture({ last_shelf: { id: "", channel: "TONGUE_EAST", cycle: 1, revision: 5 } }), "empty shelf id"],
+    [landmarkFixture({ last_shelf: { id: "shelf:1:5", channel: "", cycle: 1, revision: 5 } }), "empty shelf channel"],
+    [landmarkFixture({ last_shelf: { id: "shelf:1:5", channel: "TONGUE_EAST", cycle: 0, revision: 5 } }), "zero shelf cycle"],
+    [landmarkFixture({ last_shelf: { id: "shelf:1:5", channel: "TONGUE_EAST", cycle: 1.5, revision: 5 } }), "fractional shelf cycle"],
+    [landmarkFixture({ last_shelf: { id: "shelf:1:5", channel: "TONGUE_EAST", cycle: 1, revision: -1 } }), "negative shelf revision"],
+    [landmarkFixture({ last_shelf: { channel: "TONGUE_EAST", cycle: 1, revision: 5 } }), "missing shelf id"],
+  ];
+  for (const [b, label] of bad) {
+    assert.equal(validateLandmarkBlock(b, "VOLCANO", SEED), null, `must reject: ${label}`);
+  }
+
+  // The frozen pose is read-only at EVERY level, shelf included.
+  const frozen = freezeLandmarkPose(pose);
+  assert.ok(Object.isFrozen(frozen.last_shelf));
+  assert.throws(() => { frozen.last_shelf.channel = "TONGUE_WEST"; }, TypeError);
+});
+
 test("freezeLandmarkPose carries the #177 weather-bay fields read-only", () => {
   const pose = validateLandmarkBlock(landmarkFixture({
     prep: { weather: "SNOW", kind: "THAW", ms_done: 0, target_ms: 30000 },

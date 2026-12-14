@@ -147,6 +147,76 @@
 //! landmark block drives no client weather visuals. Scenery only: nothing
 //! here feeds worm sensors, collision, path, scoring, hazard, terrain or
 //! progress in either direction.
+//!
+//! # VOLCANO pacing (worm#187, epic K leaf 2 — the third activated profile)
+//!
+//! The island lives in **four seasons**, one per stage, on the same
+//! measured envelope as CYBER/GARDEN (piece 3 min, season 6 min, cycle
+//! 24 min, hold 15 min, repair 90 s, crew beat 15 s, max gap 39 min). A
+//! cycle is one island year; the season *is* the stage name and the
+//! within-season work is the stage work against target — no separate
+//! season clock exists anywhere (the journal day and the global weather
+//! keep owning their own domains and never schedule geology):
+//!
+//! | Season (stage)    | Socket (home bay) | Target work |
+//! |-------------------|-------------------|-------------|
+//! | SPRING_RUNOFF     | SHORE_PATH        | 1440        |
+//! | SUMMER_PRESSURE   | SUMMIT_VENT       | 1440        |
+//! | AUTUMN_OVERFLOW   | OVERFLOW_FLANK    | 1440        |
+//! | WINTER_CRUST      | OVERFLOW_FLANK    | 1440        |
+//!
+//! Spring runoff washes the shore paths, summer pressure builds under
+//! the summit vent, autumn overflow sends the cycle's tongue down the
+//! overflow flank, and winter crusts it and recovers. The crust forms
+//! where the tongue overflowed (one home socket across the two seasons);
+//! the harbor is the socket the storm acts on and never a work stage
+//! (like CYBER's sheltered staging deck, a bay without a stage).
+//!
+//! ## Channels and the one cooled shelf (worm#187)
+//!
+//! The site's lava channels are the small deterministic renewal set —
+//! TONGUE_EAST, TONGUE_SOUTH, TONGUE_WEST — and the cycle's active
+//! channel is [`renewed_module`] (deterministic by cycle: cycles 1–2
+//! overflow EAST, cycle 3 SOUTH, cycle 4 WEST, cycling; the first two
+//! cycles sharing EAST is a re-overflow on the same flank, so the first
+//! renewal visibly extends the existing shelf). On each wrap the ending
+//! cycle's channel cools into ONE durable basalt shelf
+//! ([`LandmarkState::last_shelf`], latest wins): the island retains
+//! exactly one previous cooled shelf — bounded state, no hard reset
+//! (`pieces`/`revision`/scar carry on) and no infinite land growth. The
+//! previous shelf and the current channel reconstruct from the wire
+//! snapshot alone (`last_shelf.channel` + `renewed_module`), so K3
+//! (worm#189) never needs profile internals.
+//!
+//! ## Front policy (profile-owned — worm#187)
+//!
+//! | Front      | Effect over the VOLCANO stages                              |
+//! |------------|-------------------------------------------------------------|
+//! | RAIN       | AUTUMN_OVERFLOW: the exposed tongue is quenched into crust — |
+//! |            | bounded Hold (window consumed, work preserved, resumes when  |
+//! |            | the front clears); neutral in the other seasons              |
+//! | STORM      | peak (the only VOLCANO peak): bounded repair that names the  |
+//! |            | HARBOR — the storm closes it, the repair reopens it, and the |
+//! |            | durable scar names the harbor + seam. Never flips a season.  |
+//! | ASHFALL    | loads the paths: bounded LOAD prep step charged before work  |
+//! |            | resumes (any season); no shield                              |
+//! | LAVARAIN   | AUTUMN_OVERFLOW: sustains the active channel at 2× rate;     |
+//! |            | no shield, no clean (unlike CYBER)                           |
+//! | SNOW / SNOWSTORM / HURRICANE / PETALS / WETFOG | NEUTRAL — outside |
+//! |            | the volcano roster (the client `weatherSupport` exclusion is  |
+//! |            | honoured server-side: no repair, no strip, no prep)          |
+//!
+//! A quiet cycle with no front is the norm: the hold is calm, seasons
+//! progress on elapsed alone, and no stage ever requires a particular
+//! weather to finish. The RAIN/LAVARAIN consequences scope to
+//! AUTUMN_OVERFLOW — the season the tongue is exposed and flowing, and
+//! always past the worm#274 early band (pieces ≥ 4 there), so the
+//! calm-vs-front traces stay exact. EMBERFALL is display-only atmosphere
+//! (the client VOLCANO `weatherHint`): it is outside the nine-weather
+//! server front pool, so `front_signal_of` never maps it and the reducer
+//! never sees it. Scenery only: nothing here feeds worm sensors,
+//! collision, path, scoring, hazard, terrain or progress in either
+//! direction.
 use serde::{Deserialize, Serialize};
 
 /// Checkpoint schema version for the landmark block (H2 will persist this).
@@ -479,6 +549,11 @@ impl LandmarkProfile {
         match self.name {
             "GARDEN" => matches!(w, FrontWeather::Storm | FrontWeather::Snowstorm),
             "CYBER" => w.is_peak(),
+            // worm#187 (K2): STORM is the only VOLCANO peak — the storm
+            // closes the harbor and the bounded repair reopens it.
+            // HURRICANE/SNOWSTORM are outside the volcano roster
+            // (neutral, honouring the client `weatherSupport` exclusion).
+            "VOLCANO" => w == FrontWeather::Storm,
             _ => false,
         }
     }
@@ -511,6 +586,13 @@ impl LandmarkProfile {
                 FrontWeather::Snow | FrontWeather::Snowstorm => Some(PrepKind::Load),
                 _ => None,
             },
+            // worm#187 (K2): ASHFALL loads the volcano paths — the bounded
+            // LOAD step is charged off before work resumes (no shield;
+            // SNOW/SNOWSTORM are outside the roster → neutral).
+            "VOLCANO" => match w {
+                FrontWeather::Ashfall => Some(PrepKind::Load),
+                _ => None,
+            },
             "CYBER" => w.prep_kind(),
             _ => None,
         }
@@ -538,8 +620,43 @@ impl LandmarkProfile {
                 num: 1,
                 den: w.rate_den_over(stage_name),
             },
+            // worm#187 (K2): RAIN quenches the exposed autumn tongue into
+            // crust (bounded Hold — the window is consumed with the work
+            // preserved; it resumes when the front clears); LAVARAIN
+            // sustains the active channel at 2× rate (no shield, no
+            // clean). Both scope to AUTUMN_OVERFLOW — the season the
+            // tongue is exposed and flowing, and always past the worm#274
+            // early band (pieces ≥ 4 there), so the calm-vs-front traces
+            // stay exact. Everything else (including the roster-excluded
+            // SNOW/SNOWSTORM/HURRICANE/PETALS/WETFOG) is neutral.
+            "VOLCANO" => match (w, stage_name) {
+                (FrontWeather::Rain, "AUTUMN_OVERFLOW") => StageEffect::Hold,
+                (FrontWeather::Lavarain, "AUTUMN_OVERFLOW") => StageEffect::Rate { num: 2, den: 1 },
+                _ => StageEffect::Rate { num: 1, den: 1 },
+            },
             _ => StageEffect::Rate { num: 1, den: 1 },
         }
+    }
+
+    /// worm#187 (K2): the named bay a peak front's bounded repair works
+    /// in. Default (CYBER/GARDEN — `None`): the stage's home bay, so
+    /// their snapshots are unchanged by construction. VOLCANO: the STORM
+    /// closes the harbor, so the repair names HARBOR and the durable
+    /// scar records the closure ("delays harbor reopening").
+    pub fn peak_repair_bay(&self, w: FrontWeather) -> Option<&'static str> {
+        match self.name {
+            "VOLCANO" if w == FrontWeather::Storm => Some("HARBOR"),
+            _ => None,
+        }
+    }
+
+    /// worm#187 (K2): whether the site retains ONE previous cooled shelf
+    /// on each cycle wrap (the ending cycle's channel cools into a
+    /// durable basalt shelf — [`LandmarkState::last_shelf`]). VOLCANO
+    /// only: the island's land story is bounded — one cooled shelf
+    /// retained, no hard reset, no infinite land growth.
+    pub fn retains_shelf(&self) -> bool {
+        self.name == "VOLCANO"
     }
 }
 
@@ -687,20 +804,96 @@ pub const fn garden_profile() -> LandmarkProfile {
     }
 }
 
+/// VOLCANO v1 stage pacing (worm#187, epic K leaf 2). The island lives
+/// in four seasons — one per stage, on the same measured envelope as
+/// CYBER/GARDEN (piece 3 min, season 6 min, cycle 24 min = 8 pieces,
+/// hold 15 min, repair 90 s, crew beat 15 s, max gap 39 min):
+///
+/// - SPRING_RUNOFF washes the shore paths, SUMMER_PRESSURE builds under
+///   the summit vent, AUTUMN_OVERFLOW sends the cycle's tongue down the
+///   overflow flank, WINTER_CRUST crusts it and recovers — 2 pieces per
+///   season, so every season boundary is a major change on a predictable
+///   6-minute work cadence (within the 30-minute target), and the season
+///   clock progresses on elapsed alone — a quiet cycle with no front is
+///   the norm and nothing ever requires a front to finish.
+/// - The channels are the small deterministic renewal set (TONGUE_EAST,
+///   TONGUE_SOUTH, TONGUE_WEST — wire `renewed_module`, deterministic by
+///   cycle); on wrap the ending cycle's channel cools into ONE durable
+///   basalt shelf (`last_shelf`) — bounded, no hard reset, no infinite
+///   land growth.
+pub const fn volcano_profile() -> LandmarkProfile {
+    LandmarkProfile {
+        name: "VOLCANO",
+        stages: &[
+            StageSpec {
+                name: "SPRING_RUNOFF",
+                target_work: 1440,
+            },
+            StageSpec {
+                name: "SUMMER_PRESSURE",
+                target_work: 1440,
+            },
+            StageSpec {
+                name: "AUTUMN_OVERFLOW",
+                target_work: 1440,
+            },
+            StageSpec {
+                name: "WINTER_CRUST",
+                target_work: 1440,
+            },
+        ],
+        piece_work: 720,
+        hold_ms: 900_000,
+        repair_work: 360,
+        crew_activity_ms: 15_000,
+        // The island's fixed sockets (worm#187): the summit vent (the
+        // source), the shore paths (runoff/ash), the overflow flank (the
+        // fixed rill the cycle's tongue overflows down — the tongue
+        // itself rotates through `renewal_modules`) and the harbor (the
+        // socket the storm closes). Never renamed or extended across
+        // cycles. The whole island is open to weather — there is no
+        // sheltered staging bay (unlike CYBER's WORK_DECK / GARDEN's
+        // fork + shrine).
+        bays: &["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"],
+        // One home socket per stage (parallel to `stages`): runoff washes
+        // the shore paths, pressure builds at the vent, the tongue
+        // overflows down the flank, and the crust forms where it
+        // overflowed. The harbor has no work stage — the storm acts on
+        // it ([`LandmarkProfile::peak_repair_bay`]).
+        stage_bays: &[
+            "SHORE_PATH",
+            "SUMMIT_VENT",
+            "OVERFLOW_FLANK",
+            "OVERFLOW_FLANK",
+        ],
+        // Everything is open to weather on the island.
+        exposed_bays: &["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"],
+        // The small deterministic channel set — the cycle's active tongue
+        // (wire `renewed_module`, deterministic by cycle: 1–2 EAST, 3
+        // SOUTH, 4 WEST, cycling). On wrap the ending cycle's channel
+        // cools into the one durable shelf.
+        renewal_modules: &["TONGUE_EAST", "TONGUE_SOUTH", "TONGUE_WEST"],
+    }
+}
+
 /// Theme-policy seam (worm#174, epic H rollout): which themes have an
-/// activated landmark profile. CYBER is the first leaf and GARDEN the
-/// second (worm#184, epic J leaf 3 — slow branch growth separated from the
-/// builders' work); the other profiles (VOLCANO, …) slot in here as their
-/// leaves land — everything else returns `None`, which the world wiring
-/// renders as an absent (`null`) `living.landmark`. The profile name must
-/// stay in sync with the theme name: `World::from_checkpoint` validates a
-/// loaded block against this seam and drops a mismatch (non-destructive
+/// activated landmark profile. CYBER is the first leaf, GARDEN the
+/// second (worm#184, epic J leaf 3 — slow branch growth separated from
+/// the builders' work) and VOLCANO the third (worm#187, epic K leaf 2 —
+/// four seasons independent of short weather fronts); the other profiles
+/// (… — e.g. MATRIX/ARCTIC/DUSK) slot in here as their leaves land —
+/// everything else returns `None`, which the world wiring renders as an
+/// absent (`null`) `living.landmark`. The profile name must stay in sync
+/// with the theme name: `World::from_checkpoint` validates a loaded
+/// block against this seam and drops a mismatch (non-destructive
 /// regenesis next tick).
 pub fn landmark_profile_for(theme: &str) -> Option<LandmarkProfile> {
     match theme {
         "CYBER" => Some(cyber_profile()),
         // worm#184 (epic J leaf 3): the GARDEN profile.
         "GARDEN" => Some(garden_profile()),
+        // worm#187 (epic K leaf 2): the VOLCANO profile — four seasons.
+        "VOLCANO" => Some(volcano_profile()),
         // Seam for the remaining profiles — deliberately empty until they
         // land.
         _ => None,
@@ -830,6 +1023,27 @@ pub struct Scar {
     /// the brace sits on (checkpoint-stable, recognisable after reload).
     #[serde(default)]
     pub seam: String,
+}
+
+/// worm#187 (K2) VOLCANO: the one durable **cooled shelf** retained on
+/// cycle wrap — the ending cycle's channel (tongue), now basalt. Latest
+/// wins and exactly one is retained: the island's land story is bounded
+/// (no infinite land growth), the shelf is never hard-reset (the
+/// completed core, scar and counters carry on), and the id is
+/// deterministic + checkpoint-stable like the scar's. Additive
+/// `serde(default)` on the state: pre-#187 blocks parse `None` and
+/// CYBER/GARDEN never set it, so [`LANDMARK_VERSION`] stays 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shelf {
+    /// `shelf:<cycle>:<revision>` — deterministic, checkpoint-stable
+    /// (the cycle whose channel cooled + the renewal revision).
+    pub id: String,
+    /// The cooled channel name ([`renewed_module`] of the ending cycle).
+    pub channel: String,
+    /// The cycle whose channel cooled into this shelf.
+    pub cycle: u64,
+    /// The renewal revision that set this shelf (monotonic, unique).
+    pub revision: u64,
 }
 
 /// Major visible change (stage completion, repair, renewal).
@@ -984,6 +1198,15 @@ pub struct LandmarkState {
     /// and CYBER never sets it.
     #[serde(default)]
     pub dedication_marked: bool,
+    /// worm#187 (K2) VOLCANO: the one previous cooled shelf retained on
+    /// cycle wrap — the ending cycle's channel (tongue), now basalt.
+    /// Latest wins, exactly one retained: bounded state, no hard reset,
+    /// no infinite land growth. Additive serde-default: pre-#187 blocks
+    /// parse `None` and CYBER/GARDEN never set it. K3 (worm#189) reads
+    /// it with the wire `renewed_module` (the current channel) to
+    /// reconstruct the island's land story from the snapshot alone.
+    #[serde(default)]
+    pub last_shelf: Option<Shelf>,
     /// The last major change (None only before the first event).
     pub last_change: Option<Change>,
     /// Tiny bounded recent-outcomes ring (worm#176): the latest
@@ -1051,6 +1274,7 @@ pub fn genesis(profile: &LandmarkProfile, theme: &str, seed: i32) -> LandmarkSta
         prep: None,
         last_scar: None,
         dedication_marked: false,
+        last_shelf: None,
         last_change: None,
         recent_outcomes: Vec::new(),
         anchor_ms: 0,
@@ -1147,12 +1371,21 @@ pub fn advance(
                 // Peak fronts damage active work; the quiet hold is not
                 // interrupted and an in-flight repair does not stack. The
                 // repair names the affected bay (the crane parks on it).
+                // worm#187 (K2): the repair bay is profile-owned —
+                // VOLCANO's storm repairs the harbor (the storm closes
+                // it, the repair reopens it, the scar names HARBOR);
+                // CYBER/GARDEN keep the stage's home bay (their snapshots
+                // are unchanged by construction).
                 if profile.peak_front(f.weather) {
                     s.phase = Phase::Repairing;
+                    let bay = profile
+                        .peak_repair_bay(f.weather)
+                        .unwrap_or(profile.bay_of_stage(s.stage))
+                        .to_string();
                     s.repair = Some(RepairState {
                         work: 0,
                         weather: f.weather,
-                        bay: profile.bay_of_stage(s.stage).to_string(),
+                        bay,
                     });
                 }
             }
@@ -1337,11 +1570,25 @@ pub fn advance(
                 s.hold_elapsed_ms += take;
                 ms -= take;
                 if s.hold_elapsed_ms >= profile.hold_ms {
+                    // worm#187 (K2): on wrap the ending cycle's channel
+                    // cools into ONE durable basalt shelf (VOLCANO; the
+                    // island retains exactly one previous cooled shelf —
+                    // bounded, no hard reset, no infinite land growth).
+                    // CYBER/GARDEN never set it (retains_shelf is false).
+                    let cooled_cycle = s.cycle;
                     s.cycle += 1;
                     s.stage = 0;
                     s.stage_work = 0;
                     s.hold_elapsed_ms = 0;
                     s.bump(ChangeKind::Renewal);
+                    if profile.retains_shelf() {
+                        s.last_shelf = Some(Shelf {
+                            id: format!("shelf:{}:{}", cooled_cycle, s.revision),
+                            channel: renewed_module(profile, cooled_cycle).to_string(),
+                            cycle: cooled_cycle,
+                            revision: s.revision,
+                        });
+                    }
                     s.phase = Phase::Working;
                 }
             }
@@ -1978,8 +2225,10 @@ mod tests {
         assert_eq!(landmark_profile_for("CYBER").map(|p| p.name), Some("CYBER"));
         // worm#184 (epic J leaf 3): GARDEN activates at the same seam.
         assert_eq!(landmark_profile_for("GARDEN").map(|p| p.name), Some("GARDEN"));
+        // worm#187 (epic K leaf 2): VOLCANO activates at the same seam.
+        assert_eq!(landmark_profile_for("VOLCANO").map(|p| p.name), Some("VOLCANO"));
         // The seam stays closed for every other theme until its leaf lands.
-        for theme in ["VOLCANO", "MATRIX", "ARCTIC", "DUSK", "christmas", ""] {
+        for theme in ["MATRIX", "ARCTIC", "DUSK", "christmas", ""] {
             assert!(landmark_profile_for(theme).is_none(), "{theme} must stay absent");
         }
     }
@@ -3176,5 +3425,555 @@ mod tests {
         }
         assert_eq!(after, live, "the reloaded world converges with the live world");
         assert_eq!(after.last_scar.as_ref().unwrap().id, "scar:1:4");
+    }
+
+    // -- worm#187 (K2): the VOLCANO profile — four seasons -----------------
+
+    fn vprofile() -> LandmarkProfile {
+        volcano_profile()
+    }
+
+    fn vgenesis() -> LandmarkState {
+        super::genesis(&vprofile(), "VOLCANO", 1337)
+    }
+
+    fn advv(s: &LandmarkState, ms: u64) -> LandmarkState {
+        super::advance(s, &vprofile(), ms, None)
+    }
+
+    fn advvf(s: &LandmarkState, ms: u64, front: FrontSignal) -> LandmarkState {
+        super::advance(s, &vprofile(), ms, Some(front))
+    }
+
+    fn vfront(id: u64, w: FrontWeather) -> FrontSignal {
+        FrontSignal { id, weather: w }
+    }
+
+    /// Advance a calm VOLCANO genesis to the start of `stage` (stage_work 0).
+    fn to_vstage(stage: usize) -> LandmarkState {
+        let p = vprofile();
+        let mut s = vgenesis();
+        let mut guard = 0;
+        while s.stage < stage {
+            assert!(guard < 64, "helper: runaway advancing to stage {stage}");
+            s = advv(&s, super::ms_to_next_change(&s, &p));
+            guard += 1;
+        }
+        assert_eq!(s.stage, stage, "helper: reached stage {stage}");
+        assert_eq!(s.stage_work, 0, "helper: landed on a stage boundary");
+        s
+    }
+
+    /// Advance a calm VOLCANO state to the next cycle renewal (wrap).
+    fn to_renewal(s: &LandmarkState) -> LandmarkState {
+        let p = vprofile();
+        let start_cycle = s.cycle;
+        let mut cur = s.clone();
+        let mut guard = 0;
+        while cur.cycle == start_cycle {
+            assert!(guard < 64, "helper: runaway advancing to renewal");
+            cur = advv(&cur, super::ms_to_next_change(&cur, &p));
+            guard += 1;
+        }
+        cur
+    }
+
+    /// Progress-relevant state (identity + counters) for neutral-vs-calm
+    /// comparisons.
+    fn vprogress(s: &LandmarkState) -> (usize, u64, u64, u64, Phase) {
+        (s.stage, s.stage_work, s.pieces, s.revision, s.phase.clone())
+    }
+
+    #[test]
+    fn volcano_profile_contract_and_pacing() {
+        let p = vprofile();
+        // The seam activates VOLCANO (worm#187, epic K leaf 2).
+        assert_eq!(landmark_profile_for("VOLCANO").map(|pr| pr.name), Some("VOLCANO"));
+        let s = vgenesis();
+        assert_eq!(s.profile, "VOLCANO");
+        assert_eq!(s.version, LANDMARK_VERSION, "additive change — version stays 2");
+        assert_eq!(s.site.theme, "VOLCANO");
+        assert_eq!(s.site.seed, 1337);
+        assert_eq!(s.phase, Phase::Working);
+        assert_eq!(s.cycle, 1);
+        assert_eq!(s.pieces, 0);
+        assert_eq!(s.revision, 0);
+        assert!(s.last_shelf.is_none(), "no shelf before the first wrap");
+        assert!(s.last_change.is_none());
+
+        // Four seasons, one per stage, in island-year order.
+        let seasons: Vec<&str> = p.stages.iter().map(|st| st.name).collect();
+        assert_eq!(
+            seasons,
+            vec!["SPRING_RUNOFF", "SUMMER_PRESSURE", "AUTUMN_OVERFLOW", "WINTER_CRUST"]
+        );
+        for st in p.stages {
+            assert_eq!(st.target_work, 1440, "2 pieces per season");
+        }
+
+        // Same measured envelope as CYBER/GARDEN (worm#274 band included).
+        assert_eq!(p.piece_work, 720);
+        assert_eq!(p.piece_work * WORK_DEN, 180_000, "piece = 3 min base");
+        assert_eq!(p.cycle_work_ms(), 1_440_000, "cycle = 24 min");
+        assert_eq!(p.hold_ms, 900_000, "hold = 15 min");
+        assert_eq!(p.repair_work * WORK_DEN, 90_000, "repair = 90 s");
+        assert_eq!(p.crew_activity_ms, 15_000, "crew beat = 15 s");
+        assert_eq!(p.max_gap_ms(), 2_340_000, "gap = cycle + hold = 39 min");
+        // The renewal fits inside one capped gap (bounded, never strands).
+        assert!(p.cycle_work_ms() + p.hold_ms <= p.max_gap_ms());
+
+        // The island's fixed sockets: vent, shore paths, overflow flank and
+        // the harbor (the storm's socket — never a work stage). Everything
+        // is open to weather; there is no sheltered staging bay.
+        assert_eq!(
+            p.bays.to_vec(),
+            vec!["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"]
+        );
+        assert_eq!(
+            p.stage_bays.to_vec(),
+            vec!["SHORE_PATH", "SUMMIT_VENT", "OVERFLOW_FLANK", "OVERFLOW_FLANK"],
+            "runoff washes the paths, pressure builds at the vent, the tongue \
+             overflows the flank and crusts there; the harbor has no stage"
+        );
+        for bay in p.stage_bays {
+            assert!(p.bays.contains(bay), "stage bay {bay} must exist");
+        }
+        assert_eq!(p.exposed_bays.to_vec(), p.bays.to_vec(), "whole island exposed");
+
+        // The small deterministic channel set + the cycle's active tongue.
+        assert_eq!(
+            p.renewal_modules.to_vec(),
+            vec!["TONGUE_EAST", "TONGUE_SOUTH", "TONGUE_WEST"]
+        );
+        assert_eq!(renewed_module(&p, 1), "TONGUE_EAST");
+        assert_eq!(renewed_module(&p, 2), "TONGUE_EAST", "cycles 1–2 share EAST");
+        assert_eq!(renewed_module(&p, 3), "TONGUE_SOUTH");
+        assert_eq!(renewed_module(&p, 4), "TONGUE_WEST");
+        assert_eq!(renewed_module(&p, 5), "TONGUE_EAST", "channels cycle");
+
+        // Profile-owned peak policy: STORM is the only VOLCANO peak, and
+        // its bounded repair names the harbor (the storm closes it).
+        assert!(p.peak_front(FrontWeather::Storm));
+        for w in [
+            FrontWeather::Rain,
+            FrontWeather::Snow,
+            FrontWeather::Snowstorm,
+            FrontWeather::Hurricane,
+            FrontWeather::Petals,
+            FrontWeather::Ashfall,
+            FrontWeather::Wetfog,
+            FrontWeather::Lavarain,
+        ] {
+            assert!(!p.peak_front(w), "{w:?} is not a VOLCANO peak");
+        }
+        assert_eq!(p.peak_repair_bay(FrontWeather::Storm), Some("HARBOR"));
+        assert!(p.retains_shelf(), "VOLCANO retains one cooled shelf");
+        assert!(!cyber_profile().retains_shelf());
+        assert!(!garden_profile().retains_shelf());
+        // ASHFALL loads the paths (bounded LOAD prep, any season).
+        assert_eq!(p.prep_for(FrontWeather::Ashfall), Some(PrepKind::Load));
+        assert_eq!(p.prep_for(FrontWeather::Snow), None, "snow is off-roster");
+        // No shield, no strip for any VOLCANO front (CYBER-only mechanisms).
+        for w in [
+            FrontWeather::Ashfall,
+            FrontWeather::Lavarain,
+            FrontWeather::Hurricane,
+        ] {
+            assert!(!p.shields_front(w), "{w:?} must not shield VOLCANO");
+            assert!(!p.strips_panel_front(w), "{w:?} must not strip VOLCANO");
+        }
+    }
+
+    #[test]
+    fn volcano_early_mid_done_vectors() {
+        // The measured timeline, computed before implementation (all calm,
+        // worm#274 band included): pieces 1–3 land at 45 s each inside the
+        // sparse band; the cadence settles to base at piece 3; every season
+        // boundary is a major change on a predictable work cadence; the
+        // wrap cools cycle 1's channel into the first shelf.
+        let p = vprofile();
+        let mut s = vgenesis();
+
+        // 45 s: first tongue piece inside the sparse band.
+        s = advv(&s, 45_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (0, 720, 1, 0));
+        assert!(s.last_change.is_none(), "a piece is not a major change");
+
+        // 90 s: SPRING_RUNOFF done → SUMMER_PRESSURE (season = stage).
+        s = advv(&s, 45_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (1, 0, 2, 1));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:1:stage");
+        assert_eq!(p.stages[s.stage].name, "SUMMER_PRESSURE");
+        assert_eq!(p.stage_bays[s.stage], "SUMMIT_VENT");
+
+        // 135 s: the band's third piece — the cadence settles to base here.
+        s = advv(&s, 45_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (1, 720, 3, 1));
+        assert!(!early_cadence_active(&s), "band ends exactly at piece 3");
+
+        // 315 s: SUMMER_PRESSURE done → AUTUMN_OVERFLOW.
+        s = advv(&s, 180_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (2, 0, 4, 2));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:2:stage");
+        assert_eq!(p.stages[s.stage].name, "AUTUMN_OVERFLOW");
+
+        // 675 s: AUTUMN_OVERFLOW done → WINTER_CRUST.
+        s = advv(&s, 360_000);
+        assert_eq!((s.stage, s.stage_work, s.pieces, s.revision), (3, 0, 6, 3));
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:3:stage");
+        assert_eq!(p.stages[s.stage].name, "WINTER_CRUST");
+        assert_eq!(p.stage_bays[s.stage], "OVERFLOW_FLANK", "crust at the overflow");
+
+        // 1035 s: WINTER_CRUST done → cycle complete → quiet occupied hold.
+        s = advv(&s, 360_000);
+        assert_eq!(
+            (s.phase, s.cycle, s.stage, s.stage_work, s.pieces, s.revision),
+            (Phase::Holding, 1, 3, 1440, 8, 4)
+        );
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:1:4:stage");
+
+        // 1935 s: the hold ends → renewal: cycle 2, and the ending cycle's
+        // channel cools into the first durable shelf.
+        s = advv(&s, 900_000);
+        assert_eq!(
+            (s.phase, s.cycle, s.stage, s.stage_work, s.pieces, s.revision),
+            (Phase::Working, 2, 0, 0, 8, 5),
+            "no hard reset: pieces and revision carry on"
+        );
+        assert_eq!(s.last_change.as_ref().unwrap().id, "chg:2:5:renewal");
+        let shelf = s.last_shelf.as_ref().expect("first shelf on first wrap");
+        assert_eq!(shelf.id, "shelf:1:5");
+        assert_eq!(shelf.channel, "TONGUE_EAST", "cycle 1 overflowed EAST");
+        assert_eq!(shelf.cycle, 1);
+        assert_eq!(shelf.revision, 5);
+    }
+
+    #[test]
+    fn volcano_seasons_progress_on_elapsed_without_any_front() {
+        // A quiet cycle is the norm: every season boundary is reached on
+        // elapsed alone — no front is ever required (and none arrives).
+        let p = vprofile();
+        let mut s = vgenesis();
+        for stage in 0..p.stages.len() {
+            assert_eq!(s.stage, stage);
+            assert!(s.applied_fronts.is_empty(), "quiet cycle: no front ids");
+            assert!(s.prep.is_none() && s.repair.is_none() && s.last_scar.is_none());
+            if stage + 1 < p.stages.len() {
+                s = advv(&s, super::ms_to_next_change(&s, &p));
+            }
+        }
+        // The walk landed on the final season's start; its work completes on
+        // elapsed alone too.
+        s = advv(&s, super::ms_to_next_change(&s, &p));
+        assert_eq!(s.phase, Phase::Holding, "cycle complete on elapsed alone");
+        // One single calm advance of the full cycle work also lands the
+        // hold — the seasons progress without a storm in one window.
+        let one_shot = advv(&vgenesis(), p.cycle_work_ms());
+        assert_eq!(one_shot.phase, Phase::Holding);
+        assert_eq!(one_shot.cycle, 1);
+        // The hold renews quietly, cooling cycle 1's channel.
+        let s = advv(&s, p.hold_ms);
+        assert_eq!((s.phase, s.cycle), (Phase::Working, 2));
+        let shelf = s.last_shelf.as_ref().expect("shelf on the quiet wrap");
+        assert_eq!((shelf.cycle, shelf.channel.as_str()), (1, "TONGUE_EAST"));
+        assert!(s.applied_fronts.is_empty());
+    }
+
+    #[test]
+    fn volcano_equal_time_rain_quenches_lavarain_sustains_storm_repairs() {
+        // Injected equal-time comparison at AUTUMN_OVERFLOW (the season the
+        // tongue is exposed and flowing, always past the worm#274 band):
+        // RAIN quenches it into crust (bounded Hold), LAVARAIN sustains the
+        // channel at 2×, STORM closes the harbor (bounded repair). A brief
+        // storm cannot flip the season.
+        let base = to_vstage(2);
+        assert_eq!(base.stage, 2);
+        assert_eq!(vprofile().stages[base.stage].name, "AUTUMN_OVERFLOW");
+
+        let calm = advv(&base, 100_000);
+        assert_eq!(calm.stage_work, 400, "base rate: 100 s = 400 units");
+
+        // RAIN: the exposed tongue is quenched — the window is consumed with
+        // the work preserved (bounded Hold; resumes when it clears).
+        let rain = advvf(&base, 100_000, vfront(21, FrontWeather::Rain));
+        assert_eq!(rain.stage_work, 0, "quench: no work while the front runs");
+        assert_eq!(rain.stage, 2, "the season does not flip");
+        assert!(rain.prep.is_none() && rain.repair.is_none() && rain.last_scar.is_none());
+        assert!(rain.applied_fronts.contains(&21), "front identity recorded");
+
+        // LAVARAIN: sustains the active channel at 2× — no shield, no clean.
+        let lava = advvf(&base, 100_000, vfront(22, FrontWeather::Lavarain));
+        assert_eq!(lava.stage_work, 800, "2× the calm delivery");
+        assert_eq!(lava.stage_work, 2 * calm.stage_work);
+        assert_eq!(lava.stage, 2);
+        assert!(lava.prep.is_none(), "LAVARAIN must not queue a clean (CYBER-only)");
+
+        // Ordering: quench < calm < sustain, at equal elapsed.
+        assert!(rain.stage_work < calm.stage_work);
+        assert!(calm.stage_work < lava.stage_work);
+
+        // STORM: the only peak — bounded repair naming the HARBOR (the storm
+        // closes it, the repair reopens it). 90 s repair + 10 s of work.
+        let storm = advvf(&base, 100_000, vfront(23, FrontWeather::Storm));
+        assert_eq!(storm.phase, Phase::Working, "repair completed inside the window");
+        assert_eq!(storm.stage, 2, "a brief storm cannot flip the season");
+        assert_eq!(storm.stage_work, 40, "work resumes after the repair");
+        let scar = storm.last_scar.as_ref().expect("storm leaves a scar");
+        assert_eq!(scar.bay, "HARBOR", "the storm delays the harbor reopening");
+        assert_eq!(scar.id, "scar:1:3");
+        assert_eq!(scar.seam, "seam:1:3");
+        assert_eq!(storm.revision, 3);
+
+        // RAIN is neutral outside AUTUMN_OVERFLOW (quenching is the autumn
+        // consequence only): at SPRING_RUNOFF it matches the calm trace.
+        let spring = vgenesis();
+        let calm_spring = advv(&spring, 100_000);
+        let rain_spring = advvf(&spring, 100_000, vfront(24, FrontWeather::Rain));
+        assert_eq!(vprogress(&rain_spring), vprogress(&calm_spring));
+    }
+
+    #[test]
+    fn volcano_ashfall_loads_paths_before_work_resumes() {
+        // ASHFALL loads the paths: a bounded LOAD prep step charges as
+        // elapsed before stage work resumes (any season; no shield).
+        let base = to_vstage(2); // AUTUMN_OVERFLOW, past the band
+
+        // Full window: the 30 s prep charges first, work resumes with the rest.
+        let full = advvf(&base, 100_000, vfront(31, FrontWeather::Ashfall));
+        assert!(full.prep.is_none(), "prep step complete");
+        assert_eq!(full.stage_work, 280, "100 s − 30 s prep at base rate");
+        assert_eq!(full.revision, base.revision, "prep never bumps the revision");
+        assert!(full.last_scar.is_none());
+
+        // Partial window: work is frozen while the load charges.
+        let partial = advvf(&base, 15_000, vfront(32, FrontWeather::Ashfall));
+        let prep = partial.prep.as_ref().expect("load step pending");
+        assert_eq!(prep.weather, FrontWeather::Ashfall);
+        assert_eq!(prep.ms_done, 15_000);
+        assert_eq!(partial.stage_work, 0, "work resumes only after the prep");
+
+        // A second ASHFALL id never restarts the step (queued once).
+        let again = advvf(&partial, 15_000, vfront(33, FrontWeather::Ashfall));
+        assert!(again.prep.is_none(), "step completed, never restarted");
+        assert_eq!(again.stage_work, 0, "the whole 30 s went to the load step");
+        assert_eq!(again.revision, base.revision);
+    }
+
+    #[test]
+    fn volcano_unsupported_fronts_are_neutral_and_emberfall_never_arrives() {
+        // The client `weatherSupport` exclusion is honoured server-side:
+        // SNOW/SNOWSTORM/HURRICANE/PETALS/WETFOG are neutral (no repair, no
+        // strip, no prep) — they never become new presets. RAIN/LAVARAIN are
+        // neutral outside AUTUMN_OVERFLOW. EMBERFALL is display-only and
+        // never maps to a front signal.
+        let mid = advv(&to_vstage(1), 45_000); // SUMMER_PRESSURE, past the band
+        let calm = advv(&mid, 100_000);
+        let calm_progress = vprogress(&calm);
+
+        for (i, w) in [
+            FrontWeather::Snow,
+            FrontWeather::Snowstorm,
+            FrontWeather::Hurricane,
+            FrontWeather::Petals,
+            FrontWeather::Wetfog,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let s = advvf(&mid, 100_000, vfront(40 + i as u64, w));
+            assert_eq!(vprogress(&s), calm_progress, "{w:?} must be neutral");
+            assert!(s.prep.is_none() && s.repair.is_none() && s.last_scar.is_none());
+        }
+
+        // RAIN/LAVARAIN outside the autumn overflow: neutral here too.
+        for (i, w) in [FrontWeather::Rain, FrontWeather::Lavarain]
+            .into_iter()
+            .enumerate()
+        {
+            let s = advvf(&mid, 100_000, vfront(50 + i as u64, w));
+            assert_eq!(vprogress(&s), calm_progress, "{w:?} neutral outside AUTUMN");
+        }
+
+        // EMBERFALL: display-only atmosphere — outside the nine-weather
+        // server pool, so it never reaches the reducer.
+        assert!(super::front_signal_of("EMBERFALL", 99).is_none());
+        for name in ["SNOW", "SNOWSTORM", "HURRICANE", "PETALS", "WETFOG"] {
+            assert!(
+                super::front_signal_of(name, 1).is_some(),
+                "{name} is a pool weather (neutral for VOLCANO)"
+            );
+        }
+    }
+
+    #[test]
+    fn volcano_repeated_front_ids_apply_once_and_ring_stays_bounded() {
+        // Idempotence per front id (v1 invariant): a repeated storm id never
+        // re-damages; a genuinely new id does.
+        let s = advvf(&vgenesis(), 100_000, vfront(7, FrontWeather::Storm));
+        assert_eq!(s.revision, 1);
+        assert_eq!(s.last_scar.as_ref().unwrap().id, "scar:1:1");
+        assert_eq!(s.stage_work, 160, "10 s of band work after the 90 s repair");
+
+        // Same id again: recorded, no second repair. The window still works
+        // (the sparse band completes spring inside it — a legitimate stage
+        // change, never a second storm).
+        let s = advvf(&s, 100_000, vfront(7, FrontWeather::Storm));
+        assert_eq!(s.phase, Phase::Working);
+        assert_eq!(
+            s.last_change.as_ref().unwrap().kind,
+            super::ChangeKind::Stage,
+            "the bump is the band-completed stage, not a second repair"
+        );
+        assert_eq!(s.last_scar.as_ref().unwrap().id, "scar:1:1", "scar unchanged");
+        assert_eq!(s.stage, 1, "spring completed on elapsed, storm did not re-damage");
+
+        // A new storm id damages again → scar replaced, rev 3 (the 90 s
+        // repair completes inside the window).
+        let s2 = advvf(&s, 100_000, vfront(8, FrontWeather::Storm));
+        assert_eq!(s2.phase, Phase::Working);
+        assert_eq!(s2.revision, 3);
+        assert_eq!(s2.last_scar.as_ref().unwrap().id, "scar:1:3");
+
+        // The applied-front ring stays bounded under churn.
+        let mut s3 = vgenesis();
+        for id in 100..120 {
+            s3 = advvf(&s3, 1_000, vfront(id, FrontWeather::Rain));
+        }
+        assert_eq!(s3.applied_fronts.len(), super::FRONT_ID_RING);
+    }
+
+    #[test]
+    fn volcano_chunk_invariance_with_identical_front_coverage() {
+        // Large-vs-small agreement across a full cycle INCLUDING the wrap
+        // and the shelf, with identical front coverage (calm, LAVARAIN and
+        // STORM) — delivery stays associative and the shelf is a pure
+        // function of state.
+        let chunks = [60_000u64, 7, 123_451, 500_000, 1_251_542];
+        let total: u64 = chunks.iter().sum();
+        assert_eq!(total, 1_935_000, "a full calm cycle incl. the wrap");
+
+        // Calm.
+        let large = advv(&vgenesis(), total);
+        let mut small = vgenesis();
+        for c in chunks {
+            small = advv(&small, c);
+        }
+        assert_eq!(large, small);
+        assert!(large.last_shelf.is_some(), "the wrap landed in both traces");
+
+        // LAVARAIN coverage (rate-modifying at AUTUMN only).
+        let lava = vfront(22, FrontWeather::Lavarain);
+        let large = advvf(&vgenesis(), total, lava);
+        let mut small = vgenesis();
+        for c in chunks {
+            small = advvf(&small, c, lava);
+        }
+        assert_eq!(large, small);
+
+        // STORM coverage (peak — repair inside a chunked window).
+        let storm = vfront(23, FrontWeather::Storm);
+        let large = advvf(&vgenesis(), total, storm);
+        let mut small = vgenesis();
+        for c in chunks {
+            small = advvf(&small, c, storm);
+        }
+        assert_eq!(large, small);
+    }
+
+    #[test]
+    fn volcano_long_absence_is_bounded_and_cold_reload_converges() {
+        // An absurd gap is capped (bounded), the renewal fits inside one
+        // capped gap, and a cold reload converges with the warm state.
+        let p = vprofile();
+        let capped = advv(&vgenesis(), u64::MAX / 2);
+        assert_eq!(capped, advv(&vgenesis(), p.max_gap_ms()), "excess discarded");
+
+        // One capped gap from genesis: the renewal lands at 1935 s, then the
+        // remainder works cycle 2 (spring completes, summer starts).
+        let s = advv(&vgenesis(), p.max_gap_ms());
+        assert_eq!(
+            (s.cycle, s.stage, s.stage_work, s.pieces, s.revision),
+            (2, 1, 180, 10, 6)
+        );
+        assert_eq!(s.phase, Phase::Working);
+        let shelf = s.last_shelf.as_ref().expect("shelf from the capped gap");
+        assert_eq!((shelf.cycle, shelf.channel.as_str()), (1, "TONGUE_EAST"));
+        // No hard reset: the completed core carried on (pieces 8 → 10).
+
+        // Cold reload: the JSON round-trips exactly, and a pre-#187 block
+        // (no `last_shelf` key) parses with the additive default.
+        let json = serde_json::to_string(&s).expect("serialize");
+        let reloaded: LandmarkState = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(reloaded, s);
+        let mut pre187: serde_json::Value = serde_json::from_str(&json).expect("value");
+        pre187.as_object_mut().expect("object").remove("last_shelf");
+        let legacy: LandmarkState = serde_json::from_value(pre187).expect("pre-#187 block parses");
+        assert!(legacy.last_shelf.is_none(), "additive serde(default)");
+        assert_eq!(
+            advv(&reloaded, 300_000),
+            advv(&s, 300_000),
+            "cold reload converges with the warm state"
+        );
+    }
+
+    #[test]
+    fn volcano_shelf_bounded_latest_wins_and_reconstructs_from_snapshot() {
+        // Six wraps: exactly ONE previous cooled shelf retained (latest
+        // wins), the channel rotation is deterministic, the state stays
+        // bounded (no infinite land growth), and the wire-visible pair
+        // (last_shelf.channel + renewed_module of the current cycle)
+        // reconstructs the island's land story from the snapshot alone.
+        let p = vprofile();
+        let mut s = vgenesis();
+        let expected: [&str; 6] = [
+            "TONGUE_EAST",  // cycle 1 → EAST
+            "TONGUE_EAST",  // cycle 2 → EAST (same-flank re-overflow)
+            "TONGUE_SOUTH", // cycle 3
+            "TONGUE_WEST",  // cycle 4
+            "TONGUE_EAST",  // cycle 5
+            "TONGUE_SOUTH", // cycle 6
+        ];
+        for (i, want) in expected.into_iter().enumerate() {
+            let ending_cycle = s.cycle;
+            s = to_renewal(&s);
+            let shelf = s.last_shelf.as_ref().expect("shelf on every wrap");
+            assert_eq!(shelf.cycle, ending_cycle, "wrap {i}: cooled cycle");
+            assert_eq!(shelf.channel, want, "wrap {i}: channel rotation");
+            assert_eq!(shelf.id, format!("shelf:{}:{}", ending_cycle, s.revision));
+            // Snapshot-only reconstruction (what K3 reads off the wire):
+            // previous shelf + current channel, no profile internals.
+            let current = renewed_module(&p, s.cycle);
+            assert_eq!(
+                (shelf.channel.as_str(), current),
+                (want, renewed_module(&p, ending_cycle + 1))
+            );
+        }
+        // Bounded state: six cycles of wraps serialize to the same small
+        // envelope as one (the shelf is a single record, latest wins).
+        let json = serde_json::to_string(&s).expect("serialize");
+        assert!(json.len() < 4_000, "state stayed bounded: {} bytes", json.len());
+        assert_eq!(s.cycle, 7);
+    }
+
+    #[test]
+    fn volcano_hold_is_not_interrupted_and_shelf_survives_the_wrap() {
+        // The quiet occupied hold is never interrupted (a storm mid-hold
+        // records its identity and does nothing else), and the wrap still
+        // cools the shelf.
+        let p = vprofile();
+        let mut s = advv(&vgenesis(), p.cycle_work_ms());
+        assert_eq!(s.phase, Phase::Holding);
+        let before = s.revision;
+        s = advvf(&s, 60_000, vfront(11, FrontWeather::Storm));
+        assert_eq!(s.phase, Phase::Holding, "quiet hold is not interrupted");
+        assert_eq!(s.revision, before, "no damage during the hold");
+        assert!(s.last_scar.is_none());
+        assert!(s.applied_fronts.contains(&11), "front identity still recorded");
+        // The hold completes; the wrap cools cycle 1's channel.
+        s = advv(&s, p.hold_ms - 60_000);
+        assert_eq!((s.phase, s.cycle), (Phase::Working, 2));
+        let shelf = s.last_shelf.as_ref().expect("shelf after the quiet hold");
+        assert_eq!((shelf.cycle, shelf.channel.as_str()), (1, "TONGUE_EAST"));
+        assert!(s.last_scar.is_none(), "the hold storm left no scar");
     }
 }

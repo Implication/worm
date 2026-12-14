@@ -3080,6 +3080,18 @@ impl World {
             // under work). Additive; always false for CYBER. J4/J5 read it
             // to hang the marked lanterns.
             "dedication_marked": lm.dedication_marked,
+            // worm#187 (K2) VOLCANO: the one previous cooled shelf retained
+            // on wrap — the ending cycle's channel (tongue), now basalt.
+            // Additive; always null for CYBER/GARDEN and until the first
+            // wrap. K3 (worm#189) reads it with `renewed_module` (the
+            // current channel) to reconstruct the island's land story from
+            // the snapshot alone.
+            "last_shelf": lm.last_shelf.as_ref().map(|sh| json!({
+                "id": sh.id,
+                "channel": sh.channel,
+                "cycle": sh.cycle,
+                "revision": sh.revision,
+            })),
             // worm#177: the affected bay / reason / phase / repair seam.
             "affected": {
                 "bay": affected_bay,
@@ -4558,6 +4570,190 @@ mod tests {
         assert!(!lm.dedication_marked);
     }
 
+    /// worm#187 (K2) acceptance: the VOLCANO profile activates at the
+    /// existing server selection seam — a VOLCANO world carries the bounded
+    /// landmark block with the island's four-season/socket/channel
+    /// vocabulary, and the unsupported front (HURRICANE — outside the
+    /// volcano roster) maps to neutral project behavior: an equal-duration
+    /// trace matches the calm control exactly.
+    #[test]
+    fn volcano_world_activates_the_landmark_with_neutral_unsupported_fronts() {
+        let mut calm = World::new("VOLCANO", 1337, 0, 1_000);
+        let mut hw = World::new("VOLCANO", 1337, 0, 1_000);
+        // Proposal-free window: the injected front is the only weather.
+        calm.living.director.next_at = u64::MAX / 2;
+        hw.living.director.next_at = u64::MAX / 2;
+        hw.living.director.front = Some(Front {
+            weather: "HURRICANE".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 2_000,
+        });
+        calm.advance_to(40 * TICK_MS);
+        hw.advance_to(40 * TICK_MS);
+
+        // The island vocabulary rides the existing wire block (K3 reads this
+        // shape: the season is the stage name, the channel is the renewal
+        // set, the harbor is the storm's socket). The shelf is null before
+        // the first wrap (additive field).
+        let wire = hw.landmark_wire();
+        assert_eq!(wire["profile"], serde_json::json!("VOLCANO"));
+        assert_eq!(wire["site_id"], serde_json::json!("volcano:1337"));
+        assert_eq!(wire["stage"]["name"], serde_json::json!("SPRING_RUNOFF"));
+        assert_eq!(wire["renewed_module"], serde_json::json!("TONGUE_EAST"));
+        let bays = wire["bays"].as_array().expect("named sockets");
+        assert_eq!(bays.len(), 4, "the island carries named sockets");
+        assert!(bays.contains(&serde_json::json!("HARBOR")));
+        assert!(bays.contains(&serde_json::json!("SHORE_PATH")));
+        assert!(wire["last_shelf"].is_null(), "no shelf before the first wrap");
+
+        // HURRICANE is neutral in the volcano: equal-duration trace identical
+        // to the calm control — no repair, no strip, no prep, no scar (the
+        // client weatherSupport exclusion is honoured server-side).
+        let c = calm.living.landmark.as_ref().expect("calm landmark");
+        let h = hw.living.landmark.as_ref().expect("hurricane landmark");
+        assert_eq!(h.stage_work, c.stage_work, "HURRICANE maps to neutral");
+        assert_eq!(h.pieces, c.pieces);
+        assert_eq!(h.revision, c.revision);
+        assert_eq!(h.phase, landmark::Phase::Working);
+        assert!(h.prep.is_none() && h.repair.is_none() && h.last_scar.is_none());
+    }
+
+    /// worm#187 (K2) acceptance: the wire publishes the island contract for
+    /// K3 — ASHFALL loading the paths (bounded LOAD prep), the storm closing
+    /// the harbor (the bounded repair names HARBOR; the cleared storm leaves
+    /// the harbor scar + seam; a brief storm cannot flip the season) and the
+    /// wrap cooling cycle 1's channel into the one durable shelf. The
+    /// snapshot alone reconstructs the land story: `last_shelf.channel`
+    /// (previous) + `renewed_module` (current).
+    #[test]
+    fn volcano_wire_publishes_seasons_channel_harbor_and_shelf() {
+        // ASHFALL loads the paths: the bounded LOAD prep step is published
+        // (the state carries the weather; the profile decides the step).
+        let mut w = World::new("VOLCANO", 1337, 0, 1_000);
+        w.living.director.next_at = u64::MAX / 2;
+        w.living.director.front = Some(Front {
+            weather: "ASHFALL".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 2_000,
+        });
+        w.advance_to(20 * TICK_MS);
+        let prep = w.landmark_wire()["prep"].clone();
+        assert_eq!(prep["weather"], serde_json::json!("ASHFALL"));
+        assert_eq!(prep["kind"], serde_json::json!("LOAD"), "ash loads the paths");
+        assert!(prep["ms_done"].as_u64().unwrap() > 0, "load step is charging");
+        assert_eq!(prep["target_ms"], serde_json::json!(30_000));
+
+        // STORM closes the harbor: reposition mid-AUTUMN_OVERFLOW with pure
+        // advances (the worm#176 idiom — spring + summer complete on elapsed
+        // at 315 s, then 60 s of autumn work), then let the world's own
+        // ticks cross the storm. The repair names HARBOR; in-flight autumn
+        // work is frozen (never erased); the cleared storm leaves the harbor
+        // scar and its seam.
+        let mut s = World::new("VOLCANO", 1337, 0, 1_000);
+        let profile = landmark::landmark_profile_for("VOLCANO").expect("VOLCANO profile");
+        let mut lm = landmark::genesis(&profile, "VOLCANO", s.seed);
+        lm = landmark::advance(&lm, &profile, 315_000, None);
+        assert_eq!(lm.stage, 2, "fixture: AUTUMN_OVERFLOW");
+        lm = landmark::advance(&lm, &profile, 60_000, None);
+        let work_before = lm.stage_work;
+        s.living.landmark = Some(lm);
+        s.living.director.next_at = u64::MAX / 2;
+        s.living.director.front = Some(Front {
+            weather: "STORM".to_string(),
+            baseline: "CLEAR".to_string(),
+            starts_at: 0,
+            ends_at: 30_000,
+        });
+        s.advance_to(TICK_MS);
+        let mid = s.landmark_wire();
+        assert_eq!(mid["phase"], serde_json::json!("REPAIRING"));
+        assert_eq!(mid["affected"]["bay"], serde_json::json!("HARBOR"),
+            "the storm closes the harbor");
+        assert_eq!(mid["repair"]["bay"], serde_json::json!("HARBOR"));
+        let mid_lm = s.living.landmark.as_ref().expect("landmark");
+        assert_eq!(mid_lm.stage_work, work_before,
+            "in-flight autumn work is frozen (never erased) during the repair");
+        assert_eq!(mid_lm.stage, 2, "a brief storm cannot flip the season");
+        // The 90 s repair completes even once the front clears; work resumes.
+        for t in 2..=2_000u64 {
+            s.advance_to(t * TICK_MS);
+        }
+        let wire = s.landmark_wire();
+        assert_eq!(wire["last_scar"]["bay"], serde_json::json!("HARBOR"),
+            "the cleared storm leaves the harbor scar");
+        assert_eq!(wire["last_scar"]["id"], serde_json::json!("scar:1:3"));
+        // The affected block persists (stable keys for I3/I4): the durable
+        // seam names the repair at the current (working) phase.
+        assert_eq!(wire["affected"]["seam"], serde_json::json!("seam:1:3"));
+        let lm = s.living.landmark.as_ref().expect("landmark");
+        assert!(lm.stage_work >= work_before, "work resumes after the repair");
+        assert_eq!(lm.stage, 2, "the season did not flip");
+        assert_eq!(lm.phase, landmark::Phase::Working);
+
+        // The wrap cools cycle 1's channel into the one durable shelf:
+        // reposition to the last tick of the hold, then let the world's own
+        // tick cross the renewal.
+        let mut r = World::new("VOLCANO", 1337, 0, 1_000);
+        let mut lm = landmark::genesis(&profile, "VOLCANO", r.seed);
+        lm = landmark::advance(&lm, &profile, 1_935_000 - TICK_MS, None);
+        assert_eq!(lm.phase, landmark::Phase::Holding, "fixture: end of the hold");
+        r.living.landmark = Some(lm);
+        r.living.director.next_at = u64::MAX / 2;
+        r.advance_to(TICK_MS); // +52 ms → the hold ends → the wrap cools.
+        let wire = r.landmark_wire();
+        assert_eq!(wire["last_shelf"]["id"], serde_json::json!("shelf:1:5"));
+        assert_eq!(wire["last_shelf"]["channel"], serde_json::json!("TONGUE_EAST"));
+        assert_eq!(wire["last_shelf"]["cycle"], serde_json::json!(1));
+        assert_eq!(wire["last_shelf"]["revision"], serde_json::json!(5));
+        assert_eq!(wire["renewed_module"], serde_json::json!("TONGUE_EAST"),
+            "cycle 2 re-overflow EAST (same-flank)");
+        // Snapshot-only reconstruction (what K3 reads): previous cooled
+        // shelf + current channel — the island's land story from one block.
+        assert_eq!(
+            (
+                wire["last_shelf"]["channel"].as_str().unwrap(),
+                wire["renewed_module"].as_str().unwrap()
+            ),
+            ("TONGUE_EAST", "TONGUE_EAST")
+        );
+        let lm = r.living.landmark.as_ref().expect("landmark");
+        assert_eq!((lm.cycle, lm.phase), (2, landmark::Phase::Working));
+        assert_eq!(lm.pieces, 8, "no hard reset: the completed core carried on");
+    }
+
+    /// worm#187 (K2): a pre-#187 VOLCANO checkpoint (the block absent — the
+    /// profile did not exist yet) parses and genesis-freshes at the first
+    /// observed tick with the volcano profile — elapsed from zero, never
+    /// backdated, no shelf before the first wrap. (Same lazy-genesis
+    /// contract as the pre-#174 CYBER and pre-#184 GARDEN blobs.)
+    #[test]
+    fn volcano_pre187_blob_regenises_with_the_volcano_profile() {
+        let mut w = World::new("VOLCANO", 42, 0, 0);
+        for t in 1..=20u64 {
+            w.advance_to(t * TICK_MS);
+        }
+        let mut blob: serde_json::Value =
+            serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+        blob["living"].as_object_mut().unwrap().remove("landmark");
+        let mut parsed = World::from_checkpoint(&blob.to_string()).unwrap();
+        assert!(parsed.living.landmark.is_none());
+        for _ in 0..5 {
+            parsed.step();
+        }
+        let lm = parsed.living.landmark.as_ref().expect("genesis at first tick");
+        assert_eq!(lm.profile, "VOLCANO");
+        assert_eq!(lm.phase, landmark::Phase::Working);
+        assert_eq!(lm.stage, 0);
+        // floor(5*52*4/250) = 4 work units (worm#274 band 4×) — elapsed
+        // starts at zero.
+        assert_eq!(lm.stage_work, 4, "elapsed must start at zero (no backdating)");
+        assert_eq!(lm.pieces, 0);
+        assert_eq!(lm.revision, 0);
+        assert!(lm.last_shelf.is_none(), "no shelf before the first wrap");
+    }
+
     /// worm#177 acceptance: ordinary building-mutation counts and the seeded
     /// RNG are unaffected by the weather→work lane. The landmark reducer takes
     /// no RNG (`advance(state, profile, elapsed, front)`) and `step_living_landmark`
@@ -4612,10 +4808,10 @@ mod tests {
     /// normally.
     #[test]
     fn unrelated_themes_carry_no_landmark() {
-        // worm#184: GARDEN activated its profile at the seam; the absent-
-        // landmark contract is now proven on a theme whose leaf has not
-        // landed (VOLCANO).
-        let mut g = World::new("VOLCANO", 42, 0, 0);
+        // worm#184 activated GARDEN and worm#187 activated VOLCANO at the
+        // seam; the absent-landmark contract is now proven on a theme whose
+        // leaf has not landed (MATRIX).
+        let mut g = World::new("MATRIX", 42, 0, 0);
         for t in 1..=800u64 {
             g.advance_to(t * TICK_MS);
         }
