@@ -2207,7 +2207,7 @@ function applyBuildingClearance(placements, buildings) {
   if (placements.__cleared) return placements;
   // One sweep is not enough: moving a fir can vacate a spot another one needs,
   // and a blocked fir may become movable once its neighbour shifts.
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < 15; pass++) {
     if (clearOnce(placements, buildings) === 0) break;
   }
   Object.defineProperty(placements, '__cleared', { value: true, enumerable: false });
@@ -2227,11 +2227,29 @@ function clearOnce(placements, buildings) {
   for (let i = 0; i < placements.length; i++) {
     const [name, x, z, deg, s] = placements[i];
     if (!TREE_KINDS.has(name)) continue;
+    
+    // Get tree's half-extents
+    const h = propHalf(name);
+    if (!h) continue;
+    const treeBox = { x, z, hx: h.hx * (s || 1), hz: h.hz * (s || 1), deg: deg || 0 };
+    
+    // Check if tree overlaps any building's visual extent
     let worst = null;
     for (const b of bVisual) {
-      const d = distToBuilding(x, z, b);
-      if (d >= BUILDING_CLEARANCE) continue;
-      if (!worst || d < worst.d) worst = { b, d };
+      if (obbOverlap(treeBox, b)) {
+        // Compute penetration depth for sorting
+        const ar = (treeBox.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
+        const axes = [[Math.cos(ar), Math.sin(ar)], [-Math.sin(ar), Math.cos(ar)],
+                      [Math.cos(br), Math.sin(br)], [-Math.sin(br), Math.cos(br)]];
+        let ov = Infinity;
+        for (const [nx, nz] of axes) {
+          const pa = Math.abs(nx * treeBox.hx) + Math.abs(nz * treeBox.hz);
+          const pb = Math.abs(nx * b.hx) + Math.abs(nz * b.hz);
+          const d = Math.abs((b.x - treeBox.x) * nx + (b.z - treeBox.z) * nz);
+          ov = Math.min(ov, pa + pb - d);
+        }
+        if (!worst || ov > worst.pen) worst = { b, pen: ov };
+      }
     }
     if (!worst) continue;
 
@@ -2262,7 +2280,7 @@ function clearOnce(placements, buildings) {
       for (const angle of angles) {
         const ax = Math.cos(angle);
         const az = Math.sin(angle);
-        for (let r = BUILDING_CLEARANCE + BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
+        for (let r = BUILDING_SEARCH_STEP; r <= BUILDING_SEARCH_RADIUS + 1e-6; r += BUILDING_SEARCH_STEP) {
           const nx = anchor.x + ax * r;
           const nz = anchor.z + az * r;
           const key = `${name}|${nx}|${nz}`;
@@ -2272,10 +2290,11 @@ function clearOnce(placements, buildings) {
           if (waterBlocked(nx, nz)) continue;
           if (waterBlocked(nx - 0.45, nz) || waterBlocked(nx + 0.45, nz) || waterBlocked(nx, nz - 0.45) || waterBlocked(nx, nz + 0.45)) continue;
           if (inWormPit(nx, nz)) continue;
+          // Check OBB overlap with all buildings' visual extents
+          const candidateBox = { x: nx, z: nz, hx: h.hx * (s || 1), hz: h.hz * (s || 1), deg: deg || 0 };
           let clearsAll = true;
           for (const other of bVisual) {
-            const d = distToBuilding(nx, nz, other);
-            if (d < BUILDING_CLEARANCE) { clearsAll = false; break; }
+            if (obbOverlap(candidateBox, other)) { clearsAll = false; break; }
           }
           if (!clearsAll) continue;
           placed = { x: nx, z: nz };
@@ -2293,10 +2312,13 @@ function clearOnce(placements, buildings) {
     }
   }
   let still = 0;
-  for (const [name, x, z] of placements) {
+  for (const [name, x, z, deg, s] of placements) {
     if (!TREE_KINDS.has(name)) continue;
+    const h = propHalf(name);
+    if (!h) continue;
+    const treeBox = { x, z, hx: h.hx * (s || 1), hz: h.hz * (s || 1), deg: deg || 0 };
     for (const b of bVisual) {
-      if (distToBuilding(x, z, b) < BUILDING_CLEARANCE) { still++; break; }
+      if (obbOverlap(treeBox, b)) { still++; break; }
     }
   }
   return still;
