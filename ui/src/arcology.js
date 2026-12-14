@@ -6,10 +6,14 @@
 // completed versus skeletal construction sections and two tower-crane
 // silhouettes — authored as simple-material blockout geometry so the
 // SILHOUETTE reads before any detail. The owner's reference (tall asymmetric
-// neon cluster: dark navy faceted panels, long magenta/cyan inset bands, warm
-// amber occupied bays, narrow warm seams, projecting ledges, reflective
+// neon cluster: dark navy faceted panels, long magenta/cyan inset bands, lit
+// occupied bays, narrow neon seams, projecting ledges, reflective
 // plinth) is translated into this 3D blockout language — not a texture, not a
-// pasted image. Flying vehicles are inspiration only; no new subsystem.
+// pasted image. Owner palette directive (2026-12-13, PR #269): the steady-state
+// lights are CYAN + MAGENTA — the general theme of the whole space; amber is
+// reserved for a transient "powering on" flourish (a post-approval motion
+// leaf), never the steady palette. Flying vehicles are inspiration only; no
+// new subsystem.
 //
 // This module is PURE (no THREE, no DOM): it owns
 //   1. ARC_PARTS / ARC_MATS / ARC_BAY_FACES — the geometry contract the rig
@@ -70,8 +74,12 @@ export const ARC_MATS = Object.freeze({
   steel2: Object.freeze({ color: "#2a3352", rough: 0.5, metal: 0.5, emissive: "#000000", ei: 0 }),
   cyan: Object.freeze({ color: "#22d3ee", rough: 0.4, metal: 0.1, emissive: "#22d3ee", ei: 0.85 }),
   pk: Object.freeze({ color: "#ec4899", rough: 0.4, metal: 0.1, emissive: "#ec4899", ei: 1.1 }),
-  warm: Object.freeze({ color: "#f59e0b", rough: 0.4, metal: 0.1, emissive: "#f59e0b", ei: 1.3 }),
-  warm2: Object.freeze({ color: "#fbbf24", rough: 0.4, metal: 0.1, emissive: "#fbbf24", ei: 1.7 }),
+  // Steady-state accent palette is cyan + magenta (owner directive 2026-12-13);
+  // the 1.3/1.7 emissive hierarchy keeps seams and site lights punchier than
+  // the vertical bands. Amber is NOT part of the steady palette — it is
+  // reserved for a transient "powering on" flourish (post-approval motion leaf).
+  cyan2: Object.freeze({ color: "#67e8f9", rough: 0.4, metal: 0.1, emissive: "#67e8f9", ei: 1.3 }),
+  pk2: Object.freeze({ color: "#f472b6", rough: 0.4, metal: 0.1, emissive: "#f472b6", ei: 1.7 }),
   beacon: Object.freeze({ color: "#67e8f9", rough: 0.3, metal: 0.1, emissive: "#67e8f9", ei: 2.2 }),
 });
 
@@ -121,10 +129,10 @@ const freezePart = (p) => Object.freeze(p);
 export const ARC_PARTS = Object.freeze([
   // ---- Plinth (reflective podium; swallows low terrain inside footprint) ----
   Object.freeze({ id: "plinth-base", mat: "podium", stage: 0, x: 0, z: 0, yBase: -ARC_PLINTH_H, sx: 15, sy: 3.0, sz: 11 }),
-  Object.freeze({ id: "plinth-seam-f", mat: "warm", stage: 0, x: 0, z: 5.35, yBase: -0.14, sx: 14.6, sy: 0.14, sz: 0.14 }),
-  Object.freeze({ id: "plinth-seam-b", mat: "warm", stage: 0, x: 0, z: -5.35, yBase: -0.14, sx: 14.6, sy: 0.14, sz: 0.14 }),
-  Object.freeze({ id: "plinth-seam-w", mat: "warm", stage: 0, x: -7.35, z: 0, yBase: -0.14, sx: 0.14, sy: 0.14, sz: 10.6 }),
-  Object.freeze({ id: "plinth-seam-e", mat: "warm", stage: 0, x: 7.35, z: 0, yBase: -0.14, sx: 0.14, sy: 0.14, sz: 10.6 }),
+  Object.freeze({ id: "plinth-seam-f", mat: "cyan2", stage: 0, x: 0, z: 5.35, yBase: -0.14, sx: 14.6, sy: 0.14, sz: 0.14 }),
+  Object.freeze({ id: "plinth-seam-b", mat: "cyan2", stage: 0, x: 0, z: -5.35, yBase: -0.14, sx: 14.6, sy: 0.14, sz: 0.14 }),
+  Object.freeze({ id: "plinth-seam-w", mat: "cyan2", stage: 0, x: -7.35, z: 0, yBase: -0.14, sx: 0.14, sy: 0.14, sz: 10.6 }),
+  Object.freeze({ id: "plinth-seam-e", mat: "cyan2", stage: 0, x: 7.35, z: 0, yBase: -0.14, sx: 0.14, sy: 0.14, sz: 10.6 }),
   Object.freeze({ id: "plinth-step-f", mat: "navy2", stage: 0, x: 0, z: 4.6, yBase: 0, sx: 13.4, sy: 0.5, sz: 1.6 }),
   Object.freeze({ id: "plinth-step-w", mat: "navy2", stage: 0, x: -6.6, z: 0, yBase: 0, sx: 1.6, sy: 0.5, sz: 9.4 }),
   // ---- Central spire (dominant stepped shaft; gate void y[0,6] between legs) ----
@@ -132,7 +140,7 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "spire-leg-e", mat: "navy", stage: 0, x: 0.65, z: -0.5, yBase: 0, sx: 2.2, sy: 6.66, sz: 6.5 }),
   Object.freeze({ id: "spire-lintel", mat: "navy", stage: 0, x: -1.5, z: -0.5, yBase: 2.22, sx: 6.5, sy: 4.44, sz: 6.5 }),
   Object.freeze({ id: "spire-ledge1", mat: "navy2", stage: 0, x: -1.5, z: -0.5, yBase: 6.66, sx: 7.3, sy: 0.11, sz: 7.3 }),
-  Object.freeze({ id: "spire-seam1", mat: "warm", stage: 0, x: -1.5, z: -0.5, yBase: 6.77, sx: 6.7, sy: 0.04, sz: 6.7 }),
+  Object.freeze({ id: "spire-seam1", mat: "cyan2", stage: 0, x: -1.5, z: -0.5, yBase: 6.77, sx: 6.7, sy: 0.04, sz: 6.7 }),
   Object.freeze({ id: "spire-step2", mat: "navy", stage: 0, x: -1.5, z: -0.5, yBase: 6.77, sx: 5.6, sy: 4.81, sz: 5.6 }),
   Object.freeze({ id: "spire-band-pk", mat: "pk", stage: 0, x: -1.5, z: -3.36, yBase: 7.14, sx: 0.45, sy: 4.07, sz: 0.12 }),
   Object.freeze({ id: "spire-band-cy", mat: "cyan", stage: 0, x: 1.36, z: -0.5, yBase: 7.14, sx: 0.12, sy: 4.07, sz: 0.45 }),
@@ -142,7 +150,7 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "spire-lobby-core", mat: "steel", stage: 0, x: -1.5, z: -0.5, yBase: 13.95, sx: 1.8, sy: 0.59, sz: 1.8 }),
   Object.freeze({ id: "spire-step3b", mat: "navy", stage: 1, x: -1.5, z: -0.5, yBase: 14.54, sx: 4.4, sy: 1.04, sz: 4.4 }),
   Object.freeze({ id: "spire-ledge2", mat: "navy2", stage: 1, x: -1.5, z: -0.5, yBase: 15.58, sx: 5.2, sy: 0.1, sz: 5.2 }),
-  Object.freeze({ id: "spire-band-warm", mat: "warm", stage: 1, x: -1.5, z: -0.5, yBase: 14.73, sx: 4.6, sy: 0.13, sz: 4.6 }),
+  Object.freeze({ id: "spire-band-cy2", mat: "cyan2", stage: 1, x: -1.5, z: -0.5, yBase: 14.73, sx: 4.6, sy: 0.13, sz: 4.6 }),
   Object.freeze({ id: "spire-step4", mat: "navy", stage: 0, x: -1.5, z: -0.5, yBase: 15.67, sx: 3.2, sy: 3.18, sz: 3.2 }),
   Object.freeze({ id: "spire-band-pk2", mat: "pk", stage: 0, x: -1.5, z: -2.16, yBase: 15.91, sx: 0.35, sy: 2.66, sz: 0.12 }),
   // Skeletal crown: four columns + plate + rebar stubs, NEVER fully clad
@@ -166,12 +174,12 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "west-cap", mat: "navy", stage: 0, x: -5, z: 2.6, yBase: 7.85, sx: 3.4, sy: 0.81, sz: 3.4 }),
   Object.freeze({ id: "west-band-cy", mat: "cyan", stage: 0, x: -5, z: 4.66, yBase: 0.19, sx: 0.45, sy: 7.4, sz: 0.12 }),
   Object.freeze({ id: "west-band-pk", mat: "pk", stage: 1, x: -7.06, z: 2.6, yBase: 0.19, sx: 0.12, sy: 7.4, sz: 0.45 }),
-  Object.freeze({ id: "west-seam", mat: "warm", stage: 0, x: -5, z: 2.6, yBase: 3.89, sx: 4.2, sy: 0.06, sz: 4.2 }),
+  Object.freeze({ id: "west-seam", mat: "pk2", stage: 0, x: -5, z: 2.6, yBase: 3.89, sx: 4.2, sy: 0.06, sz: 4.2 }),
   // ---- East tower (skeletal section: clad lo + mid, columns/plates/braces
   //      exposed above — the clearest "under construction" read) ------------
   Object.freeze({ id: "east-clad-lo", mat: "navy", stage: 0, x: 4.6, z: -2.4, yBase: 0, sx: 4, sy: 3.7, sz: 4 }),
   Object.freeze({ id: "east-clad-mid", mat: "navy", stage: 1, x: 4.6, z: -2.4, yBase: 3.7, sx: 4, sy: 2.4, sz: 4 }),
-  Object.freeze({ id: "east-band-warm", mat: "warm", stage: 0, x: 4.6, z: -2.4, yBase: 1.85, sx: 4.2, sy: 0.06, sz: 4.2 }),
+  Object.freeze({ id: "east-band-pk", mat: "pk2", stage: 0, x: 4.6, z: -2.4, yBase: 1.85, sx: 4.2, sy: 0.06, sz: 4.2 }),
   Object.freeze({ id: "east-band-cy", mat: "cyan", stage: 1, x: 4.6, z: -0.34, yBase: 3.92, sx: 0.45, sy: 2.07, sz: 0.12 }),
   Object.freeze({ id: "east-col-1", mat: "steel", stage: 0, x: 2.9, z: -4.1, yBase: 3.7, sx: 0.26, sy: 5.37, sz: 0.26 }),
   Object.freeze({ id: "east-col-2", mat: "steel", stage: 0, x: 6.3, z: -4.1, yBase: 3.7, sx: 0.26, sy: 5.37, sz: 0.26 }),
@@ -185,9 +193,9 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "east-brace-2", mat: "steel", stage: 0, x: 4.6, z: -4.5, yBase: 6.25, sx: 0.2, sy: 2.29, sz: 0.2, rz: -0.55 }),
   // ---- Offset lower wings (bridge the shafts; strong setbacks) ------------
   Object.freeze({ id: "wing-a", mat: "navy2", stage: 0, x: 2.2, z: 2.8, yBase: 0, sx: 4.4, sy: 2.04, sz: 2.6 }),
-  Object.freeze({ id: "wing-a-seam", mat: "warm", stage: 1, x: 2.2, z: 2.8, yBase: 2.04, sx: 4.6, sy: 0.05, sz: 2.8 }),
+  Object.freeze({ id: "wing-a-seam", mat: "cyan2", stage: 1, x: 2.2, z: 2.8, yBase: 2.04, sx: 4.6, sy: 0.05, sz: 2.8 }),
   Object.freeze({ id: "wing-b", mat: "navy2", stage: 0, x: -3.4, z: 0.9, yBase: 0, sx: 3.2, sy: 2.78, sz: 3 }),
-  Object.freeze({ id: "wing-b-seam", mat: "warm", stage: 0, x: -3.4, z: 0.9, yBase: 2.78, sx: 3.4, sy: 0.05, sz: 3.2 }),
+  Object.freeze({ id: "wing-b-seam", mat: "cyan2", stage: 0, x: -3.4, z: 0.9, yBase: 2.78, sx: 3.4, sy: 0.05, sz: 3.2 }),
   // ---- Tower crane 1 (tall; mast beside the spire, jib over the crown) ----
   Object.freeze({ id: "crane1-mast", mat: "steel", stage: 0, x: -1.5, z: -4.6, yBase: 0, sx: 0.42, sy: 19.24, sz: 0.42 }),
   Object.freeze({ id: "crane1-jib", mat: "steel", stage: 0, x: -2.5, z: -4.6, yBase: 18.65, sx: 8, sy: 0.15, sz: 0.4 }),
@@ -217,19 +225,22 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "podium-canopy", mat: "steel2", stage: 1, x: 2.2, z: 4.7, yBase: 1.32, sx: 4.8, sy: 0.14, sz: 1.2 }),
   Object.freeze({ id: "podium-canopy-post-w", mat: "steel", stage: 1, x: 0.05, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
   Object.freeze({ id: "podium-canopy-post-e", mat: "steel", stage: 1, x: 4.35, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
-  // Warm work lights on the plinth deck — construction-site glow present in
-  // BOTH poses at the default zoom (both poses read as an active site).
-  Object.freeze({ id: "worklight-w", mat: "warm2", stage: 0, x: -5.6, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
-  Object.freeze({ id: "worklight-c", mat: "warm", stage: 0, x: 0.4, z: 4.7, yBase: 0, sx: 0.3, sy: 0.3, sz: 0.3 }),
-  Object.freeze({ id: "worklight-e", mat: "warm2", stage: 0, x: 6.0, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
+  // Neon work lights on the plinth deck (cyan/magenta per the owner palette
+  // directive) — construction-site glow present in BOTH poses at the default
+  // zoom (both poses read as an active site).
+  Object.freeze({ id: "worklight-w", mat: "pk2", stage: 0, x: -5.6, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
+  Object.freeze({ id: "worklight-c", mat: "cyan2", stage: 0, x: 0.4, z: 4.7, yBase: 0, sx: 0.3, sy: 0.3, sz: 0.3 }),
+  Object.freeze({ id: "worklight-e", mat: "pk2", stage: 0, x: 6.0, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
 ].map(freezePart));
 
 /**
- * Amber occupied-bay strips (the reference's warm lit windows). Each face is
- * a deterministic strip the rig samples into instanced bays: `x`/`z` sit
- * 0.06 proud of the mass face, `half` is the strip's half-length along the
- * face, `y0..y1` the vertical extent. Faces avoid the neon band strips (the
- * 0.9 column pitch keeps bays clear of the 0.45-wide bands by construction).
+ * Occupied-bay strips (lit windows; cyan/magenta per the owner palette
+ * directive 2026-12-13 — amber is reserved for the transient power-on
+ * flourish). Each face is a deterministic strip the rig samples into
+ * instanced bays: `x`/`z` sit 0.06 proud of the mass face, `half` is the
+ * strip's half-length along the face, `y0..y1` the vertical extent. Faces
+ * avoid the neon band strips (the 0.9 column pitch keeps bays clear of the
+ * 0.45-wide bands by construction).
  */
 export const ARC_BAY_FACES = Object.freeze([
   Object.freeze({ id: "bays-spire-front", x: -1.5, z: 2.81, y0: 0.37, y1: 6.29, face: "+z", half: 3.0 }),

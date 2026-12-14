@@ -36,8 +36,9 @@ import {
   ARC_ARENA, ARC_ARENA_GROUND_Y, arcologyArtBounds, isCyberArcologyArch,
 } from "../arcology.js";
 
-// Bay palette (parity with the ARC_MATS warm tones).
-const BAY_WARM = "#f59e0b", BAY_WARM2 = "#fbbf24";
+// Bay palette (parity with the ARC_MATS cyan/magenta accent tones — owner
+// palette directive 2026-12-13: steady-state lights are cyan + magenta).
+const BAY_CY = "#22d3ee", BAY_PK = "#f472b6";
 /** Bay grid pitch + lit fraction (deterministic; ~150 bays across 7 faces). */
 const BAY_PITCH_X = 0.9, BAY_PITCH_Y = 1.15, BAY_LIT = 0.45;
 
@@ -98,7 +99,7 @@ export function createArcologyRig(THREE, ctx) {
       fog: false,
     }));
   }
-  // Occupied bays: unlit, instance-coloured (the warm amber windows).
+  // Occupied bays: unlit, instance-coloured (the cyan/magenta lit windows).
   const matBay = mat(new THREE.MeshBasicMaterial({ fog: false }));
 
   // ---- State -------------------------------------------------------------
@@ -161,7 +162,7 @@ export function createArcologyRig(THREE, ctx) {
           dummy.scale.set(0.34, 0.5, 0.08);
           dummy.updateMatrix();
           P.bays.setMatrixAt(n, dummy.matrix);
-          P.bays.setColorAt(n, tmpColor.set(bayRankOf(seed, i) < 0.3 ? BAY_WARM2 : BAY_WARM));
+          P.bays.setColorAt(n, tmpColor.set(bayRankOf(seed, i) < 0.3 ? BAY_PK : BAY_CY));
           n++;
         }
       }
