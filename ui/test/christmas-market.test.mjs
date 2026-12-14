@@ -161,7 +161,9 @@ test("the village draws exactly three named instanced batches", () => {
 test("instance count stays in the flagship band", () => {
   const { batches } = buildVillage();
   const total = batches.reduce((n, b) => n + b.count, 0);
-  assert.ok(total >= 2600 && total <= 3600, `instance total ${total} outside 2600..3600`);
+  // Widened with the countryside pass: the valley, the range and the far snow
+  // plain are all instanced, so the whole expanded world is still three draws.
+  assert.ok(total >= 5000 && total <= 6400, `instance total ${total} outside 5000..6400`);
   assert.equal(total, christmasMarket.instances);
   const [structure, glow, ice] = batches.map((b) => b.count);
   assert.ok(glow >= 150, `expected a lit village, got ${glow}`);
@@ -216,17 +218,22 @@ test("the glow batch is warm hearth light only — zero cyan/magenta bleed", () 
 test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(XMAS_ART));
   assert.deepEqual(XMAS_ART.props, [
-    "barrel", "bench", "carriage", "chalet", "cottage", "crateStack", "drift",
-    "fence", "fir", "firFar", "firGreat", "giftGold", "giftGreen", "giftRed",
-    "gingerGold", "gingerGreen", "gingerHolly", "gingerRed", "gingerSanta",
-    "houseTall", "lantern", "locomotive", "mountain", "skateGreen", "skateRed",
-    "sleeper", "snowman", "stall", "station", "tender",
+    "barrel", "bench", "carriage", "chalet", "cottage", "crateStack", "croft",
+    "drift", "fence", "fir", "firFar", "firGreat", "footprints", "footprints2",
+    "giftGold", "giftGreen", "giftRed", "gingerGold", "gingerGreen", "gingerHolly",
+    "gingerRed", "gingerSanta", "houseTall", "lantern", "locomotive", "mountain",
+    "pathTile", "portal", "skateGreen", "skateRed", "sleeper", "snowman",
+    "stall", "station", "tender", "workshop",
   ]);
   assert.equal(XMAS_ART.ground, 0, "village sits on the playfield surface");
   assert.equal(XMAS_ART.pond.x, -4.6);
   assert.equal(XMAS_ART.pond.z, 12.8);
   assert.equal(XMAS_ART.track.v.x, 16.6);
   assert.equal(XMAS_ART.track.h.z, 9.6);
+  // The running line is a through line, not a stub: it must span the world so
+  // M2 can drive the train past the village rather than out of a dead end.
+  assert.ok(XMAS_ART.track.v.z1 - XMAS_ART.track.v.z0 >= 180,
+    "running line spans the visible world");
 });
 
 test("art contract exports the station berth M2's train rig needs", () => {
@@ -246,7 +253,6 @@ test("art contract exports the station berth M2's train rig needs", () => {
 test("every authored prop is actually placed", () => {
   const placed = new Set(Object.keys(XMAS_ART.counts));
   for (const prop of XMAS_ART.props) {
-    if (prop === "drift") continue;   // reserved kit prop, unused in M1
     assert.ok(placed.has(prop), `${prop} is authored but never placed`);
   }
   assert.equal(XMAS_ART.counts.chalet, 4);
@@ -254,6 +260,10 @@ test("every authored prop is actually placed", () => {
   assert.equal(XMAS_ART.counts.lantern, 6);
   assert.equal(XMAS_ART.counts.snowman, 1);
   assert.equal(XMAS_ART.counts.station, 1);
+  assert.equal(XMAS_ART.counts.workshop, 1, "one workshop, not a second one somewhere else");
+  assert.ok(XMAS_ART.counts.croft >= 4, "outlying crofts populate the valley");
+  assert.ok(XMAS_ART.counts.footprints + XMAS_ART.counts.footprints2 > 40,
+    "the snow is walked, not pristine");
 });
 
 // ---- Placement bounds -------------------------------------------------
@@ -278,6 +288,40 @@ test("everything stays inside the snow apron reach", () => {
       assert.ok(r <= reach, `instance at r=${r.toFixed(1)} escapes the apron (reach ${reach})`);
     }
   }
+});
+
+// ---- Negative space ---------------------------------------------------
+// Owner directive (Dusk, #250 review): the frame must not be mostly empty.
+// These three pin exactly the regions that were circled in red — bare sky at
+// the horizon, void past the slab edge, and unwalked foreground — so no
+// later pass can quietly leave them empty again.
+
+test("the mountain range fills the horizon — no bare sky between peaks", () => {
+  assert.deepEqual(XMAS_ART.horizon.high, [],
+    `bare sky at azimuths: ${XMAS_ART.horizon.high.join(", ")}`);
+  assert.deepEqual(XMAS_ART.horizon.foothills, [],
+    `bare sky between foothills at azimuths: ${XMAS_ART.horizon.foothills.join(", ")}`);
+});
+
+test("the snow plain reaches past the visible world so no slab edge shows", () => {
+  // Measured against the camera: max zoom-out at the default elevation sees
+  // ground out to r~103, and at low elevation ground runs to the far clip.
+  assert.ok(XMAS_ART.worldReach >= 103,
+    `plain reaches ${XMAS_ART.worldReach}, camera sees to ~103 at max zoom-out`);
+});
+
+test("the valley band is populated, not open snow", () => {
+  const { batches } = buildVillage();
+  let country = 0;
+  for (const b of batches) {
+    for (const m of b._instances) {
+      if (!m) continue;
+      const r = Math.hypot(m.p.x, m.p.z);
+      if (r >= XMAS_ART.country.inner && r <= XMAS_ART.country.outer) country++;
+    }
+  }
+  assert.ok(country >= 600,
+    `only ${country} instances in the valley band r${XMAS_ART.country.inner}..${XMAS_ART.country.outer}`);
 });
 
 // ---- Anchors ----------------------------------------------------------

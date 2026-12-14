@@ -523,6 +523,90 @@ PROPS.barrel = [
   B(0, G + 0.86, 0, 0.56, 0.1, 0.56, SNOW),
 ];
 
+// ---- Countryside fill --------------------------------------------------
+// Packed-snow path tile and a footprint scatter. These are what make the
+// open snow read as "people walk here" instead of an empty white floor.
+PROPS.pathTile = [
+  B(0, G - 0.02, 0, 1.7, 0.1, 1.3, "#dbe4ee"),
+  B(0, G + 0.06, 0, 1.5, 0.06, 1.1, "#c9d6e2"),
+];
+
+function footprints(seed) {
+  const out = [];
+  for (let i = 0; i < 6; i++) {
+    const h = hash2(seed * 31 + i, i * 17 + 5);
+    const x = ((h >>> 3) % 100) / 100 * 2.6 - 1.3;
+    const z = i * 0.62 - 1.6 + (((h >>> 9) % 20) - 10) * 0.02;
+    const side = i % 2 === 0 ? -0.22 : 0.22;
+    out.push(B(x + side, G + 0.02, z, 0.26, 0.06, 0.42, "#b9c8d8"));
+  }
+  return out;
+}
+PROPS.footprints = footprints(1);
+PROPS.footprints2 = footprints(7);
+
+// Santa's workshop: a long timber hall with a steep snow roof, a lit window
+// band, a chimney, and a loading gable. Sits out in the countryside as a
+// landmark, not in the square. Front (door + sign) faces +z.
+PROPS.workshop = [
+  B(0, G - 0.1, 0, 13.5, 0.7, 9.5, STONE_D),                    // foundation
+  B(0, G + 0.6, 0, 12.8, 3.6, 8.8, TIMBER_D),                   // hall body
+  B(0, G + 1.5, 0, 13.2, 1.5, 8.4, TIMBER),                      // banding
+  ...[-5.9, 5.9].flatMap((x) =>
+    [-1.6, 0, 1.6].map((z) => B(x, G + 1.4, z, 0.4, 3.8, 0.4, TIMBER_L))),
+  B(0, G + 4.3, 0, 13.8, 0.28, 9.4, TIMBER_L),                   // eave
+  B(0, G + 4.55, 0, 14.4, 0.9, 9.8, TIMBER_D),                   // roof low tier
+  B(0, G + 5.4, 0, 13.4, 0.2, 9.0, SNOW),
+  B(0, G + 5.6, 0, 11.0, 0.9, 7.4, TIMBER_D),                    // roof mid tier
+  B(0, G + 6.45, 0, 10.2, 0.2, 6.8, SNOW),
+  B(0, G + 6.65, 0, 7.0, 0.85, 4.8, TIMBER_D),                   // roof crest
+  B(0, G + 7.45, 0, 6.4, 0.2, 4.4, SNOW),
+  B(-4.2, G + 5.2, -1.4, 1.1, 3.4, 1.1, STONE),                  // chimney
+  B(-4.2, G + 8.55, -1.4, 1.35, 0.2, 1.35, SNOW),
+  // lit window band along the front
+  ...[-4.8, -2.4, 2.4, 4.8].flatMap((x) => [
+    B(x, G + 2.5, 4.45, 1.5, 1.5, 0.16, TIMBER),
+    B(x, G + 2.55, 4.55, 1.2, 1.2, 0.12, AMBER, "g"),
+    B(x, G + 3.35, 4.5, 1.6, 0.16, 0.3, SNOW),
+  ]),
+  // loading door + sign gable
+  B(0, G + 0.9, 4.4, 3.0, 2.4, 0.2, CRIMSON),
+  B(0, G + 2.2, 4.55, 3.2, 0.18, 0.3, SNOW),
+  B(0, G + 3.7, 4.6, 4.2, 0.7, 0.22, TIMBER_L),
+  B(0, G + 3.7, 4.72, 3.6, 0.44, 0.1, GOLD, "g"),
+  B(-1.9, G + 4.4, 4.5, 0.22, 0.9, 0.22, TIMBER_D),
+  B(1.9, G + 4.4, 4.5, 0.22, 0.9, 0.22, TIMBER_D),
+  // side windows
+  ...[-2.6, 0, 2.6].flatMap((z) => [
+    B(-6.45, G + 2.5, z, 0.16, 1.4, 1.3, TIMBER),
+    B(-6.55, G + 2.55, z, 0.12, 1.1, 1.05, AMBER, "g"),
+    B(6.45, G + 2.5, z, 0.16, 1.4, 1.3, TIMBER),
+    B(6.55, G + 2.55, z, 0.12, 1.1, 1.05, AMBER, "g"),
+  ]),
+];
+
+// A small croft: cottage plus its own yard, for the outlying farms.
+PROPS.croft = [
+  ...PROPS.cottage,
+  B(2.6, G + 0.5, 2.4, 1.6, 1.0, 1.6, TIMBER_D),                 // shed
+  B(2.6, G + 1.15, 2.4, 1.9, 0.2, 1.9, SNOW),
+  B(-2.8, G + 0.3, 2.6, 1.2, 0.7, 1.2, TIMBER),
+];
+
+// Tunnel portal the running line passes through. Placed unrotated on the
+// line: the piers sit either side of the track and the arch spans it.
+PROPS.portal = [
+  B(-2.1, G + 1.7, 0, 1.5, 3.8, 2.8, STONE),
+  B(2.1, G + 1.7, 0, 1.5, 3.8, 2.8, STONE),
+  B(-2.1, G + 3.7, 0, 1.7, 0.3, 3.0, SNOW),
+  B(2.1, G + 3.7, 0, 1.7, 0.3, 3.0, SNOW),
+  B(0, G + 4.1, 0, 5.8, 1.2, 3.0, STONE_D),
+  B(0, G + 4.85, 0, 6.2, 0.3, 3.4, SNOW),
+  B(0, G + 4.4, 1.5, 2.4, 0.8, 0.3, TIMBER_L),
+  B(0, G + 4.4, 1.68, 1.9, 0.5, 0.12, GOLD, "g"),
+];
+
+
 // ---- Placement plan ----------------------------------------------------
 // [prop, x, z, rotation(deg), scale]. North is -z. This single table is the
 // composition: chalets and the great fir across the north, stalls down the
@@ -666,25 +750,106 @@ const TRAIN = [
   ["carriage", 16.6, -7.0, 0, 1.0],
 ];
 
-// Far-distance snowy peaks behind the north ridge, giving the diorama depth
-// instead of open sky.
+// ---- The mountain range ------------------------------------------------
+// Owner directive (Dusk, #250 review): the peaks are not a decoration parked
+// at the village radius — they are the FILL for the negative space behind the
+// village. So this is a closed ring of overlapping peaks at two depths, with
+// no gaps left for bare sky to show through between them.
 //
-// Height is capped by the camera, not the apron. The default pose looks down at
-// ~41deg with a 45deg vertical FOV, so the top of frame sits only ~3.8 world
-// units above ground ~34 units out; anything taller exits the top edge. At the
-// minimum elevation (0.32) the ceiling opens to ~10 units. Peaks are therefore
-// scaled so the snow cap tops out at ~9 units: tall enough to read as a range
-// when the player drops the camera, short enough to never vanish above frame.
-/** @type {XmasPlacement[]} */
-const PEAKS = [
-  ["mountain", -12.0, -20.5, 12, 0.95],
-  ["mountain", 0.5, -22.5, -8, 1.0],
-  ["mountain", 12.0, -20.5, 14, 0.95],
-  ["mountain", -24.5, -12.0, 35, 0.8],
-  ["mountain", 24.5, -12.5, -35, 0.8],
-  ["mountain", -23.0, -3.5, 72, 0.85],
-  ["mountain", 23.5, -4.0, -72, 0.85],
+// Sizing is camera-driven, not apron-driven. Measured frame ceilings (max
+// world y still inside the frame) at the poses a reviewer actually uses:
+//   el 25deg / dist 40 -> ~16 units across H 30..110
+//   el 18deg / dist 60 -> ~22 units at H 30, ~28 at H 110
+//   el 41deg / dist 60 -> ~24 units at H 60, ~18 at H 80
+// The `mountain` template tips out at 10.3 units at s=1, so the high band is
+// scaled to top at ~27-34 units: tall enough that at every zoomed-out pose it
+// reaches or overshoots the top of frame — which is what kills the empty band —
+// instead of sitting below it with dead sky above.
+//
+// Angular spacing is set from the base width so consecutive peaks overlap:
+// arc = r * dtheta must stay under 7.0 * scale (the template's base width).
+/** @type {{r:number,n:number,sMin:number,sMax:number,northBoost:number,jit:number}[]} */
+const RANGE_BANDS = [
+  // near ridge: low forested foothills, gives the backdrop a first layer
+  { r: 56, n: 64, sMin: 1.25, sMax: 1.75, northBoost: 0.30, jit: 3 },
+  // high alpine wall: the far range behind everything
+  { r: 86, n: 56, sMin: 2.10, sMax: 2.75, northBoost: 0.55, jit: 3 },
 ];
+
+// Deterministic bearing wobble, kept deliberately tiny. An earlier value of
+// 0.0016 swung each peak by up to +/-4.6deg against a ~8deg spacing, which
+// opened bare-sky holes between neighbours — exactly the defect the horizon
+// contract exists to catch.
+const RANGE_WOBBLE = 0.00016;
+
+/**
+ * Every peak that survives the pass carve, carrying the bearing and radius the
+ * horizon-coverage contract is measured from, so the placement and the
+ * coverage assertion can never drift apart.
+ * @returns {{band:number,a:number,rr:number,s:number,x:number,z:number,rot:number}[]}
+ */
+function rangeRecords() {
+  /** @type {{band:number,a:number,rr:number,s:number,x:number,z:number,rot:number}[]} */
+  const out = [];
+  RANGE_BANDS.forEach((band, bi) => {
+    for (let i = 0; i < band.n; i++) {
+      // Angle measured clockwise from north (-z), with a small deterministic
+      // wobble so the ring does not read as a gear.
+      const a = (i / band.n) * Math.PI * 2 + ((hash2(i, band.r) % 100) - 50) * RANGE_WOBBLE;
+      const h = hash2(i * 7 + 11, band.r * 3);
+      // North is the alpine backdrop; the flanks and the south step down so
+      // the tall mass sits behind the village, not in front of it.
+      const northness = Math.max(0, Math.cos(a));
+      const s = band.sMin + (((h >>> 5) % 100) / 100) * (band.sMax - band.sMin)
+        + northness * band.northBoost;
+      const rr = band.r + ((h >>> 9) % (band.jit * 2 + 1)) - band.jit;
+      const x = Math.sin(a) * rr, z = -Math.cos(a) * rr;
+      // Carve the railway pass: the running line threads the range here rather
+      // than colliding with it, so the gap reads as a valley, not a hole.
+      if (Math.abs(x - TRACK.v.x) < TRACK.pass) continue;
+      out.push({ band: bi, a, rr, s, x, z, rot: (h >>> 13) % 360 });
+    }
+  });
+  return out;
+}
+
+/** @returns {XmasPlacement[]} */
+function rangePlacements() {
+  return rangeRecords().map((p) => ["mountain", p.x, p.z, p.rot, p.s]);
+}
+
+const MOUNTAIN_BASE_HALF = 3.5;   // half of the mountain template's 7.0 base
+
+/**
+ * Azimuth buckets (2.5deg each) where a band leaves bare sky showing, minus
+ * the buckets the railway pass deliberately opens. The owner directive is
+ * that the range fills the horizon as a wall rather than standing as separate
+ * blocks with air between them, so this is asserted, not eyeballed.
+ * @param {number} bandIndex
+ * @returns {number[]} uncovered azimuths in degrees
+ */
+function horizonGaps(bandIndex) {
+  const BUCKETS = 144;
+  const cov = new Array(BUCKETS).fill(false);
+  for (const p of rangeRecords()) {
+    if (p.band !== bandIndex) continue;
+    const half = Math.asin(Math.min(1, (MOUNTAIN_BASE_HALF * p.s) / p.rr));
+    for (let b = 0; b < BUCKETS; b++) {
+      const ang = (b / BUCKETS) * Math.PI * 2;
+      let d = Math.abs(ang - p.a) % (Math.PI * 2);
+      if (d > Math.PI) d = Math.PI * 2 - d;
+      if (d <= half) cov[b] = true;
+    }
+  }
+  const band = RANGE_BANDS[bandIndex];
+  const gaps = [];
+  for (let b = 0; b < BUCKETS; b++) {
+    const ang = (b / BUCKETS) * Math.PI * 2;
+    if (Math.abs(band.r * Math.sin(ang) - TRACK.v.x) < TRACK.pass + 1) continue;
+    if (!cov[b]) gaps.push(Math.round(b * 2.5));
+  }
+  return gaps;
+}
 
 // The crowd: gingerbread folk walking the plaza edge. They are laid on the
 // four walks that ring the playfield (never on the board itself) and are
@@ -749,7 +914,28 @@ function crowdPlacements() {
 const BOARD_X = 10.5, BOARD_Z = 7.5;   // playfield half-extents (22x16 cells)
 const APRON_STEP = 5, APRON_REACH = 30;
 
-// Snow apron: chunky slabs out to the fog line, skipping the board itself.
+// How far the ground has to reach. Measured against the real camera
+// (renderer.js: PerspectiveCamera(45, 22/16, 0.1, 220), pose at
+// target + (sin az cos el, sin el, cos az cos el) * dist * 1.0545):
+//   default pose (el 41deg, dist 23) -> visible ground radius ~39
+//   max zoom-out at default el       -> visible ground radius ~103
+//   low elevation (el 18.3deg)      -> ground runs to the far clip
+// Stopping the snow at r=30 is exactly what left the void beyond the slab
+// edge, so the plain is carried out to WORLD_REACH in coarse LOD bands.
+const WORLD_REACH = 112;
+const FAR_BANDS = [
+  { from: 30, to: 62, step: 12, size: 12.7, h: 1.0 },
+  { from: 62, to: 112, step: 24, size: 24.8, h: 0.8 },
+];
+
+// Deterministic per-cell hash: same world, same numbers, every run.
+function hash2(x, z) {
+  return ((x * 73856093) ^ (z * 19349663)) >>> 0;
+}
+
+// Snow apron: chunky slabs near the village, then coarse LOD bands out to the
+// fog line, skipping the playfield itself. The tint alternates by hash so the
+// plain reads as wind-swept snow rather than one uniform sheet.
 function apronBoxes() {
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
@@ -757,6 +943,18 @@ function apronBoxes() {
       if (Math.abs(x) <= BOARD_X && Math.abs(z) <= BOARD_Z) continue;
       if (Math.hypot(x, z) > APRON_REACH) continue;
       out.push(B(x, G - 1.2, z, 5.6, 1.2, 5.6, SNOW_D));
+    }
+  }
+  for (const band of FAR_BANDS) {
+    const lim = Math.ceil(band.to / band.step) * band.step;
+    for (let x = -lim; x <= lim; x += band.step) {
+      for (let z = -lim; z <= lim; z += band.step) {
+        const r = Math.hypot(x, z);
+        if (r < band.from || r > band.to) continue;
+        const h = hash2(x, z);
+        const c = h % 5 === 0 ? SNOW : (h % 3 === 0 ? "#dfe8f1" : SNOW_D);
+        out.push(B(x, G - band.h, z, band.size, band.h, band.size, c));
+      }
     }
   }
   return out;
@@ -777,11 +975,15 @@ function bermBoxes() {
   ];
 }
 
-// Steam-train track bed: an L from the far north down the east edge, then west
-// to a buffer stop beside the station.
+// Steam-train running line. This is a THROUGH line, not a stub: it carries the
+// full depth of the visible world so M2 can drive the train past the village
+// as the one object that moves as time passes, and it threads the mountain
+// ring through a carved pass instead of dying at a buffer stop. The short arm
+// into the station is the berth; the long arm is the line.
 const TRACK = {
-  v: { x: 16.6, z0: -15.2, z1: 9.6 },
+  v: { x: 16.6, z0: -96, z1: 96 },
   h: { z: 9.6, x0: 12.6, x1: 16.6 },
+  pass: 10,                       // half-width of the gap carved through the range
 };
 
 function trackBoxes() {
@@ -833,13 +1035,38 @@ const RIDGE = [
 // village without re-reading the tables.
 
 /** @returns {XmasPlacement[]} */
+function pathPlacements() {
+  return [
+    ...pathRun(-13.0, -11.6, -29.5, -22.0, 2.2),   // square -> workshop front
+    ...pathRun(-11.0, 11.8, -35.0, 30.0, 2.2),     // south bank -> south croft
+    ...pathRun(11.0, 12.2, 15.4, 16.4, 2.2),       // station approach
+    ...pathRun(12.0, -11.0, 33.0, -34.0, 2.2),     // east side -> north-east croft
+  ];
+}
+
+// Where the running line goes under the foothill ridge: one portal each side.
+/** @returns {XmasPlacement[]} */
+function portalPlacements() {
+  const out = [];
+  const band = RANGE_BANDS[0];
+  const half = Math.sqrt(Math.max(band.r * band.r - TRACK.v.x * TRACK.v.x, 0));
+  for (const sign of [-1, 1]) out.push(["portal", TRACK.v.x, sign * half, 0, 1.15]);
+  return out;
+}
+
+/** @returns {XmasPlacement[]} */
 function allPlacements() {
   return PLAN.concat(
     FILL,
     TRAIN,
-    PEAKS,
+    rangePlacements(),
     crowdPlacements(),
     grovePlacements(),
+    countryPlacements(),
+    /** @type {XmasPlacement[]} */ (CROFT_TABLE),
+    workshopYard(),
+    pathPlacements(),
+    portalPlacements(),
     sleeperPlacements(),
     RIDGE.map(([x, z, s]) => /** @type {XmasPlacement} */(["firFar", x, z, 0, s])),
   );
@@ -867,6 +1094,116 @@ function grovePlacements() {
       // swallowed the square instead of framing it.
       const s = 0.85 + ((h >>> 7) % 100) / 140;
       out.push(["fir", x + ((h >>> 3) % 7) * 0.2 - 0.6, z + ((h >>> 11) % 7) * 0.2 - 0.6, 0, s]);
+    }
+  }
+  return out;
+}
+
+// ---- The countryside between the village and the range -----------------
+// Owner directive: the ring outside the village is not empty apron, it is
+// settled valley. Sparse conifer stands, drifts, outlying crofts and the
+// workshop fill r 23..53 so a zoomed-out frame reads as countryside rather
+// than a white floor with a village dropped on it.
+const COUNTRY = { inner: 23, outer: 53 };
+const WORKSHOP = { x: -31, z: -27, deg: 22, s: 1.0 };
+
+/** @returns {XmasPlacement[]} */
+function countryPlacements() {
+  /** @type {XmasPlacement[]} */
+  const out = [];
+  for (let x = -52; x <= 52; x += 4) {
+    for (let z = -52; z <= 52; z += 4) {
+      const r = Math.hypot(x, z);
+      if (r < COUNTRY.inner || r > COUNTRY.outer) continue;
+      // The railway corridor through the valley stays clear.
+      if (Math.abs(x - TRACK.v.x) < 8) continue;
+      const h = hash2(x * 5 + 3, z * 9 + 7);
+      if (h % 100 < 56) continue;                       // sparse, not a plantation
+      const px = x + ((h >>> 3) % 9) * 0.3 - 1.2;
+      const pz = z + ((h >>> 7) % 9) * 0.3 - 1.2;
+      // Keep the workshop and its yard to itself.
+      if (Math.abs(px - WORKSHOP.x) < 15 && Math.abs(pz - WORKSHOP.z) < 13) continue;
+      const pick = (h >>> 11) % 10;
+      if (pick < 5) {
+        out.push(["firFar", px, pz, 0, 1.6 + ((h >>> 15) % 100) / 45]);
+      } else if (pick < 7) {
+        out.push(["fir", px, pz, 0, 1.4 + ((h >>> 17) % 100) / 60]);
+      } else if (pick < 9) {
+        out.push(["drift", px, pz, (h >>> 19) % 180, 1.2 + ((h >>> 21) % 100) / 60]);
+      } else {
+        out.push(["footprints", px, pz, (h >>> 23) % 360, 1]);
+      }
+    }
+  }
+  return out;
+}
+
+// Outlying holdings, composed by hand rather than scattered: each one reads
+// as a farm that chose that patch of ground.
+const CROFT_TABLE = [
+  ["croft", -44, 6, 14, 1.0],
+  ["croft", -36, 32, -22, 1.0],
+  ["croft", 34, -36, 196, 1.0],
+  ["croft", 40, 24, -142, 1.0],
+  ["croft", -8, -44, 6, 1.0],
+  ["houseTall", -24, -40, 12, 1.05],
+  ["houseTall", 22, 42, 180, 1.0],
+  ["cottage", 46, -8, -96, 1.0],
+  ["cottage", -48, -12, 92, 1.0],
+];
+
+// Workshop yard: freight, a fence line and the folk who work there.
+function workshopYard() {
+  /** @type {XmasPlacement[]} */
+  const out = [["workshop", WORKSHOP.x, WORKSHOP.z, WORKSHOP.deg, WORKSHOP.s]];
+  const ry = WORKSHOP.deg * Math.PI / 180;
+  const fwd = [Math.sin(ry), Math.cos(ry)];          // +z of the hall
+  const side = [Math.cos(ry), -Math.sin(ry)];
+  const at = (f, s) => [WORKSHOP.x + fwd[0] * f + side[0] * s, WORKSHOP.z + fwd[1] * f + side[1] * s];
+  /** @type {[number, number, string, number][]} */
+  const freight = [
+    [9, -4, "crateStack", 12], [9, 0, "crateStack", -18], [9, 4, "barrel", 0],
+    [12, -2, "crateStack", 30], [12, 5, "barrel", 22], [7, 8, "crateStack", -8],
+    [14, 2, "barrel", 40], [6, -9, "crateStack", 18],
+  ];
+  for (const [f, s, kind, rot] of freight) {
+    const [x, z] = at(f, s);
+    out.push([kind, x, z, WORKSHOP.deg + rot, 1.1]);
+  }
+  for (let i = -3; i <= 3; i++) {
+    const [x, z] = at(16, i * 2.6);
+    out.push(["fence", x, z, WORKSHOP.deg, 1]);
+  }
+  // Gingerbread crew working the yard.
+  for (let i = 0; i < 7; i++) {
+    const h = hash2(i * 13 + 5, 91);
+    const [x, z] = at(7 + (h % 8), ((h >>> 4) % 14) - 7);
+    out.push([CROWD_KINDS[h % CROWD_KINDS.length], x, z, (h >>> 8) % 360, 1.05]);
+  }
+  return out;
+}
+
+// Lays a packed-snow path between two points, with footprints alongside, so
+// the countryside is visibly walked rather than merely present.
+/** @returns {XmasPlacement[]} */
+function pathRun(x0, z0, x1, z1, step) {
+  /** @type {XmasPlacement[]} */
+  const out = [];
+  const dx = x1 - x0, dz = z1 - z0;
+  const len = Math.hypot(dx, dz);
+  if (len < step) return out;
+  const n = Math.round(len / step);
+  const yaw = Math.atan2(dx, dz) * 180 / Math.PI;
+  const nx = -Math.sin(yaw * Math.PI / 180), nz = Math.cos(yaw * Math.PI / 180);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const px = x0 + dx * t, pz = z0 + dz * t;
+    out.push(["pathTile", px, pz, yaw, 1]);
+    // Footprints on both verges: the trail reads as used ground on either
+    // side of the packed path, not just a strip of tile.
+    if (i % 2 === 1) {
+      out.push(["footprints", px + nx * 1.7, pz + nz * 1.7, yaw, 1]);
+      out.push(["footprints2", px - nx * 1.7, pz - nz * 1.7, yaw + 180, 1]);
     }
   }
   return out;
@@ -922,7 +1259,15 @@ function greatFirArt() {
 
 export const XMAS_ART = Object.freeze({
   ground: G,
-  reach: APRON_REACH,
+  reach: WORLD_REACH,
+  apronReach: APRON_REACH,
+  worldReach: WORLD_REACH,
+  country: Object.freeze({ ...COUNTRY }),
+  workshop: Object.freeze({ ...WORKSHOP }),
+  horizon: Object.freeze({
+    high: Object.freeze(horizonGaps(1)),
+    foothills: Object.freeze(horizonGaps(0)),
+  }),
   pond: Object.freeze({ ...POND }),
   track: Object.freeze({ v: Object.freeze({ ...TRACK.v }), h: Object.freeze({ ...TRACK.h }) }),
   station: stationArt(),
