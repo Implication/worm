@@ -667,17 +667,23 @@ const TRAIN = [
 ];
 
 // Far-distance snowy peaks behind the north ridge, giving the diorama depth
-// instead of open sky. Kept inside the apron reach so nothing floats off the
-// slab: the tallest sit at r ~ 24 on a reach of 26.
+// instead of open sky.
+//
+// Height is capped by the camera, not the apron. The default pose looks down at
+// ~41deg with a 45deg vertical FOV, so the top of frame sits only ~3.8 world
+// units above ground ~34 units out; anything taller exits the top edge. At the
+// minimum elevation (0.32) the ceiling opens to ~10 units. Peaks are therefore
+// scaled so the snow cap tops out at ~9 units: tall enough to read as a range
+// when the player drops the camera, short enough to never vanish above frame.
 /** @type {XmasPlacement[]} */
 const PEAKS = [
-  ["mountain", -12.0, -20.5, 12, 1.5],
-  ["mountain", 0.5, -22.5, -8, 1.6],
-  ["mountain", 12.0, -20.5, 14, 1.5],
-  ["mountain", -24.5, -12.0, 35, 1.15],
-  ["mountain", 24.5, -12.5, -35, 1.15],
-  ["mountain", -23.0, -3.5, 72, 1.2],
-  ["mountain", 23.5, -4.0, -72, 1.2],
+  ["mountain", -12.0, -20.5, 12, 0.95],
+  ["mountain", 0.5, -22.5, -8, 1.0],
+  ["mountain", 12.0, -20.5, 14, 0.95],
+  ["mountain", -24.5, -12.0, 35, 0.8],
+  ["mountain", 24.5, -12.5, -35, 0.8],
+  ["mountain", -23.0, -3.5, 72, 0.85],
+  ["mountain", 23.5, -4.0, -72, 0.85],
 ];
 
 // The crowd: gingerbread folk walking the plaza edge. They are laid on the
@@ -853,8 +859,13 @@ function grovePlacements() {
       if (x > 14 && z > 8) continue;
       // A deterministic pseudo-random skip keeps the edge irregular.
       const h = ((x * 73856093) ^ (z * 19349663)) >>> 0;
-      if (h % 100 < 34) continue;
-      const s = 1.0 + ((h >>> 7) % 100) / 62;
+      if (h % 100 < 45) continue;
+      // A conifer tips out at ~3.5 units at s=1. The grove is capped at
+      // ~1.55 (≈5.4 units) so trees read as *taller than a chalet* rather
+      // than as towers: at the old ceiling of 2.6 the firs stood ~9 units,
+      // two-and-a-half times the houses, and the ring read as a wall that
+      // swallowed the square instead of framing it.
+      const s = 0.85 + ((h >>> 7) % 100) / 140;
       out.push(["fir", x + ((h >>> 3) % 7) * 0.2 - 0.6, z + ((h >>> 11) % 7) * 0.2 - 0.6, 0, s]);
     }
   }
