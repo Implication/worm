@@ -1,19 +1,29 @@
-// CYBER arcology massing contract + sandbox placement (worm#264 / epic-P leaf 1).
+// CYBER arcology landmark contract + sandbox placement (worm#264 P1 massing /
+// worm#265 P2 authored landmark, epic-P).
 //
-// "Prove monumental arcology massing at normal gameplay zoom." A MASSING
-// STUDY — one dominant stepped central spire, offset lower wings and side
-// towers, strong structural voids (a base gate void + a sky-lobby void),
-// completed versus skeletal construction sections and two tower-crane
-// silhouettes — authored as simple-material blockout geometry so the
-// SILHOUETTE reads before any detail. The owner's reference (tall asymmetric
-// neon cluster: dark navy faceted panels, long magenta/cyan inset bands, lit
-// occupied bays, narrow neon seams, projecting ledges, reflective
-// plinth) is translated into this 3D blockout language — not a texture, not a
-// pasted image. Owner palette directive (2026-12-13, PR #269): the steady-state
-// lights are CYAN + MAGENTA — the general theme of the whole space; amber is
-// reserved for a transient "powering on" flourish (a post-approval motion
-// leaf), never the steady palette. Flying vehicles are inspiration only; no
-// new subsystem.
+// "Author the approved neon arcology and unfinished crown as a full-canvas
+// background landmark." The P1 massing study (approved PR #269) grows into
+// the owner's reference: one dominant stepped central spire, offset lower
+// wings and side towers, strong structural voids (a base gate void + a
+// sky-lobby void), completed versus skeletal construction sections and two
+// tower-crane silhouettes — now extended into a DECK-AND-AERIAL FAMILY that
+// fills the whole canvas (owner direction 2026-12-14: "use the whole canvas
+// to build this out ... a nice little background piece"): a deck-level rear
+// terrace, cap-mounted framing towers (the reference's tower cluster), a thin
+// teal background spire filling the left-centre gap, and a curved cyan
+// elevated connection ending in a hovering-vehicle motif in the upper-right
+// pocket — all composed INSIDE the approved P1 slab footprint, because the
+// world's slot-lattice structure coverage makes any ground-widening pad
+// unplaceable (measured — see ARC_FOOTPRINT). The crown stays skeletal in
+// every pose (visibly under construction). Everything is authored as
+// simple-material blockout geometry
+// — not a texture, not a pasted image. Owner palette directive (2026-12-13,
+// PR #269): the steady-state lights are CYAN + MAGENTA — the general theme of
+// the whole space; amber is reserved for a transient "powering on" flourish
+// (a post-approval motion leaf), never the steady palette. The reference's
+// "narrow warm metallic seams" therefore land as BRASS — warm non-emissive
+// metal trim, not a light. Flying vehicles are inspiration only; no new
+// subsystem.
 //
 // This module is PURE (no THREE, no DOM): it owns
 //   1. ARC_PARTS / ARC_MATS / ARC_BAY_FACES — the geometry contract the rig
@@ -54,9 +64,11 @@ import { DIST, cellAt, districtOf, groundYAt } from "./sandbox.js";
  *  renderer.js: blocks (0.9 + v*0.45), glow pylons (1.5 + hh*1.3)). */
 export const ARC_PLINTH_H = 3.0;
 
-/** Presentation stages (the rig toggles the stage-1 group; both read as an
- *  active construction site — the crown top stays skeletal in BOTH poses). */
-export const ARC_STAGES = Object.freeze(["early", "near-complete"]);
+/** Presentation stages (the rig toggles the active + near-complete groups;
+ *  every pose reads as an active construction site — the crown top stays
+ *  skeletal in ALL poses). Monotone growth: each pose is a strict superset of
+ *  the previous one. */
+export const ARC_STAGES = Object.freeze(["early", "active", "near-complete"]);
 
 /**
  * Material contract — the rig owns the actual THREE materials, keyed by these
@@ -81,15 +93,27 @@ export const ARC_MATS = Object.freeze({
   cyan2: Object.freeze({ color: "#67e8f9", rough: 0.4, metal: 0.1, emissive: "#67e8f9", ei: 1.3 }),
   pk2: Object.freeze({ color: "#f472b6", rough: 0.4, metal: 0.1, emissive: "#f472b6", ei: 1.7 }),
   beacon: Object.freeze({ color: "#67e8f9", rough: 0.3, metal: 0.1, emissive: "#67e8f9", ei: 2.2 }),
+  // P2 warm metallic trim (reference: brass on every panel seam). NON-
+  // emissive by directive: warm metal reads through the scene lighting; the
+  // steady-state LIGHTS stay cyan + magenta (amber belongs to the P3
+  // power-on flourish only).
+  brass: Object.freeze({ color: "#9c7c34", rough: 0.4, metal: 0.35, emissive: "#000000", ei: 0 }),
+  // P2 background spire: structural teal (non-emissive — the cyan2 needle +
+  // band carry the glow; the mass reads through scene lighting like every
+  // other structural mat).
+  teal: Object.freeze({ color: "#2dd4bf", rough: 0.5, metal: 0.25, emissive: "#000000", ei: 0 }),
 });
 
 /**
- * One authored massing part (the ARC_PARTS contract). `rz` is an optional
- * Euler-z rotation (radians) used by the braced skeletal members.
+ * One authored massing part (the ARC_PARTS contract). `rz`/`ry` are optional
+ * Euler rotations (radians) — `rz` braces the skeletal members, `ry` facets
+ * the corner panels. Rotated parts stay inside their unrotated bounds
+ * envelope by construction (art bounds derive from the unrotated extents).
  * @typedef {object} ArcPart
  * @property {string} id unique part id
  * @property {string} mat key into ARC_MATS
- * @property {number} stage 0 = present in both poses, 1 = near-complete addition
+ * @property {number} stage 0 = every pose, 1 = active + near-complete,
+ *   2 = near-complete only (monotone growth along ARC_STAGES)
  * @property {number} x art-local plan position
  * @property {number} z art-local plan position
  * @property {number} yBase the part's BOTTOM face (centre = yBase + sy/2)
@@ -103,12 +127,15 @@ export const ARC_MATS = Object.freeze({
 const freezePart = (p) => Object.freeze(p);
 
 /**
- * The massing geometry contract — 72 authored blockout parts.
- * Conventions: `x`/`z` are art-local plan positions, `yBase` is the part's
- * BOTTOM face (centre = yBase + sy/2), `sx/sy/sz` are FULL extents, optional
- * `rx/ry/rz` are Euler rotations (radians). `stage: 0` parts exist in BOTH
- * poses; `stage: 1` parts are the near-complete additions (cladding that the
- * early pose has not yet reached). `mat` names an ARC_MATS key.
+ * The massing geometry contract — 118 authored blockout parts (the approved
+ * P1 massing, 78, plus the P2 deck-and-aerial family, 40). Conventions: `x`/`z` are
+ * art-local plan positions, `yBase` is the part's BOTTOM face (centre =
+ * yBase + sy/2), `sx/sy/sz` are FULL extents, optional `rx/ry/rz` are Euler
+ * rotations (radians). `stage: 0` parts exist in EVERY pose; `stage: 1`
+ * parts are the active-site additions (framing towers, deck staging, the
+ * upper cladding the early pose has not yet reached); `stage: 2` parts are
+ * the near-complete additions (background spire, elevated connection,
+ * vehicle motif, entrance canopy, crown shell). `mat` names an ARC_MATS key.
  *
  * Massing read (normal gameplay zoom): a ~21.4-unit (art-local) stepped
  * spire — world top ≈ 23.9, ~1.7x the tallest ordinary CYBER roofline
@@ -161,7 +188,7 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "spire-crown-col-3", mat: "steel", stage: 0, x: -2.65, z: 0.65, yBase: 18.87, sx: 0.24, sy: 2.07, sz: 0.24 }),
   Object.freeze({ id: "spire-crown-col-4", mat: "steel", stage: 0, x: -0.35, z: 0.65, yBase: 18.87, sx: 0.24, sy: 2.07, sz: 0.24 }),
   Object.freeze({ id: "spire-crown-plate", mat: "steel2", stage: 0, x: -1.5, z: -0.5, yBase: 19.91, sx: 2.8, sy: 0.05, sz: 2.8 }),
-  Object.freeze({ id: "spire-crown-shell", mat: "navy", stage: 1, x: -1.5, z: -0.5, yBase: 18.87, sx: 2.7, sy: 1.33, sz: 2.7 }),
+  Object.freeze({ id: "spire-crown-shell", mat: "navy", stage: 2, x: -1.5, z: -0.5, yBase: 18.87, sx: 2.7, sy: 1.33, sz: 2.7 }),
   Object.freeze({ id: "spire-crown-stub-1", mat: "steel2", stage: 0, x: -2.3, z: -1.2, yBase: 20.94, sx: 0.12, sy: 0.19, sz: 0.12 }),
   Object.freeze({ id: "spire-crown-stub-2", mat: "steel2", stage: 0, x: -0.7, z: -1.2, yBase: 20.94, sx: 0.12, sy: 0.26, sz: 0.12 }),
   Object.freeze({ id: "spire-crown-stub-3", mat: "steel2", stage: 0, x: -2.3, z: 0.2, yBase: 20.94, sx: 0.12, sy: 0.2, sz: 0.12 }),
@@ -222,15 +249,102 @@ export const ARC_PARTS = Object.freeze([
   // extremes — see the PR evidence matrix.
   // Near-complete entrance canopy off wing-a's front face (the staged
   // difference visible at the default zoom; posts land on the plinth deck).
-  Object.freeze({ id: "podium-canopy", mat: "steel2", stage: 1, x: 2.2, z: 4.7, yBase: 1.32, sx: 4.8, sy: 0.14, sz: 1.2 }),
-  Object.freeze({ id: "podium-canopy-post-w", mat: "steel", stage: 1, x: 0.05, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
-  Object.freeze({ id: "podium-canopy-post-e", mat: "steel", stage: 1, x: 4.35, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
+  Object.freeze({ id: "podium-canopy", mat: "steel2", stage: 2, x: 2.2, z: 4.7, yBase: 1.32, sx: 4.8, sy: 0.14, sz: 1.2 }),
+  Object.freeze({ id: "podium-canopy-post-w", mat: "steel", stage: 2, x: 0.05, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
+  Object.freeze({ id: "podium-canopy-post-e", mat: "steel", stage: 2, x: 4.35, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
   // Neon work lights on the plinth deck (cyan/magenta per the owner palette
   // directive) — construction-site glow present in BOTH poses at the default
   // zoom (both poses read as an active site).
   Object.freeze({ id: "worklight-w", mat: "pk2", stage: 0, x: -5.6, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
   Object.freeze({ id: "worklight-c", mat: "cyan2", stage: 0, x: 0.4, z: 4.7, yBase: 0, sx: 0.3, sy: 0.3, sz: 0.3 }),
   Object.freeze({ id: "worklight-e", mat: "pk2", stage: 0, x: 6.0, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
+
+  // ---- P2 deck-and-aerial family (worm#265): the owner's direction
+  // (2026-12-14: "use the whole canvas to build this out ... a nice little
+  // background piece") is realised INSIDE the approved P1 slab footprint.
+  // Measured feasibility (PR evidence table): the CYBER world's 4-cell slot
+  // lattice (42% structure occupancy) admits a fully structure-free 15x11
+  // window for every test seed, but no 17x13+ window exists anywhere in the
+  // R 28..56 placement band for most seeds — ground-widening pads would let
+  // a rendered 2.6-14u tower pierce a pad edge, which the hard gate exists
+  // to prevent. The full-canvas read therefore comes from composition inside
+  // the approved silhouette: rear terrace, cap-mounted framing towers, teal
+  // background spire, elevated connection + vehicle motif, brass trim,
+  // facet panels. The approved P1 slab already overlaps far14/15/16 +
+  // lowry7/11 (documented dark-background-skyline condition, hidden inside
+  // the opaque plinth) — the family adds NO new ground intersections.
+  // ---- P2 rear terrace (stage 0): a deck-level step in the free rear strip
+  // (behind the spire base, in front of the plinth seam) — crane1's mast base
+  // lands inside it (the crane stands on its own platform).
+  Object.freeze({ id: "terrace-rear", mat: "navy2", stage: 0, x: 0, z: -4.9, yBase: 0, sx: 11, sy: 0.35, sz: 0.8 }),
+  Object.freeze({ id: "brass-trim-terrace", mat: "brass", stage: 0, x: 0, z: -4.53, yBase: 0.05, sx: 10.8, sy: 0.25, sz: 0.1 }),
+  // Narrow warm metallic seams (reference: brass trim on every panel seam) —
+  // NON-emissive brass per the owner palette directive (steady lights stay
+  // cyan + magenta; amber belongs to the P3 power-on flourish only).
+  Object.freeze({ id: "brass-trim-stepf", mat: "brass", stage: 0, x: 0, z: 5.3, yBase: 0.5, sx: 13.4, sy: 0.06, sz: 0.12 }),
+  Object.freeze({ id: "brass-trim-stepl", mat: "brass", stage: 0, x: -5.9, z: 0, yBase: 0.5, sx: 0.12, sy: 0.06, sz: 9.4 }),
+  // ---- P2 cap-mounted framing towers (active): the reference's tower
+  // cluster — a second storey on the west mass's cap and on the east tower's
+  // top plate (clear of the columns and the antenna by construction), each
+  // with a cap + cyan tip light; pinstripe bays tier in with the pose. Both
+  // stay well below the spire's crown (the dominant silhouette).
+  Object.freeze({ id: "frame-tower-w", mat: "darker", stage: 1, x: -5, z: 2.6, yBase: 8.66, sx: 1.6, sy: 4.2, sz: 1.6 }),
+  Object.freeze({ id: "frame-cap-w", mat: "steel2", stage: 1, x: -5, z: 2.6, yBase: 12.86, sx: 1.9, sy: 0.22, sz: 1.9 }),
+  Object.freeze({ id: "frame-tip-w", mat: "cyan2", stage: 1, x: -5, z: 2.6, yBase: 13.08, sx: 0.18, sy: 0.14, sz: 0.18 }),
+  Object.freeze({ id: "frame-tower-e", mat: "darker", stage: 1, x: 5.6, z: -3.2, yBase: 7.61, sx: 1.4, sy: 3.4, sz: 1.4 }),
+  Object.freeze({ id: "frame-cap-e", mat: "steel2", stage: 1, x: 5.6, z: -3.2, yBase: 11.01, sx: 1.7, sy: 0.2, sz: 1.7 }),
+  Object.freeze({ id: "frame-tip-e", mat: "cyan2", stage: 1, x: 5.6, z: -3.2, yBase: 11.21, sx: 0.18, sy: 0.14, sz: 0.18 }),
+  // ---- P2 background spire (near-complete): a thin teal step-tower behind
+  // the left-centre gap (reference: stepped art-deco spire + needle). Its
+  // base rises from behind plinth-step-w — a depth cue, not a collision.
+  Object.freeze({ id: "teal-base", mat: "teal", stage: 2, x: -5.9, z: -3.6, yBase: 0, sx: 1.3, sy: 5.2, sz: 1.3 }),
+  Object.freeze({ id: "teal-mid", mat: "teal", stage: 2, x: -5.9, z: -3.6, yBase: 5.2, sx: 0.95, sy: 3.4, sz: 0.95 }),
+  Object.freeze({ id: "teal-top", mat: "teal", stage: 2, x: -5.9, z: -3.6, yBase: 8.6, sx: 0.6, sy: 2.6, sz: 0.6 }),
+  Object.freeze({ id: "teal-needle", mat: "cyan2", stage: 2, x: -5.9, z: -3.6, yBase: 11.2, sx: 0.14, sy: 1.6, sz: 0.14 }),
+  Object.freeze({ id: "teal-band", mat: "cyan2", stage: 2, x: -5.9, z: -3.06, yBase: 5.6, sx: 0.5, sy: 2.4, sz: 0.1 }),
+  // ---- P2 construction antenna (active): mast + tip light on the east
+  // tower's top plate — the skeletal section keeps building.
+  Object.freeze({ id: "mast-e", mat: "steel", stage: 1, x: 4.6, z: -2.4, yBase: 7.61, sx: 0.16, sy: 2.6, sz: 0.16 }),
+  Object.freeze({ id: "mast-e-tip", mat: "cyan2", stage: 1, x: 4.6, z: -2.4, yBase: 10.21, sx: 0.24, sy: 0.12, sz: 0.24 }),
+  // ---- P2 elevated connection + hovering vehicle (near-complete): a curved
+  // cyan tread arc from the spire's upper setback to a hovercar fixture in
+  // the upper-right pocket (reference: gooseneck arm + vehicle). Scenery
+  // motif only — no new subsystem, no gameplay coupling.
+  Object.freeze({ id: "conn-1", mat: "cyan2", stage: 2, x: 0.9, z: 0.35, yBase: 16.0, sx: 1.6, sy: 0.12, sz: 0.5 }),
+  Object.freeze({ id: "conn-2", mat: "cyan2", stage: 2, x: 2.2, z: 0.6, yBase: 16.3, sx: 1.5, sy: 0.12, sz: 0.5 }),
+  Object.freeze({ id: "conn-3", mat: "cyan2", stage: 2, x: 3.5, z: 0.95, yBase: 16.55, sx: 1.5, sy: 0.12, sz: 0.5 }),
+  Object.freeze({ id: "conn-4", mat: "cyan2", stage: 2, x: 4.8, z: 1.4, yBase: 16.5, sx: 1.5, sy: 0.12, sz: 0.5 }),
+  Object.freeze({ id: "conn-5", mat: "cyan2", stage: 2, x: 6.0, z: 1.9, yBase: 16.15, sx: 1.4, sy: 0.12, sz: 0.5 }),
+  Object.freeze({ id: "conn-6", mat: "cyan2", stage: 2, x: 6.9, z: 2.4, yBase: 15.6, sx: 1.2, sy: 0.12, sz: 0.5 }),
+  Object.freeze({ id: "veh-hull", mat: "darker", stage: 2, x: 6.6, z: 2.85, yBase: 14.5, sx: 1.4, sy: 0.42, sz: 0.8 }),
+  Object.freeze({ id: "veh-canopy", mat: "pk", stage: 2, x: 6.75, z: 2.85, yBase: 14.92, sx: 0.75, sy: 0.3, sz: 0.6 }),
+  Object.freeze({ id: "veh-light-w", mat: "cyan2", stage: 2, x: 7.33, z: 2.63, yBase: 14.6, sx: 0.08, sy: 0.12, sz: 0.12 }),
+  Object.freeze({ id: "veh-light-e", mat: "cyan2", stage: 2, x: 7.33, z: 3.07, yBase: 14.6, sx: 0.08, sy: 0.12, sz: 0.12 }),
+  Object.freeze({ id: "veh-glow", mat: "cyan", stage: 2, x: 6.6, z: 2.85, yBase: 14.36, sx: 1.2, sy: 0.06, sz: 0.6 }),
+  // ---- P2 faceted corner panels: 45-degree fins on the mass corners (the
+  // `ry` rotation stays inside the unrotated bounds envelope by
+  // construction; each fin half-embeds in its corner edge).
+  Object.freeze({ id: "facet-w1", mat: "navy2", stage: 0, x: -7, z: 4.6, yBase: 0.3, sx: 1.0, sy: 7.2, sz: 0.22, ry: -Math.PI / 4 }),
+  Object.freeze({ id: "facet-w2", mat: "navy2", stage: 0, x: -3, z: 4.6, yBase: 0.3, sx: 1.0, sy: 7.2, sz: 0.22, ry: Math.PI / 4 }),
+  Object.freeze({ id: "facet-e1", mat: "navy2", stage: 0, x: 2.6, z: -0.4, yBase: 0.3, sx: 1.0, sy: 3.2, sz: 0.22, ry: -Math.PI / 4 }),
+  Object.freeze({ id: "facet-e2", mat: "navy2", stage: 0, x: 6.6, z: -0.4, yBase: 0.3, sx: 1.0, sy: 3.2, sz: 0.22, ry: Math.PI / 4 }),
+  Object.freeze({ id: "facet-s1", mat: "navy2", stage: 0, x: -3.5, z: 1.9, yBase: 11.0, sx: 1.0, sy: 3.4, sz: 0.22, ry: -Math.PI / 4 }),
+  Object.freeze({ id: "facet-s2", mat: "navy2", stage: 0, x: 1.3, z: 2.3, yBase: 7.0, sx: 1.0, sy: 4.4, sz: 0.22, ry: Math.PI / 4 }),
+  // ---- P2 dark openings: unlit voids in the unfinished zones (the gate
+  // tunnel's back wall + the crown cage interior — clad away in the
+  // near-complete pose, open while the top is under construction).
+  Object.freeze({ id: "open-gate", mat: "darker", stage: 0, x: -1.5, z: -3.68, yBase: 0.1, sx: 2.0, sy: 2.0, sz: 0.08 }),
+  Object.freeze({ id: "open-crown", mat: "darker", stage: 0, x: -1.5, z: -0.5, yBase: 19.0, sx: 2.0, sy: 0.85, sz: 2.0 }),
+  // ---- P2 deck-level staging: material pallets + a scaffold tower + a
+  // suspended panel under crane-2's hook — the "active site" reads at the
+  // default zoom. NOTE: the P1 worklights above sit INSIDE plinth-step-f's
+  // volume and never rendered; they are left untouched to preserve the
+  // approved P1 part set exactly (un-burying = yBase 0.5, a Dusk call —
+  // see the PR notes).
+  Object.freeze({ id: "pallet-1", mat: "steel2", stage: 0, x: -4.2, z: 4.6, yBase: 0.5, sx: 0.9, sy: 0.24, sz: 0.7 }),
+  Object.freeze({ id: "pallet-2", mat: "steel2", stage: 0, x: 0.8, z: -4.9, yBase: 0.35, sx: 0.8, sy: 0.2, sz: 0.65 }),
+  Object.freeze({ id: "scaffold-e", mat: "steel", stage: 1, x: 7.1, z: -2.4, yBase: 0, sx: 0.5, sy: 4.4, sz: 0.5 }),
+  Object.freeze({ id: "load-panel", mat: "navy2", stage: 1, x: 3.9, z: 1.6, yBase: 8.3, sx: 1.6, sy: 0.8, sz: 0.12 }),
 ].map(freezePart));
 
 /**
@@ -241,24 +355,54 @@ export const ARC_PARTS = Object.freeze([
  * strip's half-length along the face, `y0..y1` the vertical extent. Faces
  * avoid the neon band strips (the 0.9 column pitch keeps bays clear of the
  * 0.45-wide bands by construction).
+ *
+ * `tier` orders each face by the pose that lights it (0 = early, 1 = active,
+ * 2 = near-complete). The array is TIER-ORDERED, so the rig's lit bay count
+ * per pose is a prefix sum — only InstancedMesh.count changes per pose; the
+ * instance buffers are written exactly once. Occupancy grows with the
+ * construction: ground-floor bays first, upper/back + framing-tower
+ * pinstripes with the active site, the crown band last (structure first,
+ * lights later).
  */
 export const ARC_BAY_FACES = Object.freeze([
-  Object.freeze({ id: "bays-spire-front", x: -1.5, z: 2.81, y0: 0.37, y1: 6.29, face: "+z", half: 3.0 }),
-  Object.freeze({ id: "bays-spire-back", x: -1.5, z: -3.81, y0: 2.78, y1: 6.29, face: "-z", half: 3.0 }),
-  Object.freeze({ id: "bays-spire-step2", x: -1.5, z: 2.36, y0: 7.22, y1: 11.29, face: "+z", half: 2.5 }),
-  Object.freeze({ id: "bays-west", x: -5, z: 4.66, y0: 0.37, y1: 7.4, face: "+z", half: 1.7 }),
-  Object.freeze({ id: "bays-east", x: 4.6, z: -0.34, y0: 0.37, y1: 3.33, face: "+z", half: 1.7 }),
-  Object.freeze({ id: "bays-wing-a", x: 2.2, z: 4.16, y0: 0.37, y1: 1.78, face: "+z", half: 1.9 }),
-  Object.freeze({ id: "bays-wing-b", x: -3.4, z: 2.46, y0: 0.37, y1: 2.52, face: "+z", half: 1.3 }),
+  // Tier 0 — ground-floor occupancy (every pose): the base massing is lit.
+  Object.freeze({ id: "bays-spire-front", x: -1.5, z: 2.81, y0: 0.37, y1: 6.29, face: "+z", half: 3.0, tier: 0 }),
+  Object.freeze({ id: "bays-west", x: -5, z: 4.66, y0: 0.37, y1: 7.4, face: "+z", half: 1.7, tier: 0 }),
+  Object.freeze({ id: "bays-wing-a", x: 2.2, z: 4.16, y0: 0.37, y1: 1.78, face: "+z", half: 1.9, tier: 0 }),
+  Object.freeze({ id: "bays-wing-b", x: -3.4, z: 2.46, y0: 0.37, y1: 2.52, face: "+z", half: 1.3, tier: 0 }),
+  Object.freeze({ id: "bays-east", x: 4.6, z: -0.34, y0: 0.37, y1: 3.33, face: "+z", half: 1.7, tier: 0 }),
+  // Tier 1 — upper/back occupancy + framing-tower pinstripes (active pose).
+  Object.freeze({ id: "bays-spire-back", x: -1.5, z: -3.81, y0: 2.78, y1: 6.29, face: "-z", half: 3.0, tier: 1 }),
+  Object.freeze({ id: "bays-spire-step2", x: -1.5, z: 2.36, y0: 7.22, y1: 11.29, face: "+z", half: 2.5, tier: 1 }),
+  Object.freeze({ id: "bays-frame-w", x: -5, z: 3.46, y0: 9.1, y1: 12.5, face: "+z", half: 0.5, tier: 1 }),
+  Object.freeze({ id: "bays-frame-e", x: 5.6, z: -2.44, y0: 8.1, y1: 10.7, face: "+z", half: 0.5, tier: 1 }),
+  // Tier 2 — crown-band occupancy lands last (near-complete): the upper
+  // spire structure exists from the early pose; its lights come with the
+  // finished section (step4 face at z 1.1 + 0.06).
+  Object.freeze({ id: "bays-crown", x: -1.5, z: 1.16, y0: 15.9, y1: 18.5, face: "+z", half: 1.2, tier: 2 }),
 ]);
-/** Hard cap on instanced bays (safety net; the authored faces land ~150). */
+/** Hard cap on instanced bays (safety net; the authored faces land ~147 at
+ *  near-complete — 87 early / 138 active; capacity is allocated once, the
+ *  per-pose count only moves InstancedMesh.count). */
 export const ARC_BAY_MAX = 240;
 
 /**
  * Ground footprint for the placement scan, in CELL half-extents around the
- * anchor: dx in [-7, 7], dz in [-5, 5] (15x11 cells) covers the whole mass
- * (art x extent [-7.5, 7.5], z [-5.5, 5.5]); `margin` is the soft-quality
- * ring (avenue framing / structure-margin metrics), never a hard gate.
+ * anchor: dx in [-7, 7], dz in [-5, 5] (15x11 cells) covers the approved P1
+ * slab exactly (art x extent [-7.5, 7.5], z [-5.5, 5.5] — the P2 family is
+ * composed INSIDE this rectangle); `margin` is the soft-quality ring
+ * (avenue framing / structure-margin metrics), never a hard gate.
+ *
+ * Why the family does not widen the slab (MEASURED feasibility, PR evidence
+ * table): the CYBER world places structures on a 4-cell slot lattice (42%
+ * structure occupancy), so a fully structure-free window exists for every
+ * test seed at 15x11 (worst seed 77: 8249 evaluations <= the 10200 budget)
+ * but NOT for 17x13 (only 6/12 seeds) or larger (21x15: 0/12) anywhere in
+ * the R 28..56 band — ground-widening pads would let a rendered 2.6-14u
+ * tower pierce a pad edge on half the seeds, which the hard gate exists to
+ * prevent. The full-canvas read comes from composition inside the approved
+ * silhouette instead: deck terrace, cap-mounted framing towers, background
+ * spire, elevated connection + vehicle motif, brass trim, facet panels.
  */
 export const ARC_FOOTPRINT = Object.freeze({ hw: 7, hh: 5, margin: 2 });
 

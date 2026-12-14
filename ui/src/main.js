@@ -1674,8 +1674,9 @@ window.onload = async () => {
   // worm#264 (P1 massing study) headless-evidence seams. All null-by-default
   // test surface — product behavior is unchanged when unused:
   //  * __arcologyStage: plain property the renderer reads per frame ("early" |
-  //    "near-complete"); anything else falls back to near-complete. Drives the
-  //    staged massing stills (the presentation choice, never server state).
+  //    "active" | "near-complete"); anything else falls back to near-complete.
+  //    Drives the staged landmark stills (the presentation choice, never
+  //    server state).
   //  * __setCamPose: writes the free-look pose (az/el/dist, clamped like user
   //    input) so a driver can frame the massing at normal gameplay zoom and
   //    its extremes deterministically.

@@ -1,17 +1,17 @@
-// worm#264 (P1 massing study) — CYBER arcology rig: lifecycle contract.
-// The rig is the scenic massing landmark: separate ownership (own group /
-// materials / instanced bays), self-gating (theme + arch + mode consistency +
-// sandbox anchor), fixed Arena backdrop vs reproducible Sandbox world anchor,
-// staged poses (early / near-complete), the cutaway fade and reduced motion,
-// and explicit hide / reset / dispose. Scenery only: the rig never reads the
-// worm (the renderer passes a cut request) — locked here with a throwing worm
-// proxy.
+// worm#264 (P1 massing study) + worm#265 (P2 authored landmark) — CYBER
+// arcology rig: lifecycle contract. The rig is the scenic massing landmark:
+// separate ownership (own group / materials / instanced bays), self-gating
+// (theme + arch + mode consistency + sandbox anchor), fixed Arena backdrop vs
+// reproducible Sandbox world anchor, staged poses (early / active /
+// near-complete), the cutaway fade and reduced motion, and explicit hide /
+// reset / dispose. Scenery only: the rig never reads the worm (the renderer
+// passes a cut request) — locked here with a throwing worm proxy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createArcologyRig } from "../src/rigs/arcology.js";
 import {
-  ARC_PARTS, ARC_BAY_MAX, ARC_STAGES, ARC_PLINTH_H, ARC_ARENA, ARC_ARENA_GROUND_Y,
+  ARC_PARTS, ARC_BAY_FACES, ARC_BAY_MAX, ARC_STAGES, ARC_PLINTH_H, ARC_ARENA, ARC_ARENA_GROUND_Y,
   arcologyArtBounds,
 } from "../src/arcology.js";
 
@@ -47,6 +47,7 @@ const THREE = {
     constructor(geo, material, count) {
       this.material = material;
       this.count = count;
+      this.visible = true;   // real THREE: InstancedMesh is an Object3D (visible by default)
       this.frustumCulled = true;
       this.instanceMatrix = { setUsage() {}, needsUpdate: false };
       this.instanceColor = null;
@@ -151,9 +152,10 @@ test("lazy build: first active frame constructs the massing, then places it", ()
   assert.equal(d.built, true);
   assert.equal(d.active, true);
   assert.equal(d.groupVisible, true);
-  // Bounded creation: stage-0 meshes + the near group + the bay pool.
+  // Bounded creation: stage-0 meshes + the active group + the near group +
+  // the bay pool.
   const stage0 = ARC_PARTS.filter((p) => p.stage === 0).length;
-  assert.equal(d.partCount, stage0 + 2, "group children = stage-0 meshes + near group + bays");
+  assert.equal(d.partCount, stage0 + 3, "group children = stage-0 meshes + active group + near group + bays");
   assert.ok(d.bayCount > 100 && d.bayCount <= ARC_BAY_MAX,
     `bay pool bounded and populated (${d.bayCount} <= ${ARC_BAY_MAX})`);
 });
@@ -202,18 +204,52 @@ test("generation change re-places at the new anchor (no stale placement)", () =>
 
 // ---- Staging -----------------------------------------------------------------
 
-test("stage toggles the near-complete cladding group; unknown stage defaults", () => {
+test("stage toggles the active + near-complete groups; bays tier with the pose; unknown stage defaults", () => {
+  // Independent bay-count formula (same discipline as arcology-site.test.mjs):
+  // prefix counts over the tier-ordered faces.
+  const faceCount = (f) => {
+    const cols = Math.max(1, Math.floor((2 * f.half - 0.2) / 0.9) + 1);
+    const rows = Math.max(1, Math.floor((f.y1 - f.y0 - 0.2) / 1.15) + 1);
+    return cols * rows;
+  };
+  const baysFor = (stage) => ARC_BAY_FACES
+    .filter((f) => (f.tier ?? 0) <= ARC_STAGES.indexOf(stage))
+    .reduce((sum, f) => sum + faceCount(f), 0);
+
   const { rig } = makeCtx();
+  const groupOf = (name) => rig.group.children.find((c) => c.name === name);
+
   rig.update(0.016, 100, sandboxState({ stage: "near-complete" }));
-  const near = rig.group.children.find((c) => c.name === "arcology-near");
+  const active = groupOf("arcology-active");
+  const near = groupOf("arcology-near");
+  assert.ok(active, "active group exists");
   assert.ok(near, "near-complete group exists");
+  assert.equal(active.visible, true);
   assert.equal(near.visible, true);
-  rig.update(0.016, 200, sandboxState({ stage: "early" }));
-  assert.equal(near.visible, false, "early pose hides the near-complete cladding");
-  assert.equal(rig.debug().stage, "early");
-  rig.update(0.016, 300, sandboxState({ stage: "not-a-stage" }));
+  assert.equal(rig.debug().bayCount, baysFor("near-complete"));
+  // Census = EVERY visible node under the rig group (the recursive count):
+  // root group + every part mesh (all visible at near-complete) + the two
+  // staged groups + the bay pool = ARC_PARTS.length + 4.
+  assert.equal(rig.debug().meshCensus.visibleMeshes,
+    ARC_PARTS.length + 4, "census counts every visible node");
+
+  rig.update(0.016, 200, sandboxState({ stage: "active" }));
+  assert.equal(active.visible, true, "active pose shows the active additions");
+  assert.equal(near.visible, false, "active pose hides the near-complete-only parts");
+  assert.equal(rig.debug().bayCount, baysFor("active"), "bays tier with the pose");
+  assert.equal(rig.debug().stage, "active");
+
+  rig.update(0.016, 300, sandboxState({ stage: "early" }));
+  assert.equal(active.visible, false, "early pose hides both staged groups");
+  assert.equal(near.visible, false);
+  assert.equal(rig.debug().bayCount, baysFor("early"), "early pose lights only ground-floor occupancy");
+  assert.ok(baysFor("early") < baysFor("active") && baysFor("active") < baysFor("near-complete"),
+    "occupancy grows monotonically across the pose ladder");
+
+  rig.update(0.016, 400, sandboxState({ stage: "not-a-stage" }));
   assert.equal(near.visible, true, "unknown stage falls back to near-complete");
-  assert.ok(ARC_STAGES.includes("near-complete") && ARC_STAGES.includes("early"));
+  assert.ok(ARC_STAGES.includes("early") && ARC_STAGES.includes("active")
+    && ARC_STAGES.includes("near-complete"));
 });
 
 test("re-activation after hide restores the stage visibility at the same placement", () => {
@@ -222,8 +258,10 @@ test("re-activation after hide restores the stage visibility at the same placeme
   rig.hide();
   assert.equal(rig.debug().groupVisible, false);
   rig.update(0.016, 200, sandboxState());
+  const active = rig.group.children.find((c) => c.name === "arcology-active");
   const near = rig.group.children.find((c) => c.name === "arcology-near");
   assert.equal(rig.debug().groupVisible, true);
+  assert.equal(active.visible, true, "re-activation re-applies the stage (no stale hide)");
   assert.equal(near.visible, true, "re-activation re-applies the stage (no stale hide)");
 });
 
@@ -307,6 +345,8 @@ test("the rig never reads the worm (throwing proxy proves it)", () => {
   rig.update(0.016, 100, sandboxState());
   rig.update(0.016, 200, sandboxState({ cut: true }));
   rig.update(0.016, 300, arenaState());
+  rig.update(0.016, 350, sandboxState({ stage: "active" }));
+  rig.update(0.016, 400, sandboxState({ stage: "early" }));
   rig.hide();
   rig.reset();
   rig.dispose();
