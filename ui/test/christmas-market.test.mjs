@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { build, christmasMarket, XMAS_ART } from "../src/decor/christmas.js";
+import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(join(HERE, "../src/decor/christmas.js"), "utf8");
@@ -31,13 +32,16 @@ function fakeColor(initial) {
   };
   return c;
 }
-class FakeMaterial { constructor(o) { Object.assign(this, o); this.color = fakeColor(o && o.color); } }
+class FakeMaterial {
+  constructor(o) { Object.assign(this, o); this.color = fakeColor(o && o.color); }
+  dispose() { this.disposed = true; }
+}
 class FakeBoxGeometry { constructor() { this.isBoxGeometry = true; } }
 class FakeObject3D {
   constructor() {
-    this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, setScalar(v) { this.x = v; this.y = v; this.z = v; } };
     this.rotation = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
-    this.scale = { x: 1, y: 1, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    this.scale = { x: 1, y: 1, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, setScalar(v) { this.x = v; this.y = v; this.z = v; } };
     this.matrix = {};
   }
   updateMatrix() {
@@ -97,17 +101,36 @@ function makeChristmasAnchors() {
   return {
     ponds: xmasSlots(4, { w: 0, d: 0 }),
     tracks: xmasSlots(4, { axis: 0, from: 0, to: 0 }),
-    firs: xmasSlots(4, { h: 0, crownY: 0, star: 0 }),
+    firs: xmasSlots(4, { h: 0, crownY: 0, star: 0, starY: 0, lights: 0 }),
     lanterns: xmasSlots(32, { capY: 0, flameY: 0, phase: 0 }),
     stalls: xmasSlots(8, { facing: 0, awningY: 0, phase: 0 }),
     chalets: xmasSlots(8, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0 }),
     snowmen: xmasSlots(4, { h: 0, headY: 0 }),
+    station: xmasSlots(2, {
+      deckY: 0, canopyY: 0, signX: 0, signY: 0, signZ: 0, berthX: 0, berthZ: 0, facing: 0,
+    }),
   };
 }
 
+// Mirrors the renderer's db(): returns a real mesh object (cyber.build reads
+// the return value) and records the call so the "no per-box fallback" test
+// can prove the village never used it.
 let dbCalls = [];
 function makeCtx() {
+  dbCalls = [];
   const decorGroup = new FakeGroup();
+  const db = (x, baseY, z, sx, sy, sz, color, emissive = null, ei = 1) => {
+    const mesh = {
+      isMesh: true,
+      position: { x, y: baseY + sy / 2, z },
+      scale: { x: sx, y: sy, z: sz },
+      color, emissive, ei,
+      dispose() { this.disposed = true; },
+    };
+    decorGroup.add(mesh);
+    dbCalls.push([x, baseY, z]);
+    return mesh;
+  };
   return {
     THREE: THREE_STUB,
     box: new FakeBoxGeometry(),
@@ -116,7 +139,7 @@ function makeCtx() {
     decorMats: [],
     tmpColor: fakeColor(),
     christmasAnchors: makeChristmasAnchors(),
-    db: (...args) => { dbCalls.push(args); },
+    db,
   };
 }
 
@@ -154,11 +177,42 @@ test("glow batch is unlit and tone-mapping-immune, ice batch is glossy", () => {
   assert.ok(ice.material.roughness <= 0.2, "ice reads as glossy");
 });
 
+// ---- The decorated great fir ------------------------------------------
+test("the great fir carries its golden lights and star in the glow batch", () => {
+  const { batches } = buildVillage();
+  const glow = batches[1];
+  const f = XMAS_ART.fir;
+  const onTree = [];
+  glow._instances.forEach((m, i) => {
+    if (m && Math.hypot(m.p.x - f.x, m.p.z - f.z) <= 3.0) onTree.push(i);
+  });
+  assert.equal(onTree.length, f.lights + f.star,
+    `expected ${f.lights} baubles + ${f.star} star boxes on the fir, got ${onTree.length}`);
+  // Warm light only: gold and hearth amber, nothing cool on the tree.
+  const warm = (c) => c.r > 0.85 && c.g > 0.65 && c.b < 0.45;
+  for (const i of onTree) {
+    assert.ok(warm(glow._colors[i]), `fir glow #${i} is not a warm colour: ${JSON.stringify(glow._colors[i])}`);
+  }
+  // The star cap clears the tree tip; the baubles do not float above it.
+  const aboveTip = onTree.filter((i) => glow._instances[i].p.y > f.tip - 0.1);
+  assert.equal(aboveTip.length, f.star, "only the star cap sits above the tree tip");
+});
+
+test("the glow batch is fully accounted for", () => {
+  const { batches } = buildVillage();
+  const glow = batches[1];
+  // 4 chalets x 2 hearth windows + 6 lantern cores + 1 station sign
+  // + the great fir's lights and star. Nothing else glows in the village.
+  const expected = 4 * 2 + 6 * 1 + 1 * 1 + XMAS_ART.fir.lights + XMAS_ART.fir.star;
+  assert.equal(glow.count, expected,
+    `glow batch should be 8 hearths + 6 lanterns + 1 sign + fir lights (${expected}), got ${glow.count}`);
+});
+
 // ---- Art contract -----------------------------------------------------
 test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(XMAS_ART));
   assert.deepEqual(XMAS_ART.props, [
-    "bench", "chalet", "drift", "fir", "firFar", "giftGold", "giftGreen",
+    "bench", "chalet", "drift", "fir", "firFar", "firGreat", "giftGold", "giftGreen",
     "giftRed", "lantern", "sleeper", "snowman", "stall", "station",
   ]);
   assert.equal(XMAS_ART.ground, 0, "village sits on the playfield surface");
@@ -166,6 +220,20 @@ test("art contract is frozen and names every prop in the composition", () => {
   assert.equal(XMAS_ART.pond.z, 12.8);
   assert.equal(XMAS_ART.track.v.x, 16.6);
   assert.equal(XMAS_ART.track.h.z, 9.6);
+});
+
+test("art contract exports the station berth M2's train rig needs", () => {
+  const s = XMAS_ART.station;
+  assert.ok(s, "XMAS_ART.station present");
+  assert.equal(s.x, 11.4);
+  assert.equal(s.z, 13.2);
+  assert.ok(s.deckY > 0 && s.canopyY > s.deckY, "deck under a canopy with headroom");
+  // The berth sits on the track side of the platform, i.e. north of the
+  // station centre, and lines up with the cross run's rail band (z 9.05..10.15).
+  assert.ok(s.berthZ < s.z, "berth is on the track-facing edge");
+  assert.ok(Math.abs(s.berthZ - 11.1) < 1e-9, "berth edge is the drawn platform edge");
+  assert.ok(s.signZ < s.berthZ + 0.1, "sign faces out over the platform toward the track");
+  assert.ok(Object.isFrozen(s), "station art is frozen like the rest of the contract");
 });
 
 test("every authored prop is actually placed", () => {
@@ -239,6 +307,34 @@ test("chalet anchors expose chimney bearings for the M2 smoke rig", () => {
   }
 });
 
+test("station anchor gives M2 the berth, deck and canopy bearings", () => {
+  const { anchors } = buildVillage();
+  assert.equal(anchors.station.n, 1, "one station berth published");
+  const st = anchors.station[0];
+  const art = XMAS_ART.station;
+  assert.equal(st.x, art.x);
+  assert.equal(st.z, art.z);
+  assert.equal(st.deckY, art.deckY);
+  assert.equal(st.canopyY, art.canopyY);
+  assert.equal(st.berthZ, art.berthZ);
+  assert.equal(st.signZ, art.signZ);
+  assert.ok(st.canopyY - st.deckY > 1.5, "a train car fits under the canopy");
+  assert.ok(st.signY > st.deckY, "the lit sign hangs above the deck");
+  assert.equal(st.facing, 0);
+});
+
+test("the fir anchor's star flag has geometry behind it", () => {
+  const { anchors } = buildVillage();
+  assert.equal(anchors.firs.n, 1);
+  const fir = anchors.firs[0];
+  const art = XMAS_ART.fir;
+  assert.equal(fir.star, 1);
+  assert.equal(fir.lights, art.lights, "anchor reports the real bauble count");
+  assert.equal(fir.h, art.height, "anchor height reaches the star cap, not the bare tip");
+  assert.ok(fir.h > art.tip, "the star adds height above the plain fir tip");
+  assert.ok(fir.starY > fir.crownY, "the star sits above the crown");
+});
+
 // ---- Rebuild safety ---------------------------------------------------
 test("rebuilding disposes the previous village instead of stacking it", () => {
   const first = buildVillage();
@@ -257,6 +353,61 @@ test("anchor pools are reset by the caller and refilled to the same counts", () 
   build({ ...makeCtx(), christmasAnchors: a });
   const after = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, v.n]));
   assert.deepEqual(after, before);
+});
+
+// ---- Cross-theme rebuild: CHRISTMAS → CYBER → CHRISTMAS ---------------
+// renderer.js buildDecor() teardown, mirrored: dispose the decor materials,
+// clear the group, reset every christmas anchor pool, then build the
+// incoming theme through the real registry. (The renderer also bumps
+// sigGeneration and drops its material cache; neither is observable here.)
+function rendererSwitch(ctx, themeId) {
+  const mats = ctx.decorMats.slice();
+  for (const m of mats) m.dispose();
+  ctx.decorMats.length = 0;
+  ctx.decorGroup.clear();
+  for (const list of Object.values(ctx.christmasAnchors)) list.n = 0;
+  buildThemeDecor(themeId, ctx);
+  return mats;
+}
+
+const batchSnapshot = (meshes) => meshes.map((m) => JSON.stringify({
+  name: m.name, count: m.count, instances: m._instances || null, colors: m._colors || null,
+}));
+const anchorCounts = (a) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, v.n]));
+
+test("CHRISTMAS → CYBER → CHRISTMAS cleans up fully and rebuilds identically", () => {
+  const ctx = makeCtx();
+  const anchors = ctx.christmasAnchors;
+
+  buildThemeDecor("CHRISTMAS", ctx);
+  const first = ctx.decorGroup.children.slice();
+  const snap = batchSnapshot(first);
+  const counts = anchorCounts(anchors);
+  assert.equal(first.length, 3, "the village starts as three batches");
+  assert.equal(counts.station, 1, "and the station berth is live");
+
+  // Away to CYBER.
+  const awayMats = rendererSwitch(ctx, "CYBER");
+  assert.ok(awayMats.length === 3 && awayMats.every((m) => m.disposed),
+    "the village's three materials are disposed on the switch");
+  const cyber = ctx.decorGroup.children.slice();
+  assert.ok(cyber.length > 0, "CYBER actually draws, or the round trip proves nothing");
+  assert.equal(cyber.filter((c) => String(c.name).startsWith("xmas-")).length, 0,
+    "no christmas batch survives the group clear");
+  const empty = Object.fromEntries(Object.keys(counts).map((k) => [k, 0]));
+  assert.deepEqual(anchorCounts(anchors), empty, "anchor pools stay empty while CYBER is live");
+
+  // And back to CHRISTMAS.
+  rendererSwitch(ctx, "CHRISTMAS");
+  const back = ctx.decorGroup.children.slice();
+  assert.equal(back.length, 3, "exactly three batches after the round trip");
+  assert.deepEqual(back.map((m) => m.name), ["xmas-structure", "xmas-glow", "xmas-ice"]);
+  assert.ok(first.every((m) => m.disposed), "the first village's meshes are disposed, not parked");
+  assert.ok(back.every((m) => !first.includes(m)), "batches are fresh objects, not resurrected");
+  assert.deepEqual(batchSnapshot(back), snap, "the village comes back identical");
+  assert.deepEqual(anchorCounts(anchors), counts, "anchor pools refill to the same counts");
+  assert.equal(back.filter((c) => !String(c.name).startsWith("xmas-")).length, 0,
+    "zero cyber residue in the rebuilt group");
 });
 
 // ---- Determinism ------------------------------------------------------
