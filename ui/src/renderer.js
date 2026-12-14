@@ -12,6 +12,8 @@ import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
 import { createCyberRig } from './rigs/cyber.js';
 import { createCyberWorksRig } from './rigs/cyber-works.js';
+import { createCyberSiteRig } from './rigs/cyber-site.js';
+import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from './landmark-site.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
@@ -1554,6 +1556,55 @@ import { createStoryFollow } from './story-follow.js';
             structCutMark[t] = 1;
           }
         }
+      }
+
+      // ---- worm#182 (I5): CYBER landmark site — anchor + cutaway state -------
+      // ONE reproducible world anchor per generation (theme + seed + resolved
+      // arch object). The arch object is replaced on any theme/style-override
+      // change, so its identity is the generation key; the scan is deterministic
+      // and bounded (landmark-site.js). Cached — never re-scanned per frame.
+      let siteAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
+      function siteAnchorFor() {
+        const seed = game.seed | 0;
+        if (siteAnchorCache.theme !== game.env.theme || siteAnchorCache.seed !== seed ||
+            siteAnchorCache.arch !== game.arch) {
+          siteAnchorCache = {
+            theme: game.env.theme, seed, arch: game.arch,
+            site: findLandmarkSite({ theme: game.env.theme, seed, arch: game.arch }),
+          };
+        }
+        return siteAnchorCache.site;
+      }
+      // Cutaway request, mirroring the worm#61 tall-structure policy: the site
+      // fades when a worm segment overlaps its footprint (Chebyshev <= 1 pad)
+      // OR the camera-to-worm sightline crosses its bounds. Scenery only — the
+      // fade never feeds collision/sensor/path state back to the world.
+      function siteCutawayFor(anch) {
+        if (!cutawayEnabled || !game.sandbox || !game.worm.length) return false;
+        const hw = SITE_FOOTPRINT.hw, hh = SITE_FOOTPRINT.hh;
+        for (const s of game.worm) {
+          if (Math.abs(s.x - anch.x) <= hw + 1 && Math.abs(s.y - anch.y) <= hh + 1) return true;
+        }
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const headS = game.worm[0];
+        const dx0 = (headS.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (headS.y - cz) - oz;
+        const wx = anch.x - cx, wz = anch.y - cz;
+        return rayHitsBox(ox, oy, oz, dx0, dy0, dz0,
+          wx - hw, anch.gy, wz - hh, wx + hw, anch.gy + SITE_HEIGHT, wz + hh);
+      }
+      // Per-frame site state (zero allocation): the anchor is window-gated
+      // through the same streamed-window check the story lane uses — never
+      // frame unloaded chunks. The rig re-gates (sandbox + theme + arch +
+      // pose) itself and owns hide/reset/dispose.
+      const siteState = { anchor: null, cut: false };
+      function siteFrameState() {
+        siteState.anchor = null; siteState.cut = false;
+        if (!game.sandbox || game.env.theme !== "CYBER" || !isCyberSiteArch(game.arch)) return siteState;
+        const anch = siteAnchorFor();
+        if (!anch || !storyInWindow(anch.x, anch.y)) return siteState;
+        siteState.anchor = anch;
+        siteState.cut = siteCutawayFor(anch);
+        return siteState;
       }
 
       let sandShakeActive = false;
@@ -4140,6 +4191,15 @@ import { createStoryFollow } from './story-follow.js';
       // the read-only lane. Self-gating (theme + arena + pose); thin binding.
       const cyberWorksRig = createCyberWorksRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
+      // worm#182 (I5): CYBER landmark SITE in Sandbox — the same worksite
+      // sequence the Arena rig above runs, rendered at ONE reproducible world
+      // anchor in the streamed window instead of the fixed board origin.
+      // Separate ownership (own group/materials/sequence/weather machines);
+      // self-gating (sandbox + theme + arch + pose + window). The renderer
+      // supplies the cached anchor + cutaway request; the rig never reads the
+      // worm except through that cut request.
+      const cyberSiteRig = createCyberSiteRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
@@ -5041,6 +5101,7 @@ import { createStoryFollow } from './story-follow.js';
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
         cyberRig.update(dt, ts);
         cyberWorksRig.update(dt, ts);   // worm#179: worksite sequence (self-gating)
+        cyberSiteRig.update(dt, ts, siteFrameState());   // worm#182: Sandbox landmark site (self-gating)
 
         // Storm lightning: brief global intensity spike on a random timer,
         // synced with a voxel bolt strike (weatherfx.fireBolt) so the
@@ -5385,6 +5446,7 @@ import { createStoryFollow } from './story-follow.js';
         emberSeams.dispose();
         hurricane.dispose();
         debrisRig.dispose();   // worm#218: voxel debris pool + instanced mesh
+        cyberSiteRig.dispose();   // worm#182: landmark site rig (owns + frees its own materials)
         box.dispose();
         smoothHeadGeo.dispose();
         smoothBodyGeo.dispose();
@@ -5632,6 +5694,7 @@ import { createStoryFollow } from './story-follow.js';
         // worm#179 worksite-sequence probe: animated hoist state + the
         // confirmed-pose digest it renders (null seq before first hydration).
         cyberWorksDebug: () => cyberWorksRig.debug(),
+        cyberSiteDebug: () => cyberSiteRig.debug(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
         volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),
