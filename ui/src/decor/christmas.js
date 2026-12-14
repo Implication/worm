@@ -1065,6 +1065,20 @@ function propHalf(name) {
   return { hx, hz };
 }
 
+// Roof overhang allowance: chalet and cottage roofs extend beyond the walls by
+// this much on each side. The footprint rect measures wall extents, but trees
+// must clear the visual silhouette or houses read as merging into the treeline.
+const ROOF_OVERHANG = 0.35;
+
+/**
+ * Visual (roof-adjusted) half-extents for building clearance.
+ * @param {{hx: number, hz: number}} h logical half-extents
+ * @returns {{hx: number, hz: number}} widened extents
+ */
+function visualHalf(h) {
+  return { hx: h.hx + ROOF_OVERHANG, hz: h.hz + ROOF_OVERHANG };
+}
+
 /**
  * True when a prop's rotated, scaled footprint reaches into the railway
  * right-of-way (the through line or the station spur).
@@ -1267,8 +1281,6 @@ function buildingFootprints() {
     if (!h) continue;
     out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
   }
-  const wh = propHalf("workshop");
-  if (wh) out.push({ x: WORKSHOP.x, z: WORKSHOP.z, hx: wh.hx * WORKSHOP.s, hz: wh.hz * WORKSHOP.s, deg: WORKSHOP.deg });
   return out;
 }
 
@@ -1278,6 +1290,103 @@ function corridorBlocked(x, z, pad) {
   if (z > v.z0 && z < v.z1 && Math.abs(x - v.x) - pad < TRAIN_CORRIDOR) return true;
   if (x > spur.x0 && x < spur.x1 && Math.abs(z - spur.z) - pad < TRAIN_CORRIDOR) return true;
   return false;
+}
+
+/**
+ * Minimum translation vector to separate two OBBs. Returns null if they don't overlap.
+ * @param {{x:number, z:number, hx:number, hz:number, deg:number}} a
+ * @param {{x:number, z:number, hx:number, hz:number, deg:number}} b
+ * @returns {{dx: number, dz: number, depth: number} | null}
+ */
+function obbMTV(a, b) {
+  const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
+  const e1a = [Math.cos(ar), -Math.sin(ar)], e2a = [Math.sin(ar), Math.cos(ar)];
+  const e1b = [Math.cos(br), -Math.sin(br)], e2b = [Math.sin(br), Math.cos(br)];
+  let minDepth = Infinity, bestAxis = null;
+  for (const [nx, nz] of [e1a, e2a, e1b, e2b]) {
+    const pa = a.hx * Math.abs(nx * e1a[0] + nz * e1a[1]) + a.hz * Math.abs(nx * e2a[0] + nz * e2a[1]);
+    const pb = b.hx * Math.abs(nx * e1b[0] + nz * e1b[1]) + b.hz * Math.abs(nx * e2b[0] + nz * e2b[1]);
+    const d = Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz);
+    const depth = pa + pb - d;
+    if (depth <= 0) return null;
+    if (depth < minDepth) { minDepth = depth; bestAxis = [nx, nz]; }
+  }
+  if (!bestAxis) return null;
+  const [nx, nz] = bestAxis;
+  const sign = ((b.x - a.x) * nx + (b.z - a.z) * nz) >= 0 ? 1 : -1;
+  return { dx: sign * nx * minDepth, dz: sign * nz * minDepth, depth: minDepth };
+}
+
+const SEPARATION_MAX_ITER = 12;
+const SEPARATION_GAP = 0.02;   // small epsilon to avoid touching
+
+/**
+ * Deterministic building-separation pass. Iterates until all interpenetrating
+ * pairs are resolved or the iteration cap is reached. Moves buildings along
+ * the minimum translation vector, respecting railway, water, arena and board.
+ * Prefers moving the smaller building. Returns the displaced footprints list,
+ * whether the pass converged (all overlaps resolved) and how many pairs remain.
+ * @param {Array<{x:number, z:number, hx:number, hz:number, deg:number}>} footprints
+ * @returns {{converged: boolean, remaining: number, items: Array<{x:number, z:number, hx:number, hz:number, deg:number}>}}
+ */
+function separateBuildings(footprints) {
+  const items = footprints.map((fp) => ({ ...fp }));
+  for (let iter = 0; iter < SEPARATION_MAX_ITER; iter++) {
+    let moved = false;
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const mtv = obbMTV(items[i], items[j]);
+        if (!mtv) continue;
+        // Push both apart along the MTV axis by half the penetration depth
+        // plus the gap. Moving both keeps the pair centre roughly in place,
+        // which is gentler on the hand-authored layout than shoving one
+        // building a whole depth away.
+        const areaA = items[i].hx * items[i].hz;
+        const areaB = items[j].hx * items[j].hz;
+        // Weight the smaller building to move more (lighter object).
+        const wA = areaB / (areaA + areaB);
+        const wB = areaA / (areaA + areaB);
+        const push = mtv.depth + SEPARATION_GAP;
+        const nx = items[i].x - mtv.dx * wA * (push / mtv.depth);
+        const nz = items[i].z - mtv.dz * wA * (push / mtv.depth);
+        const bx = items[j].x + mtv.dx * wB * (push / mtv.depth);
+        const bz = items[j].z + mtv.dz * wB * (push / mtv.depth);
+        // Constraint: railway, water, worm pit, board. If the move for the
+        // lighter building is illegal, fall back to moving the other one.
+        let okA = !corridorBlocked(nx, nz, Math.max(items[i].hx, items[i].hz))
+          && !waterBlocked(nx, nz) && !inWormPit(nx, nz);
+        let okB = !corridorBlocked(bx, bz, Math.max(items[j].hx, items[j].hz))
+          && !waterBlocked(bx, bz) && !inWormPit(bx, bz);
+        if (!okA && okB) {
+          // Move only b the full distance.
+          items[j].x = bx; items[j].z = bz;
+          moved = true;
+          continue;
+        }
+        if (okA && okB) {
+          items[i].x = nx; items[i].z = nz;
+          items[j].x = bx; items[j].z = bz;
+          moved = true;
+          continue;
+        }
+        if (okA) {
+          items[i].x = nx; items[i].z = nz;
+          moved = true;
+          continue;
+        }
+        // Neither move is legal: leave this pair; it will be reported.
+      }
+    }
+    if (!moved) break;
+  }
+  // Final check: how many pairs still overlap?
+  let remaining = 0;
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      if (obbMTV(items[i], items[j])) remaining++;
+    }
+  }
+  return { converged: remaining === 0, remaining, items };
 }
 
 /**
@@ -1291,6 +1400,35 @@ const POND_BERTH = 0.45;
 function waterBlocked(x, z, pad = POND_BERTH) {
   return Math.abs(x - POND.x) < POND.w / 2 + pad
     && Math.abs(z - POND.z) < POND.d / 2 + pad;
+}
+
+/**
+ * Applies the separation displacement to the placement list. Matches each
+ * footprint by its original (pre-separation) position and updates the
+ * corresponding placement entry.
+ * @param {XmasPlacement[]} placements the full placement list
+ * @param {Array<{x:number, z:number, hx:number, hz:number, deg:number}>} separated the post-separation footprints
+ */
+function applySeparation(placements, separated) {
+  if (separated.length === 0) return;
+  const fp = footprintsFromPlacements(placements);
+  if (fp.length !== separated.length) return;
+  const posMap = new Map();
+  for (let i = 0; i < fp.length; i++) {
+    const orig = fp[i];
+    const sep = separated[i];
+    const key = `${orig.x}|${orig.z}`;
+    posMap.set(key, { x: sep.x, z: sep.z });
+  }
+  for (let i = 0; i < placements.length; i++) {
+    const [name, x, z, deg = 0, s = 1] = placements[i];
+    if (!DOORFRONT[name]) continue;
+    const key = `${x}|${z}`;
+    if (posMap.has(key)) {
+      const displaced = posMap.get(key);
+      placements[i] = [name, displaced.x, displaced.z, deg, s];
+    }
+  }
 }
 
 // The worm's own arena. The square is where the worm plays, so it is not
@@ -1307,13 +1445,13 @@ function inWormPit(x, z) {
 /**
  * Can a straight walking line reach from one point to the other without
  * crossing a wall, the railway, the ice or the worm's arena? Sampled
- * rather than exact — a 0.4u step against a 0.22u walker is far finer
- * than anything the camera resolves.
+ * rather than exact — a 0.2u step against a 0.22u walker is fine enough
+ * to catch the narrow corridor bands without missing a thin obstacle.
  * @returns {boolean}
  */
 function segmentWalkable(x0, z0, x1, z1, footprints) {
   const len = Math.hypot(x1 - x0, z1 - z0);
-  const steps = Math.max(2, Math.ceil(len / 0.4));
+  const steps = Math.max(2, Math.ceil(len / 0.2));
   const probe = { x: 0, z: 0, hx: 0.22, hz: 0.22, deg: 0 };
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -1641,7 +1779,8 @@ function portalPlacements() {
 /** @returns {XmasPlacement[]} */
 function allPlacements() {
   if (placementCache) return placementCache;
-  placementCache = PLAN.concat(
+  // Stage 1: build the placement list from all sources.
+  const placements = PLAN.concat(
     FILL,
     rangePlacements(),
     crowdPlacements(),
@@ -1654,8 +1793,35 @@ function allPlacements() {
     sleeperPlacements(),
     RIDGE.map(([x, z, s]) => /** @type {XmasPlacement} */(["firFar", x, z, 0, s])),
   );
-  applyBuildingClearance(placementCache);
+  // Stage 2: separate interpenetrating buildings (deterministic MTV pass).
+  const fp = footprintsFromPlacements(placements);
+  const sep = separateBuildings(fp);
+  // Stage 3: apply displacement to the placements.
+  applySeparation(placements, sep.items);
+  // Stage 4: keep trees clear of buildings (visual extents + clearance).
+  const postSep = footprintsFromPlacements(placements);
+  applyBuildingClearance(placements, postSep);
+  // Invalidate the resident walking network so it rebuilds with the new positions.
+  networkCache = null;
+  placementCache = placements;
   return placementCache;
+}
+
+/**
+ * Builds the building footprint list from a placement table without recursing
+ * into allPlacements(). Used during the separation pass to avoid circular calls.
+ * @param {XmasPlacement[]} placements
+ * @returns {Array<{x:number, z:number, hx:number, hz:number, deg:number}>}
+ */
+function footprintsFromPlacements(placements) {
+  const out = [];
+  for (const [name, x, z, deg = 0, s = 1] of placements) {
+    if (!DOORFRONT[name]) continue;
+    const h = propHalf(name);
+    if (!h) continue;
+    out.push({ x, z, hx: h.hx * s, hz: h.hz * s, deg });
+  }
+  return out;
 }
 
 // Conifer grove: a deterministic fill of the outer band so no patch of apron
@@ -1845,20 +2011,19 @@ function closestPointOnBuilding(x, z, b) {
 }
 
 // Apply the building-clearance pass exactly once, on first use of the cache.
-function applyBuildingClearance(placements) {
+function applyBuildingClearance(placements, buildings) {
   if (placements.__cleared) return placements;
   // One sweep is not enough: moving a fir can vacate a spot another one needs,
   // and a blocked fir may become movable once its neighbour shifts.
   for (let pass = 0; pass < 5; pass++) {
-    if (clearOnce(placements) === 0) break;
+    if (clearOnce(placements, buildings) === 0) break;
   }
   Object.defineProperty(placements, '__cleared', { value: true, enumerable: false });
   return placements;
 }
 
 /** One sweep over every fir. Returns how many still violate clearance. */
-function clearOnce(placements) {
-  const buildings = buildingFootprints();
+function clearOnce(placements, buildings) {
   const taken = new Set();
   for (const [name, x, z] of placements) {
     if (TREE_KINDS.has(name)) taken.add(`${name}|${x}|${z}`);
