@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -327,6 +327,18 @@ test("the railway right-of-way is clear — nothing sits on the train", () => {
   const hits = trainCorridorViolations();
   assert.deepEqual(hits, [],
     `${hits.length} props inside the ${XMAS_ART.corridor.toFixed(2)}u right-of-way: ` +
+    hits.map((h) => `${h.name}@(${h.x.toFixed(1)},${h.z.toFixed(1)})`).join(", "));
+});
+
+test("no tree or clutter blocks a front door — people get in and out", () => {
+  // Every dwelling's door sits on its local +z face, and the ground straight
+  // outside it has to stay walkable. The village was authored without that
+  // notion: 48 trees and 21 yard props stood in doorways across 27 of 31
+  // dwellings, a fir growing in a chalet's threshold. Buildings, folk,
+  // flat decals and the mountain backdrop are exempt by design.
+  const hits = doorFrontageViolations();
+  assert.deepEqual(hits, [],
+    `${hits.length} props blocking a door apron: ` +
     hits.map((h) => `${h.name}@(${h.x.toFixed(1)},${h.z.toFixed(1)})`).join(", "));
 });
 

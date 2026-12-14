@@ -629,16 +629,16 @@ const PLAN = [
   ["firGreat", 0, -12.4, 0, 2.3],
   ["fir", -4.0, -11.6, 0, 1.1],
   ["fir", 4.0, -11.6, 0, 1.1],
-  ["fir", -10.6, -10.4, 0, 1.25],
-  ["fir", 10.6, -10.4, 0, 1.25],
-  ["fir", -17.4, -10.6, 0, 1.5],
-  ["fir", 20.9, -10.6, 0, 1.5],
+  ["fir", -11.52, -12.62, 0, 1.25],
+  ["fir", 11.52, -12.62, 0, 1.25],
+  ["fir", -17.55, -10.23, 0, 1.5],
+  ["fir", 24.1, -10.6, 0, 1.5],
 
   // lantern walk along the north edge of the square
   ["lantern", -11.4, -9.6, 0, 1],
   ["lantern", -3.4, -9.2, 0, 1],
   ["lantern", 3.4, -9.2, 0, 1],
-  ["lantern", 11.4, -9.6, 0, 1],
+  ["lantern", 10.83, -9.03, 0, 1],
   ["lantern", 11.5, -2.9, -90, 1],
   ["lantern", 11.5, 2.5, -90, 1],
 
@@ -659,25 +659,25 @@ const PLAN = [
 
   // south: skating pond, snowman, benches on the near bank
   ["snowman", -9.8, 10.2, 20, 1],
-  ["bench", -6.4, 15.4, 180, 1],
-  ["bench", -2.8, 15.4, 180, 1],
+  ["bench", -5.2, 15.4, 180, 1],
+  ["bench", -3.2, 15.4, 180, 1],
   ["bench", 10.2, 13.6, 180, 0.9],
 
   // s-e: the station, platform edge facing the track bed
   ["station", 11.4, 13.2, 0, 1],
 
   // west + south conifer slopes
-  ["fir", -14.2, -6.4, 0, 1.6],
-  ["fir", -16.4, -2.4, 0, 1.8],
-  ["fir", -14.8, 1.6, 0, 1.5],
-  ["fir", -17.2, 5.4, 0, 1.7],
+  ["fir", -13.98, -6.07, 0, 1.6],
+  ["fir", -14, -2.4, 0, 1.8],
+  ["fir", -13.6, 1.6, 0, 1.5],
+  ["fir", -19.42, 6.32, 0, 1.7],
   ["fir", -13.2, 6.6, 0, 1.2],
-  ["fir", -19.0, -8.4, 0, 1.9],
-  ["fir", -18.4, 9.2, 0, 1.6],
+  ["fir", -20.11, -7.94, 0, 1.9],
+  ["fir", -19.18, 9.04, 0, 1.6],
   ["fir", -15.6, 11.4, 0, 1.4],
-  ["fir", -12.4, 14.2, 0, 1.3],
+  ["fir", -10.8, 14.2, 0, 1.3],
   ["fir", 2.6, 15.2, 0, 1.25],
-  ["fir", 6.4, 14.6, 0, 1.1],
+  ["fir", 6.17, 13.42, 0, 1.1],
   ["fir", 19.8, 13.4, 0, 1.35],
 ];
 
@@ -706,8 +706,8 @@ const FILL = [
   ["cottage", -18.6, 6.8, 100, 0.9],
   ["fence", -16.6, -4.4, 78, 1],
   ["fence", -15.8, -0.4, 84, 1],
-  ["fence", -16.0, 3.4, 96, 1],
-  ["fence", -15.2, 7.4, 100, 1],
+  ["fence", -15.2, 3.4, 96, 1],
+  ["fence", -14.8, 7.4, 100, 1],
   ["crateStack", -17.6, -8.8, 20, 1],
   ["barrel", -14.6, -3.0, 0, 1],
   ["barrel", -14.2, 5.0, 40, 1],
@@ -722,20 +722,20 @@ const FILL = [
   ["fence", -10.4, 16.8, 175, 1],
   ["fence", 1.8, 16.4, -170, 1],
   ["fence", 8.4, 16.6, 170, 1],
-  ["crateStack", -11.6, 15.8, -25, 1],
+  ["crateStack", -11.2, 15.8, -25, 1],
   ["crateStack", 3.4, 16.8, 15, 1],
   ["barrel", -9.2, 16.4, 30, 1],
-  ["barrel", 6.8, 17.2, -20, 1],
+  ["barrel", 7.2, 17.2, -20, 1],
 
   // east: the railway quarter — freight and yards beside the running line
-  ["cottage", 20.4, -8.6, -90, 0.95],
-  ["cottage", 20.6, -2.6, -90, 1.0],
-  ["cottage", 20.2, 3.4, -90, 0.95],
+  ["cottage", 21.51, -6.94, -90, 0.95],
+  ["cottage", 21.8, -2.6, -90, 1.0],
+  ["cottage", 21.8, 3.4, -90, 0.95],
   ["crateStack", 19.4, -11.4, 10, 1],
   ["crateStack", 19.6, 0.6, -15, 1],
-  ["barrel", 19.2, -6.2, 0, 1],
+  ["barrel", 19.77, -5.63, 0, 1],
   ["barrel", 19.4, 5.8, 25, 1],
-  ["fence", 19.8, -13.8, -80, 1],
+  ["fence", 19.36, -13.13, -80, 1],
 
   // gingerbread skaters on the pond ice (lift = ice surface + blade seat)
   ["skateRed", -6.6, 12.0, 40, 1.15, 0.3],
@@ -1050,6 +1050,22 @@ const TRAIN_VERGE = 0.4;            // visible clear band beside the moving trai
 const TRAIN_CORRIDOR = TRAIN_HALF + TRAIN_VERGE;
 
 /**
+ * Half-extents of a prop's local AABB, measured from its authored boxes.
+ * @param {string} name prop key into PROPS
+ * @returns {{hx: number, hz: number} | null}
+ */
+function propHalf(name) {
+  const boxes = PROPS[name];
+  if (!boxes) return null;
+  let hx = 0, hz = 0;
+  for (const b of boxes) {
+    hx = Math.max(hx, Math.abs(b.x) + Math.abs(b.sx) / 2);
+    hz = Math.max(hz, Math.abs(b.z) + Math.abs(b.sz) / 2);
+  }
+  return { hx, hz };
+}
+
+/**
  * True when a prop's rotated, scaled footprint reaches into the railway
  * right-of-way (the through line or the station spur).
  * @param {string} name prop key into PROPS
@@ -1060,20 +1076,115 @@ const TRAIN_CORRIDOR = TRAIN_HALF + TRAIN_VERGE;
  * @returns {boolean}
  */
 function inTrainCorridor(name, x, z, deg = 0, s = 1) {
-  const boxes = PROPS[name];
-  if (!boxes) return false;
-  let hx = 0, hz = 0;
-  for (const b of boxes) {
-    hx = Math.max(hx, Math.abs(b.x) + Math.abs(b.sx) / 2);
-    hz = Math.max(hz, Math.abs(b.z) + Math.abs(b.sz) / 2);
-  }
+  const { hx, hz } = propHalf(name) || { hx: 0, hz: 0 };
   const a = (deg * Math.PI) / 180;
   const c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
   const rx = (hx * c + hz * sn) * s;
   const rz = (hx * sn + hz * c) * s;
-  const v = TRACK.v, h = TRACK.h;
+  const v = TRACK.v, spur = TRACK.h;
   if (z > v.z0 && z < v.z1 && Math.abs(x - v.x) - rx < TRAIN_CORRIDOR) return true;
-  if (x > h.x0 && x < h.x1 && Math.abs(z - h.z) - rz < TRAIN_CORRIDOR) return true;
+  if (x > spur.x0 && x < spur.x1 && Math.abs(z - spur.z) - rz < TRAIN_CORRIDOR) return true;
+  return false;
+}
+
+// ---- Door frontage -----------------------------------------------------
+// Every dwelling's door sits on its local +z face. The apron of ground
+// straight outside that door has to stay walkable, and the village was
+// authored with no notion of it: 27 of 31 frontages had something standing
+// in them, 48 of them trees. A fir parked in a doorway reads as a house
+// nobody can leave.
+//
+// `z` is the local door plane and `w` the door width, read off the CRIMSON
+// door box in each template. `croft` inherits `cottage`'s door verbatim.
+const DOORFRONT = {
+  chalet: { z: 1.90, w: 0.90 },
+  houseTall: { z: 1.78, w: 0.85 },
+  cottage: { z: 1.32, w: 0.78 },
+  croft: { z: 1.32, w: 0.78 },
+  workshop: { z: 4.40, w: 3.00 },
+};
+const DOOR_APPROACH = 2.4;   // ground kept clear straight out from the door
+const DOOR_SIDE = 0.55;      // extra half-width each side of the door
+
+/**
+ * Separating-axis test between two oriented boxes in the XZ plane. Each box
+ * is centre + half-extents + a turn in degrees, on the same convention as
+ * `place()`: local +z maps to (sin deg, cos deg).
+ * @param {{x: number, z: number, hx: number, hz: number, deg: number}} a
+ * @param {{x: number, z: number, hx: number, hz: number, deg: number}} b
+ * @returns {boolean}
+ */
+function obbOverlap(a, b) {
+  const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
+  const e1a = [Math.cos(ar), -Math.sin(ar)], e2a = [Math.sin(ar), Math.cos(ar)];
+  const e1b = [Math.cos(br), -Math.sin(br)], e2b = [Math.sin(br), Math.cos(br)];
+  for (const [nx, nz] of [e1a, e2a, e1b, e2b]) {
+    const ra = a.hx * Math.abs(nx * e1a[0] + nz * e1a[1]) + a.hz * Math.abs(nx * e2a[0] + nz * e2a[1]);
+    const rb = b.hx * Math.abs(nx * e1b[0] + nz * e1b[1]) + b.hz * Math.abs(nx * e2b[0] + nz * e2b[1]);
+    if (Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz) > ra + rb) return false;
+  }
+  return true;
+}
+
+/**
+ * The walking apron outside a building's door, as an oriented box in world
+ * space, or null when the prop has no door.
+ * @returns {{x: number, z: number, hx: number, hz: number, deg: number} | null}
+ */
+function doorFrontage(name, x, z, deg = 0, s = 1) {
+  const df = DOORFRONT[name];
+  if (!df) return null;
+  const ry = (deg * Math.PI) / 180;
+  const reach = (df.z + DOOR_APPROACH / 2) * s;
+  return {
+    x: x + Math.sin(ry) * reach,
+    z: z + Math.cos(ry) * reach,
+    hx: (df.w / 2 + DOOR_SIDE) * s,
+    hz: (DOOR_APPROACH / 2) * s,
+    deg,
+  };
+}
+
+/**
+ * Every door apron the village actually has. Built from the hand-authored
+ * dwelling tables only — the generators never place a building, so this
+ * does not close a loop back through `allPlacements()`.
+ * @returns {{x: number, z: number, hx: number, hz: number, deg: number, owner: string}[]}
+ */
+function buildingFrontages() {
+  const out = [];
+  for (const table of [PLAN, FILL, CROFT_TABLE]) {
+    for (const row of table) {
+      const [name, x, z, deg = 0, s = 1] = row;
+      const f = doorFrontage(name, x, z, deg, s);
+      if (f) out.push({ ...f, owner: name });
+    }
+  }
+  const w = doorFrontage("workshop", WORKSHOP.x, WORKSHOP.z, WORKSHOP.deg, WORKSHOP.s);
+  if (w) out.push({ ...w, owner: "workshop" });
+  return out;
+}
+
+/**
+ * True when a candidate prop's footprint reaches into somebody's doorway.
+ * Buildings are exempt from each other's aprons: houses abutting in a tight
+ * square is village geography, and enforcing it would push dwellings out of
+ * the composition. Trees, clutter and rolling stock are not exempt.
+ * @param {string} name
+ * @param {number} x
+ * @param {number} z
+ * @param {number} [deg]
+ * @param {number} [s]
+ * @returns {boolean}
+ */
+function blocksDoorFront(name, x, z, deg = 0, s = 1) {
+  if (DOORFRONT[name]) return false;
+  const h = propHalf(name);
+  if (!h) return false;
+  const box = { x, z, hx: h.hx * s, hz: h.hz * s, deg };
+  for (const f of buildingFrontages()) {
+    if (obbOverlap(f, box)) return true;
+  }
   return false;
 }
 
@@ -1117,8 +1228,8 @@ function pondBoxes() {
 /** @type {[number, number, number][]} */
 const RIDGE = [
   [-19.6, -14.0, 1.1], [-15.0, -17.4, 1.3], [-8.4, -18.2, 1.0], [-1.6, -18.8, 1.2],
-  [5.2, -18.4, 1.05], [11.8, -17.6, 1.25], [21.2, -15.6, 1.15], [20.4, -9.4, 1.0],
-  [21.0, -2.0, 1.2], [-21.0, -3.6, 1.1], [-20.6, 3.2, 1.3], [19.6, 6.6, 1.05],
+  [5.2, -18.4, 1.05], [11.47, -17.82, 1.25], [20.89, -17.17, 1.15], [24.5, -10.6, 1.0],
+  [24.5, -2.0, 1.2], [-21.0, -3.6, 1.1], [-20.6, 3.2, 1.3], [19.6, 6.6, 1.05],
 ];
 
 // ---- Art contract ------------------------------------------------------
@@ -1189,6 +1300,9 @@ function grovePlacements() {
       // and left firs on the through line everywhere south of it — including
       // one at (16.6, 7.4) standing inside the locomotive.
       if (inTrainCorridor("fir", px, pz, 0, s)) continue;
+      // ...and the same goes for somebody's front door. The grove ring runs
+      // straight through the dwelling frontages on the south side.
+      if (blocksDoorFront("fir", px, pz, 0, s)) continue;
       out.push(["fir", px, pz, 0, s]);
     }
   }
@@ -1220,15 +1334,17 @@ function countryPlacements() {
       // Keep the workshop and its yard to itself.
       if (Math.abs(px - WORKSHOP.x) < 15 && Math.abs(pz - WORKSHOP.z) < 13) continue;
       const pick = (h >>> 11) % 10;
-      if (pick < 5) {
-        out.push(["firFar", px, pz, 0, 1.6 + ((h >>> 15) % 100) / 45]);
-      } else if (pick < 7) {
-        out.push(["fir", px, pz, 0, 1.4 + ((h >>> 17) % 100) / 60]);
-      } else if (pick < 9) {
-        out.push(["drift", px, pz, (h >>> 19) % 180, 1.2 + ((h >>> 21) % 100) / 60]);
-      } else {
-        out.push(["footprints", px, pz, (h >>> 23) % 360, 1]);
-      }
+      const kind = pick < 5 ? "firFar" : pick < 7 ? "fir" : pick < 9 ? "drift" : "footprints";
+      const s = pick < 5 ? 1.6 + ((h >>> 15) % 100) / 45
+        : pick < 7 ? 1.4 + ((h >>> 17) % 100) / 60
+        : pick < 9 ? 1.2 + ((h >>> 21) % 100) / 60
+        : 1;
+      const rot = pick < 9 ? (h >>> 19) % 180 : (h >>> 23) % 360;
+      // Nobody's front door is a tree pit. The outlying crofts are the worst
+      // case for this — a croft placed by hand with a scattered fir standing
+      // in its doorway reads as an abandoned farm.
+      if (blocksDoorFront(kind, px, pz, rot, s)) continue;
+      out.push([kind, px, pz, rot, s]);
     }
   }
   return out;
@@ -1236,6 +1352,7 @@ function countryPlacements() {
 
 // Outlying holdings, composed by hand rather than scattered: each one reads
 // as a farm that chose that patch of ground.
+/** @type {XmasPlacement[]} */
 const CROFT_TABLE = [
   ["croft", -44, 6, 14, 1.0],
   ["croft", -36, 32, -22, 1.0],
@@ -1379,6 +1496,30 @@ export const XMAS_ART = Object.freeze({
 // chalet eave or a fir canopy hanging over them is not.
 const RAILWAY_OWN = new Set(["sleeper", "portal", "locomotive", "tender", "carriage"]);
 const FLAT_DECAL = new Set(["pathTile", "footprints", "footprints2", "drift"]);
+const FOLK_OWN = new Set(["gingerRed", "gingerGreen", "gingerGold", "gingerSanta",
+  "gingerHolly", "skateRed", "skateGreen", "skateGold"]);
+const BACKDROP = new Set(["mountain"]);
+
+/**
+ * Report every tree or yard-clutter prop standing in a dwelling's door
+ * apron. Empty means every front door in the village can be walked out of.
+ *
+ * This exists because the village was authored with no notion of a frontage:
+ * 48 trees and 21 clutter props sat in doorways across 27 of 31 dwellings,
+ * which reads as houses nobody can leave. Exempt by design — buildings
+ * (houses abutting is village geography), gingerbread folk (a figure at a
+ * door reads as somebody leaving, not an obstruction), flat decals (a
+ * footpath crossing a frontage is the point) and the mountain backdrop.
+ * @returns {{name: string, x: number, z: number}[]}
+ */
+export function doorFrontageViolations() {
+  const out = [];
+  for (const [name, x, z, deg, s] of allPlacements()) {
+    if (DOORFRONT[name] || FOLK_OWN.has(name) || FLAT_DECAL.has(name) || BACKDROP.has(name)) continue;
+    if (blocksDoorFront(name, x, z, deg || 0, s || 1)) out.push({ name, x, z });
+  }
+  return out;
+}
 
 /**
  * Report every solid prop whose rotated, scaled footprint reaches into the
