@@ -381,8 +381,8 @@ export const ARC_BAY_FACES = Object.freeze([
   // finished section (step4 face at z 1.1 + 0.06).
   Object.freeze({ id: "bays-crown", x: -1.5, z: 1.16, y0: 15.9, y1: 18.5, face: "+z", half: 1.2, tier: 2 }),
 ]);
-/** Hard cap on instanced bays (safety net; the authored faces land ~147 at
- *  near-complete — 87 early / 138 active; capacity is allocated once, the
+/** Hard cap on instanced bays (safety net; the authored faces land ~145 at
+ *  near-complete — 85 early / 136 active; capacity is allocated once, the
  *  per-pose count only moves InstancedMesh.count). */
 export const ARC_BAY_MAX = 240;
 

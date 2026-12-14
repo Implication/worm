@@ -197,6 +197,7 @@ const CASES = [
   { name: "arena-extreme-el-low",    mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.32 } },
   { name: "arena-extreme-el-high",   mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: { el: 1.25 } },
   { name: "arena-extreme-full-frame", mode: "arena",  stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.32, dist: 60 } },
+  { name: "arena-extreme-full-frame-early", mode: "arena", stage: "early", viewport: DESKTOP, pose: { el: 0.32, dist: 60 } },
   { name: "arena-observe-frame",     mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.45, dist: 38 } },
   { name: "sandbox-desktop-near",    mode: "sandbox", stage: "near-complete", viewport: DESKTOP,  pose: null },
   { name: "sandbox-desktop-active",  mode: "sandbox", stage: "active",        viewport: DESKTOP,  pose: null },
@@ -207,6 +208,7 @@ const CASES = [
   { name: "sandbox-extreme-dist-near", mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { dist: 9 } },
   { name: "sandbox-extreme-dist-far",  mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { dist: 60 } },
   { name: "sandbox-extreme-full-frame", mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { el: 0.32, dist: 60 } },
+  { name: "sandbox-extreme-full-frame-early", mode: "sandbox", stage: "early", viewport: DESKTOP, pose: { el: 0.32, dist: 60 } },
   { name: "sandbox-observe-frame",     mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { el: 0.45, dist: 38 } },
 ];
 

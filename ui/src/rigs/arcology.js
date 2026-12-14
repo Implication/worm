@@ -47,8 +47,8 @@ import {
 // Bay palette (parity with the ARC_MATS cyan/magenta accent tones — owner
 // palette directive 2026-12-13: steady-state lights are cyan + magenta).
 const BAY_CY = "#22d3ee", BAY_PK = "#f472b6";
-/** Bay grid pitch + lit fraction (deterministic; ~147 bays across 10
- *  tier-ordered faces — 87 early / 138 active / 147 near-complete). */
+/** Bay grid pitch + lit fraction (deterministic; ~145 bays across 10
+ *  tier-ordered faces — 85 early / 136 active / 145 near-complete). */
 const BAY_PITCH_X = 0.9, BAY_PITCH_Y = 1.15, BAY_LIT = 0.45;
 
 /** Deterministic [0,1) rank for bay lighting (splitmix64-style mix). */
@@ -153,7 +153,7 @@ export function createArcologyRig(THREE, ctx) {
     // The contract faces are z-oriented (bands run along x); column pitch 0.9
     // keeps bays clear of the 0.45-wide neon band strips by construction (bands
     // sit between columns); lighting is a seeded rank, never a system RNG.
-    // Capacity ARC_BAY_MAX is a safety net (~147 land). Faces are TIER-ORDERED
+    // Capacity ARC_BAY_MAX is a safety net (~145 land). Faces are TIER-ORDERED
     // (contract), so tierPrefix[t] = the lit count once every face up to tier
     // t is filled — the per-pose stage only moves InstancedMesh.count, the
     // buffers are written exactly once.
