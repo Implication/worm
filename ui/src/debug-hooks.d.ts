@@ -115,8 +115,9 @@ interface Window {
   __pilotOverride?: (policy?: { sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null) => boolean;
   // worm#264 (P1 massing study) headless-evidence seams. Null-by-default test
   // surface; product behavior unchanged when unused.
-  /** Staged massing pose ("early" | "near-complete"); the renderer falls back
-   *  to near-complete for anything else. Presentation choice, never state. */
+  /** Staged landmark pose ("early" | "active" | "near-complete"); the renderer
+   *  falls back to near-complete for anything else. Presentation choice,
+   *  never state. */
   __arcologyStage?: string | null;
   /** Writes the free-look camera pose (az/el/dist, clamped like user input);
    *  returns the applied pose. Deterministic framing for the stills. */

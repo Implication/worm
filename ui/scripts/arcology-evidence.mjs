@@ -173,7 +173,8 @@ async function pumpUntilActive(page, maxBatches = 8) {
 
 // ---- Case table -------------------------------------------------------------
 // stage: presentation stage via the __arcologyStage seam (product default is
-// near-complete; "early" hides the stage-1 completion parts).
+// near-complete; "early" and "active" are the construction ladder's lower
+// poses — the three-pose monotone-growth contract of worm#265).
 // Camera-extreme cases. The product camera is worm-anchored (target = the
 // worm) with el clamped to [0.32, 1.25] and dist to [9, 60], so the frame's
 // top edge stays near the horizon: at the default el 41° only the podium/
@@ -190,13 +191,16 @@ async function pumpUntilActive(page, maxBatches = 8) {
 //                             21.4) frames here: the full-silhouette proof.
 const CASES = [
   { name: "arena-desktop-near",      mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: null },
+  { name: "arena-desktop-active",    mode: "arena",   stage: "active",        viewport: DESKTOP,  pose: null },
   { name: "arena-desktop-early",     mode: "arena",   stage: "early",         viewport: DESKTOP,  pose: null },
   { name: "arena-portrait-near",     mode: "arena",   stage: "near-complete", viewport: PORTRAIT, pose: null },
   { name: "arena-extreme-el-low",    mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.32 } },
   { name: "arena-extreme-el-high",   mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: { el: 1.25 } },
   { name: "arena-extreme-full-frame", mode: "arena",  stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.32, dist: 60 } },
+  { name: "arena-extreme-full-frame-early", mode: "arena", stage: "early", viewport: DESKTOP, pose: { el: 0.32, dist: 60 } },
   { name: "arena-observe-frame",     mode: "arena",   stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.45, dist: 38 } },
   { name: "sandbox-desktop-near",    mode: "sandbox", stage: "near-complete", viewport: DESKTOP,  pose: null },
+  { name: "sandbox-desktop-active",  mode: "sandbox", stage: "active",        viewport: DESKTOP,  pose: null },
   { name: "sandbox-desktop-early",   mode: "sandbox", stage: "early",         viewport: DESKTOP,  pose: null },
   { name: "sandbox-portrait-near",   mode: "sandbox", stage: "near-complete", viewport: PORTRAIT, pose: null },
   { name: "sandbox-extreme-el-low",  mode: "sandbox", stage: "near-complete", viewport: DESKTOP,  pose: { el: 0.32 } },
@@ -204,6 +208,7 @@ const CASES = [
   { name: "sandbox-extreme-dist-near", mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { dist: 9 } },
   { name: "sandbox-extreme-dist-far",  mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { dist: 60 } },
   { name: "sandbox-extreme-full-frame", mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { el: 0.32, dist: 60 } },
+  { name: "sandbox-extreme-full-frame-early", mode: "sandbox", stage: "early", viewport: DESKTOP, pose: { el: 0.32, dist: 60 } },
   { name: "sandbox-observe-frame",     mode: "sandbox", stage: "near-complete", viewport: DESKTOP, pose: { el: 0.45, dist: 38 } },
 ];
 
