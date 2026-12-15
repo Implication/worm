@@ -1236,7 +1236,7 @@ import { createStoryFollow } from './story-follow.js';
                   if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
                   pi++;
-                } else if (st === ST.MONORAIL_PYLON && bi < SAND_BLOCK_MAX) {
+                } else if (st === ST.MONORAIL_PYLON && !xmasKitOn && bi < SAND_BLOCK_MAX) {
                   // track support column (every fourth cell of a line)
                   dummy.position.set(x - cx, 1.5 * shrink - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
@@ -1276,7 +1276,7 @@ import { createStoryFollow } from './story-follow.js';
                   pi++;
                 }
                 // elevated monorail decks along every third avenue line
-                const md = monorailDeckAt(x, y, obs);
+                const md = xmasKitOn ? 0 : monorailDeckAt(x, y, obs);   // no elevated rail in the village (issue #301)
                 if ((md & MONORAIL.X_LINE) && bi < SAND_BLOCK_MAX) {
                   dummy.position.set(x - cx, 3.1 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
