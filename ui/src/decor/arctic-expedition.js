@@ -71,7 +71,14 @@ export function expeditionBoxes() {
   };
 
   // ---- Authored prop placements -----------------------------------------
+  // Wildlife, people, the sled team and the balloon envelope are animated by
+  // rigs/arctic.js; the static layer keeps their landings/pans/carts.
+  const RIG_OWNED = new Set([
+    "personRed", "personBlue", "personAmber", "husky", "dogSled",
+    "seal", "sealPup", "narwhal", "penguinEmperor", "penguinEmperorChick",
+  ]);
   for (const [name, x, z, deg, s, baseY] of EXPEDITION_PLAN) {
+    if (RIG_OWNED.has(name)) continue;
     emitTemplate(name, tmplOf(name), x, z, (deg * Math.PI) / 180, s, baseY || 0);
   }
   for (const [x, z, deg, s] of EXPEDITION_EXTRA_CONIFERS) {
@@ -485,27 +492,7 @@ export function expeditionBoxes() {
     f.b(0.55, 0.62, 1.85, 0.5, 0.14, 0.14, P.STEEL_D);
     f.b(-0.62, 0.28, 1.7, 0.5, 0.42, 0.4, P.TIMBER_L);
     f.g(0.3, 0.72, 1.05, 0.12, 0.12, 0.12, P.AMBER_L);
-    // tether (stepped)
-    for (let k = 0; k < 14; k++) {
-      const t = (k + 0.5) / 14;
-      f.b(0.15 + (0.6 - 0.15) * t, 0.85 + (10.4 - 0.85) * t, 1.1 + (-0.6 - 1.1) * t,
-        0.06, 0.06, 0.06, P.STEEL_L);
-    }
-    // envelope
-    f.b(0.45, 10.45, -0.6, 0.8, 0.4, 0.8, P.SNOW_D);
-    f.b(0.45, 10.85, -0.6, 1.7, 0.75, 1.7, P.SNOW_D);
-    f.b(0.45, 11.6, -0.6, 2.6, 1.3, 2.6, P.SNOW_L);
-    f.b(0.45, 12.05, -0.6, 2.68, 0.32, 2.68, P.RED);
-    f.b(0.45, 12.9, -0.6, 2.0, 1.15, 2.0, P.SNOW_L);
-    f.b(0.45, 14.05, -0.6, 1.0, 0.6, 1.0, P.SNOW_D);
-    f.b(-0.92, 11.35, -0.6, 0.14, 0.9, 0.9, P.RED_D);
-    f.b(1.82, 11.35, -0.6, 0.14, 0.9, 0.9, P.RED_D);
-    f.g(0.45, 14.65, -0.6, 0.16, 0.16, 0.16, P.BEACON);
-    // instrument package
-    f.b(0.45, 9.55, -0.6, 0.72, 0.52, 0.72, P.STEEL_D);
-    f.b(0.45, 10.07, -0.6, 0.18, 0.38, 0.18, P.STEEL_D);
-    f.g(0.45, 9.62, -0.22, 0.1, 0.1, 0.1, P.AMBER_L);
-    f.b(0.95, 9.6, -0.6, 0.2, 0.28, 0.2, P.BRASS);
+    // envelope + instrument package are flown by the living arctic rig
   }
 
   // ---- Ice-shelf penguin rookery -----------------------------------------

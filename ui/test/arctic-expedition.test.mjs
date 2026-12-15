@@ -25,7 +25,9 @@ test("expedition layer expands to a substantial, deterministic box set", () => {
   const a = expeditionBoxes();
   const b = expeditionBoxes();
   assert.equal(a.length, b.length);
-  assert.ok(a.length >= 1500, `expected a dense layer, got ${a.length} boxes`);
+  // Moving wildlife/residents/gondolas/balloon live in rigs/arctic.js now;
+  // the static expedition layer keeps the architectural + ice-sea mass.
+  assert.ok(a.length >= 1000, `expected a dense layer, got ${a.length} boxes`);
   assert.deepEqual(a[0], b[0]);
   assert.deepEqual(a[a.length - 1], b[b.length - 1]);
 });

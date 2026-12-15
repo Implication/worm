@@ -112,7 +112,7 @@ const THEME_REGISTRY = {
       // light. auroraLight off so the generic emerald/magenta split-light pass
       // can't overwrite the polar-blue sky tint.
       AURORA:    { fogColor: "#0d1b2a", colorBlend: 0.92, lightTint: "#a7f3d0", lightBlend: 0.50, fillTint: "#c4b5fd", fillBlend: 0.70, lightMul: 0.44, rainColor: "#a7f3d0", decorFog: true, auroraLight: false },
-      METEORS:   { fogColor: "#0e1a2b", colorBlend: 0.90, lightTint: "#7dd3fc", lightBlend: 0.42, fillTint: "#c4b5fd", fillBlend: 0.52, lightMul: 0.50, rainColor: "#a5f3fc", decorFog: true, dark: true },
+      METEORS:   { fogColor: "#0e1a2b", colorBlend: 0.90, lightTint: "#7dd3fc", lightBlend: 0.42, fillTint: "#c4b5fd", fillBlend: 0.52, lightMul: 0.50, rainColor: "#a5f3fc", sheenKey: "arcticMeteor", decorFog: true, dark: true },
     },
   },
   DESERT: {
@@ -450,6 +450,24 @@ const METEOR_STYLES = Object.freeze({
     loomL: 0x34d399, loomR: 0xa7f3d0,
     loomLBase: 1.35, loomLAmp: 0.35, loomRBase: 1.15, loomRAmp: 0.30, loomRAlt: true,
     loomEmisA: 0x0c3b2c, loomEmisB: 0x14532d, loomEmisBlend: 0.6,
+    loomEmisBase: 0.10, loomEmisAmp: 0.05, loomEmisSandK: 0.8,
+  }),
+  ARCTIC: Object.freeze({
+    id: "arctic-aurora",
+    natural: true,
+    rockEmissive: 0x0b2a45, rockEmissiveI: 0.25, rock: 0x55697b,
+    rockPal: Object.freeze([0x5d7385, 0x4a5e70, 0x6b8294, 0x3f5162]),
+    holoA: 0x7dd3fc, holoB: 0xe0f2fe, shell: 0xa5f3fc,
+    rings: Object.freeze([0x38bdf8, 0xbae6fd, 0x7dd3fc, 0x22d3ee]), ringInnerMul: 0.8,
+    trailCore: 0xf0f9ff, trailA: 0x38bdf8, trailB: 0x0284c7, trailParity: true,
+    trailBase: 0.78, trailStep: 0.21,
+    bowA: 0x7dd3fc, bowB: 0xbae6fd, bowLerp: 0.45, bowMul: 0.86,
+    wakeA: 0x0ea5e9, wakeB: 0x7dd3fc, wakeMul: 0.80,
+    sparkA: "#bae6fd", sparkB: "#e0f2fe",
+    flash: "#7dd3fc", sheet: "#cffafe",
+    loomL: 0x38bdf8, loomR: 0x7dd3fc,
+    loomLBase: 1.35, loomLAmp: 0.35, loomRBase: 1.15, loomRAmp: 0.30, loomRAlt: true,
+    loomEmisA: 0x0c4a6e, loomEmisB: 0x164e63, loomEmisBlend: 0.6,
     loomEmisBase: 0.10, loomEmisAmp: 0.05, loomEmisSandK: 0.8,
   }),
   VOLCANO: Object.freeze({

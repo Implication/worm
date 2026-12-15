@@ -258,27 +258,6 @@ export const PROPS = Object.freeze({
     B(0, 6.9, 0, 0.12, 0.12, 0.12, P.STEEL_D),
   ],
 
-  // Snow-laden spruce, ~3.5 tall at s=1.
-  conifer: [
-    B(0, 0, 0, 0.32, 0.9, 0.32, P.TIMBER_D),
-    B(0, 0.5, 0, 2.0, 0.9, 2.0, P.PINE),
-    B(0, 1.32, 0, 1.56, 0.82, 1.56, P.PINE_L),
-    B(0, 2.06, 0, 1.1, 0.74, 1.1, P.PINE),
-    B(0, 2.72, 0, 0.6, 0.62, 0.6, P.PINE_L),
-    B(0, 1.38, 0, 1.7, 0.14, 1.7, P.SNOW),
-    B(0, 2.1, 0, 1.3, 0.12, 1.3, P.SNOW),
-    B(0, 2.76, 0, 0.85, 0.12, 0.85, P.SNOW),
-    B(0, 3.32, 0, 0.46, 0.16, 0.46, P.SNOW_L),
-  ],
-
-  // Distant ridge conifer silhouette (flat, no snow caps).
-  coniferFar: [
-    B(0, 0, 0, 1.7, 1.1, 1.7, P.PINE_D),
-    B(0, 0.9, 0, 1.2, 0.95, 1.2, P.PINE),
-    B(0, 1.7, 0, 0.7, 0.8, 0.7, P.PINE_D),
-    B(0, 2.4, 0, 0.36, 0.5, 0.36, P.PINE),
-  ],
-
   // Copper walkway lamp, ~2.0 tall.
   lamp: [
     B(0, 0, 0, 0.26, 0.14, 0.26, P.STEEL_D),
@@ -436,46 +415,13 @@ export const PLAN = [
   ["radioMast", 20.2, -5.2, 18, 1.0],
 ];
 
-// Snow-laden conifers on the outer apron (x, z, deg, scale).
+// ARCTIC has no trees: the open polar plain is filled with ice, wildlife and
+// expedition camps instead. Kept as empty exports so the builder/contract
+// imports stay stable (counts no longer include conifers).
 /** @type {ArcticPlacement[]} */
-export const CONIFERS = [
-  ["conifer", -21.0, -8.4, 0, 1.45],
-  ["conifer", -27.4, 15.6, 0, 1.3],
-  ["conifer", -12.4, 15.6, 0, 1.25],
-  ["conifer", -8.2, 13.6, 0, 1.05],
-  ["conifer", -3.4, 15.9, 0, 1.35],
-  ["conifer", 1.8, 14.2, 0, 1.15],
-  ["conifer", 5.6, 16.8, 0, 1.4],
-  ["conifer", 9.4, 13.0, 0, 1.05],
-  ["conifer", 23.0, 13.6, 0, 1.3],
-  ["conifer", 23.6, 2.2, 0, 1.15],
-  ["conifer", 23.4, -9.4, 0, 1.35],
-  ["conifer", -24.6, -3.4, 0, 1.2],
-  ["conifer", -25.2, 0.2, 0, 1.05],
-  ["conifer", 20.9, 16.0, 0, 1.1],
-  ["conifer", -17.4, 18.0, 0, 1.2],
-  ["conifer", -10.0, -10.4, 0, 1.15],
-  ["conifer", 12.6, -12.4, 0, 1.0],
-  ["conifer", -2.5, 20.5, 0, 1.15],
-  ["conifer", 3.5, 21.5, 0, 1.0],
-];
-
-// Distant conifers at the foot of the glacier ridge (all ground level, y=0,
-// tucked into the clear band between the peaks and the terrace/arches).
+export const CONIFERS = [];
 /** @type {ArcticFarConifer[]} */
-export const FAR_CONIFERS = [
-  [-27.4, -15.6, 0, 1.3], [-21.6, -12.9, 0, 1.2], [-19.3, -14.6, 0, 1.2],
-  [-13.0, -16.0, 0, 1.25], [-10.0, -14.4, 0, 1.2], [-6.2, -15.0, 0, 1.35],
-  [-1.8, -14.6, 0, 1.3], [0.9, -15.4, 0, 1.35], [3.9, -15.8, 0, 1.2],
-  [19.9, -15.5, 0, 1.2],
-  // outer ring: scattered stands on the polar plain (r 32..62)
-  [-30.0, -29.0, 0, 1.35], [-34.0, -25.0, 0, 1.2], [-34.0, -13.0, 0, 1.25],
-  [-36.0, 5.0, 0, 1.3], [-35.0, 12.0, 0, 1.15], [-30.0, 24.0, 0, 1.2],
-  [30.0, -23.0, 0, 1.3], [33.5, -25.0, 0, 1.15], [35.0, -8.0, 0, 1.25],
-  [38.8, -13.0, 0, 1.4], [33.0, 12.0, 0, 1.2], [31.0, 19.8, 0, 1.25],
-  [-28.0, 30.0, 0, 1.3], [-13.0, 32.0, 0, 1.4], [15.0, 32.0, 0, 1.2],
-  [27.0, 29.0, 0, 1.3],
-];
+export const FAR_CONIFERS = [];
 
 // Glacier ridge peaks behind the diorama: x, z, base width, height.
 /** @type {[number, number, number, number][]} */

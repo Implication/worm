@@ -291,9 +291,7 @@ export function build(ctx) {
     push(ice, x, COVE_Y, z, w, 0.16, d, P.ICE_L, yaw);
     push(std, x, 0.14, z, w * 0.76, 0.11, d * 0.76, P.SNOW_L, yaw);
   }
-  for (const [name, x, z, deg, s, baseY] of PENGUINS) {
-    emitTemplate(name, x, z, (deg * Math.PI) / 180, s, baseY);
-  }
+  // Cove penguins are owned by the living arctic rig (they waddle + hop).
 
   // ---- Glacier ridge peaks -----------------------------------------------
   // Four-tier ice massif with a per-peak yaw: broad blue base, tapering
@@ -448,10 +446,7 @@ export function build(ctx) {
   };
   cableSpan(CABLE.upper, CABLE.pylon);
   cableSpan(CABLE.pylon, CABLE.lower);
-  const g1 = cablePoint(CABLE.upper, CABLE.pylon, 0.42, CABLE_OFF);
-  const g2 = cablePoint(CABLE.pylon, CABLE.lower, 0.55, -CABLE_OFF);
-  emitTemplate("gondola", g1.x, g1.z, g1.yaw, 1, g1.y);
-  emitTemplate("gondola", g2.x, g2.z, g2.yaw + Math.PI, 1, g2.y);
+  // Gondola cabins + passengers ride the spans in the living arctic rig.
   // small sheave wheels at the terminal eyes
   push(std, CABLE.upper.x, CABLE.upper.y - 0.12, CABLE.upper.z, 0.56, 0.22, 0.28, P.STEEL, CABLE.spanYaw);
   push(std, CABLE.lower.x, CABLE.lower.y - 0.12, CABLE.lower.z, 0.56, 0.22, 0.28, P.STEEL, CABLE.spanYaw);

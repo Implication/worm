@@ -189,12 +189,12 @@ test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(ARCTIC_ART));
   assert.ok(Object.isFrozen(ARCTIC_ART.counts));
   assert.deepEqual(ARCTIC_ART.props, [
-    "barrel", "campFlag", "conifer", "coniferFar", "crate", "crateStack", "dogSled",
-    "drift", "gondola", "husky", "hut", "hutTall", "iceChunk", "lamp", "liftStation",
-    "narwhal", "owl", "penguin", "penguinEmperor", "penguinEmperorChick", "personAmber",
-    "personBlue", "personRed", "pylon", "radioMast", "runwayLight", "seal", "sealPup",
-    "shed", "sign", "sled", "snowcat", "supplyDeck", "tentOrange", "tentTeal",
-    "topStation", "trailFlag", "tripod", "windsock",
+    "barrel", "campFlag", "crate", "crateStack", "dogSled", "drift", "gondola",
+    "husky", "hut", "hutTall", "iceChunk", "lamp", "liftStation", "narwhal", "owl",
+    "penguin", "penguinEmperor", "penguinEmperorChick", "personAmber", "personBlue",
+    "personRed", "pylon", "radioMast", "runwayLight", "seal", "sealPup", "shed", "sign",
+    "sled", "snowcat", "supplyDeck", "tentOrange", "tentTeal", "topStation", "trailFlag",
+    "tripod", "windsock",
   ]);
   assert.equal(ARCTIC_ART.ground, 0, "diorama sits on the playfield surface");
   assert.deepEqual(ARCTIC_ART.board, { x: 10.5, z: 7.5 });
@@ -225,8 +225,8 @@ test("every authored prop is actually placed", () => {
   assert.equal(ARCTIC_ART.counts.topStation, 1);
   assert.equal(ARCTIC_ART.counts.arch, 3);
   assert.equal(ARCTIC_ART.counts.peak, 7);
-  assert.ok(ARCTIC_ART.counts.conifer >= 14, "conifer grove fills the corners");
-  assert.ok(ARCTIC_ART.counts.coniferFar >= 20, "far conifers back the skyline");
+  assert.equal(ARCTIC_ART.counts.conifer, undefined, "ARCTIC has no conifers");
+  assert.equal(ARCTIC_ART.counts.coniferFar, undefined, "ARCTIC has no far conifers");
   assert.ok(ARCTIC_ART.counts.farPeak >= 12, "distant glacier range rings the plain");
   assert.ok(ARCTIC_ART.counts.drift >= 24, "mounds break up the far plain");
 });
