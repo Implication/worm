@@ -163,7 +163,7 @@ test("the diorama draws exactly four named instanced batches", () => {
 test("instance census stays in the flagship band and is reported on arcticDiorama", () => {
   const { batches } = buildDiorama();
   const total = batches.reduce((n, b) => n + b.count, 0);
-  assert.ok(total >= 1500 && total <= 4000, `instance total ${total} outside 1500..4000`);
+  assert.ok(total >= 1500 && total <= 6500, `instance total ${total} outside 1500..6500`);
   assert.equal(total, arcticDiorama.instances);
   const [structure, glow, ice, water] = batches.map((b) => b.count);
   assert.ok(structure > 1000, `expected the bulk to be structure, got ${structure}`);
@@ -189,9 +189,12 @@ test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(ARCTIC_ART));
   assert.ok(Object.isFrozen(ARCTIC_ART.counts));
   assert.deepEqual(ARCTIC_ART.props, [
-    "barrel", "conifer", "coniferFar", "crate", "crateStack", "drift", "gondola",
-    "hut", "hutTall", "iceChunk", "lamp", "liftStation", "penguin", "pylon",
-    "radioMast", "shed", "sign", "sled", "supplyDeck", "topStation",
+    "barrel", "campFlag", "conifer", "coniferFar", "crate", "crateStack", "dogSled",
+    "drift", "gondola", "husky", "hut", "hutTall", "iceChunk", "lamp", "liftStation",
+    "narwhal", "owl", "penguin", "penguinEmperor", "penguinEmperorChick", "personAmber",
+    "personBlue", "personRed", "pylon", "radioMast", "runwayLight", "seal", "sealPup",
+    "shed", "sign", "sled", "snowcat", "supplyDeck", "tentOrange", "tentTeal",
+    "topStation", "trailFlag", "tripod", "windsock",
   ]);
   assert.equal(ARCTIC_ART.ground, 0, "diorama sits on the playfield surface");
   assert.deepEqual(ARCTIC_ART.board, { x: 10.5, z: 7.5 });
@@ -413,7 +416,9 @@ test("arctic module is pure scenery: no DOM, no per-box fallback", () => {
   assert.ok(!/\b(document|window|requestAnimationFrame|localStorage)\b/.test(SRC),
     "arctic.js must stay DOM-free");
   const imports = [...SRC.matchAll(/^\s*import\b[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ["./arctic-tables.js"], "arctic.js imports only its data module");
+  assert.deepEqual(imports,
+    ["./arctic-tables.js", "./arctic-expedition-tables.js", "./arctic-expedition.js"],
+    "arctic.js imports its data and expedition modules only");
   assert.ok(!/^\s*import\b/m.test(TABLES_SRC), "arctic-tables.js is a pure leaf");
 });
 

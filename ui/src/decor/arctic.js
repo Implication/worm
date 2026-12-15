@@ -6,6 +6,8 @@ import {
   ARCTIC_PAL as P, PROPS, CHIMNEY, BOARD, COVE, CABLE, DOME, TERRACE,
   PLAN, CONIFERS, FAR_CONIFERS, PEAKS, FAR_PEAKS, ARCHES, FLOES, PENGUINS, DRIFTS, ICE_CHUNKS,
 } from "./arctic-tables.js";
+import { EXPEDITION_PROPS } from "./arctic-expedition-tables.js";
+import { expeditionBoxes, EXPEDITION_COUNTS } from "./arctic-expedition.js";
 
 const G = 0;                    // playfield surface y
 const APRON_STEP = 5, APRON_REACH = 30;
@@ -179,8 +181,11 @@ export const ARCTIC_ART = deepFreeze({
   observatory: { x: DOME.x, z: DOME.z, baseY: DOME.baseY, pivotY: DOME.pivotY, radius: DOME.radius },
   cove: { x: COVE.x, z: COVE.z, rx: COVE.rx, rz: COVE.rz, waterY: COVE_Y },
   beacon: { x: 20.2, z: -5.2 },
-  props: Object.freeze(Object.keys(PROPS).sort()),
-  counts: COUNTS,
+  props: Object.freeze(Object.keys(PROPS).concat(Object.keys(EXPEDITION_PROPS)).sort()),
+  counts: Object.freeze(Object.entries(EXPEDITION_COUNTS).reduce(
+    (c, [k, v]) => { c[k] = (c[k] || 0) + v; return c; },
+    /** @type {Record<string, number>} */ ({ ...COUNTS }),
+  )),
 });
 
 export function build(ctx) {
@@ -466,6 +471,12 @@ export function build(ctx) {
   }
   for (const [name, x, z, deg, s] of ICE_CHUNKS) {
     emitTemplate(name, x, z, (deg * Math.PI) / 180, s, 0);
+  }
+
+  // ---- Expedition layer: ship, lighthouse, radar, rig, airstrip, camp ----
+  for (const b of expeditionBoxes()) {
+    const list = b.list === "glow" ? glow : b.list === "ice" ? ice : b.list === "water" ? water : std;
+    list.push({ x: b.x, y: b.y, z: b.z, sx: b.sx, sy: b.sy, sz: b.sz, c: b.c, ry: b.ry });
   }
 
   // ---- Instanced batches -------------------------------------------------
