@@ -16,6 +16,12 @@ const RIM_Y = 0.3;              // snow bank rim top
 const FLOE_Y = 0.25;            // floe snow-cap top
 const CABLE_OFF = 0.28;         // haul / return cable lane offset
 
+/** Snow collar slabs closing the moat between the wall ring and apron slabs. */
+export const SNOW_COLLAR = [
+  [0, 10.6, 24.0, 3.2, P.SNOW_D], [0, -10.6, 24.0, 3.2, P.SNOW_D],
+  [12.1, 0, 0.2, 24.4, P.SNOW_D], [-12.1, 0, 0.2, 24.4, P.SNOW_D],
+];
+
 export const arcticDiorama = { meshes: [], batches: [], instances: 0, built: false };
 
 /** Deterministic per-cell hash: same world, same numbers, every run. */
@@ -242,12 +248,7 @@ export function build(ctx) {
   for (const [bx, bz, sw, sh, sd, bc] of berms) push(std, bx, 0, bz, sw, sh, sd, bc);
 
   // snow collar filling the moat between the wall ring and the apron slabs
-  /** @type {[number, number, number, number, string][]} */
-  const collar = [
-    [0, 10.6, 24.0, 3.2, P.SNOW_D], [0, -10.6, 24.0, 3.2, P.SNOW_D],
-    [12.1, 0, 0.2, 24.4, P.SNOW_D], [-12.1, 0, 0.2, 24.4, P.SNOW_D],
-  ];
-  for (const [cx, cz, cw, cd, cc] of collar) push(std, cx, G - 1.2, cz, cw, 1.2, cd, cc);
+  for (const [cx, cz, cw, cd, cc] of SNOW_COLLAR) push(std, cx, G - 1.2, cz, cw, 1.2, cd, cc);
 
   // ---- Fjord cove: water, frozen shore rim, floes, penguins -------------
   for (let gx = -6; gx <= 6; gx++) {
@@ -352,7 +353,7 @@ export function build(ctx) {
   const o = DOME, b = DOME.baseY;
   push(std, o.x, b, o.z, 4.6, 0.4, 4.6, P.STONE_D);
   push(std, o.x, b + 0.4, o.z, 3.8, 1.1, 3.8, P.STONE);
-  // stone pilasters + warm window slits on the four faces
+  // stone pilasters + warm lit slits on the four faces
   push(std, o.x, b + 0.4, o.z + 1.94, 0.5, 1.1, 0.12, P.STONE_L);
   push(std, o.x, b + 0.4, o.z - 1.94, 0.5, 1.1, 0.12, P.STONE);
   push(std, o.x + 1.94, b + 0.4, o.z, 0.12, 1.1, 0.5, P.STONE_L);
