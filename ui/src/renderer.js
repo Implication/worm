@@ -15,10 +15,12 @@ import { createCyberRig } from './rigs/cyber.js';
 import { createCyberWorksRig } from './rigs/cyber-works.js';
 import { createCyberSiteRig } from './rigs/cyber-site.js';
 import { createGardenSiteRig } from './rigs/garden-site.js';
+import { createVolcanoHeadlandRig } from './rigs/volcano-headland.js';
 import { createArcologyRig } from './rigs/arcology.js';
 import { findArcologySite, isCyberArcologyArch, arcologyWorldBounds, ARC_FOOTPRINT } from './arcology.js';
 import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from './landmark-site.js';
 import { findGardenSite, isGardenSiteArch, GARDEN_SITE_FOOTPRINT, GARDEN_SITE_HEIGHT } from './garden-site.js';
+import { findVolcanoHeadland, isVolcanoHeadlandArch, VOLCANO_HEADLAND_FOOTPRINT, VOLCANO_HEADLAND_HEIGHT } from './volcano-headland.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createChristmasFolk } from './rigs/christmas-folk.js';
@@ -1620,6 +1622,54 @@ import { createStoryFollow } from './story-follow.js';
         gardenSiteState.anchor = anch;
         gardenSiteState.cut = gardenSiteCutawayFor(anch);
         return gardenSiteState;
+      }
+
+      // ---- worm#194 (K5): VOLCANO headland — anchor + cutaway ----
+      // The one seasonal headland a streamed island revisit preserves: the
+      // frozen shore art + coast lamp line at ONE reproducible world anchor
+      // (findVolcanoHeadland, cached per generation), bound to the LOADED
+      // WINDOW (storyInWindow) and the confirmed season seam (volcanoSeason-
+      // Confirmed: URL > landmark stage > default). Scenery only — the rig
+      // never reads the worm; the renderer passes the cutaway request.
+      let headlandAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
+      function headlandAnchorFor() {
+        const seed = game.seed | 0;
+        if (headlandAnchorCache.theme !== game.env.theme || headlandAnchorCache.seed !== seed ||
+            headlandAnchorCache.arch !== game.arch) {
+          headlandAnchorCache = {
+            theme: game.env.theme, seed, arch: game.arch,
+            site: findVolcanoHeadland({ theme: game.env.theme, seed, arch: game.arch }),
+          };
+        }
+        return headlandAnchorCache.site;
+      }
+      // Cutaway request, mirroring the worm#61 tall-structure policy: the
+      // headland's lamp line is the tallest point (HEIGHT 1 above the seat).
+      function headlandCutawayFor(anch) {
+        if (!cutawayEnabled || !game.sandbox || !game.worm.length) return false;
+        const hw = VOLCANO_HEADLAND_FOOTPRINT.hw, hh = VOLCANO_HEADLAND_FOOTPRINT.hh;
+        for (const s of game.worm) {
+          if (Math.abs(s.x - anch.x) <= hw + 1 && Math.abs(s.y - anch.y) <= hh + 1) return true;
+        }
+        const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+        const headS = game.worm[0];
+        const dx0 = (headS.x - cx) - ox, dy0 = 0.45 - oy, dz0 = (headS.y - cz) - oz;
+        const wx = anch.x - cx, wz = anch.y - cz;
+        return rayHitsBox(ox, oy, oz, dx0, dy0, dz0,
+          wx - hw, anch.gy, wz - hh, wx + hw, anch.gy + VOLCANO_HEADLAND_HEIGHT, wz + hh);
+      }
+      // Per-frame headland state (zero allocation): window-gated like the
+      // garden site; the season rides the CONFIRMED seam (snap, never anim).
+      const headlandState = { anchor: null, cut: false, season: null };
+      function headlandFrameState() {
+        headlandState.anchor = null; headlandState.cut = false; headlandState.season = null;
+        if (!game.sandbox || game.env.theme !== "VOLCANO" || !isVolcanoHeadlandArch(game.arch)) return headlandState;
+        const anch = headlandAnchorFor();
+        if (!anch || !storyInWindow(anch.x, anch.y)) return headlandState;
+        headlandState.anchor = anch;
+        headlandState.cut = headlandCutawayFor(anch);
+        headlandState.season = volcanoSeasonConfirmed();
+        return headlandState;
       }
 
       // ---- worm#264 (P1 massing study): CYBER arcology — anchor + cutaway ----
@@ -4133,6 +4183,11 @@ import { createStoryFollow } from './story-follow.js';
       // worm#264 (P1 massing study): the CYBER arcology massing landmark — a
       const arcologyRig = createArcologyRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
+      // worm#194 (K5): the VOLCANO headland — the SANDBOX sibling of the Arena's
+      // curved shore; the one seasonal coast landmark a streamed island revisit
+      // preserves (window-gated, frozen art, permanent lamp line).
+      const headlandRig = createVolcanoHeadlandRig(THREE, { box, dummy, scene, game, tmpColor,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       // issue #251: gingerbread residents walk the Christmas village.
@@ -5037,6 +5092,7 @@ import { createStoryFollow } from './story-follow.js';
         cyberSiteRig.update(dt, ts, siteFrameState());   // worm#182: Sandbox landmark site (self-gating)
         gardenSiteRig.update(dt, ts, gardenSiteFrameState());   // worm#193: GARDEN cedar site (self-gating)
         arcologyRig.update(dt, ts, arcologyFrameState());   // worm#264: arcology massing (self-gating)
+        headlandRig.update(dt, ts, headlandFrameState());   // worm#194: VOLCANO headland (self-gating)
 
         // Storm lightning: brief global intensity spike on a random timer,
         if (flashChance && ts > nextFlashAt) {
@@ -5373,6 +5429,7 @@ import { createStoryFollow } from './story-follow.js';
         cyberSiteRig.dispose();   // worm#182: landmark site rig (owns + frees its own materials)
         gardenSiteRig.dispose();   // worm#193: cedar site rig (owns + frees its own materials)
         arcologyRig.dispose();   // worm#264: arcology massing rig (owns + frees its own materials)
+        headlandRig.dispose();   // worm#194: VOLCANO headland rig (owns + frees its own materials)
         box.dispose();
         smoothHeadGeo.dispose();
         smoothBodyGeo.dispose();
@@ -5601,6 +5658,9 @@ import { createStoryFollow } from './story-follow.js';
         // worm#193 GARDEN cedar-site probe: anchor binding + lifetime census
         // (same shape as the CYBER landmark-site probe above).
         gardenSiteDebug: () => gardenSiteRig.debug(),
+        // worm#194 VOLCANO headland probe: anchor binding + lifetime census
+        // (same shape as the GARDEN cedar-site probe above).
+        headlandDebug: () => headlandRig.debug(),
         // worm#264 arcology massing probes: rig lifecycle census + honest
         arcologyDebug: () => arcologyRig.debug(),
         arcologyScreen: () => arcologyScreenMetrics(),
@@ -5608,6 +5668,10 @@ import { createStoryFollow } from './story-follow.js';
         // — computed on demand, independent of window gating. The evidence
         // harness teleports the viewer here; the landmark never moves.
         arcologyAnchor: () => arcologyAnchorFor(),
+        // worm#194: the deterministic VOLCANO headland anchor for the current
+        // generation — computed on demand, independent of window gating. The
+        // evidence harness teleports the viewer here; the headland never moves.
+        volcanoHeadlandAnchor: () => headlandAnchorFor(),
         // Zen-garden probe (worm#55): living-layer census + snow cover.
         gardenDebug: () => gardenRig.debug(),
         // worm#188 (J4) GARDEN lantern-walk probe: rig lifecycle + the

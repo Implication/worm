@@ -1166,6 +1166,11 @@ window.__voxelDebug = () => ({
   arcology: voxel3D && voxel3D.arcologyDebug ? voxel3D.arcologyDebug() : null,
   arcologyScreen: voxel3D && voxel3D.arcologyScreen ? voxel3D.arcologyScreen() : null,
   arcologyAnchor: voxel3D && voxel3D.arcologyAnchor ? voxel3D.arcologyAnchor() : null,
+  // worm#194 (K5): the streamed-island VOLCANO headland rig census (null
+  // off-theme / before the first window-gated frame) + its deterministic
+  // anchor. Same observability seam as `gardenSite` / `arcology` above.
+  headland: voxel3D && voxel3D.headlandDebug ? voxel3D.headlandDebug() : null,
+  volcanoHeadlandAnchor: voxel3D && voxel3D.volcanoHeadlandAnchor ? voxel3D.volcanoHeadlandAnchor() : null,
   postfx: voxel3D && voxel3D.postfxDebug ? voxel3D.postfxDebug() : null,
   tune: voxel3D && voxel3D.getTune ? voxel3D.getTune() : null,
   cityFx: voxel3D ? voxel3D.cityFxDebug() : null,
