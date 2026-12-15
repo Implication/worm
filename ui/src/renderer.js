@@ -1557,6 +1557,7 @@ import { createStoryFollow } from './story-follow.js';
         computeStructCutMarks();
         writeTowerKits();
         writeGardenKit();   // worm#55: dense high-detail voxel zen-garden kit
+        writeChristmasKit(); // issue #301: alpine christmas market kit
         prevCutMark.set(cutMark);
         prevStructCutMark.set(structCutMark);
       }
@@ -2773,6 +2774,348 @@ import { createStoryFollow } from './story-follow.js';
             }
           }
         }
+        sandGarden.count = gi;
+        sandGarden.instanceMatrix.needsUpdate = true;
+        if (sandGarden.instanceColor) sandGarden.instanceColor.needsUpdate = true;
+        sandGardenGlow.count = ggli;
+        sandGardenGlow.instanceMatrix.needsUpdate = true;
+        if (sandGardenGlow.instanceColor) sandGardenGlow.instanceColor.needsUpdate = true;
+      }
+
+      // issue #301: writeChristmasKit — streams the alpine Christmas-market
+      // facades (chalet, stall, station, pine, greatfir, fir, woodshed, fence)
+      // into the sandGarden / sandGardenGlow pools. The generic tower-tier
+      // writer skips these facades via XMAS_KIT_FACADES so they are never
+      // painted as grey city blocks with neon green CYBER bands.
+      //
+      // Color palette mirrors the arena reference in decor/christmas.js:
+      //   SNOW    #f1f5f9   cream snow
+      //   SNOW_D  #cbd8e3   shaded snow
+      //   SPRUCE  #166534   frosted spruce (mid)
+      //   SPRUCE_D #0f3d24  deep spruce
+      //   SPRUCE_L #1f7a44  lit spruce
+      //   TIMBER  #6b442a   cedar
+      //   TIMBER_D #4a2f1d  dark timber
+      //   TIMBER_L #8a5a37  light timber
+      //   PLASTER #e6d8c2   chalet walls
+      //   CRIMSON #dc2626   door / awning stripe
+      //   AMBER   #fbbf24   hearth light (glow)
+      //   GOLD    #fcd34d   star / ornament
+      //   STONE_D #39434c   foundation
+      //
+      function writeChristmasKit() {
+        const xmasKitOn = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
+        if (!xmasKitOn) {
+          sandGarden.count = 0;
+          sandGardenGlow.count = 0;
+          return;
+        }
+        // Colors as string constants (matching decor/christmas.js arena palette)
+        const SNOW    = "#f1f5f9";
+        const SNOW_D  = "#cbd8e3";
+        const SPRUCE  = "#166534";
+        const SPRUCE_D = "#0f3d24";
+        const SPRUCE_L = "#1f7a44";
+        const TIMBER  = "#6b442a";
+        const TIMBER_D = "#4a2f1d";
+        const TIMBER_L = "#8a5a37";
+        const PLASTER = "#e6d8c2";
+        const CRIMSON = "#dc2626";
+        const AMBER   = "#fbbf24";
+        const GOLD    = "#fcd34d";
+        const STONE_D = "#39434c";
+        const STONE   = "#4a5560";
+
+        // Scratch colors — reuse the garden scratch to avoid allocation
+        const tmpC = sandGardenC;
+        let gi = 0, ggli = 0;
+
+        // put: draw one solid box onto sandGarden (standard material)
+        const put = (px, py, pz, sx, sy, sz, col, yaw, taper) => {
+          if (gi >= SAND_GARDEN_MAX) return;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(0, yaw || 0, 0);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          sandGarden.setMatrixAt(gi, dummy.matrix);
+          tmpC.set(col).multiplyScalar(0.45 + 0.55 * taper);
+          if (taper < 1) { tmpC.multiplyScalar(0.35 + 0.65 * taper); tmpC.lerp(matHorizon.color, 1 - taper); }
+          sandGarden.setColorAt(gi, tmpC);
+          gi++;
+        };
+        // putGlow: draw one emissive box onto sandGardenGlow (basic material, toneMapped=false)
+        const putGlow = (px, py, pz, sx, sy, sz, col, taper) => {
+          if (ggli >= SAND_GARDEN_GLOW_MAX) return;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          sandGardenGlow.setMatrixAt(ggli, dummy.matrix);
+          tmpC.set(col).multiplyScalar(0.5 + 0.5 * taper);
+          if (taper < 1) tmpC.lerp(matHorizon.color, 1 - taper);
+          sandGardenGlow.setColorAt(ggli, tmpC);
+          ggli++;
+        };
+
+        // Snow cap helper: always draws a thin snow layer on top of a roof
+        const snowCap = (px, py, pz, sx, sz, taper) => {
+          put(px, py, pz, sx, 0.10, sz, SNOW, 0, taper);
+        };
+
+        for (let t = 0; t < structSlotCount; t++) {
+          const s = structSlots[t];
+          if (!XMAS_KIT_FACADES.has(s.facade)) continue;
+          const ccx = s.ax + (s.fw - 1) / 2 - cx, ccz = s.ay + (s.fh - 1) / 2 - cz;
+          const tp = s.taper;
+          const hs = hashCell(game.seed ^ 0x2c0d15e5, s.ax, s.ay);
+          const W = s.fw * 0.94, D = s.fh * 0.94, H = s.height;
+
+          if (s.facade === "chalet") {
+            // ---- CHALET: stepped gabled roof + snow cap, cream walls, red door, amber windows ----
+            const wallH = H * 0.52;
+            // Foundation
+            put(ccx, s.gy + 0.06, ccz, W + 0.20, 0.12, D + 0.16, STONE_D, 0, tp);
+            // Walls (cream plaster)
+            put(ccx, s.gy + 0.12 + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, PLASTER, 0, tp);
+            // Corner posts (dark timber)
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.44, s.gy + 0.12 + wallH / 2, ccz + sz * D * 0.44,
+                  0.10, wallH, 0.10, TIMBER_D, 0, tp);
+              }
+            }
+            // Eave beam
+            put(ccx, s.gy + 0.12 + wallH + 0.06, ccz, W + 0.30, 0.10, D + 0.26, TIMBER_L, 0, tp);
+            // Stepped gabled roof (3 tiers, dark timber)
+            const rBase = s.gy + 0.12 + wallH + 0.12;
+            put(ccx, rBase + 0.08, ccz, W + 0.40, 0.16, D + 0.36, TIMBER_D, 0, tp);
+            put(ccx, rBase + 0.24, ccz, W * 0.74, 0.16, D * 0.70, TIMBER_D, 0, tp);
+            put(ccx, rBase + 0.40, ccz, W * 0.42, 0.14, D * 0.44, TIMBER_D, 0, tp);
+            // Snow caps on each roof tier
+            snowCap(ccx, rBase + 0.18, ccz, W + 0.36, D + 0.32, tp);
+            snowCap(ccx, rBase + 0.34, ccz, W * 0.72, D * 0.68, tp);
+            snowCap(ccx, rBase + 0.50, ccz, W * 0.40, D * 0.42, tp);
+            // Chimney
+            const chOx = ((hs & 1) ? -1 : 1) * W * 0.28;
+            const chOz = ((hs & 2) ? -1 : 1) * D * 0.22;
+            put(ccx + chOx, rBase + 0.30, ccz + chOz, 0.22, 0.44, 0.22, STONE, 0, tp);
+            snowCap(ccx + chOx, rBase + 0.54, ccz + chOz, 0.20, 0.20, tp);
+            // Red door (front face = +z)
+            put(ccx, s.gy + 0.12 + wallH * 0.38, ccz + D * 0.45, 0.36, wallH * 0.68, 0.08, CRIMSON, 0, tp);
+            // Snow sill over door
+            put(ccx, s.gy + 0.12 + wallH * 0.74, ccz + D * 0.46, 0.52, 0.07, 0.10, SNOW, 0, tp);
+            // Doorstep snow
+            put(ccx, s.gy + 0.06, ccz + D * 0.50, 0.44, 0.06, 0.22, SNOW, 0, tp);
+            // Amber windows (glow) — two on the front face
+            const winY = s.gy + 0.12 + wallH * 0.50;
+            const winZ = ccz + D * 0.46;
+            const winOx = W * 0.26;
+            putGlow(ccx - winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+            putGlow(ccx + winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+            // Side windows (one per side)
+            putGlow(ccx - W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+            putGlow(ccx + W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+            // Window frames (dark timber)
+            put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+            put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+            continue;
+          }
+
+          if (s.facade === "stall") {
+            // ---- STALL: small body + striped canopy ----
+            const bodyH = H * 0.40;
+            // Counter body
+            put(ccx, s.gy + bodyH / 2, ccz, W * 0.90, bodyH, D * 0.90, TIMBER, 0, tp);
+            // Counter top (light timber)
+            put(ccx, s.gy + bodyH + 0.05, ccz, W * 0.96, 0.08, D * 0.96, TIMBER_L, 0, tp);
+            // Back board
+            put(ccx, s.gy + bodyH * 0.6, ccz - D * 0.42, W * 0.86, bodyH * 0.8, 0.08, TIMBER_D, 0, tp);
+            // Corner posts (tall enough to hold canopy)
+            const postH = H * 0.72;
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.42, s.gy + postH / 2, ccz + sz * D * 0.42,
+                  0.08, postH, 0.08, TIMBER, 0, tp);
+              }
+            }
+            // Striped canopy: 5 stripes alternating CRIMSON / SNOW
+            const canopyY = s.gy + postH + 0.06;
+            const stripeW = (W + 0.20) / 5;
+            for (let i = 0; i < 5; i++) {
+              const c = (i & 1) ? CRIMSON : SNOW;
+              const sx0 = ccx - (W + 0.20) / 2 + stripeW * (i + 0.5);
+              put(sx0, canopyY, ccz, stripeW * 0.92, 0.07, D + 0.24, c, 0, tp);
+              // Snow dusting on alternating stripes
+              if (!(i & 1)) snowCap(sx0, canopyY + 0.05, ccz, stripeW * 0.88, D + 0.20, tp);
+            }
+            // Goods on counter (small colored blocks)
+            const goodsCols = [CRIMSON, GOLD, SPRUCE_L, "#e6d8c2"];
+            for (let g = 0; g < 4; g++) {
+              const gx = ccx - W * 0.28 + g * W * 0.20;
+              put(gx, s.gy + bodyH + 0.14, ccz, 0.18, 0.14, 0.18, goodsCols[g], 0, tp);
+            }
+            continue;
+          }
+
+          if (s.facade === "station") {
+            // ---- STATION: wider building + platform + gable ----
+            const wallH = H * 0.48;
+            // Foundation / platform base (stone)
+            put(ccx, s.gy + 0.08, ccz, W + 0.50, 0.16, D + 0.50, STONE_D, 0, tp);
+            // Platform edge (light timber strip)
+            put(ccx, s.gy + 0.18, ccz, W + 0.60, 0.06, D + 0.60, TIMBER_L, 0, tp);
+            // Main walls (plaster)
+            put(ccx, s.gy + 0.20 + wallH / 2, ccz, W * 0.92, wallH, D * 0.88, PLASTER, 0, tp);
+            // Corner posts
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.46, s.gy + 0.20 + wallH / 2, ccz + sz * D * 0.44,
+                  0.12, wallH, 0.12, TIMBER_D, 0, tp);
+              }
+            }
+            // Eave beam
+            put(ccx, s.gy + 0.20 + wallH + 0.07, ccz, W + 0.56, 0.12, D + 0.52, TIMBER_L, 0, tp);
+            // Gabled roof (2 tiers)
+            const rBase = s.gy + 0.20 + wallH + 0.14;
+            put(ccx, rBase + 0.10, ccz, W + 0.50, 0.18, D + 0.46, TIMBER_D, 0, tp);
+            put(ccx, rBase + 0.28, ccz, W * 0.60, 0.16, D * 0.60, TIMBER_D, 0, tp);
+            // Snow caps on roof
+            snowCap(ccx, rBase + 0.20, ccz, W + 0.46, D + 0.42, tp);
+            snowCap(ccx, rBase + 0.38, ccz, W * 0.58, D * 0.58, tp);
+            // Sign board (front face)
+            put(ccx, rBase + 0.08, ccz + D * 0.50, W * 0.60, 0.20, 0.06, TIMBER, 0, tp);
+            // Amber windows (3 across the front)
+            const winY = s.gy + 0.20 + wallH * 0.48;
+            const winZ = ccz + D * 0.45;
+            for (let w = -1; w <= 1; w++) {
+              putGlow(ccx + w * W * 0.28, winY, winZ, 0.24, 0.22, 0.06, AMBER, tp);
+              put(ccx + w * W * 0.28, winY, winZ + 0.02, 0.28, 0.26, 0.04, TIMBER, 0, tp);
+            }
+            // Side windows
+            putGlow(ccx - W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+            putGlow(ccx + W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+            // Platform canopy posts (2 tall posts flanking the front)
+            const canopyPostH = H * 0.68;
+            for (const sx of [-1, 1]) {
+              put(ccx + sx * W * 0.36, s.gy + 0.18 + canopyPostH / 2, ccz + D * 0.52,
+                0.10, canopyPostH, 0.10, TIMBER, 0, tp);
+            }
+            // Platform canopy (flat roof over the platform)
+            put(ccx, s.gy + 0.18 + canopyPostH + 0.05, ccz + D * 0.30,
+              W * 0.80, 0.08, D * 0.56, TIMBER_D, 0, tp);
+            snowCap(ccx, s.gy + 0.18 + canopyPostH + 0.10, ccz + D * 0.30,
+              W * 0.78, D * 0.54, tp);
+            continue;
+          }
+
+          if (s.facade === "pine" || s.facade === "fir" || s.facade === "greatfir") {
+            // ---- PINE / FIR / GREATFIR: stacked conical tiers ----
+            // greatfir is larger and has golden lights + star
+            const isGreat = s.facade === "greatfir";
+            const isFir = s.facade === "fir";
+            // Scale tree to fill the footprint and height
+            const treeW = Math.min(W, D) * (isGreat ? 0.80 : 0.72);
+            const trunkH = H * (isGreat ? 0.18 : 0.14);
+            const crownH = H - trunkH;
+            // Trunk (dark timber cylinder approximation)
+            put(ccx, s.gy + trunkH / 2, ccz, 0.28, trunkH, 0.28, TIMBER_D, 0, tp);
+            // 4 conical tiers (bottom to top), each tier a box that narrows
+            const nTiers = 4;
+            for (let ti = 0; ti < nTiers; ti++) {
+              const frac = ti / nTiers;
+              const tierY = s.gy + trunkH + crownH * (frac * 0.90 + 0.10);
+              const tierH = crownH / nTiers * 0.88;
+              // Width narrows toward the top
+              const tierW = treeW * (1.0 - frac * 0.65);
+              const tierD = tierW; // square cross-section
+              // Color: darker at bottom, lighter at top
+              const col = ti === 0 ? SPRUCE_D : ti === 1 ? SPRUCE : ti === 2 ? SPRUCE_L : SPRUCE;
+              put(ccx, tierY + tierH / 2, ccz, tierW, tierH, tierD, col, 0, tp);
+              // Snow cap on each tier (thin layer on top)
+              if (ti < 3) {
+                const snowY = tierY + tierH + 0.02;
+                put(ccx, snowY, ccz, tierW * 0.90, 0.07, tierD * 0.90, SNOW, 0, tp);
+              } else {
+                // Top tier gets a pointed snow cap
+                put(ccx, tierY + tierH + 0.06, ccz, tierW * 0.50, 0.10, tierD * 0.50, SNOW, 0, tp);
+              }
+            }
+            // Great fir: golden lights (garland) + star on top
+            if (isGreat) {
+              // 8 lights around the mid-tier
+              const lightY = s.gy + trunkH + crownH * 0.40;
+              const lightR = treeW * 0.38;
+              for (let li = 0; li < 8; li++) {
+                const a = (li / 8) * Math.PI * 2;
+                const lx = ccx + Math.cos(a) * lightR;
+                const lz = ccz + Math.sin(a) * lightR;
+                putGlow(lx, lightY, lz, 0.10, 0.10, 0.10, (li & 1) ? GOLD : AMBER, tp);
+              }
+              // Star on top (cross shape)
+              const starY = s.gy + H + 0.08;
+              putGlow(ccx, starY, ccz, 0.18, 0.18, 0.18, GOLD, tp);
+              putGlow(ccx, starY + 0.06, ccz, 0.40, 0.08, 0.08, GOLD, tp);
+              putGlow(ccx, starY + 0.06, ccz, 0.08, 0.08, 0.40, GOLD, tp);
+              // Fill the star anchor for the M2/M3 rig
+              if (christmasAnchors.firs.n < christmasAnchors.firs.length) {
+                const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
+                fa.x = ccx; fa.z = ccz; fa.gy = s.gy;
+                fa.h = H; fa.crownY = s.gy + H * 0.7;
+                fa.star = 1; fa.starY = s.gy + H + 0.16; fa.lights = 8;
+              }
+            }
+            // Fir-cluster: small gift at the base
+            if (isFir && (hs & 3) === 0) {
+              put(ccx + 0.30, s.gy + 0.10, ccz + 0.24, 0.18, 0.18, 0.18,
+                ((hs >>> 2) & 1) ? CRIMSON : SPRUCE_L, 0, tp);
+            }
+            continue;
+          }
+
+          if (s.facade === "woodshed") {
+            // ---- WOODSHED: small plain brown + snow cap ----
+            const wallH = H * 0.60;
+            put(ccx, s.gy + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, TIMBER_D, 0, tp);
+            // Horizontal plank lines (darker timber strips)
+            for (let p = 0; p < 3; p++) {
+              const py = s.gy + wallH * (0.20 + p * 0.28);
+              put(ccx, py, ccz + D * 0.45, W * 0.86, 0.04, 0.04, TIMBER, 0, tp);
+            }
+            // Flat roof with slight overhang
+            put(ccx, s.gy + wallH + 0.06, ccz, W + 0.18, 0.10, D + 0.18, TIMBER, 0, tp);
+            // Snow cap on roof
+            snowCap(ccx, s.gy + wallH + 0.12, ccz, W + 0.14, D + 0.14, tp);
+            continue;
+          }
+
+          if (s.facade === "fence") {
+            // ---- FENCE: thin rails ----
+            const axis = s.fw >= s.fh ? 0 : 1;
+            const span = axis === 0 ? s.fw : s.fh;
+            const railH = s.height * 0.70;
+            // Two horizontal rails
+            for (let r = 0; r < 2; r++) {
+              const ry = s.gy + railH * (0.38 + r * 0.38);
+              put(ccx, ry, ccz,
+                axis === 0 ? span * 0.96 : 0.06, 0.06,
+                axis === 0 ? 0.06 : span * 0.96,
+                TIMBER, 0, tp);
+            }
+            // Posts at each end and midpoint
+            const nPosts = Math.max(2, Math.round(span));
+            for (let p = 0; p < nPosts; p++) {
+              const frac = p / (nPosts - 1) - 0.5;
+              const px = ccx + (axis === 0 ? frac * span * 0.94 : 0);
+              const pz = ccz + (axis === 1 ? frac * span * 0.94 : 0);
+              put(px, s.gy + railH * 0.50, pz, 0.06, railH, 0.06, TIMBER_D, 0, tp);
+              // Snow cap on post top
+              put(px, s.gy + railH + 0.04, pz, 0.05, 0.05, 0.05, SNOW, 0, tp);
+            }
+            continue;
+          }
+        }
+
         sandGarden.count = gi;
         sandGarden.instanceMatrix.needsUpdate = true;
         if (sandGarden.instanceColor) sandGarden.instanceColor.needsUpdate = true;
