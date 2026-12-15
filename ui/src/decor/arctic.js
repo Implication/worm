@@ -122,10 +122,10 @@ function writeAnchors(ctx) {
   });
 
   for (let i = 0; i < FLOES.length; i++) {
-    const [u, v, w, d] = FLOES[i];
+    const [u, v, w, d, yaw] = FLOES[i];
     put(a.floes, {
       id: `floe-${i}`, x: COVE.x + u * COVE.rx, y: FLOE_Y, z: COVE.z + v * COVE.rz,
-      r: Math.max(w, d) / 2,
+      r: Math.max(w, d) / 2, w, d, yaw,
     });
   }
 
@@ -284,13 +284,7 @@ export function build(ctx) {
     const rc = [P.SNOW, P.SNOW_L, P.SNOW_D][h % 3];
     push(std, x, 0, z, 1.8, RIM_Y, 1.8, rc);
   }
-  for (let i = 0; i < FLOES.length; i++) {
-    const [u, v, w, d, yaw] = FLOES[i];
-    const x = COVE.x + u * COVE.rx, z = COVE.z + v * COVE.rz;
-    push(ice, x, COVE_Y - 0.14, z, w * 0.92, 0.2, d * 0.92, P.ICE_M, yaw);
-    push(ice, x, COVE_Y, z, w, 0.16, d, P.ICE_L, yaw);
-    push(std, x, 0.14, z, w * 0.76, 0.11, d * 0.76, P.SNOW_L, yaw);
-  }
+  // Fjord sea-ice floes are owned by the living rig (they bob gently).
   // Cove penguins are owned by the living arctic rig (they waddle + hop).
 
   // ---- Glacier ridge peaks -----------------------------------------------
@@ -397,11 +391,8 @@ export function build(ctx) {
     dy += th;
   }
   push(std, o.x, b + 2.78, o.z, 2.84, 0.12, 2.84, P.BRASS_L);
-  // dome aperture, telescope, finial + weather vane
-  push(std, o.x, b + 3.0, o.z + 1.18, 0.62, 0.42, 0.08, P.STONE_D);
-  push(glow, o.x, b + 3.06, o.z + 1.22, 0.44, 0.3, 0.06, P.AMBER_L);
-  push(std, o.x - 0.75, b + 3.12, o.z + 0.4, 1.15, 0.26, 0.26, P.BRASS);
-  push(glow, o.x - 1.36, b + 3.15, o.z + 0.4, 0.06, 0.18, 0.18, P.AMBER_L);
+  // Rotating aperture + telescope are drawn by the living rig; finial and
+  // weather vane stay static here.
   push(std, o.x, dTop, o.z, 0.12, 0.8, 0.12, P.BRASS);
   push(std, o.x, dTop + 0.62, o.z, 0.9, 0.1, 0.08, P.BRASS_L);
   push(std, o.x, dTop + 0.8, o.z, 0.22, 0.22, 0.22, P.BRASS_L);

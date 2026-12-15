@@ -430,7 +430,7 @@ import { createStoryFollow } from './story-follow.js';
           cableLower: arcticSlots(1),                                     // village lift-station eye
           pylons: arcticSlots(8, { baseY: 0, h: 0 }),                     // cable pylon waypoints
           dome: arcticSlots(1, { pivotY: 0, radius: 0 }),                 // observatory dome pivot
-          floes: arcticSlots(24, { r: 0 }),                               // fjord sea-ice floes
+          floes: arcticSlots(24, { r: 0, w: 0, d: 0, yaw: 0 }),         // fjord sea-ice floes
           cabins: arcticSlots(16, { w: 0, d: 0, facing: 0, cableY: 0 }),  // gondolas on the wires
           chimneys: arcticSlots(16, { topY: 0 }),                         // hut stove pipes (smoke)
           beacon: arcticSlots(1, { tipY: 0, phase: 0 }),                  // radio-mast red beacon
