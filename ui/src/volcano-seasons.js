@@ -419,6 +419,48 @@ function buildShore(season) {
   return { stones, foams, waters, lobeStones };
 }
 
+// ---------------------------------------------------------------------------
+// worm#194 (K5): the HEADLAND's frozen pose — a scoped reuse of the reviewed
+// K1 shore art above. The headland is the one seasonal coast landmark a
+// streamed island revisit preserves: the same beach arc + skirts + seasonal
+// steps/lobe + quiet inlet the Arena shore shows, plus the K4 coast beacon
+// lamp line as its permanent light ("one distinct seaward profile with the
+// cooled edge and lamps"). The rig owns the beacon POSTS (permanent, every
+// season), so no beaconPost stones are composed here (no double posts), and
+// the gap sea anchors stay out (the environment's sea covers the inlet).
+// ---------------------------------------------------------------------------
+const HEADLAND_LAMPS = deepFreeze(
+  VOLCANO_BEACON_SOCKETS.filter((s) => s.line === "coast").map((s) =>
+    Object.freeze({ id: s.id, name: s.name, x: s.x, y: s.y, z: s.z })),
+);
+const headlandShoreCache = new Map();
+
+/**
+ * The frozen headland shore pose for one season — {season, stones, foams,
+ * lamps}. stones/foams are the reviewed buildShore records (Arena base-Y
+ * convention, yaw-0 translation-only); lamps are the coast beacon sockets
+ * (post + lamp anchors, permanent every season). Frozen + cached per season
+ * (the same reference every call — the pose snaps, never animates). Pure:
+ * no RNG, no clocks.
+ * @param {string} season one of VOLCANO_SEASONS
+ * @returns {{season:string, stones:ReadonlyArray<any>, foams:ReadonlyArray<any>, lamps:ReadonlyArray<any>}}
+ */
+export function volcanoHeadlandShore(season) {
+  const named = resolveVolcanoSeason(season);
+  if (!named) throw new RangeError(`unknown volcano season: ${String(season)}`);
+  let cached = headlandShoreCache.get(named);
+  if (cached) return cached;
+  const shore = buildShore(named);
+  cached = Object.freeze({
+    season: named,
+    stones: deepFreeze(shore.stones),
+    foams: deepFreeze(shore.foams),
+    lamps: HEADLAND_LAMPS,
+  });
+  headlandShoreCache.set(named, cached);
+  return cached;
+}
+
 function buildSpringExtras(season) {
   // Steam gullies on the WEST flank (az ~3.7-3.9): narrow dark incisions with
   // steam vents at their heads. Fern terraces on the south lips beside the
