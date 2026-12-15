@@ -51,6 +51,16 @@ const CHRISTMAS_DIST_MAX = 42;
 const CHRISTMAS_Y_LIFT = 1.4;
 const CHRISTMAS_MIN_SPAN = 8;     // a reveal axis needs real separation
 
+// ARCTIC — lift-station reveal toward the ridge Observatory Dome. The station
+// anchors the foreground; the camera sits station-side looking up the ascent.
+const ARCTIC_LEAD = 0.58;
+const ARCTIC_EL = 0.42;
+const ARCTIC_DIST_FACTOR = 0.8;
+const ARCTIC_DIST_MIN = 20;
+const ARCTIC_DIST_MAX = 40;
+const ARCTIC_Y_LIFT = 1.8;
+const ARCTIC_MIN_SPAN = 8;
+
 const SIG_EMPTY = Object.freeze([]);
 
 /**
@@ -60,6 +70,7 @@ const SIG_EMPTY = Object.freeze([]);
  * @typedef {{ torii?: SigPool, lanterns?: SigPool, waters?: SigPool }} SigGardenPools
  * @typedef {{ vents?: SigPool, paths?: SigPool }} SigVolcanoPools
  * @typedef {{ station?: SigPool, firs?: SigPool }} SigChristmasPools
+ * @typedef {{ station?: SigPool, dome?: SigPool, cableLower?: SigPool, observatory?: SigPool }} SigArcticPools
  * @typedef {{ live?: boolean, avenueStep?: number }} SigCyber
  * @typedef {{ ox: number, oy: number, half: number }} SigWindow
  * @typedef {{
@@ -76,6 +87,7 @@ const SIG_EMPTY = Object.freeze([]);
  *   garden?: SigGardenPools | null,
  *   volcano?: SigVolcanoPools | null,
  *   christmas?: SigChristmasPools | null,
+ *   arctic?: SigArcticPools | null,
  * }} SignatureInput
  * @typedef {{
  *   id: string, generation: number, theme: string, kind: string,
@@ -415,6 +427,57 @@ function christmasCandidate(input, generation, expiresAt) {
 }
 
 /**
+ * ARCTIC: the lift-station reveal toward the ridge Observatory Dome. Both
+ * anchors must be live and loaded; the frame composes the station foreground
+ * with the dome rising behind the moving cable car.
+ * @param {SignatureInput} input
+ * @param {number} generation @param {number} expiresAt
+ * @returns {SignatureCandidate | null}
+ */
+function arcticCandidate(input, generation, expiresAt) {
+  const c = input.arctic;
+  if (!c) return null;
+  const focus = input.focus || input.subject;
+  if (!focus || !finiteNum(focus.x) || !finiteNum(focus.z)) return null;
+  const stationPool = c.station || c.cableLower;
+  const domePool = c.dome || c.observatory;
+  const isStation = (r) => r.kind === "station" || r.kind === "lift-station" || r.id === "lift-station";
+  const isDome = (r) => r.kind === "dome" || r.kind === "observatory" || r.id === "observatory-dome";
+  const station = nearestIn(stationPool, focus.x, focus.z, isStation)
+    || nearestIn(stationPool, focus.x, focus.z, null);
+  // Pair the station with its closest ridge dome (mirrors the christmas
+  // reveal) so the ascent axis composes one real lift corridor per window.
+  const dome = station
+    ? (nearestIn(domePool, station.x, station.z, isDome)
+      || nearestIn(domePool, station.x, station.z, null))
+    : null;
+  if (!station || !dome) return null;
+  if (!loadedInWindow(input, station) || !loadedInWindow(input, dome)) return null;
+  const dx = station.x - dome.x;
+  const dz = station.z - dome.z;
+  const span = Math.hypot(dx, dz);
+  if (span < ARCTIC_MIN_SPAN) return null;
+  const sy = finiteNum(station.y) ? station.y : (finiteNum(station.gy) ? station.gy : 0.4);
+  return makeRecord({
+    id: `sig:arctic:ascent:${fmtCoord(station.x)}:${fmtCoord(station.z)}`,
+    generation,
+    theme: "ARCTIC",
+    kind: "ascent",
+    x: dome.x + dx * ARCTIC_LEAD,
+    y: sy + ARCTIC_Y_LIFT,
+    z: dome.z + dz * ARCTIC_LEAD,
+    radius: span / 2 + 4,
+    expiresAt,
+    frame: {
+      // Camera sits station-side looking up toward the ridge dome.
+      az: Math.atan2(dx, dz),
+      el: ARCTIC_EL,
+      dist: clampNum(span * ARCTIC_DIST_FACTOR, ARCTIC_DIST_MIN, ARCTIC_DIST_MAX),
+    },
+  });
+}
+
+/**
  * Collect this frame's signature candidates. Bounded (≤ 1 record), read-only,
  * frozen value copies; [] whenever the theme has no signature world, the
  * anchors are missing/evicted/stale, or the liveness gate is off. Never
@@ -434,6 +497,7 @@ export function collectSignatureCandidates(input) {
   else if (theme === "GARDEN") candidate = gardenCandidate(input, generation, expiresAt);
   else if (theme === "VOLCANO") candidate = volcanoCandidate(input, generation, expiresAt);
   else if (theme === "CHRISTMAS") candidate = christmasCandidate(input, generation, expiresAt);
+  else if (theme === "ARCTIC") candidate = arcticCandidate(input, generation, expiresAt);
   if (!candidate) return SIG_EMPTY;
   return Object.freeze([candidate]);
 }

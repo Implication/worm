@@ -365,6 +365,9 @@ import { createStoryFollow } from './story-follow.js';
       // tower-tier writer must not stack these as buildings). "pagoda"
       // stays on the tier kit — it IS a tiered tower, reskinned there.
       const GARDEN_KIT_FACADES = new Set(["torii", "lantern", "bamboo", "maple", "sakura", "bonsai", "teahouse", "wall"]);
+      // issue #256: ARCTIC polar-outpost facades are drawn by the arctic kit
+      // writer (writeGardenKit batch) instead of the generic tier stacker.
+      const ARCTIC_KIT_FACADES = new Set(["stilt-cabin", "prism-arch", "radio-mast", "glacial-ridge", "observatory", "lift-station"]);
       scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
@@ -430,21 +433,49 @@ import { createStoryFollow } from './story-follow.js';
         return {
           gen: 0,
           cableUpper: arcticSlots(1),                                     // ridge terminal eye
-          cableLower: arcticSlots(1),                                     // village lift-station eye
+          cableLower: arcticSlots(4),                                     // village lift-station candidates
           pylons: arcticSlots(8, { baseY: 0, h: 0 }),                     // cable pylon waypoints
-          dome: arcticSlots(1, { pivotY: 0, radius: 0 }),                 // observatory dome pivot
+          dome: arcticSlots(4, { pivotY: 0, radius: 0, topY: 0 }),       // observatory domes
           floes: arcticSlots(24, { r: 0, w: 0, d: 0, yaw: 0 }),         // fjord sea-ice floes
           cabins: arcticSlots(16, { w: 0, d: 0, facing: 0, cableY: 0 }),  // gondolas on the wires
           chimneys: arcticSlots(16, { topY: 0 }),                         // hut stove pipes (smoke)
-          beacon: arcticSlots(1, { tipY: 0, phase: 0 }),                  // radio-mast red beacon
+          beacon: arcticSlots(8, { tipY: 0, phase: 0 }),                  // radio-mast red beacons
           wildlife: arcticSlots(24, { kind: "" }),                        // penguin shelf spots
         };
       }
       const arenaArcticAnchors = makeArcticAnchors();
+      const arcticAnchors = makeArcticAnchors();
       function resetArcticAnchors(a) {
         const pools = /** @type {Record<string, any>} */ (a);
         for (const k in pools) if (pools[k] && pools[k].n !== undefined) pools[k].n = 0;
         a.gen++;
+      }
+      // issue #256: one coherent lift pair per streamed window — the station
+      // nearest the focus and its closest Observatory ridge dome — so the rig
+      // cable, gondola, and Observe ascent shot read the same world pair.
+      function pairArcticCable(a, fx, fz) {
+        const lower = a.cableLower, domes = a.dome, upper = a.cableUpper;
+        upper.n = 0;
+        if (!lower.n || !domes.n) { lower.n = 0; return; }
+        let si = 0, sd = Infinity;
+        for (let i = 0; i < lower.n; i++) {
+          const dx = lower[i].x - fx, dz = lower[i].z - fz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < sd) { sd = d2; si = i; }
+        }
+        const st = lower[si];
+        let di = 0, dd = Infinity;
+        for (let j = 0; j < domes.n; j++) {
+          const dx = domes[j].x - st.x, dz = domes[j].z - st.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < dd) { dd = d2; di = j; }
+        }
+        if (si !== 0) Object.assign(lower[0], lower[si]);
+        lower.n = 1;
+        const dm = domes[di], ua = upper[0];
+        ua.id = "observatory-dome"; ua.kind = "dome";
+        ua.x = dm.x; ua.z = dm.z; ua.y = dm.topY; ua.gy = dm.gy;
+        upper.n = 1;
       }
       const volcanoKit = createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: volcanoAnchors });
       function hasIslandKit() {
@@ -471,7 +502,7 @@ import { createStoryFollow } from './story-follow.js';
       // ---- worm#83: generated-structure kit (worm#61 cutaway parity) --------
       const structSlots = [];
       for (let i = 0; i < SAND_STRUCT_MAX; i++) {
-        structSlots.push({ key: "", ax: 0, ay: 0, fw: 1, fh: 1, height: 0, tiers: 1, facade: "", beacon: false, isLandmark: false, damaged: false, taper: 1, gy: 0, cut: 0, tall: false });
+        structSlots.push({ id: "", key: "", ax: 0, ay: 0, fw: 1, fh: 1, height: 0, tiers: 1, facade: "", beacon: false, isLandmark: false, damaged: false, taper: 1, gy: 0, cut: 0, tall: false });
       }
       let structSlotCount = 0;
       const structCellMap = new Map();   // window-offset cell key -> struct slot index
@@ -602,7 +633,12 @@ import { createStoryFollow } from './story-follow.js';
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const obs = game.env.obstacles;
         const volcanoKitOn = hasIslandKit();
-        const districts = !volcanoKitOn && districtActive(obs);   // worm#61: district layer on?
+        // issue #256: ARCTIC glacier-outpost kit mounts only on its arch layer.
+        const arcticKitOn = game.env.theme === "ARCTIC" &&
+          !!(game.arch && game.arch.arctic && game.arch.arctic.style === "glacier-outpost");
+        // The arctic kit replaces the city district chrome outright: no avenues,
+        // street furniture, billboards, cars or torii under a polar outpost.
+        const districts = !volcanoKitOn && !arcticKitOn && districtActive(obs);   // worm#61: district layer on?
         const cyberCity = hasCyberCityLife();    // CYBER-only Tokyo city life (zero theme bleed)
         // worm#55: the zen-garden kit mounts ONLY when the resolved
         const gardenKitOn = game.env.theme === "GARDEN" &&
@@ -620,6 +656,9 @@ import { createStoryFollow } from './story-follow.js';
         // streamed-window rebuild (the cell loop fills ponds from water band
         // cells, collectStructure fills the landmark/structure pools).
         for (const k of Object.keys(christmasAnchors)) christmasAnchors[k].n = 0;
+        // issue #256: streamed ARCTIC anchor pools reset + generation bump per
+        // window rebuild so consumers can prove staleness across evictions.
+        if (arcticKitOn) resetArcticAnchors(arcticAnchors);
         const winChunks = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
         // Performance: populate solid/overlay lookup from already-decoded chunks
         // instead of re-running cellAt() + archStructureAt() + overlayOf() 5,184 times.
@@ -647,6 +686,15 @@ import { createStoryFollow } from './story-follow.js';
               }
             }
           }
+        }
+        if (arcticKitOn) {
+          matWater.color.set("#eaf8fd");
+          matWater.emissive.set("#3a8499");
+          matWater.emissiveIntensity = 0.14;
+        } else {
+          matWater.color.set("#16324a");
+          matWater.emissive.set("#0a1e30");
+          matWater.emissiveIntensity = 0.22;
         }
         sandCA.set(cpal.grid);
         sandCB.set(cpal.grid).multiplyScalar(skin.checkerDim);
@@ -708,6 +756,11 @@ import { createStoryFollow } from './story-follow.js';
               else if (band === BAND.TERRACE) tmpColor.setHex(0x51414a);
               else tmpColor.lerp(sandTrace.setHex(0x1b1a20), 0.48);
               tmpColor.multiplyScalar(0.88 + (hsh & 31) * 0.008);
+            } else if (arcticKitOn) {
+              if (band === BAND.WATER) tmpColor.setHex(0x7fcbdf);
+              else if (band === BAND.TERRACE) tmpColor.setHex(0xf2fbff);
+              else tmpColor.setHex(0xd9eaf5);
+              tmpColor.multiplyScalar(0.93 + (hsh & 15) * 0.007);
             } else if (band === BAND.WATER) tmpColor.multiplyScalar(0.55);
             // Issue #57: dissolve the tinted border into the horizon colour —
             // overlay tints fade out with the terrain, never as a slab edge.
@@ -729,7 +782,9 @@ import { createStoryFollow } from './story-follow.js';
                 dummy.scale.set(0.98 * shrink, 0.11, 0.98 * shrink);
                 dummy.updateMatrix();
                 sandWater.setMatrixAt(wati, dummy.matrix);
-                sandWaterC.set("#16324a").multiplyScalar(0.8 + (hsh & 31) / 100);
+                if (arcticKitOn) sandWaterC.set("#8fd6ea");
+                else sandWaterC.set("#16324a");
+                sandWaterC.multiplyScalar(0.8 + (hsh & 31) / 100);
                 if (taper < 1) { sandWaterC.multiplyScalar(0.35 + 0.65 * taper); sandWaterC.lerp(matHorizon.color, 1 - taper); }
                 sandWater.setColorAt(wati, sandWaterC);
                 wati++;
@@ -751,6 +806,15 @@ import { createStoryFollow } from './story-follow.js';
               if (xmasKitOn && christmasAnchors.ponds.n < christmasAnchors.ponds.length) {
                 const pa = christmasAnchors.ponds[christmasAnchors.ponds.n++];
                 pa.x = x - cx; pa.z = y - cz; pa.gy = gy;
+              }
+              // issue #256: sea-ice floes from streamed water-band cells.
+              if (arcticKitOn && arcticAnchors.floes.n < arcticAnchors.floes.length &&
+                  (hashCell(game.seed ^ 0x51f0e5, x, y) % 100) < 28) {
+                const fa = arcticAnchors.floes[arcticAnchors.floes.n++];
+                const fh = hashCell(game.seed ^ 0x9a1c3d, x, y);
+                fa.x = x - cx; fa.z = y - cz; fa.y = gy;
+                fa.w = 0.7 + (fh & 7) * 0.09; fa.d = 0.65 + ((fh >>> 4) & 7) * 0.08;
+                fa.r = 0.35; fa.yaw = ((fh >>> 8) & 15) * 0.2;
               }
             }
             gi++;
@@ -785,6 +849,7 @@ import { createStoryFollow } from './story-follow.js';
         function collectStructure(st) {
           if (structSlotCount >= SAND_STRUCT_MAX) return;
           const s = structSlots[structSlotCount];
+          s.id = st.id;
           s.key = st.key; s.ax = st.ax; s.ay = st.ay; s.fw = st.fw; s.fh = st.fh;
           s.height = st.height; s.tiers = st.tiers; s.facade = st.facade;
           s.beacon = !!st.beacon; s.isLandmark = !!st.isLandmark;
@@ -832,6 +897,34 @@ import { createStoryFollow } from './story-follow.js';
               rp.jacket = PED_JACKET[(rh >>> 16) % PED_JACKET.length];
               rp.head = PED_SKIN[(rh >>> 20) % PED_SKIN.length];
               rp.hScale = 0.9 + ((rh >>> 22) % 3) * 0.08;
+            }
+          }
+          // issue #256: ARCTIC streamed anchors from structures in this window.
+          if (arcticKitOn) {
+            const bx = ccx - cx, bz = ccz - cz;
+            if (st.id === "lift-station" && arcticAnchors.cableLower.n < arcticAnchors.cableLower.length) {
+              const la = arcticAnchors.cableLower[arcticAnchors.cableLower.n++];
+              la.id = st.id; la.kind = "station"; la.x = bx; la.z = bz;
+              la.y = s.gy + st.height * 0.72; la.gy = s.gy; la.topY = s.gy + st.height;
+            } else if (st.id === "observatory-ridge") {
+              if (arcticAnchors.dome.n < arcticAnchors.dome.length) {
+                const dm = arcticAnchors.dome[arcticAnchors.dome.n++];
+                dm.id = "observatory-dome"; dm.kind = "dome"; dm.x = bx; dm.z = bz;
+                dm.y = s.gy; dm.gy = s.gy; dm.pivotY = s.gy + st.height * 0.78;
+                dm.radius = Math.min(st.fw, st.fh) * 0.38;
+                dm.topY = s.gy + st.height * 0.96;
+              }
+            } else if (st.id === "stilt-cabin" &&
+                arcticAnchors.chimneys.n < arcticAnchors.chimneys.length) {
+              const ch = arcticAnchors.chimneys[arcticAnchors.chimneys.n++];
+              ch.x = bx + 0.35; ch.z = bz - 0.25; ch.topY = s.gy + st.height * 0.94;
+              ch.phase = (st.ax * 13 + st.ay * 29) % 1000;
+            } else if (st.id === "radio-mast" &&
+                arcticAnchors.beacon.n < arcticAnchors.beacon.length) {
+              const bc = arcticAnchors.beacon[arcticAnchors.beacon.n++];
+              bc.id = st.id; bc.kind = "beacon"; bc.x = bx; bc.z = bz;
+              bc.y = s.gy; bc.tipY = s.gy + st.height;
+              bc.phase = (st.ax * 7 + st.ay * 11) % 1000;
             }
           }
           // issue #252: christmas village anchors from streamed structures.
@@ -954,7 +1047,10 @@ import { createStoryFollow } from './story-follow.js';
                   dummy.scale.set(w, h, w);
                   dummy.updateMatrix();
                   sandBlocks.setMatrixAt(bi, dummy.matrix);
-                  if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+                  if (arcticKitOn) {
+                    if (v === 3) sandRock.set("#8ed3e6").multiplyScalar(0.86 + (v * 0.04));
+                    else sandRock.set((v & 1) ? "#cfe6f1" : "#b7d9e8");
+                  } else if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
                   else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
                   if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
@@ -1018,6 +1114,45 @@ import { createStoryFollow } from './story-follow.js';
                     if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                     sandBlocks.setColorAt(bi, tmpColor);
                     bi++;
+                  }
+                } else if (arcticKitOn) {
+                  // Polar ground props: snow drifts, ice shards and low slabs.
+                  const ah = hashCell(game.seed ^ 0x4a7c1c, x, y);
+                  if (kind === 1 && bi < SAND_BLOCK_MAX - 1) {
+                    const ph = (0.75 + hh * 0.65) * shrink;
+                    sandRock.set((ah & 1) ? "#a9d6e8" : "#bfe4f2");
+                    dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
+                    dummy.rotation.set(0, ((ah >>> 5) % 5) * 0.18, 0);
+                    dummy.scale.set(0.2 * shrink, ph, 0.2 * shrink);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+                    sandBlocks.setColorAt(bi, tmpColor.copy(sandRock)); bi++;
+                    dummy.position.set(x - cx, 0.12 + gy, y - cz);
+                    dummy.scale.set(0.48 * shrink, 0.24, 0.44 * shrink);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandRock.set("#e3f2fa");
+                    if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+                    sandBlocks.setColorAt(bi, tmpColor.copy(sandRock)); bi++;
+                  } else if (kind === 2 && bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, (0.11 + hh * 0.12) * shrink + gy, y - cz);
+                    dummy.rotation.set(0, ((ah >>> 4) % 7) * 0.14, 0);
+                    dummy.scale.set((0.52 + hh * 0.2) * shrink, (0.24 + hh * 0.16) * shrink, (0.46 + hh * 0.18) * shrink);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandRock.set((ah & 1) ? "#f0f9fd" : "#dcedf6");
+                    if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+                    sandBlocks.setColorAt(bi, tmpColor.copy(sandRock)); bi++;
+                  } else if (kind === 3 && bi < SAND_BLOCK_MAX) {
+                    dummy.position.set(x - cx, 0.07 + gy, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(0.62 * shrink, 0.14, 0.58 * shrink);
+                    dummy.updateMatrix();
+                    sandBlocks.setMatrixAt(bi, dummy.matrix);
+                    sandRock.set("#d7eaf4");
+                    if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
+                    sandBlocks.setColorAt(bi, tmpColor.copy(sandRock)); bi++;
                   }
                 } else if (kind === 3) {
                   // Low slab decor (shares the standard-material block mesh).
@@ -1379,6 +1514,7 @@ import { createStoryFollow } from './story-follow.js';
             }
           }
         }
+        if (arcticKitOn) pairArcticCable(arcticAnchors, hx - cx, hy - cz);
         sandBlocks.count = bi;
         sandGlow.count = pi;
         sandBlocks.instanceMatrix.needsUpdate = true;
@@ -1861,9 +1997,12 @@ import { createStoryFollow } from './story-follow.js';
         // must not stack them). Gated on theme + arch layer like the rig.
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
+        const arcticKitOn = game.env.theme === "ARCTIC" &&
+          !!(game.arch && game.arch.arctic && game.arch.arctic.style === "glacier-outpost");
         for (let t = 0; t < structSlotCount; t++) {
           const s = structSlots[t];
           if (volcanoKitOn || (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade))) continue;
+          if (arcticKitOn && ARCTIC_KIT_FACADES.has(s.facade)) continue;
           const isCut = !!structCutMark[t];
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
           const lit = 0.45 + 0.55 * s.taper;
@@ -2248,9 +2387,101 @@ import { createStoryFollow } from './story-follow.js';
       function writeGardenKit() {
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
-        if (!gardenKitOn) {
+        const arcticKitOn = game.env.theme === "ARCTIC" &&
+          !!(game.arch && game.arch.arctic && game.arch.arctic.style === "glacier-outpost");
+        if (!gardenKitOn && !arcticKitOn) {
           sandGarden.count = 0;
           sandGardenGlow.count = 0;
+          return;
+        }
+        // issue #256: ARCTIC polar outpost kit — stilted timber cabins, ice
+        // prism arches, striped radio masts, stepped glacial ridges, and the
+        // lift-station / ridge-observatory landmarks.
+        if (arcticKitOn) {
+          let agi = 0, aggi = 0;
+          const ap = (px, py, pz, sx, sy, sz, col, yaw, tp) => {
+            if (agi >= SAND_GARDEN_MAX) return;
+            dummy.position.set(px, py, pz); dummy.rotation.set(0, yaw || 0, 0);
+            dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
+            sandGarden.setMatrixAt(agi, dummy.matrix);
+            sandGardenC.set(col).multiplyScalar(0.5 + 0.5 * tp);
+            if (tp < 1) { sandGardenC.multiplyScalar(0.35 + 0.65 * tp); sandGardenC.lerp(matHorizon.color, 1 - tp); }
+            sandGarden.setColorAt(agi, sandGardenC); agi++;
+          };
+          const agl = (px, py, pz, sx, sy, sz, col, tp) => {
+            if (aggi >= SAND_GARDEN_GLOW_MAX) return;
+            dummy.position.set(px, py, pz); dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
+            sandGardenGlow.setMatrixAt(aggi, dummy.matrix);
+            sandGardenC.set(col).multiplyScalar(0.55 + 0.45 * tp);
+            if (tp < 1) sandGardenC.lerp(matHorizon.color, 1 - tp);
+            sandGardenGlow.setColorAt(aggi, sandGardenC); aggi++;
+          };
+          for (let t = 0; t < structSlotCount; t++) {
+            const s = structSlots[t];
+            if (!ARCTIC_KIT_FACADES.has(s.facade)) continue;
+            const X = s.ax + (s.fw - 1) / 2 - cx, Z = s.ay + (s.fh - 1) / 2 - cz;
+            const W = s.fw * 0.9, D = s.fh * 0.9, H = s.height, G = s.gy, tp = s.taper;
+            if (s.facade === "stilt-cabin") {
+              for (const sx of [-1, 1]) for (const sz of [-1, 1])
+                ap(X + sx * W * 0.34, G + H * 0.18, Z + sz * D * 0.34, 0.14, H * 0.36, 0.14, "#5b4636", 0, tp);
+              ap(X, G + H * 0.38, Z, W * 0.94, 0.14, D * 0.94, "#6d5540", 0, tp);
+              ap(X, G + H * 0.64, Z, W * 0.78, H * 0.4, D * 0.78, "#8a6a4a", 0, tp);
+              ap(X, G + H * 0.88, Z, W * 1.04, 0.16, D * 1.04, "#e6eef4", 0, tp);
+              ap(X, G + H * 0.98, Z, W * 0.72, 0.14, D * 0.72, "#f4f9fc", 0, tp);
+              agl(X + W * 0.22, G + H * 0.68, Z + D * 0.405, W * 0.28, H * 0.2, 0.06, "#ffc46b", tp);
+              ap(X + W * 0.3, G + H * 1.03, Z - D * 0.2, 0.12, 0.34, 0.12, "#4a3a2e", 0, tp);
+            } else if (s.facade === "prism-arch") {
+              const longX = s.fw >= s.fh;
+              const span = longX ? W : D;
+              for (const side of [-1, 1]) {
+                const ox = longX ? side * span * 0.36 : 0, oz = longX ? 0 : side * span * 0.36;
+                ap(X + ox, G + H * 0.5, Z + oz, longX ? 0.34 : D * 0.8, H, longX ? W * 0.25 : 0.34, "#7fd8ee", 0, tp);
+                ap(X + ox, G + H * 0.18, Z + oz, longX ? 0.42 : D * 0.92, H * 0.22, longX ? W * 0.32 : 0.42, "#d8f3fb", 0, tp);
+              }
+              ap(X, G + H * 0.96, Z, longX ? span * 0.9 : 0.5, 0.22, longX ? 0.5 : span * 0.9, "#b9e8f5", 0, tp);
+              agl(X, G + H * 0.98, Z, longX ? span * 0.5 : 0.16, 0.08, longX ? 0.16 : span * 0.5, "#a5f3fc", tp);
+            } else if (s.facade === "radio-mast") {
+              ap(X, G + 0.16, Z, W * 0.7, 0.32, D * 0.7, "#49525c", 0, tp);
+              const segs = 6;
+              for (let k = 0; k < segs; k++) {
+                const sh = H * 0.12, sw = 0.42 - k * 0.045;
+                ap(X, G + 0.32 + sh * (k + 0.5), Z, sw, sh, sw, k % 2 ? "#e03b2f" : "#e8eef2", 0, tp);
+              }
+              ap(X, G + H * 0.45, Z, 0.9, 0.08, 0.08, "#aeb8c2", 0, tp);
+              ap(X, G + H * 0.68, Z, 0.66, 0.08, 0.08, "#aeb8c2", 0, tp);
+              agl(X, G + H - 0.12, Z, 0.22, 0.22, 0.22, "#ff4d3d", tp);
+            } else if (s.facade === "glacial-ridge") {
+              ap(X, G + H * 0.16, Z, W, H * 0.32, D, "#cfe7f2", 0, tp);
+              ap(X, G + H * 0.42, Z, W * 0.82, H * 0.26, D * 0.82, "#e3f1f7", 0, tp);
+              ap(X, G + H * 0.66, Z, W * 0.58, H * 0.24, D * 0.58, "#f3fafc", 0, tp);
+              ap(X, G + H * 0.84, Z, W * 0.34, H * 0.18, D * 0.34, "#ffffff", 0, tp);
+            } else if (s.facade === "observatory") {
+              ap(X, G + H * 0.14, Z, W, H * 0.28, D, "#5b6672", 0, tp);
+              ap(X, G + H * 0.44, Z, W * 0.78, H * 0.34, D * 0.78, "#8b98a5", 0, tp);
+              ap(X, G + H * 0.68, Z, W * 0.86, H * 0.14, D * 0.86, "#e8f1f6", 0, tp);
+              ap(X, G + H * 0.8, Z, W * 0.6, H * 0.14, D * 0.6, "#f5fafc", 0, tp);
+              ap(X, G + H * 0.88, Z, W * 0.32, H * 0.1, D * 0.32, "#ffffff", 0, tp);
+              agl(X, G + H * 0.56, Z + D * 0.395, 0.18, H * 0.16, 0.06, "#ffd27a", tp);
+              agl(X + W * 0.15, G + H * 0.96, Z, 0.14, 0.14, 0.14, "#7dd3fc", tp);
+            } else if (s.facade === "lift-station") {
+              for (const sx of [-1, 1]) for (const sz of [-1, 1])
+                ap(X + sx * W * 0.38, G + H * 0.16, Z + sz * D * 0.38, 0.16, H * 0.32, 0.16, "#4b5560", 0, tp);
+              ap(X, G + H * 0.32, Z, W * 1.02, 0.16, D * 1.02, "#5f6b77", 0, tp);
+              ap(X, G + H * 0.58, Z, W * 0.72, H * 0.36, D * 0.72, "#8a6a4a", 0, tp);
+              ap(X, G + H * 0.82, Z, W * 0.95, 0.16, D * 0.95, "#dfe9ef", 0, tp);
+              const mx = X + W * 0.3, mz = Z - D * 0.3;
+              ap(mx, G + H * 0.55, mz, 0.16, H * 1.1, 0.16, "#46515c", 0, tp);
+              ap(mx, G + H * 1.12, mz, 0.5, 0.14, 0.5, "#aeb8c2", 0, tp);
+              agl(X, G + H * 0.66, Z + D * 0.365, W * 0.3, H * 0.16, 0.06, "#ffd27a", tp);
+            }
+          }
+          sandGarden.count = agi;
+          sandGarden.instanceMatrix.needsUpdate = true;
+          if (sandGarden.instanceColor) sandGarden.instanceColor.needsUpdate = true;
+          sandGardenGlow.count = aggi;
+          sandGardenGlow.instanceMatrix.needsUpdate = true;
+          if (sandGardenGlow.instanceColor) sandGardenGlow.instanceColor.needsUpdate = true;
           return;
         }
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
@@ -3856,6 +4087,8 @@ import { createStoryFollow } from './story-follow.js';
           // issue #252: station + great-fir pools; the collector suppresses
           // anything outside the loaded stream window.
           christmas: { station: xmas.station, firs: xmas.firs },
+          // issue #256: live streamed polar outpost anchors for the ascent shot.
+          arctic: sandbox ? { station: arcticAnchors.cableLower, dome: arcticAnchors.cableUpper } : null,
         };
         lastSigCandidates = collectSignatureCandidates(input);
         return lastSigCandidates;
@@ -4215,7 +4448,8 @@ import { createStoryFollow } from './story-follow.js';
       });
       // issue #254 follow-up: living arctic outpost — wildlife, residents,
       // ice fishers, sled team, lift cabins, balloon, growing tower, sun/moon.
-      const arcticRig = createArcticRig(THREE, { box, scene, game, anchors: arenaArcticAnchors });
+      const arcticRig = createArcticRig(THREE, { box, scene, game,
+        anchors: arenaArcticAnchors, sandboxAnchors: arcticAnchors });
       let arcticCycleWasOn = false;
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
@@ -5690,6 +5924,19 @@ import { createStoryFollow } from './story-follow.js';
             lanterns: pool(christmasAnchors.lanterns),
             snowmen: pool(christmasAnchors.snowmen),
             tracks: pool(christmasAnchors.tracks),
+          };
+        },
+        // issue #256: streamed arctic anchor probe (live counts vs capacity).
+        arcticDebug: () => {
+          const pool = (p) => ({ n: p.n, len: p.length });
+          return {
+            gen: arcticAnchors.gen,
+            cableUpper: pool(arcticAnchors.cableUpper),
+            cableLower: pool(arcticAnchors.cableLower),
+            dome: pool(arcticAnchors.dome),
+            floes: pool(arcticAnchors.floes),
+            chimneys: pool(arcticAnchors.chimneys),
+            beacon: pool(arcticAnchors.beacon),
           };
         },
         // EERIE animatronic-worm probe: pass state + light/material swaps.

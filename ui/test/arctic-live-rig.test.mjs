@@ -137,10 +137,10 @@ function makeAnchors() {
   a.beacon.n = 1;
   return a;
 }
-function makeRig({ theme = "ARCTIC", weather = "CLEAR", sandbox = false, anchors = makeAnchors() } = {}) {
+function makeRig({ theme = "ARCTIC", weather = "CLEAR", sandbox = false, anchors = makeAnchors(), sandboxAnchors } = {}) {
   const scene = { children: [], add(m) { this.children.push(m); return this; } };
   const game = { env: { theme, weather }, sandbox };
-  const rig = createArcticRig(THREE, { box: {}, scene, game, anchors });
+  const rig = createArcticRig(THREE, { box: {}, scene, game, anchors, sandboxAnchors });
   return { rig, game, anchors, scene };
 }
 function step(rig, n, dt = 0.1, ts0 = 1000) {
@@ -450,6 +450,38 @@ test("rig is inert outside ARCTIC arena and leaves zero instances in every other
   rig.update(0.1, 1100);
   assert.equal(rig.debug().active, false);
   assert.equal(rig.debug().stdInstances, 0);
+});
+
+test("sandbox mode consumes live streamed anchors and never borrows arena fallbacks", () => {
+  const sa = makeAnchors();
+  sa.cableLower[0] = { id: "lift-station", kind: "station", x: -30, y: 2.4, z: 20 };
+  sa.cableLower.n = 1;
+  sa.cableUpper[0] = { id: "observatory-dome", kind: "dome", x: 10, y: 6.4, z: 20 };
+  sa.cableUpper.n = 1;
+  sa.dome[0] = { id: "observatory-dome", x: 10, y: 0, z: 20, pivotY: 5.2, radius: 1.1 };
+  sa.dome.n = 1;
+  sa.chimneys[0] = { x: -27, z: 18, topY: 3.4, phase: 1 };
+  sa.chimneys.n = 1;
+  sa.beacon[0] = { id: "radio-mast", x: -12, z: -8, y: 0, tipY: 6.5, phase: 2 };
+  sa.beacon.n = 1;
+  const { rig, game } = makeRig({ sandbox: true, sandboxAnchors: sa });
+  step(rig, 20);
+  const d = rig.debug();
+  assert.equal(d.active, true);
+  assert.ok(d.stdInstances > 0, "streamed outpost renders");
+  assert.ok(d.glowInstances > 0);
+  // Evict every streamed pool: still active, but zero instances — aria
+  // fallbacks (dome/beacon/cable at origin) must not leak into Sandbox.
+  for (const k of ["cableUpper", "cableLower", "dome", "chimneys", "beacon", "floes"]) sa[k].n = 0;
+  sa.gen += 1;
+  step(rig, 1);
+  const e = rig.debug();
+  assert.equal(e.active, true);
+  assert.equal(e.stdInstances, 0);
+  assert.equal(e.glowInstances, 0);
+  game.env.theme = "CYBER";
+  rig.update(0.1, 5000);
+  assert.equal(rig.debug().active, false);
 });
 
 // ---- Theme exit / re-entry / pause / visibility resume ---------------------

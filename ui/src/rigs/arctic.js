@@ -36,7 +36,11 @@ const DOME_SLITS = [
 ];
 
 export function createArcticRig(THREE, ctx) {
-  const { box, scene, game, anchors } = ctx;
+  const { box, scene, game } = ctx;
+  const arenaAnchors = ctx.anchors;
+  const sandboxAnchors = ctx.sandboxAnchors || (ctx.sandboxMode ? ctx.anchors : null);
+  let anchors = arenaAnchors;
+  const sandboxMode = () => game.sandbox === true;
 
   const matStd = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 0.82, metalness: 0.04, fog: false,
@@ -191,10 +195,12 @@ export function createArcticRig(THREE, ctx) {
   const gB = { x: 0, y: 0, z: 0, yaw: 0, s: 0, progress: 0, dir: 1, moving: false, dwell: false };
 
   function resolveCable() {
+    const sandbox = anchors === sandboxAnchors;
     const up = anchors && anchors.cableUpper && anchors.cableUpper.n > 0 ? anchors.cableUpper[0] : null;
     const lo = anchors && anchors.cableLower && anchors.cableLower.n > 0 ? anchors.cableLower[0] : null;
-    const upper = up && up.id ? up : CABLE.upper;
-    const lower = lo && lo.id ? lo : CABLE.lower;
+    const upper = up && up.id ? up : (sandbox ? null : CABLE.upper);
+    const lower = lo && lo.id ? lo : (sandbox ? null : CABLE.lower);
+    if (!upper || !lower) { cableA = null; cableB = null; return; }
     cableA = prepareCable(upper, lower, CABLE_OFF);
     cableB = prepareCable(upper, lower, -CABLE_OFF);
   }
@@ -441,8 +447,73 @@ export function createArcticRig(THREE, ctx) {
     }
   }
 
+  function drawSandboxDome(d) {
+    domAngle = t * DOME_SWEEP_RATE;
+    const sa = Math.sin(domAngle), ca = Math.cos(domAngle);
+    for (let i = 0; i < DOME_SLITS.length; i++) {
+      const seg = DOME_SLITS[i];
+      const px = d.x + sa * seg.r, pz = d.z + ca * seg.r;
+      col.set(P.BRASS_L);
+      drawRaw(false, px, d.pivotY + seg.y, pz, 0.44, seg.h, 0.13, col, domAngle);
+      col.set(P.STEEL_D);
+      drawRaw(false, px + sa * 0.05, d.pivotY + seg.y, pz + ca * 0.05, 0.28, seg.h * 0.91, 0.1, col, domAngle);
+    }
+    const telY = d.pivotY + 0.95;
+    const tr = 1.35;
+    col.set(P.BRASS);
+    drawRaw(false, d.x + sa * tr, telY, d.z + ca * tr, 0.28, 0.28, 1.25, col, domAngle);
+    col.set(P.AMBER_L).multiplyScalar(0.85);
+    drawRaw(true, d.x + sa * (tr + 0.68), telY, d.z + ca * (tr + 0.68), 0.2, 0.2, 0.08, col, domAngle);
+    col.set(P.STEEL_D);
+    drawRaw(false, d.x, telY - 0.12, d.z, 0.55, 0.24, 0.55, col, domAngle);
+  }
+
+  // Streamed Sandbox path: draws ONLY from live window anchors — no authored
+  // origin fallbacks (dome/beacon/cable) while roaming negative chunks.
+  function updateSandbox() {
+    stdMesh.visible = true;
+    glowMesh.visible = true;
+    auroraMesh.visible = false;
+    matAurora.opacity = 0;
+    smokeCount = 0; spindriftCount = 0;
+    drawFloes();
+    drawSmoke();
+    const dm = anchors && anchors.dome;
+    const dn = dm ? Math.min(dm.n, 4) : 0;
+    for (let i = 0; i < dn; i++) drawSandboxDome(dm[i]);
+    const bcn = anchors && anchors.beacon;
+    const bn = bcn ? Math.min(bcn.n, 8) : 0;
+    for (let i = 0; i < bn; i++) {
+      const b = bcn[i];
+      const pulse = beaconPulse(t, b.phase || 0);
+      const hs = 0.36 + 0.42 * pulse;
+      col.set(P.BEACON).multiplyScalar(0.35 + 0.55 * pulse);
+      drawRaw(true, b.x, (b.tipY || (b.y + 0.8)) - 0.26, b.z, hs, hs, hs, col);
+      lastPulse = pulse;
+    }
+    const up = anchors && anchors.cableUpper && anchors.cableUpper.n > 0 ? anchors.cableUpper[0] : null;
+    const lo = anchors && anchors.cableLower && anchors.cableLower.n > 0 ? anchors.cableLower[0] : null;
+    if (up && lo) {
+      const dx = lo.x - up.x, dy = lo.y - up.y, dz = lo.z - up.z;
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const yaw = Math.atan2(dx, dz);
+      const pitch = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz));
+      col.set(P.STEEL_L).multiplyScalar(0.7);
+      drawRaw(false, (up.x + lo.x) / 2, (up.y + lo.y) / 2 - 0.2, (up.z + lo.z) / 2, 0.055, 0.055, len, col, yaw, -pitch);
+      col.set(P.STEEL_L).multiplyScalar(0.55);
+      drawRaw(false, (up.x + lo.x) / 2 + 0.2, (up.y + lo.y) / 2 - 0.24, (up.z + lo.z) / 2, 0.045, 0.045, len, col, yaw, -pitch);
+    }
+    if (cableA && cableB) {
+      sampleGondola(cableA, t, 0, gA);
+      sampleGondola(cableB, t, 0.5, gB);
+      drawGondola(gA, 0);
+      drawGondola(gB, 1);
+    }
+  }
+
   function update(dt, ts) {
-    const active = !!(game.env && game.env.theme === "ARCTIC" && !game.sandbox);
+    const sandbox = sandboxMode();
+    const active = !!(game.env && game.env.theme === "ARCTIC" && (!sandbox || !!sandboxAnchors));
     if (!active) {
       if (wasActive) resetState();
       wasActive = false;
@@ -458,6 +529,7 @@ export function createArcticRig(THREE, ctx) {
       wasActive = true;
       lastGen = -1;
     }
+    anchors = sandbox ? sandboxAnchors : arenaAnchors;
     const gen = anchors && anchors.gen;
     if (gen !== lastGen) {
       lastGen = gen;
@@ -474,6 +546,11 @@ export function createArcticRig(THREE, ctx) {
     const weather = game.env.weather;
     storm = approach(storm, weather === "SNOWSTORM" ? 1 : 0, dts, 5.0, 3.2);
     aurora = approach(aurora, weather === "AURORA" ? 1 : 0, dts, 2.4, 2.8);
+    if (sandbox) {
+      updateSandbox();
+      updateMesh();
+      return;
+    }
     const polarNight = weather === "AURORA" || weather === "METEORS";
     if (polarNight) {
       arcticDayLook(0.75, day);
@@ -703,7 +780,8 @@ export function createArcticRig(THREE, ctx) {
 
   function debug() {
     const bcn = anchors && anchors.beacon && anchors.beacon.n > 0 ? anchors.beacon[0] : null;
-    const active = !!(game.env && game.env.theme === "ARCTIC" && !game.sandbox);
+    const sandbox = sandboxMode();
+    const active = !!(game.env && game.env.theme === "ARCTIC" && (!sandbox || !!sandboxAnchors));
     return {
       active,
       stdInstances: si,

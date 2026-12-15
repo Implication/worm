@@ -24,6 +24,7 @@ interface Window {
   __sandboxDebug?: () => any;
   __sandboxDriveThroughSolid?: (maxSteps?: number) => any;
   __stuckState?: () => any;
+  __arcticAnchorsDebug?: () => any;
   __stuckCorpus?: () => string;
   __stuckCorpusClear?: () => void;
   // World Scribe (worm#66): chronicle observability + deterministic world probes.
