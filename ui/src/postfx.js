@@ -1,29 +1,4 @@
 // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/mood
-// color grading + horror FX hooks, built ONLY on three.js core classes.
-//
-// Why hand-rolled: three is CDN-loaded at runtime (renderer.js
-// VOXEL_CDN_SOURCES) with no npm dependency and no import map, so the
-// examples/jsm addons (EffectComposer/UnrealBloomPass — bare `three`
-// imports) cannot load. Core-class passes (WebGLRenderTarget +
-// ShaderMaterial fullscreen quads) keep the bundle dependency-free and the
-// look under direct control.
-//
-// Voxel identity rules:
-//   - Bloom is THRESHOLD-gated with a soft knee: pixels below the luminance
-//     threshold contribute exactly zero, so normal voxels and their edges are
-//     bit-identical to a direct render. Only emissives (neon signs, glowing
-//     eyes, sparks, lava/embers, bright snow glints) bloom.
-//   - The scene render target keeps MSAA (samples=4 when the driver allows),
-//     so voxel edges stay razor-sharp through the pipeline.
-//   - Grading is a per-weather/mood profile (SNOWSTORM = crisp overcast
-//     white; EERIE = crushed sickly desaturated horror + grain/scanlines/
-//     vignette/chromatic aberration + glitch jolts on power surges).
-//
-// Safety fallbacks (issue acceptance): any of these bypasses straight to
-// `renderer.render` — software GL (SwiftShader/llvmpipe — headless CI stays
-// fast and deterministic), missing WebGL2, RT/pipeline failure at runtime,
-// or `?postfx=0`. `?postfx=1` force-enables even under software GL (dev /
-// headless pipeline verification).
 
 // ---------------------------------------------------------------------------
 // Pure data + helpers (node-testable: no DOM, no three at import time).
@@ -47,9 +22,6 @@ export const POSTFX_PROFILES = {
   FOG: { bloomStrength: 0.45, bloomThreshold: 0.88, bloomRadius: 0.4, brightness: 0, contrast: 0.97, saturation: 0.85, tint: "#c9d6de", grain: 0.022, scanline: 0, vignette: 0.1, chromaticAberration: 0 },
   WETFOG: { bloomStrength: 0.5, bloomThreshold: 0.86, bloomRadius: 0.45, brightness: 0, contrast: 1.0, saturation: 0.88, tint: "#c2d2dc", grain: 0.018, scanline: 0, vignette: 0.08, chromaticAberration: 0 },
   // EERIE horror profile (hooks 0 by default elsewhere): crushed sickly
-  // desaturated grade + film grain + faint CRT scanlines + dark vignette +
-  // chromatic aberration; power-surge glitch jolts ride the brokenCity
-  // strobe via jolt().
   EERIE: { bloomStrength: 0.62, bloomThreshold: 0.76, bloomRadius: 0.55, brightness: -0.02, contrast: 1.17, saturation: 0.5, tint: "#9db894", grain: 0.055, scanline: 0.045, vignette: 0.24, chromaticAberration: 0.0016 },
   // Fire/ash weathers: lower threshold so embers/lava/meteors glow harder.
   LAVARAIN: { bloomStrength: 0.75, bloomThreshold: 0.72, bloomRadius: 0.5, brightness: 0, contrast: 1.04, saturation: 1.02, tint: "#ffd9c4", grain: 0.012, scanline: 0, vignette: 0.06, chromaticAberration: 0 },
@@ -166,10 +138,6 @@ void main() {
 }`;
 
 // Composite: additive threshold bloom → grade → vignette → scanlines →
-// grain → chromatic aberration + glitch jolts → linear-to-sRGB encode.
-// The scene RT holds LINEAR values (three does not convert when rendering
-// into a render target), so grading happens in linear and the encode is the
-// final step — visually consistent with the direct-render bypass path.
 const FRAG_FINAL = `
 uniform sampler2D tScene;
 uniform sampler2D tBloomA;

@@ -1,30 +1,4 @@
 // worm#183 (J1) — the Great Cedar of the GARDEN arena's south bank.
-//
-// Unique scenery art, NOT a kit tree: it never registers into the shared
-// garden anchor pools (those feed the per-frame kit rigs), and it draws
-// ZERO per-box db() meshes — the whole tree is two instanced batches
-// (bark + needles), so the draw-call delta on the GARDEN theme is +2.
-//
-// Composition (the issue's brief, in world terms):
-//   - exposed roots clasp the bank at the pond's south waterline, toes
-//     reaching over the water edge;
-//   - fluted bark (alternating dark/medium strips, warm sun-side planks,
-//     cool moss on the shaded north face) splits into an OFF-CENTER fork;
-//   - a low wind-trained bough runs west over the open water;
-//   - the leader limb curves north-east and carries separated flat sprays
-//     of layered needles with deliberate sky holes — never a solid ball;
-//   - an empty roof-sized opening between the foliage shelves frames the
-//     future shrine seat (J2 / worm#186 builds into `gardenCedar`).
-//
-// Poses (review ladder, injected via ctx.cedarPose — nothing ships a pose
-// selector; the product always renders the full crown):
-//   1 old-trunk      2 extended-bough      3 full-crown (shipping default)
-//
-// Pure module: no imports, no Math.random, no DOM. Deterministic by
-// construction — the frozen art contract below is the single source of
-// truth; components/bearings are derived from it, never re-measured.
-//
-// Run: node ui/test/garden-cedar.test.mjs
 
 // Palette duplicated from decor/garden.js (pure module — no cross-imports).
 const CEDAR = "#7c4e2d";   // warm sun-side bark
@@ -51,12 +25,7 @@ const M = (id, kind, note, boxes) =>
     boxes: Object.freeze(boxes),
   });
 
-// ---------------------------------------------------------------------------
 // The frozen art contract — every box in the tree, by member.
-// Trunk base (6.6, 15.7) sits in the bank strip between the water edge
-// (z 15.3) and the south wall (z 16.16); the fork splits off-center at
-// x 6.40; the bough tip and the north shelf reach over the pond.
-// ---------------------------------------------------------------------------
 const CEDAR_MEMBERS = Object.freeze([
   // -- exposed roots clasping the bank ------------------------------------
   M("root-mass", "bark", "flared root collar with six bank-gripping toes and cool north moss", [
@@ -199,12 +168,7 @@ export const CEDAR_ART = Object.freeze({
   members: CEDAR_MEMBERS,
 });
 
-// ---------------------------------------------------------------------------
 // Named bearings — the stable seam J2 (worm#186) builds into. World points
-// on the wood (yRef "surface") plus a clearance envelope each. Pose- and
-// rebuild-invariant: the tree's structure does not move between poses; only
-// the bough extension and the crown sprays grow.
-// ---------------------------------------------------------------------------
 const CEDAR_BEARINGS = Object.freeze({
   "root-bank": Object.freeze({
     x: 6.6, y: 0.05, z: 15.30, yRef: "surface", member: "root-mass",

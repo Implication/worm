@@ -46,21 +46,9 @@ function loadToneScript(urls) {
 const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349, CHRISTMAS: 523, HALLOWEEN: 220, THANKSGIVING: 262, LUNAR: 147, DIWALI: 294, NEWYEAR: 523, VALENTINE: 349, STPATRICK: 196, EASTER: 392, JULY4: 262 };
 
 // Sandbox ambient cues (issue #62): strictly additive one-shots for the
-// streamed world — the district-boundary chime. New case
-// branches only: the golden-locked tables (SYNTH_PROFILES / EAT_RECIPE in
-// audio-profiles.js, THEME_REGISTRY[].audio) are never referenced for
-// modification, and test/audio-golden stays green. Per-cue rate limits keep
-// boundary flicker from machine-gunning the one-shots (same pattern as the
-// eat throttle).
 const SANDBOX_CUES = { district: 15000 };
 
 // Per-source volume mixer (accessibility + dev tuning). Each sound event and a
-// master level get an independent 0..1 trim, persisted to localStorage so
-// dialed-in numbers survive reloads. Applied as a velocity multiplier at the
-// trigger sites — the golden-locked synth profiles (SYNTH_PROFILES /
-// EAT_RECIPE) are never touched, and every trim at 1 reproduces the current
-// mix exactly (Tone's default attack velocity is 1, so trimming from 1 is a
-// no-op until you move a slider).
 const MIX_KEY = "***";
 const MIX_SOURCES = ["eat", "death", "theme", "weather", "district", "reset", "ui"];
 function clampVol(v) {
@@ -186,9 +174,6 @@ const sfx = {
   },
 
   // Dream-event audio morph (issue #67): swap in the sweep's rig override
-  // (DREAM_REGISTRY[].audio — same cfg shape as a theme's, so playRig needs
-  // no changes and the golden-locked SYNTH_PROFILES voices are only ever
-  // referenced, never modified). Pass null to resolve back to the theme rig.
   setDreamAudio(cfg, dreamId) {
     if (!this.ready) return;
     if (!cfg) {
@@ -404,9 +389,6 @@ const sfx = {
         // Chord built from the theme's own scale — the world announces itself.
         const notes = [this.note(base, scale[0]), this.note(base, scale[2 % scale.length]), this.note(base, scale[4 % scale.length])];
         // Sustaining voices can't take overlapping monophonic notes: the
-        // collided releases leave a held drone under the eat run. Give them a
-        // short arpeggio whose notes never overlap; non-sustaining rigs (pluck,
-        // membrane, zero-sustain synths) keep the full chord.
         const sustains = ((rig.inst.envelope && rig.inst.envelope.sustain) || 0) > 0.05;
         if (sustains) {
           notes.forEach((n, i) => this.fire(rig.inst, n, 0.14, 0.02 + i * 0.17));

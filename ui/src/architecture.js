@@ -1,44 +1,8 @@
 // Per-world architecture specs (worm#83 POC).
-//
-// The chunk generator (sandbox.js) consumes a RESOLVED architecture spec; no
-// world content (which structures exist, how tall, how dense, which props) is
-// hardcoded in the generator. A spec is pure data:
-//
-//   slot         — district slot size in cells. Structures/landmarks anchor one
-//                  per slot (a slot holds at most one structure), so footprints
-//                  never overlap across slots and every cell's structure is a
-//                  pure function of its slot's hash.
-//   salt         — hash salt for the slot/structure layer (independent of the
-//                  base-terrain hash, so the two layers don't correlate).
-//   landmarkPct  — % of slots that carry a landmark (checked first, rare).
-//   structurePct — % of the REMAINING slots that carry a structure blueprint.
-//   basePct      — % of open (non-structure) cells that carry a base block —
-//                  the sparse filler between towers (legacy SOLID_PCT lever).
-//   structures   — structure blueprints (weighted): footprint options, height
-//                  range, tier count, facade style.
-//   landmarks    — rare distinctive blueprints (weighted), optionally beacons.
-//   props        — decor prop set on open cells: { salt, pct, mix, heightScale }.
-//
-// resolveArchitecture(themeId, override) merges an override over the theme's
-// default spec over ARCH_REGISTRY.DEFAULT and NORMALIZES every field, so the
-// generator only ever reads complete, clamped data — a partial override spec
-// can never crash or under-define the world.
-//
-// Determinism: every decision is a pure function of (seed, slot coords, spec)
-// via hashCell (32-bit integer math, identical across engines). Same seed +
-// same spec ⇒ same world, whether or not chunks are cached.
-//
-// The DEFAULT spec reproduces the pre-#83 world bit-identically: no structures
-// (structureAt always null) and basePct/props matching the legacy constants,
-// so the generic district is just "a spec with no architecture". Pinned by
-// test/fixtures/legacy-world.json.
 
 import { hashCell } from "./chronicle.js";
 
 // Spawn clearing: Chebyshev radius around (0,0) that stays open so a reset
-// never traps the worm. Owned by the placement rules — no structure/landmark
-// footprint may intersect it (slotPlan rejects such plans), so sensors and
-// renderer agree by construction. sandbox.js re-exports it for legacy callers.
 export const SAFE_RADIUS = 3;
 
 // Does the footprint rectangle [ax, ax+fw-1] × [ay, ay+fh-1] intersect the
@@ -48,10 +12,7 @@ function hitsSafeZone(ax, ay, fw, fh) {
     && ay <= SAFE_RADIUS && ay + fh - 1 >= -SAFE_RADIUS;
 }
 
-// ---------------------------------------------------------------------------
 // Spec factory: fill a partial spec with DEFAULT-derived fields so callers
-// (and overrides) only spell out what they change.
-// ---------------------------------------------------------------------------
 const DEFAULT_SPEC = {
   id: "DEFAULT",
   slot: 1,                 // per-cell placement (no district grouping)
@@ -67,9 +28,6 @@ const DEFAULT_SPEC = {
 };
 
 // A structure/landmark blueprint. footprints are [w,h] cell options (clamped to
-// the slot at resolve time); height is a continuous range in world units; tiers
-// is an inclusive [min,max] setback count; facades is the style pool the
-// renderer reads (strips/grid/spire/plain).
 function bp(id, footprints, hMin, hMax, tiers, facades, weight, beacon) {
   return { id, footprints, hMin, hMax, tiers, facades, weight, beacon: !!beacon };
 }
@@ -95,10 +53,6 @@ export const ARCH_REGISTRY = {
       bp("data-spire", [[2, 2]], 9.5, 14.0, [4, 5], ["spire"], 1, true),
     ],
     // Downtown retention set (worm#83): main's hand-built arena skyline
-    // (decor/cyber.js tower list) ported to authored placements — fixed
-    // anchors, seed-independent, immune to the obstacles dial. Heights >= 7
-    // ride the data-spire blueprint (spire facade + beacon); the rest tier or
-    // slab down. Procedural towers generate around the core.
     placements: [
       { ax: -16, ay: -14, bp: "data-spire", h: 9 },
       { ax: -20, ay: -9, bp: "tier-tower", h: 6 },
@@ -127,9 +81,6 @@ export const ARCH_REGISTRY = {
     props: { salt: 0x5f3a7c11, pct: 8, mix: [[1, 3], [2, 5], [3, 8]], heightScale: 1.0 },
   },
   // ARCADE — the override contrast: few, wide, SHORT chunky megablocks with a
-  // wide totem landmark and slab-heavy props. Same seed as CYBER ⇒ a visibly
-  // different world (short/wide vs tall/slim, different landmark, different
-  // prop density) — the customization proof.
   ARCADE: {
     id: "ARCADE",
     slot: 5,
@@ -165,14 +116,6 @@ export const ARCH_REGISTRY = {
     props: { salt: 0x4411aa22, pct: 10, mix: [[2, 4], [1, 7], [3, 10]], heightScale: 1.0 },
   },
   // GARDEN — the Zen garden ward (worm#55): a low, spread-out kit instead of
-  // vertical towers. Torii mark precincts, ishidoro stone lanterns are the
-  // rhythm lights along every path, and the planting kit (bamboo stands, red
-  // maple, cherry blossom, bonsai) fills the ground between them; the five-tier
-  // pagoda is the horizon landmark. Slot 6 keeps the contemplative spacing and
-  // the densities stay low so open ground — koi ponds, raked sand, stepping-
-  // stone paths — dominates. Facade strings are GARDEN KIT vocabulary: the
-  // renderer's garden pass draws them as voxel torii/lanterns/trees, never as
-  // generic tiered towers (only the pagoda rides the tiered kit, reskinned).
   GARDEN: {
     id: "GARDEN",
     slot: 4,
@@ -348,12 +291,7 @@ export function hasArchitecture(arch) {
   return a.structures.length > 0 || a.landmarks.length > 0;
 }
 
-// ---------------------------------------------------------------------------
 // Pure placement. slotPlan(seed, sx, sy, arch) decides what a district slot
-// holds and the full profile of its structure/landmark (or null). Every cell
-// of a structure reads the SAME slot plan, so the profile is identical across
-// the footprint — the renderer can draw the tower from any of its cells.
-// ---------------------------------------------------------------------------
 
 // Weighted pick from a blueprint list using a uniform roll in [0, totalWeight).
 function weightedPick(list, roll) {
@@ -366,9 +304,6 @@ function weightedPick(list, roll) {
 }
 
 // Rect overlap against the authored downtown retention set (worm#83): a
-// procedural slot whose footprint would touch a placement reads empty, so
-// downtown keeps its fixed core and every cell of every structure still
-// returns exactly one profile (sensors + renderer agree by construction).
 function overlapsPlacement(a, ax, ay, fw, fh) {
   if (!a.placements || !a.placements.length) return false;
   for (const p of a.placements) {
@@ -381,11 +316,6 @@ function overlapsPlacement(a, ax, ay, fw, fh) {
 }
 
 // Shared geometry derivation (worm#106): footprint option, in-slot offset,
-// continuous height, tier count and facade — every bit a pure function of the
-// detail hash. Returns null when the placement rules reject the footprint
-// (spawn clearing or a downtown placement overlap). slotPlan and constructPlan
-// share this so a ledger-built structure follows EXACTLY the same geometry
-// contract as a procedural one (sensors + renderer agree by construction).
 function planGeometry(a, sx, sy, blueprint, category, hDet) {
   const S = a.slot;
   // Footprint option + in-slot offset.
@@ -501,14 +431,6 @@ export function constructPlan(seed, sx, sy, arch, bpId) {
 }
 
 // Authored downtown retention set (worm#83): fixed anchors ported from the
-// arena city's hand-built skyline (decor/cyber.js). Seed-independent and
-// immune to street rejection (sandbox.js archStructureAt) — main's city core
-// survives any obstacles dial. A placement references a blueprint by id:
-// footprint = the blueprint's first option, height = authored (or the bp
-// midpoint), tiers = the bp midpoint. Placement wins over the procedural
-// slot scan, so sensors and renderer read the same profile by construction.
-// Exported (worm#106) so the World Mutation Ledger can keep authored cores
-// immune: ledger mutations only ever target procedural slots.
 export function placedAt(a, x, y) {
   if (!a.placements || !a.placements.length) return null;
   for (const p of a.placements) {

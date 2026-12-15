@@ -102,9 +102,6 @@ mod tests {
     #[test]
     fn autopilot_tensors_match_the_v2_contract() {
         // 12 -> 16 ReLU -> 3 (worm#64). The client half is mirrored by
-        // ui/test/autopilot.test.mjs (value + selftest parity against
-        // ui/src/autopilot-weights.js); together the two suites pin the
-        // "one training run, one brain on server and client" criterion.
         assert_eq!(AUTO_INPUT, 12);
         assert_eq!(AUTO_HIDDEN, 16);
         assert_eq!(weights::AUTO_W1.len(), AUTO_HIDDEN * AUTO_INPUT);

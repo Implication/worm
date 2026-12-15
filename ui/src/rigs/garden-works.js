@@ -1,27 +1,4 @@
 // worm#188 (J4 under #170/#118): the GARDEN lantern-walk renderer rig.
-//
-// Thin renderer binding over the PURE sequence machine (garden-sequence.js):
-// this module owns THREE only — instanced draws, the static-art handoff and
-// the per-frame matrix writes. All story state (what is built, where the
-// keeper is, which hooks are lit) comes from confirmed landmark poses via
-// game.landmarkView.pose() — the rig never fabricates progress, never reads
-// the worm, and writes nothing back. SCENERY ONLY.
-//
-// Architecture (mirrors rigs/cyber-works.js, worm#179):
-//   - lazy buildArt(): resolves the frozen J2 build plan (GARDEN_BUILD_PLAN
-//     → decor/garden-works.js WORKS_ART) into instanced batches; the plan's
-//     box order IS the reveal order.
-//   - Static handoff: while the sequence is active the J2 static batches
-//     (gardenWorks.meshes) are hidden — the rig re-renders the SAME boxes in
-//     staged state, so there is never a second stair. On retire the statics
-//     restore (product `/` always shows the completed pose-3 diorama).
-//   - Side-bough growth art (GROWTH_ART) is local to this theme: a tapered
-//     shoot grafted onto the water-bough tip (cedar member spray-bough-tip,
-//     w9), growing WEST over the koi pond and passing under the windward
-//     droop lobe. No pierce of any frozen J1/J2 box (linter: test suite).
-//   - The keeper route (KEEPER_ROUTE) walks REAL tops only: every waypoint
-//     is a verified support surface of the frozen J2 art (linter-pinned);
-//     hooks mark the transfer points of the dedication procession.
 
 import { createGardenSequence, flattenGardenPlan } from "../garden-sequence.js";
 import { createGardenStorm } from "../garden-storm.js";
@@ -49,17 +26,7 @@ const ROPE = "#c9b26a";      // straw binding rope (lashing + safety line)
 const SPLICE = "#6b4326";    // the fitted repair timber (a shade off the plank)
 const HERO_BODY = "#9c5a3c"; // the HERO who secures the line (warm sienna)
 
-// ---------------------------------------------------------------------------
 // Side-bough growth art — the slow biological measure (J3 keeps it separate
-// from the builders' work). Grafted onto the WEST face of the water-bough tip
-// (cedar spray-bough-tip, w9: x 4.538..4.938, y 2.400..2.700, z 11.126..11.526)
-// and growing west over the koi pond (water x -2.5..10.1, z 9.9..15.3),
-// passing UNDER the windward droop lobe (spray-bough-tip box 3: x 3.825..4.375,
-// y 2.620..2.820, z 10.825..11.275) and under the tip spray pad (box 0:
-// y 2.700..3.020). Tapered sections; box order within a section is the
-// growth order. Every box verified no-pierce against the frozen J1/J2 tables
-// by ui/test/garden-works-rig.test.mjs.
-// ---------------------------------------------------------------------------
 const GB = (x, yBase, z, sx, sy, sz, c) => Object.freeze({ x, yBase, z, sx, sy, sz, c });
 
 export const GROWTH_ART = Object.freeze({
@@ -109,22 +76,7 @@ export const GROWTH_ART = Object.freeze({
   ]),
 });
 
-// ---------------------------------------------------------------------------
 // The keeper route — ONE uninterrupted walk from the root up the completed
-// steps. Every waypoint is a verified top surface of the frozen J2 art
-// (linter: test suite): waterline stone y 0.02, threshold slab y 0.20,
-// flight-1 treads, mid-landing deck y 2.02, flight-2 treads. Hook waypoints
-// stand BESIDE their post (figure clearance), never inside it.
-//
-// The frozen J2 art seals the upper lantern cluster (fork landing, crossing,
-// veranda deck, t7/t8) behind the veranda deck: the deck (y 4.25..4.37)
-// overhangs flight-2's upper treads with 0.39/0.05 clearance at t5/t6 — no
-// upright figure passes — and the knee braces block t3/t4 except through the
-// 0.22-wide gaps. The deck top is pinned to J1's shrine-seat plane (4.25),
-// so it cannot move. The procession therefore climbs to the highest passable
-// tread (t4, threading the east brace gap) and raises the last light there;
-// the reveal (shoji + the three canopy lanterns) fades in with it.
-// ---------------------------------------------------------------------------
 const RW = (x, y, z, hook = null) => Object.freeze({ x, y, z, hook });
 
 export const KEEPER_ROUTE = Object.freeze([
@@ -152,16 +104,9 @@ export const KEEPER_ROUTE = Object.freeze([
 ]);
 
 // Chochin body i (lantern-light order: W-thresh, E-thresh, SW-mid, NE-mid,
-// S-ver, N-ver, bough-end) maps to route hook CHOCHIN_HOOK[i]; -1 marks a
-// canopy lantern the keeper cannot reach on foot in the frozen art — it fades
-// in with the shrine reveal instead (the last light reveals them). The first
-// four are a permutation of hooks 0..3 (the keeper's transfers).
 export const CHOCHIN_HOOK = Object.freeze([1, 0, 2, 3, -1, -1, -1]);
 
 // The plank team: work spots on REAL tops (flight-1 treads + mid-landing
-// deck); REPAIRING shelters them on the threshold slab (top y 0.20).
-// Exported so the Sandbox cedar site (rigs/garden-site.js, worm#193) REUSES
-// the reviewed spots instead of duplicating frozen coordinates.
 export const CREW_SPOTS = Object.freeze([
   Object.freeze({ x: 5.40, y: 1.42, z: 13.90 }),  // s3 — passes planks down
   Object.freeze({ x: 4.32, y: 2.02, z: 13.06 }),  // mid-landing — receives
@@ -173,28 +118,11 @@ export const CREW_SHELTER = Object.freeze([
   Object.freeze({ x: 6.80, y: 0.20, z: 15.05 }),
 ]);
 
-// ---------------------------------------------------------------------------
 // Storm & repair surfaces (worm#190). Bounded instanced batches driven by the
-// PURE garden-storm machine — no canopy rebuild, no precipitation system, no
-// per-frame geometry construction. The four LOCAL cedar responses are frozen
-// world coordinates the linter verifies no-pierce against the J1 cedar, J2 works
-// and J4 growth (face contact allowed, piercing banned): bead lines HANG in
-// open air below the bough-stub eaves (never inside bark w4/w5), snow caps SIT
-// on the topmost box of each wind-exposed outer spray, petals REST on the
-// shimenawa rope top, amber pools LIE on the ground by the path. The
-// SERVER-layer surfaces (the durable lashed splice + the arriving role) anchor
-// to the confirmed scar bay via BAY_ANCHORS, so the SAME branch and sockets
-// read before and after — and a given seam always reads the same after reload.
-// ---------------------------------------------------------------------------
 const SB = (x, yBase, z, sx, sy, sz, c) => Object.freeze({ x, yBase, z, sx, sy, sz, c });
 
 export const STORM_ART = Object.freeze({
   // wetBark — thin drip lines under the low bough eaves (spray-bough-stub box 0
-  // bottom face y 3.24). The drip line hangs from the stub's WEST overhang —
-  // the one open-air column under the eave (verified clear of limb-water[3]
-  // x5.56..6.10 / z13.69..14.23 and limb-water[4] x5.38..5.90 / z13.24..13.76,
-  // which fill the rest of the space beneath the stub). Every bead top is
-  // pinned at the eave (y 3.24); the line recedes downward as the bark dries.
   beads: Object.freeze([
     SB(5.24, 3.02, 13.44, 0.05, 0.22, 0.05, WET),
     SB(5.28, 3.00, 13.52, 0.05, 0.24, 0.05, WET),
@@ -203,9 +131,6 @@ export const STORM_ART = Object.freeze({
     SB(5.24, 3.00, 13.76, 0.05, 0.24, 0.05, WET),
   ]),
   // snowBend — pale load caps sitting on the TOPMOST box of the four outer,
-  // wind-exposed sprays (bough tip over the water, bough mid, crown mid, crown
-  // north shelf). Sized inside their support's top face: contact, never float,
-  // never pierce the layered needles beneath.
   snowCaps: Object.freeze([
     SB(4.65, 3.16, 11.25, 0.85, 0.05, 0.70, SNOW),  // spray-bough-tip box 1 top
     SB(5.30, 3.49, 12.55, 0.75, 0.05, 0.60, SNOW),  // spray-bough-mid box 3 top
@@ -213,10 +138,6 @@ export const STORM_ART = Object.freeze({
     SB(6.15, 8.14, 13.25, 0.80, 0.05, 0.60, SNOW),  // spray-crown-north box 4 top
   ]),
   // petalCatch — blossom flakes resting on the shimenawa rope top face
-  // (y 5.54, span z 14.20..15.40). The WEST corner posts (sanctuary[0]
-  // z14.23..14.37, sanctuary[1] z15.23..15.37) rise ABOVE the rope top, so the
-  // flakes rest only on the CLEAR middle span (z 14.43..15.20); the shide +
-  // bell hang BELOW the rope, so the top face is clear there. Touch, never pierce.
   petals: Object.freeze([
     SB(4.30, 5.54, 14.48, 0.10, 0.04, 0.10, PETAL),
     SB(4.28, 5.54, 14.66, 0.11, 0.04, 0.11, PETAL),
@@ -236,10 +157,6 @@ export const STORM_ART = Object.freeze({
 });
 
 // Scar-bay anchors for the durable splice + the arriving role: one
-// representative support surface of the frozen J2 art per named bay (parity:
-// landmark.rs garden_profile bays). The machine validates the bay against the
-// wire vocabulary; an unknown bay falls back to the crossing (the exposed span
-// the storm story centers on), so a splice ALWAYS seats on real wood.
 const BAY_ANCHORS = Object.freeze({
   SIDE_BOUGH: Object.freeze({ x: 5.75, y: 3.41, z: 13.78 }),    // bough-saddle bearing (limb-water[3] top)
   CRADLE_FORK: Object.freeze({ x: 6.40, y: 3.95, z: 15.30 }),   // fork-crotch apex
@@ -334,10 +251,6 @@ export function createGardenWorksRig(THREE, ctx) {
     }
 
     // worm#190: the five crossing planks (plank-crossing boxes 0..4) FURL under
-    // a confirmed storm. Record their structural slots + span order so
-    // applySample can write rotated matrices (progressive tilt toward the
-    // bough-side joint) instead of plain seated boxes. Same slots, same sockets
-    // as the before/after shots — the fold is a matrix write, never a rebuild.
     P.furlPlanks = [];
     const furlByPlanIndex = new Map();
     planBoxes.forEach((b, i) => {
@@ -361,9 +274,6 @@ export function createGardenWorksRig(THREE, ctx) {
     group.add(P.growth);
 
     // Glow batch: 7 chochin (slots 0..6) + shoji (7) + keeper lantern (8) +
-    // worm#190 amber pools (9..12, fog-revealed ground light). The pools reuse
-    // the glow batch so the storm layer costs ONE extra draw call (stormLocal),
-    // never one per surface.
     const matGlow = mat(new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
     P.glow = new THREE.InstancedMesh(box, matGlow, 13);
     P.glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -395,13 +305,6 @@ export function createGardenWorksRig(THREE, ctx) {
     group.add(P.figures);
 
     // worm#190 storm & repair surfaces — ONE standard-material instanced batch
-    // (the amber pools ride the glow batch above). Fixed slots, frozen positions
-    // for the local cedar responses; the splice + arrival slots are written at
-    // the confirmed scar bay each frame. Slot map:
-    //   0..4   bead lines (wetBark)          5..8   snow caps (snowBend)
-    //   9..13  petals in the rope (petalCatch)
-    //   14..16 durable lashed splice (splint + two rope lashings)
-    //   17..19 arriving role (body, head, prop)
     const stormCount = STORM_ART.beads.length + STORM_ART.snowCaps.length
       + STORM_ART.petals.length + 3 + 3;
     const matStorm = mat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0, fog: false }));
@@ -514,12 +417,6 @@ export function createGardenWorksRig(THREE, ctx) {
     P.growth.instanceMatrix.needsUpdate = true;
 
     // Chochin: the first four hang from their hook heads as the keeper's
-    // transfer lands; the three canopy lanterns (veranda pair + bough-end —
-    // sealed behind the veranda deck in the frozen art) fade in with the
-    // shrine reveal instead: the last light reveals them.
-    // worm#190: a confirmed storm DIMS the route lanterns (bayLight) and the
-    // rival's diverted offering leaves one hook EMPTY until a real replacement
-    // grows it back. The dim is an instance-color write — the same boxes.
     const light = storm.bayLight;
     for (let i = 0; i < 7; i++) {
       const h = CHOCHIN_HOOK[i];
@@ -595,11 +492,6 @@ export function createGardenWorksRig(THREE, ctx) {
   }
 
   // ---- worm#190 storm-only surfaces -----------------------------------------
-  // The four LOCAL cedar responses are frozen positions scaled by their eased
-  // values — a matrix write per slot, never a rebuild, never a precipitation
-  // system. The SERVER-layer splice + arriving role seat on the confirmed scar
-  // bay (BAY_ANCHORS), so the SAME branch and sockets read before and after and
-  // a given seam always reads the same on a later visit.
   function applyStorm(s, storm) {
     const P = parts;
     const S = P.stormLocalSlot;
@@ -695,9 +587,6 @@ export function createGardenWorksRig(THREE, ctx) {
     wasActive = true;
     seq.observe(pose, ts);
     // worm#190 (J5): the storm machine consumes the SAME confirmed pose plus
-    // the ambient weather key. observeLocalWeather only records the key (the
-    // ease lives in sample()), so there is no double integration and a local
-    // weather front alone can never persist a server scar.
     if (!storm) {
       storm = createGardenStorm({ seed: game.seed | 0, reducedMotion: reducedMotion || (() => false) });
     }

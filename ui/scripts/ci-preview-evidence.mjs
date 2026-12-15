@@ -550,7 +550,7 @@ function curatePublish(outDir, { native, headVisual, base, summaryText, statuses
 
 // Paths whose changes can affect browser visuals (server-only Rust / docs PRs
 // skip the Chromium SwiftShader render pass and finish in ~1 min).
-const VISUAL_PATH_RE = /^(ui\/src\/|ui\/index\.html$|ui\/legacy\.html$|ui\/rust\.html$|ui\/renderer\/|ui\/package(-lock)?\.json$|ui\/scripts\/(visual-smoke|visual-png|ci-preview-evidence)\.mjs$)/;
+const VISUAL_PATH_RE = /^(ui\/src\/|ui\/index\.html$|ui\/package(-lock)?\.json$|ui\/scripts\/(visual-smoke|visual-png|ci-preview-evidence)\.mjs$)/;
 
 function checkVisualPathsChanged(baseSha, headSha) {
   if (!baseSha || !headSha) return { runVisual: true, reason: "no base/head SHA range" };

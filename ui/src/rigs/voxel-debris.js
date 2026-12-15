@@ -1,22 +1,4 @@
 // Voxel debris rig (worm#218): the 3D binding for the pure debris physics
-// core (src/debris-physics.js). Owns the instanced chunk mesh, the world
-// adapter (sandbox cellAt → ground/structure-top sampling), the weather
-// coupling (onset bursts, vortex/gust fields, meteor blasts) and the
-// collision → ledger damage lane wiring. Everything deterministic lives in
-// the core; this file only adds presentation + bounded driver calls.
-//
-// Contract highlights:
-//   * SANDBOX-ONLY lane (like weather-coats): the ledger targets streamed
-//     architecture slots, so fields/spawns/impacts no-op outside sandbox.
-//   * 2D fallback never loads this rig (renderer.js only builds it inside
-//     initVoxel3D); prefers-reduced-motion edge-triggers a full reset and
-//     keeps the rig inert.
-//   * Teardown: world identity change (seed/theme/sandbox) resets pools +
-//     lane; weather end lets fields expire (short ttl refresh) and the pool
-//     drains to zero within chunk lifetimes.
-//   * Zero per-frame allocations in the hot path: the pool, fields and event
-//     buffer are preallocated in the core; the mesh is one InstancedMesh at
-//     the hard cap; instance writes reuse dummy/tmpColor.
 
 import { createDebrisPhysics, createImpactLane, DEBRIS_MAX, FIELD_MAX, DK_CHUNK, DK_RUBBLE, EV_SHATTER } from "../debris-physics.js";
 import { selectVortexSources, createTornadoRipper, RIP_RADIUS_MAX } from "../tornado-coupling.js";
@@ -27,16 +9,6 @@ import { THEME_PALETTES, effectiveWeather } from "../data.js";
 import { createRng } from "../rng.js";
 
 // Destructive-weather profiles: which force fields the lane injects and how
-// many structures the onset burst tears at (mirrors the PEAK_IMPACT_* budget
-// in weather-coats.js so the visible breakage matches the ledger burst).
-//
-// worm#221 `strike` sub-profiles: how a falling projectile of that weather
-// (LAVARAIN blob, EMBERFALL cinder) transfers into the world through the
-// physics.strike primitive. Whether a weather strikes AT ALL is decided by
-// the EFFECTIVE weather entry's `strikes` flag (VOLCANO theme overrides in
-// data.js) — so the same weather id in another theme never damages through
-// this seam. STORM/HURRICANE destruction rides the vortex/gust/onset
-// fields above (already theme-agnostic L1 wiring).
 const WEATHER_PROFILES = Object.freeze({
   HURRICANE: Object.freeze({ vortexR: 10, vortexLift: 7.5, vortexSwirl: 11, gustPower: 0, onsetChunks: 5, onsetPer: 4 }),
   STORM: Object.freeze({ vortexR: 8, vortexLift: 4.0, vortexSwirl: 6.5, gustPower: 5.0, onsetChunks: 3, onsetPer: 3 }),
@@ -50,9 +22,6 @@ const WEATHER_PROFILES = Object.freeze({
       speedMin: 1.6, speedMax: 3.4, upMin: 2.2, upMax: 4.4, sizeMin: 0.14, sizeMax: 0.3 }),
   }),
   // Ember furnace: a gentle thermal column (fire-whirl lift) + cinder pops
-  // that chip structures. No onset burst — EMBERFALL is VOLCANO's baseline
-  // hint, and the calm-harbor contract says arrival must not pre-break the
-  // skyline; the damage accrues live while the front runs instead.
   EMBERFALL: Object.freeze({
     vortexR: 5, vortexLift: 1.6, vortexSwirl: 2.8,
     strike: Object.freeze({ minInterval: 0.5, chunks: 1, rubble: 1, blastRadius: 1.6, blastPower: 1.2,
@@ -129,13 +98,6 @@ export function createVoxelDebrisRig(THREE, ctx) {
   const stats = { impacts: 0, shatters: 0, writes: 0, collapses: 0, blasts: 0, onsetBursts: 0, chunksSpawned: 0, strikes: 0, struckStructures: 0, oceanImpacts: 0, oceanFloods: 0, rips: 0, directMeteorWrites: 0 };
 
   // ---- tornado funnel coupling (worm#219) ----------------------------------
-  // The renderer attaches the CYBER hurricane rig's live twister list via
-  // attachTornadoField(); the visible funnels themselves become the vortex
-  // force sources (nearest-first, capped at FIELD_MAX-1 so the gust keeps a
-  // slot) and rip roof chunks off live structures inside their reach —
-  // the chunks get whirled up and flung into neighbours, where the existing
-  // impact lane writes real-time ledger DAMAGE/COLLAPSE. Buffers are
-  // preallocated; the per-frame path never allocates.
   let tornadoField = null;
   const srcBuf = Array.from({ length: FIELD_MAX }, () => ({ x: 0, z: 0, radius: 0, lift: 0, swirl: 0 }));
   const selBuf = Array.from({ length: FIELD_MAX }, () => ({ src: null, d: 0 }));
@@ -221,9 +183,6 @@ export function createVoxelDebrisRig(THREE, ctx) {
   }
 
   // Building-concrete read: theme rock color, lightly jittered per chunk.
-  // worm#219: under a CYBER blizzard torn chunks read ICE-LADEN — blended
-  // toward a frosty blue-white so SNOWSTORM debris is visually distinct
-  // from hurricane/summer chunks (the physical wind/ice damage tell).
   const ICE_TINT = { r: 0.74, g: 0.87, b: 1.0 };
   function chunkColor() {
     const pal = palette();
@@ -328,10 +287,6 @@ export function createVoxelDebrisRig(THREE, ctx) {
     const fx = cam.target.x, fz = cam.target.z;
     if (profile.vortexR) {
       // worm#219: in CYBER during HURRICANE the visible tornado funnels
-      // themselves drive the vortex field (nearest-first, capped) and rip
-      // roof chunks off live structures inside their reach. Without a
-      // coupled field (other themes / rig inactive) the L1 camera-centered
-      // vortex keeps the destruction lane alive.
       let coupled = 0;
       if (weather === "HURRICANE" && game.env.theme === "CYBER") {
         const n = twisterSources(profile);
@@ -432,10 +387,6 @@ export function createVoxelDebrisRig(THREE, ctx) {
     stats.blasts++;
     stats.chunksSpawned += r.spawned;
     // worm#219: the meteor BODY writes live structural damage at the
-    // struck slot (not just secondary chunk collisions) — buildings break
-    // ON hit. The lane keeps its own per-slot cooldown + authored-core
-    // immunity; METEOR_DIRECT_SPEED is above DAMAGE_STRONG_SPEED (2-pt
-    // DAMAGE on intact, COLLAPSE on already-damaged).
     if (c.struct) {
       const res = lane.impact({
         seed: game.seed | 0, arch: game.arch, cellX: gx, cellY: gz,
@@ -462,11 +413,6 @@ export function createVoxelDebrisRig(THREE, ctx) {
   }
 
   // ---- public: weather strike hook (wired from weatherfx's landing seam) ----
-  // worm#221: a LAVARAIN blob / EMBERFALL cinder lands at world (wx, wz).
-  // Gated on the EFFECTIVE weather entry's `strikes` flag (VOLCANO-only in
-  // data.js) so the seam is theme-isolated, then rate-limited so a
-  // full-screen downpour can't machine-gun the ledger (the lane's per-slot
-  // cooldown + per-frame write cap bound writes further).
   function weatherStrike(wx, wz) {
     if (!game.sandbox || reducedMotion()) return false;
     const weather = game.env.weather;
@@ -488,9 +434,6 @@ export function createVoxelDebrisRig(THREE, ctx) {
   }
 
   // ---- public: ocean meteor surge / coastal flooding (worm#221) -------------
-  // When a VOLCANO meteor drops into the surrounding ocean, the wave surge
-  // shifts coastal debris and applies bounded water damage/flooding (COAT
-  // "water" + DAMAGE) to up to 2 nearby built coastal structures.
   function oceanImpact(wx, wz) {
     if (!game.sandbox || game.env.theme !== "VOLCANO" || reducedMotion()) return false;
     if (oceanAccum > 0) return false;

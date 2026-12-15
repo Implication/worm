@@ -1,12 +1,4 @@
 // Weather particle physics: landing ground-glow flashes + ground residue.
-// Landings light up the surface like the worm's platform-hit floor ripple:
-// a quick additive glow patch at the impact point that expands and fades —
-// no flying droplets. Pooled and capped: one residue decal per ground cell
-// (thin voxel layers on ground/rock top faces) decaying over ~30-60s so the
-// city recovers. Driven by WEATHER_REGISTRY fields: residue
-// ("wet"|"snow"|"lava"|"ash"|"petals"|"scorch"|"ember"), splash (boolean),
-// meteor/ember settle hooks. No per-frame allocations in the hot path: all
-// state lives in preallocated typed arrays / object pools.
 import { COLS, ROWS, THEME_PALETTES, WEATHER_REGISTRY, effectiveWeather, meteorStyle } from "../data.js";
 import { cellAt, SAND_HALF, SAFE_RADIUS, districtActive, towerAt } from "../sandbox.js";
 import { hasArchitecture } from "../architecture.js";
@@ -39,11 +31,6 @@ export function createWeatherFx(THREE, ctx) {
   const { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail, onMeteorImpact, onWeatherStrike, onOceanImpact } = ctx;
 
   // Precomputed per-cell CARRY coefficient: the arena's neon district (CYBER
-  // torii + magenta signage) sits to the NORTH, so the wet treatment historically
-  // read strongest there and faded on the far side (Dusk: "emphasize the
-  // non-magenta parts"). Cells get a 0..1 lift based on world z — 0 at/behind
-  // board center, smoothstep-ramped to 1 at the south edge — so residue on the
-  // side away from the gate stays readable. Theme-agnostic by construction.
   const carry = new Float32Array(GROUND_N);
   for (let gz = 0; gz < ROWS; gz++) {
     const t = Math.max(0, Math.min(1, ((gz - cz) + 1) / 8));
@@ -80,10 +67,6 @@ export function createWeatherFx(THREE, ctx) {
   scene.add(flash);
 
   // Arena lightning: jagged emissive voxel columns from the sky deck down to
-  // a ground impact point, with short branches. Fired in sync with the
-  // renderer's global flash spike so the whole scene lights up as the bolt
-  // strikes. Additive, fog-immune (reads through storm murk), theme-aware
-  // tint resolved at strike time (weather rainColor, else theme head accent).
   const boltMat = new THREE.MeshBasicMaterial({
     color: 0xffffff, fog: false, transparent: true, opacity: 0.95,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
@@ -96,19 +79,6 @@ export function createWeatherFx(THREE, ctx) {
   scene.add(boltMesh);
 
   // ---- Multi-layer voxel particle rig (worm#60) --------------------------
-  // Layer A — dense precipitation: one pooled typed-array field (streaks,
-  //   flakes, rising motes, meteor chunks) with per-weather counts, three
-  //   depth-parallax bands (near: big + fast, far: small + slow) and
-  //   velocity-aligned stretch on the streaks.
-  // Layer B — drifting atmospheric sheets/squalls: each sheet is a blob of
-  //   grid-snapped voxel cells (pixelated translucent slab) sweeping with
-  //   the wind; positions and pulses are quantized so the motion reads as
-  //   stepped voxels, never a smooth smudge.
-  // Layer C — burst/event voxels: additive spark cubes (bloom food), splash
-  //   droplets, snow kick-up and chunky death debris — pooled, gravity +
-  //   floor bounce, per-instance color.
-  // Allocation-free per frame: every pool is preallocated typed arrays and
-  //   the shared dummy writes instance matrices.
   const PRECIP_MAX = 600;     // pool capacity (RAIN_MAX parity)
   const PRECIP_BASE = 200;    // arena drop budget at rain=1.0
   const PRECIP_SAND_MUL = 3;  // sandbox spreads precipitation over ~3.4x area
@@ -436,9 +406,6 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // Background horizon meteor rock landmark (modeled after hurricane.js's
-  // TORN_POS = { x: -52, z: -70 }): fixed independent of the worm, constant
-  // rock ball silhouette (never changes shape/shrinks/pops), with holographic
-  // scan rings & steady orbiting rock debris.
   const METEOR_POS = { x: -48, y: 19.5, z: -62 };
   const METEOR_R = 15.5;
   let meteorAnchored = false, meteorAnchorX = 0, meteorAnchorZ = 0, meteorSandboxSnap = false;
@@ -718,16 +685,6 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // Sandbox terrain surface at cell (gx, gz): solid block top or the streamed
-  // floor. Matches the renderer's block draw (h = 0.9 + v*0.45, top = h-0.02)
-  // and the World Scribe structures (worm#66): ruins report their own heights
-  // so weather lands on the surface actually drawn. (worm#109: GitOps
-  // obelisks are gone — read-only feed entries own no surface.)
-  // District-aware (worm#61): with an Obstacles preset the solid cells are
-  // multi-height towers — weather lands on the tower roof actually drawn.
-  // Architecture-aware (worm#83): an active spec owns the skyline — structure
-  // cells surface at their generated tower top, and the remaining solid cells
-  // are small filler blocks (the district-tower read only applies to spec-less
-  // district worlds).
   function sandboxSurface(gx, gz) {
     const c = cellAt(game.seed, gx, gz, game.chron, game.env.obstacles, game.arch, game.ledger);
     if (!c.solid) return 0;
@@ -740,9 +697,6 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // True when cell (gx, gz) lies inside the streamed terrain window around
-  // the CAMERA focus — outside it there is no rendered surface to light up.
-  // (Issue #57: the window streams around the camera, not the head; in
-  // follow mode the focus trails the head, so play is unchanged.)
   function inSandWindow(gx, gz) {
     const fx = Math.round(cam.target.x + cx), fz = Math.round(cam.target.z + cz);
     return Math.abs(gx - fx) <= SAND_HALF && Math.abs(gz - fz) <= SAND_HALF;
@@ -798,10 +752,6 @@ export function createWeatherFx(THREE, ctx) {
     const gx = Math.round(wx + cx), gz = Math.round(wz + cz);
     if (game.sandbox) {
       // Sandbox: the surface is the streamed terrain, not the arena board.
-      // Arena residue decals are grid-indexed and stay off here; weather
-      // residue rides the reactive trail field instead (issue #62) as
-      // world-coordinate tile tints. Outside the window there is no rendered
-      // ground: skip the glows.
       if (!inSandWindow(gx, gz)) return;
       const surfY = sandboxSurface(gx, gz);
       if (w.splash && !w.flash && flashBudget > 0 && Math.random() < 0.55) {
@@ -856,9 +806,6 @@ export function createWeatherFx(THREE, ctx) {
       }
     }
     // Ground light-up at the impact point (rate-limited; meteors hit harder).
-    // Storm/hurricane skip the per-drop flash: there the voxel bolt (and its
-    // impact glow) owns the light show — random white drops read as failed
-    // lightning (Dusk review of PR #44).
     if (w.splash && !w.flash && flashBudget > 0 && Math.random() < 0.55) {
       flashBudget--;
       spawnFlash(wx, surfY + 0.05, wz);
@@ -897,10 +844,6 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // Lightning strike (called by the renderer exactly when it fires the global
-  // flash spike, so bolt + scene-wide light-up are synced). The impact point
-  // is a random board cell in the arena — or a point near the head in
-  // sandbox — the bolt hits the world, not the worm — and fires a strong
-  // ground glow flash AT the impact, tying the landing light to the bolt.
   function fireBolt() {
     const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
     if (!w.flash) return;
@@ -977,9 +920,6 @@ export function createWeatherFx(THREE, ctx) {
   // ---- Layer updates (called from update(); allocation-free) -------------
 
   // Layer A: dense precipitation. Per-band parallax (size/speed set at
-  // configure time), velocity-aligned streak stretch, Layer C splash-droplet
-  // hooks on wet landings. Volume centered on the camera target (follows the
-  // head near the board / free-roam pans), sized past the board edges.
   function updatePrecip(dt, ts) {
     if (!precipCount) return;
     const w = curW || WEATHER_REGISTRY.CLEAR;
@@ -1105,10 +1045,6 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   // Layer B: drifting sheets/squalls. Each sheet is a blob of grid-snapped
-  // voxel cells; positions, bob and pulse are quantized so the sweep reads
-  // as stepped voxels (pixelated translucent planes), wind-driven and
-  // wrapping the camera volume. Envelope eases in/out; the fade is itself
-  // stepped (voxel pop-in, never a smooth dissolve).
   function updateSheets(dt, ts) {
     const want = sheetActive > 0 ? 1 : 0;
     sheetEnv += (want - sheetEnv) * (1 - Math.exp(-dt * 2.2));
@@ -1406,9 +1342,6 @@ export function createWeatherFx(THREE, ctx) {
       }
     } else if (wid === "FIREFLIES") {
       // 260 clean floating bioluminescent fireflies + soft halos (no messy
-      // ground squares). In CYBER, cyan & magenta lead with warm yellow/gold
-      // as a supporting accent so the swarm harmonizes with the city; non-CYBER
-      // themes keep classic golden/lime fireflies.
       const spanX = halfX * 2, spanZ = halfZ * 2;
       for (let i = 0; i < FIREFLY_N && si < SPEC_MAX - 2; i++) {
         if (ffX[i] > rcx + halfX) ffX[i] -= spanX; else if (ffX[i] < rcx - halfX) ffX[i] += spanX;
@@ -1459,12 +1392,6 @@ export function createWeatherFx(THREE, ctx) {
       }
     } else if (wid === "METEORS") {
       // Hurricane-style independent background horizon landmark: a colossal
-      // sculpted craggy rock ball (constant shape, never morphs or tracks the
-      // worm) lit with holographic wireframe projection & orbital scan rings,
-      // plus slow background falling rock meteors and fast diagonal streaks.
-      // worm#220: every color rides the theme's meteorStyle palette so GARDEN
-      // reads jade/emerald, CYBER keeps its neon, and everything else stays
-      // molten — no per-theme branches left in the spectacle.
       const ms = meteorStyle(game.env.theme);
       const natural = !!ms.natural;
       const rockMesh = natural ? naturalRockMesh : meteorRockMesh;

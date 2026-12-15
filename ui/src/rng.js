@@ -1,15 +1,4 @@
 // Deterministic seeded PRNG — splitmix64, a faithful JS port of the Rust
-// renderer's `Rng` (renderer/src/game.rs). The JS client used to draw from
-// `Math.random`, which made a run irreproducible; this generator is the
-// "deterministic tick step" the world chronicle (worm#68) rewinds against.
-//
-// Why splitmix64 + BigInt: the Rust reference rolls its own 64-bit generator
-// (no `rand` crate, to stay inside the wasm budget). BigInt u64 wrapping is
-// exact on every JS engine, so the SAME seed produces the SAME stream as the
-// Rust client and as any previous run — that reproducibility is what makes
-// "Tick N reproduces exactly" true rather than aspirational.
-//
-// Pure module: no DOM, no game state. Unit tests: ui/test/rng.test.mjs.
 
 const MASK64 = (1n << 64n) - 1n;
 const GOLDEN = 0x9e3779b97f4a7c15n; // 2^64 / phi, the splitmix64 increment

@@ -1,31 +1,4 @@
 // Damped camera shake (worm#199). Pure module: no globals, no timers, no
-// DOM — the renderer owns the clock and applies the returned offset inside
-// its single per-frame pose application. Strictly visual: this never touches
-// simulation state.
-//
-// Why this exists: the old death shake was per-frame white noise
-// ((Math.random() - 0.5) * amp) at up to ±0.4 world units — the highest-
-// frequency, harshest possible displacement. It was ungated by
-// prefers-reduced-motion, rode on top of Observe-mode framing, and its
-// exponential tail never reached exactly zero, so the camera micro-jittered
-// forever after a death.
-//
-// Contract (all verified by ui/test/camera-shake.test.mjs):
-//   * Bounded: no trigger strength and no pile-up of triggers pushes any
-//     axis past MAX_AMPLITUDE world units.
-//   * Band-limited: each axis is a two-component cosine wobble (~1.7–2.7 Hz
-//     base, non-harmonic second component), so the shake reads as physical
-//     recoil instead of per-frame digital jitter. Consecutive-frame
-//     displacement deltas stay far below the old white-noise scale.
-//   * Clean decay: exponential decay with an epsilon snap — amplitude and
-//     offset reach exactly zero and stay there. No residual leak.
-//   * Reduced motion is a hard gate: with it on, triggers are no-ops and
-//     any in-flight shake is zeroed immediately.
-//   * Owner damping: update() takes a per-frame scale so the caller can
-//     hold the displacement down while another camera owner (Observe's
-//     shot planner) must keep its framing stable.
-//   * Deterministic: no randomness at all — the same trigger + dt sequence
-//     replays the identical offset trace.
 
 /**
  * Tuning constants (world units / seconds).

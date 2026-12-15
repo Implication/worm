@@ -1,7 +1,5 @@
 /target
 /.spin/
-/renderer/target
-/renderer/dist
 __pycache__/
 train/corpus/
 # worm#129: perf baseline harness output (any depth) — never commit.

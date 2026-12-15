@@ -1,58 +1,4 @@
 // CYBER arcology landmark contract + sandbox placement (worm#264 P1 massing /
-// worm#265 P2 authored landmark, epic-P).
-//
-// "Author the approved neon arcology and unfinished crown as a full-canvas
-// background landmark." The P1 massing study (approved PR #269) grows into
-// the owner's reference: one dominant stepped central spire, offset lower
-// wings and side towers, strong structural voids (a base gate void + a
-// sky-lobby void), completed versus skeletal construction sections and two
-// tower-crane silhouettes — now extended into a DECK-AND-AERIAL FAMILY that
-// fills the whole canvas (owner direction 2026-12-14: "use the whole canvas
-// to build this out ... a nice little background piece"): a deck-level rear
-// terrace, cap-mounted framing towers (the reference's tower cluster), a thin
-// teal background spire filling the left-centre gap, and a curved cyan
-// elevated connection ending in a hovering-vehicle motif in the upper-right
-// pocket — all composed INSIDE the approved P1 slab footprint, because the
-// world's slot-lattice structure coverage makes any ground-widening pad
-// unplaceable (measured — see ARC_FOOTPRINT). The crown stays skeletal in
-// every pose (visibly under construction). Everything is authored as
-// simple-material blockout geometry
-// — not a texture, not a pasted image. Owner palette directive (2026-12-13,
-// PR #269): the steady-state lights are CYAN + MAGENTA — the general theme of
-// the whole space; amber is reserved for a transient "powering on" flourish
-// (a post-approval motion leaf), never the steady palette. The reference's
-// "narrow warm metallic seams" therefore land as BRASS — warm non-emissive
-// metal trim, not a light. Flying vehicles are inspiration only; no new
-// subsystem.
-//
-// This module is PURE (no THREE, no DOM): it owns
-//   1. ARC_PARTS / ARC_MATS / ARC_BAY_FACES — the geometry contract the rig
-//      builds from (base-Y convention: yBase is the part's BOTTOM face, the
-//      rig places each instance at yBase + sy/2; art y=0 is the plinth TOP).
-//   2. arcologyArtBounds() / arcologyTopY() — DERIVED bounds (never
-//      hand-typed), so a geometry tweak can never drift the contract.
-//   3. arcologyWorldBounds() — the placement transform (Arena fixed backdrop
-//      vs Sandbox world anchor) as a pure function, shared by the rig and the
-//      renderer's cutaway policy (one source of truth for the AABB).
-//   4. findArcologySite() — the deterministic anchor scan: ONE reproducible
-//      world anchor per (theme, seed), radius-major lattice, bounded.
-//   5. isCyberArcologyArch() — the theme/style-override gate.
-//
-// Placement physics (measured, not guessed — see the PR evidence): the CYBER
-// sandbox world carries ~11-13% structure coverage uniformly (slot-lattice
-// towers + authored downtown placements), so a monumental footprint can NEVER
-// sit on fully-open ground. The hard gate therefore only requires that no
-// RENDERED STRUCTURE stands inside the plinth footprint (structures are
-// 2.6-14 units tall and would visibly pierce the massing). Low terrain is
-// TOLERATED and swallowed: filler blocks render <= 2.25 units and street
-// props <= 2.8 units (renderer.js block/prop heights), fully inside the
-// 3.0-unit opaque plinth. Both district presets are checked so the anchor
-// never depends on the obstacles dial.
-//
-// Scenery contract: the anchor is a RENDERER-ONLY choice. Nothing here reads
-// or feeds gameplay — no collision, sensor, path, scoring, hazard, terrain or
-// progress input. The world owns progress; this only says WHERE the scenery
-// sits, and it never follows the camera or the worm.
 import { sandboxSkin } from "./data.js";
 import { resolveArchitecture, structureAt as specStructureAt } from "./architecture.js";
 import { DIST, cellAt, districtOf, groundYAt } from "./sandbox.js";
@@ -87,16 +33,10 @@ export const ARC_MATS = Object.freeze({
   cyan: Object.freeze({ color: "#22d3ee", rough: 0.4, metal: 0.1, emissive: "#22d3ee", ei: 0.85 }),
   pk: Object.freeze({ color: "#ec4899", rough: 0.4, metal: 0.1, emissive: "#ec4899", ei: 1.1 }),
   // Steady-state accent palette is cyan + magenta (owner directive 2026-12-13);
-  // the 1.3/1.7 emissive hierarchy keeps seams and site lights punchier than
-  // the vertical bands. Amber is NOT part of the steady palette — it is
-  // reserved for a transient "powering on" flourish (post-approval motion leaf).
   cyan2: Object.freeze({ color: "#67e8f9", rough: 0.4, metal: 0.1, emissive: "#67e8f9", ei: 1.3 }),
   pk2: Object.freeze({ color: "#f472b6", rough: 0.4, metal: 0.1, emissive: "#f472b6", ei: 1.7 }),
   beacon: Object.freeze({ color: "#67e8f9", rough: 0.3, metal: 0.1, emissive: "#67e8f9", ei: 2.2 }),
   // P2 warm metallic trim (reference: brass on every panel seam). NON-
-  // emissive by directive: warm metal reads through the scene lighting; the
-  // steady-state LIGHTS stay cyan + magenta (amber belongs to the P3
-  // power-on flourish only).
   brass: Object.freeze({ color: "#9c7c34", rough: 0.4, metal: 0.35, emissive: "#000000", ei: 0 }),
   // P2 background spire: structural teal (non-emissive — the cyan2 needle +
   // band carry the glow; the mass reads through scene lighting like every
@@ -241,14 +181,6 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "crane2-hook", mat: "steel2", stage: 0, x: 3.9, z: 1.6, yBase: 9.13, sx: 0.22, sy: 0.07, sz: 0.22 }),
 
   // ---- Base-level construction activity (reads AT normal gameplay zoom) ----
-  // The default pose's visibility ceiling at the massing's distance is only
-  // ~2 local units (measured: el 41° / dist 23 → y ≤ camY - 0.335·d), so the
-  // staged difference and the "active site" glow must live at plinth-deck
-  // level to be legible there. Everything else stage-1 (upper setbacks, east
-  // cladding, canopy posts' slab) reads at the Observe framing and the camera
-  // extremes — see the PR evidence matrix.
-  // Near-complete entrance canopy off wing-a's front face (the staged
-  // difference visible at the default zoom; posts land on the plinth deck).
   Object.freeze({ id: "podium-canopy", mat: "steel2", stage: 2, x: 2.2, z: 4.7, yBase: 1.32, sx: 4.8, sy: 0.14, sz: 1.2 }),
   Object.freeze({ id: "podium-canopy-post-w", mat: "steel", stage: 2, x: 0.05, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
   Object.freeze({ id: "podium-canopy-post-e", mat: "steel", stage: 2, x: 4.35, z: 5.1, yBase: 0, sx: 0.14, sy: 1.32, sz: 0.14 }),
@@ -260,22 +192,6 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "worklight-e", mat: "pk2", stage: 0, x: 6.0, z: 4.7, yBase: 0, sx: 0.3, sy: 0.34, sz: 0.3 }),
 
   // ---- P2 deck-and-aerial family (worm#265): the owner's direction
-  // (2026-12-14: "use the whole canvas to build this out ... a nice little
-  // background piece") is realised INSIDE the approved P1 slab footprint.
-  // Measured feasibility (PR evidence table): the CYBER world's 4-cell slot
-  // lattice (42% structure occupancy) admits a fully structure-free 15x11
-  // window for every test seed, but no 17x13+ window exists anywhere in the
-  // R 28..56 placement band for most seeds — ground-widening pads would let
-  // a rendered 2.6-14u tower pierce a pad edge, which the hard gate exists
-  // to prevent. The full-canvas read therefore comes from composition inside
-  // the approved silhouette: rear terrace, cap-mounted framing towers, teal
-  // background spire, elevated connection + vehicle motif, brass trim,
-  // facet panels. The approved P1 slab already overlaps far14/15/16 +
-  // lowry7/11 (documented dark-background-skyline condition, hidden inside
-  // the opaque plinth) — the family adds NO new ground intersections.
-  // ---- P2 rear terrace (stage 0): a deck-level step in the free rear strip
-  // (behind the spire base, in front of the plinth seam) — crane1's mast base
-  // lands inside it (the crane stands on its own platform).
   Object.freeze({ id: "terrace-rear", mat: "navy2", stage: 0, x: 0, z: -4.9, yBase: 0, sx: 11, sy: 0.35, sz: 0.8 }),
   Object.freeze({ id: "brass-trim-terrace", mat: "brass", stage: 0, x: 0, z: -4.53, yBase: 0.05, sx: 10.8, sy: 0.25, sz: 0.1 }),
   // Narrow warm metallic seams (reference: brass trim on every panel seam) —
@@ -284,10 +200,6 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "brass-trim-stepf", mat: "brass", stage: 0, x: 0, z: 5.3, yBase: 0.5, sx: 13.4, sy: 0.06, sz: 0.12 }),
   Object.freeze({ id: "brass-trim-stepl", mat: "brass", stage: 0, x: -5.9, z: 0, yBase: 0.5, sx: 0.12, sy: 0.06, sz: 9.4 }),
   // ---- P2 cap-mounted framing towers (active): the reference's tower
-  // cluster — a second storey on the west mass's cap and on the east tower's
-  // top plate (clear of the columns and the antenna by construction), each
-  // with a cap + cyan tip light; pinstripe bays tier in with the pose. Both
-  // stay well below the spire's crown (the dominant silhouette).
   Object.freeze({ id: "frame-tower-w", mat: "darker", stage: 1, x: -5, z: 2.6, yBase: 8.66, sx: 1.6, sy: 4.2, sz: 1.6 }),
   Object.freeze({ id: "frame-cap-w", mat: "steel2", stage: 1, x: -5, z: 2.6, yBase: 12.86, sx: 1.9, sy: 0.22, sz: 1.9 }),
   Object.freeze({ id: "frame-tip-w", mat: "cyan2", stage: 1, x: -5, z: 2.6, yBase: 13.08, sx: 0.18, sy: 0.14, sz: 0.18 }),
@@ -307,9 +219,6 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "mast-e", mat: "steel", stage: 1, x: 4.6, z: -2.4, yBase: 7.61, sx: 0.16, sy: 2.6, sz: 0.16 }),
   Object.freeze({ id: "mast-e-tip", mat: "cyan2", stage: 1, x: 4.6, z: -2.4, yBase: 10.21, sx: 0.24, sy: 0.12, sz: 0.24 }),
   // ---- P2 elevated connection + hovering vehicle (near-complete): a curved
-  // cyan tread arc from the spire's upper setback to a hovercar fixture in
-  // the upper-right pocket (reference: gooseneck arm + vehicle). Scenery
-  // motif only — no new subsystem, no gameplay coupling.
   Object.freeze({ id: "conn-1", mat: "cyan2", stage: 2, x: 0.9, z: 0.35, yBase: 16.0, sx: 1.6, sy: 0.12, sz: 0.5 }),
   Object.freeze({ id: "conn-2", mat: "cyan2", stage: 2, x: 2.2, z: 0.6, yBase: 16.3, sx: 1.5, sy: 0.12, sz: 0.5 }),
   Object.freeze({ id: "conn-3", mat: "cyan2", stage: 2, x: 3.5, z: 0.95, yBase: 16.55, sx: 1.5, sy: 0.12, sz: 0.5 }),
@@ -336,11 +245,6 @@ export const ARC_PARTS = Object.freeze([
   Object.freeze({ id: "open-gate", mat: "darker", stage: 0, x: -1.5, z: -3.68, yBase: 0.1, sx: 2.0, sy: 2.0, sz: 0.08 }),
   Object.freeze({ id: "open-crown", mat: "darker", stage: 0, x: -1.5, z: -0.5, yBase: 19.0, sx: 2.0, sy: 0.85, sz: 2.0 }),
   // ---- P2 deck-level staging: material pallets + a scaffold tower + a
-  // suspended panel under crane-2's hook — the "active site" reads at the
-  // default zoom. NOTE: the P1 worklights above sit INSIDE plinth-step-f's
-  // volume and never rendered; they are left untouched to preserve the
-  // approved P1 part set exactly (un-burying = yBase 0.5, a Dusk call —
-  // see the PR notes).
   Object.freeze({ id: "pallet-1", mat: "steel2", stage: 0, x: -4.2, z: 4.6, yBase: 0.5, sx: 0.9, sy: 0.24, sz: 0.7 }),
   Object.freeze({ id: "pallet-2", mat: "steel2", stage: 0, x: 0.8, z: -4.9, yBase: 0.35, sx: 0.8, sy: 0.2, sz: 0.65 }),
   Object.freeze({ id: "scaffold-e", mat: "steel", stage: 1, x: 7.1, z: -2.4, yBase: 0, sx: 0.5, sy: 4.4, sz: 0.5 }),
@@ -626,10 +530,6 @@ export function findArcologySite(opts) {
   const { min: rMin, max: rMax } = ARC_RADIUS;
 
   // Chebyshev ring enumeration (same discipline as the landmark-site scan):
-  // a candidate at Chebyshev radius R sits on the square perimeter
-  // max(|x|,|y|) = R (8R cells); walking R outward guarantees a true
-  // Chebyshev band. Each ring is walked from a hashed offset so different
-  // seeds land on different cells; the order is deterministic per seed.
   function ringCell(R, t, offset) {
     const u = (((t + offset) % (8 * R)) + 8 * R) % (8 * R);
     if (u < 2 * R) return [-R + u, R];             // top edge

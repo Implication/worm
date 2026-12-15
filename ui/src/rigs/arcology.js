@@ -1,44 +1,4 @@
 // CYBER arcology landmark rig (worm#264 P1 massing / worm#265 P2 authored
-// landmark).
-//
-// "Author the approved neon arcology and unfinished crown as a full-canvas
-// background landmark." The approved P1 massing study rendered as the
-// scenic landmark — a dominant stepped central spire, offset lower wings +
-// side towers, structural voids, completed versus skeletal sections and two
-// tower cranes — now extended with the P2 deck-and-aerial family (rear
-// terrace, cap-mounted framing towers, background spire, elevated connection
-// + vehicle motif),
-// authored from the pure ARC_PARTS contract (src/arcology.js). Separate
-// ownership, mirroring the #182 landmark-site rig: its own group /
-// materials / instanced bays, never sharing state with the Arena worksite
-// rigs (#169/#179) or the landmark-site rig (#182). The accepted small
-// Night Shift worksite stays exactly as it is.
-//
-// Visibility policy (documented per the issue):
-//   * ARENA   — fixed horizon backdrop (ARC_ARENA placement; never follows the
-//     camera). Gated on the CYBER theme + resolved CYBER arch.
-//   * SANDBOX — ONE reproducible world anchor per (theme, seed, arch) from
-//     findArcologySite, window-gated by the renderer through the same
-//     streamed-window check the story lane uses. The anchor is a RENDERER-ONLY
-//     placement: the rig never moves it, it never follows the worm or camera.
-//
-// Staging: the renderer supplies `stage` ("early" | "active" |
-// "near-complete", default "near-complete") — a presentation choice for the
-// stills, not server state. Monotone growth: the active group (stage-1) and
-// the near-complete group (stage-2) toggle with the pose, and the bay pool's
-// lit count tiers with it (prefix sums over the tier-ordered faces — the
-// instance buffers are written once). Every pose keeps the crown skeletal
-// (visibly under construction).
-//
-// SCENERY ONLY: no worm interaction in either direction (no collision, sensor,
-// path, scoring, hazard, terrain or progress input). The world owns progress;
-// this rig only renders the massing at its placement. The cutaway fade is the
-// existing tall-structure policy applied to the massing AABB — a request the
-// renderer computes; the rig never reads the worm itself.
-//
-// Clock discipline: no animation in a massing study — the rig is static; the
-// only eased value is the cutaway ghost (reduced motion snaps it). Every
-// timestamp is the renderer's injected `ts`; no system RNG here either.
 import {
   ARC_PARTS, ARC_MATS, ARC_BAY_FACES, ARC_BAY_MAX, ARC_STAGES, ARC_PLINTH_H,
   ARC_ARENA, ARC_ARENA_GROUND_Y, arcologyArtBounds, isCyberArcologyArch,
@@ -98,9 +58,6 @@ export function createArcologyRig(THREE, ctx) {
   const mat = (m) => { mats.push(m); return m; };
 
   // ---- Materials (owned by this rig; disposed by dispose()) ----------------
-  // One material per ARC_MATS contract key. fog:false matches the landmark
-  // rigs — the massing is the spectacle and must read through the night fog
-  // instead of dissolving into it.
   const matBy = {};
   for (const [name, spec] of Object.entries(ARC_MATS)) {
     matBy[name] = mat(new THREE.MeshStandardMaterial({
@@ -125,12 +82,6 @@ export function createArcologyRig(THREE, ctx) {
   let ghostApplied = -1;    // last written ghost value (avoids redundant writes)
 
   // ---- worm#266 P3: confirmed construction story (pose-driven) --------------
-  // An ADDITIONAL visual presentation of the SAME confirmed server project the
-  // Night Shift worksite consumes (game.landmarkView.pose()). Pure state
-  // machine (src/arcology-story.js); its THREE parts are built LAZILY on the
-  // first confirmed pose, so a world with no project keeps the P2 presentation
-  // seam byte-for-byte. Bounded: the story group is a single child of `group`
-  // and every story material is rig-owned (freed by dispose()).
   const story = createArcologyStory({
     seed: game.seed | 0,
     reducedMotion: reducedMotion || (() => false),
@@ -167,13 +118,6 @@ export function createArcologyRig(THREE, ctx) {
     }
 
     // Occupied bays: deterministic instanced sampling of the authored faces.
-    // The contract faces are z-oriented (bands run along x); column pitch 0.9
-    // keeps bays clear of the 0.45-wide neon band strips by construction (bands
-    // sit between columns); lighting is a seeded rank, never a system RNG.
-    // Capacity ARC_BAY_MAX is a safety net (~145 land). Faces are TIER-ORDERED
-    // (contract), so tierPrefix[t] = the lit count once every face up to tier
-    // t is filled — the per-pose stage only moves InstancedMesh.count, the
-    // buffers are written exactly once.
     P.bays = new THREE.InstancedMesh(box, matBay, ARC_BAY_MAX);
     P.bays.name = "arcology-bays";
     P.bays.frustumCulled = false;
@@ -319,9 +263,6 @@ export function createArcologyRig(THREE, ctx) {
     const sp = storyParts;
     sp.group.visible = true;
     // Silhouette tier + CONTINUOUS bay lighting from the confirmed fraction
-    // (front-loaded onto the tier-ordered face buffer: the sparse early site is
-    // the most visibly active — owner directive, grounded in worm#274). Bays are
-    // sticky/permanent (the fraction never decreases).
     applyTier(s.tierName, Math.round(s.bayFrac * bayCountFor(2)));
     // Exactly one hook on site: the static crane-2 tableau cable/hook yields
     // while the story hoist is live and returns when it parks.
@@ -389,10 +330,6 @@ export function createArcologyRig(THREE, ctx) {
   }
 
   // ---- Cutaway fade (existing tall-structure policy, massing AABB) ---------
-  // Opaque structural mats fade when the renderer's cutaway policy asks (worm
-  // overlapping the footprint or the camera-to-worm ray crossing the bounds).
-  // Emissive accents (bands, seams, bays, beacon) stay lit — only the solid
-  // structure fades.
   function structuralMats() {
     return [matBy.podium, matBy.navy, matBy.navy2, matBy.darker, matBy.steel,
       matBy.steel2, matBy.brass, matBy.teal];
@@ -426,9 +363,6 @@ export function createArcologyRig(THREE, ctx) {
     const mode = state && state.mode;
     const anchor = state && state.anchor;
     // Self-gating: CYBER theme + resolved CYBER arch + mode consistency +
-    // (sandbox: a real anchor). The renderer resolves the mode from the world
-    // state; the rig re-checks it so a mis-wired frame can never leak the
-    // massing into the wrong mode.
     const on = Boolean(
       game.env && game.env.theme === "CYBER"
       && isCyberArcologyArch(game.arch)
@@ -448,9 +382,6 @@ export function createArcologyRig(THREE, ctx) {
       if (ghost !== 0) { ghost = 0; ghostApplied = -1; applyGhost(0); }
     }
     // worm#266 P3: the confirmed construction story lane (pose-driven) — an
-    // ADDITIONAL presentation of the SAME server project the Night Shift
-    // worksite consumes. A world with no confirmed project falls back to the P2
-    // presentation seam (discrete stage); that path stays byte-for-byte intact.
     const lv = game.landmarkView;
     const pose = (lv && typeof lv.pose === "function") ? lv.pose() : null;
     if (pose) {

@@ -1,18 +1,4 @@
 // issue #250 — the through train actually runs.
-//
-// The consist was authored as four static props parked on the ridge track,
-// which made the busiest piece of infrastructure in the village the least
-// alive. This rig drives those same templates down the running line:
-// locomotive leading, tender and two coaches on fixed couplings, wrapping
-// past the far end of the run so the loop happens where nobody can see it.
-//
-// Smoke is the part that sells it. Puffs leave the funnel on a fixed cadence
-// and stay where they were dropped, so the train travels out from under its
-// own plume instead of dragging a fixed decoration along.
-//
-// Patterns follow ui/src/rigs/christmas-folk.js: allocate once, drive from
-// elapsed time, no allocation in update(), self-gating so a theme change
-// drops the count to zero with nothing left to clean up.
 import { PROPS, TRAIN } from "../decor/christmas.js";
 
 const TRACK_X = 16.6;          // TRACK.v.x
@@ -21,9 +7,6 @@ const RUN_TO = 96;             // TRACK.v.z1
 const CYCLE = RUN_TO - RUN_FROM;
 const SPEED = 7.0;             // units/sec — a slow freight, not an express
 // The consist and its couplings are read from the authored table rather than
-// restated here. The leading unit is whichever sits furthest along the run,
-// and every coupling is simply how far behind that the table parked it — so
-// re-spacing the authored consist moves the model train with it.
 const LEAD_Z = Math.max(...TRAIN.map(([, , z]) => z));
 const CONSIST = TRAIN.map(([kind]) => kind);
 const COUPLING = TRAIN.map(([, , z]) => LEAD_Z - z);

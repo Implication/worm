@@ -1,30 +1,4 @@
 // Weather-driven surface persistence (worm#107): the weather lane of the
-// World Mutation Ledger. Sustained weather states write bounded COAT marks
-// onto architecture slots around the live focus — puddles/flooded low cells
-// for RAIN/STORM, snow accumulation for SNOW/SNOWSTORM, petal carpets for
-// PETALS, ash/scorch dusting for ASHFALL/LAVARAIN — and major weather chips
-// structures with DAMAGE: a bounded onset burst when a peak front arrives
-// (STORM/SNOWSTORM/HURRICANE, worm#202) plus rare trickle damage while the
-// peak sustains. CLEAR weather decays every coating back to a depth-0 removal
-// marker so the map never stays junked (world-ledger.js folds depth-0 COAT
-// back to no-coat).
-//
-// DETERMINISM CONTRACT (same shape as world-ledger.js / chronicle.js): no
-// Math.random, no Date.now. Every draw is 32-bit integer hash math over
-// (seed, tick, slot), so the same seed + the same step sequence produces a
-// byte-identical mutation log, and the ledger fold stays a pure function of
-// (seed, themeSpec, ledger). Theme respect is resolution-only: the active
-// weather is run through resolveThemeWeather (weatherSupport / weatherHint),
-// and coats ride the ledger's theme-agnostic COAT surface vocabulary — never
-// per-theme voxel hacks.
-//
-// BOUNDS (the ledger is capped; short showers must not junk the map):
-//   * accumulation needs COAT_SUSTAIN_TICKS consecutive weather ticks,
-//   * per-slot depth is quantized to COAT_MIN_STEP writes (capped at 1),
-//   * MAX_COAT_APPENDS / MAX_DECAY_APPENDS bound writes per step,
-//   * COAT_TRACK_CAP bounds the in-memory slot tracker (LRU eviction),
-//   * storm DAMAGE is rare (seed-drawn per-tick probability) and cools down
-//     per slot (STORM_DAMAGE_COOLDOWN ticks).
 
 import { hashCell } from "./chronicle.js";
 import { bandAt, BAND } from "./sandbox.js";
@@ -32,14 +6,6 @@ import { defaultArchitecture, placedAt } from "./architecture.js";
 import { resolveThemeWeather } from "./data.js";
 
 // ---- weather → coat plan vocabulary ----------------------------------------
-// One plan per WEATHER_REGISTRY state that leaves a persistent mark. Surfaces
-// are the ledger's COAT_SURFACES vocabulary (world-ledger.js); anything not
-// listed here (CLEAR, FOG, EERIE, AURORA, …) runs the decay lane.
-//   rate        depth gained per sustained tick (before flood scaling)
-//   flood       water-plan flag: WATER-band (low) cells flood faster, dry
-//               cells only read as damp surfaces
-//   peak        structural-damage eligible (gated: HURRICANE/SNOWSTORM
-//               always, STORM only once sustained >= STORM_PEAK_TICKS)
 export const WEATHER_COAT_PLANS = Object.freeze({
   RAIN:      Object.freeze({ surface: "water",  rate: 0.08, flood: true }),
   STORM:     Object.freeze({ surface: "water",  rate: 0.14, flood: true, peak: true }),

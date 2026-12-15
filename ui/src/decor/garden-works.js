@@ -1,23 +1,4 @@
 // worm#186 (J2) — the timber works fitted into the great cedar's living
-// forks: a winding stepped walk from the roots to the fork, a curved plank
-// crossing out to the water bough, a cantilevered veranda and a small
-// copper-roofed sanctuary seated in the shrine opening J1 (#183) framed.
-//
-// Scenery only, in both directions: no anchor-pool writes (the kit rigs keep
-// their pools), no worm interaction, no player chores, no HUD, no camera, no
-// audio, no server work. The whole assembly is batched BY MATERIAL into five
-// instanced meshes (timber / stone / copper / fiber / glow) — the GARDEN
-// theme's draw-call delta is +5 at the shipping pose, never one per plank.
-//
-// Poses (review ladder, injected via ctx.worksPose — nothing ships a pose
-// selector; the product always renders the occupied shrine):
-//   1 bare-fork        2 scaffold-stair        3 occupied-shrine (default)
-//
-// The cedar bearings are read from decor/garden-cedar.js (single source of
-// truth — J1's frozen contract), never duplicated or re-measured. Pure
-// module otherwise: no unseeded RNG, no DOM. Deterministic by construction.
-//
-// Run: node ui/test/garden-works.test.mjs
 
 import { gardenCedar } from "./garden-cedar.js";
 
@@ -64,26 +45,7 @@ const BATCH_META = Object.freeze({
 const B = (x, yBase, z, sx, sy, sz, m, c, from = 2) =>
   Object.freeze({ x, yBase, z, sx, sy, sz, m, c, from });
 
-// ---------------------------------------------------------------------------
 // The frozen art contract — one entry per INSTALLATION. Each carries a stable
-// id, its predecessor in the build order, the cedar socket it hangs from and
-// full world dimensions (derived, asserted by the test suite). `fromPose`
-// gates the installation; boxes gate themselves with `from` (pose >= from).
-//
-// World anchors (from garden-cedar.js, pose-invariant):
-//   root-bank      (6.60, 0.05, 15.30)  north collar face at the waterline
-//   fork-crotch    (6.40, 3.95, 15.30)  apex of the fork's open V
-//   bough-saddle   (5.75, 3.36, 13.78)  top of the water bough (w3/w4 span)
-//   crown-saddle   (7.36, 5.54, 15.10)  top of the leader (c2/c3 span)
-//   shrine-seat    (5.45, 4.25, 14.80)  floor plane of the shrine opening
-//
-// Structural rules the suite enforces (geometry linter):
-//   - no works box ever overlaps a cedar box (contact allowed, piercing banned);
-//   - every box is supported: connected by overlap/face-contact chains to the
-//     ground plane or to cedar wood;
-//   - walkable tops keep >= 1.5 headroom; stair rise/run stay garden-scale;
-//   - the copper roof stays clear of every needle spray.
-// ---------------------------------------------------------------------------
 const WORKS = Object.freeze([
   // -- 1. stone threshold: the keeper's first step at the root collar -------
   {

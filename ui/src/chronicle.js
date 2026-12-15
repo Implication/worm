@@ -1,45 +1,4 @@
 // The World Scribe (worm#66): typed ChronicleEvents + deterministic world
-// mutation, so play and GitOps history become persistent architecture.
-//
-// Every milestone — high-score run, epic crash site, stuck-escape, merged PR
-// (baked at CI build time into chronicle-gitops.js), reactive LLM surge —
-// appends one typed ChronicleEvent. The event LOG is the persistent record
-// (lore, scrubber, HUD); the WORLD mutation it drives is slot-based and lives
-// in world-ledger.js (worm#106):
-//
-//   CRASH_SITE   → log/lore only. Death used to stamp voxel ruin piles; it no
-//                  longer touches terrain — the nearest architecture slot takes
-//                  a DAMAGE/COLLAPSE mutation from the World Mutation Ledger.
-//   HIGH_SCORE   → neon boulevards / mature district (trail cells become
-//                  open BOULEVARD, clearing district blocks into lit paths).
-//                  The one chronicle kind that still stamps terrain: a
-//                  boulevard is authored path, not a debris pile.
-//   STUCK_ESCAPE → log/lore only. No reclaim patches (worm#106).
-//   LLM_SURGE    → log/lore only. No beacon pillars (worm#106).
-//
-// GitOps history (worm#109) is READ-ONLY FEED DATA, never map geometry:
-//   MERGED_PR / GITOPS_COMMIT → Living World Feed entries only — they never
-//   spawn voxel obelisks/billboards (the pre-#109 monuments are gone; the
-//   chronicle-log entries stay so the feed can render them).
-//
-// Landmark project history (worm#178, epic H leaf 5) is READ-ONLY FEED
-// PROVENANCE, converted from the server's bounded recent_outcomes ring:
-//   LANDMARK_MILESTONE → one Living World Feed row per confirmed transition.
-//   The site is a server-side project with no scene position yet: x,y is a
-//   deterministic RECORD anchor, never a focus target. No terrain, no worm
-//   interaction, no replay input — the world owns the project; the renderer
-//   only records it.
-//
-// Determinism contract (the issue's acceptance criterion): the world is a
-// pure function of (seed, chronicle, ledger). Overlay footprints depend ONLY
-// on (kind, x, y, geometry data) — never on timestamps or store sequence — and
-// contested cells resolve through the total order (overlay rank, geometry
-// hash, event id), independent of log order. Same seed + same chronicle ⇒
-// same world, on every client, after any eviction or reload.
-//
-// Pure module: no DOM at import time (localStorage is feature-detected and
-// quota-guarded, the stuck-guard pattern), no three.js, no event bus. Unit
-// tests: ui/test/chronicle.test.mjs.
 
 import { storageKey } from "./preview-base.js";
 
@@ -64,15 +23,6 @@ const KIND_SALT = {
 };
 
 // Overlay codes. The numeric value IS the layer rank: when two events claim
-// the same cell, the higher code wins, so the world stays stable no matter
-// what order events arrive in.
-//
-// DEPRECATED (worm#106 / worm#109): RUIN / OBELISK / BILLBOARD / RECLAIM /
-// BEACON no longer stamp terrain — the destructive voxel piles fought the
-// authored architecture, and GitOps kinds are read-only feed entries. They
-// stay in the vocabulary for wire/history compatibility (old persisted
-// chronicles normalize fine; their footprints simply yield no cells).
-// BOULEVARD is the only code footprint() still emits.
 const OV = { NONE: 0, BEACON: 1, RECLAIM: 2, BOULEVARD: 3, RUIN: 4, OBELISK: 5, BILLBOARD: 6 };
 const OV_NAME = { 0: "none", 1: "beacon", 2: "reclaim", 3: "boulevard", 4: "ruin", 5: "obelisk", 6: "billboard" };
 
@@ -96,12 +46,7 @@ function loadPref() {
   } catch (e) { return true; }
 }
 
-// ---------------------------------------------------------------------------
 // Deterministic integer hash — MOVED HERE from sandbox.js (worm#66) so the
-// chronicle and the terrain share one mixer with a single source of truth.
-// 32-bit integer math only (Math.imul / xor / shifts): identical across
-// platforms and JS engines. sandbox.js re-exports it for existing callers.
-// ---------------------------------------------------------------------------
 function hashCell(seed, x, y) {
   let h = (seed | 0) ^ Math.imul(x | 0, 0x27d4eb2f) ^ Math.imul(y | 0, 0x9e3779b1);
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
@@ -215,11 +160,6 @@ function sanitizeData(kind, data) {
       };
     case "LANDMARK_MILESTONE":
       // Landmark project outcome (worm#178, epic H leaf 5): one row per
-      // confirmed server transition, converted from the bounded
-      // recent_outcomes ring. Feed-only provenance — the site is a
-      // server-side project with no scene position yet, so x,y is a
-      // deterministic RECORD anchor (never a focus target) and nothing
-      // here reaches world geometry, the worm, or the replay.
       return {
         site: str(d.site, 40),
         outcome: str(d.outcome, 64),
@@ -283,9 +223,6 @@ function reclaimRadius(ev) {
 }
 
 // Geometry signature per kind — everything a footprint depends on beyond
-// (kind, x, y). Feeds the geometry hash used to break contested-cell ties
-// WITHOUT consulting timestamps/seq, so re-recorded identical history always
-// resolves the same way.
 function geometrySig(ev) {
   switch (ev.kind) {
     case "CRASH_SITE": return crashRadius(ev);
@@ -327,17 +264,11 @@ function* footprint(ev) {
     }
     default:
       // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE /
-      // WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE /
-      // RESIDENT_MILESTONE / WORLD_JOURNAL / WORM_DAMAGE /
-      // LANDMARK_MILESTONE: log + lore / read-only feed only — no terrain.
       break;
   }
 }
 
 // Spawn safe zone — sandbox.js owns the authoritative SAFE_RADIUS and passes
-// it in; this default keeps the standalone index builder usable (and matches
-// sandbox.js's value). sandbox.js's cellAt/cellSolid early-return on the zone
-// anyway, so overlays can never trap or block the spawn.
 const SAFE_ZONE = 3;
 
 /**
@@ -414,9 +345,6 @@ function loreFor(ev) {
         + (d.amount > 1 ? ` (heavy impact, -${d.amount} tiers)` : d.authored ? " (downtown graze)" : "");
     case "LANDMARK_MILESTONE": {
       // Server actor + the server's own verb/component/consequence phrase,
-      // scoped to (site, cycle, revision). A nameless outcome stays nameless:
-      // the row never fabricates an actor, and a capped diversion delay is
-      // part of the consequence so it rides the row.
       const phrase = d.detail || LANDMARK_ACTION_PHRASES[d.action] || "records a change at the landmark";
       const actor = d.resident ? `${d.resident} ` : "";
       const delay = d.delay > 0 ? ` · ${Math.max(1, Math.round(d.delay / 1000))}s delay` : "";

@@ -1,23 +1,4 @@
 // Timeline Scrubber (worm#68): rewind a world's replay log to any Tick N.
-//
-// The premise from the issue: terrain (`seed`) + the ChronicleEvent log + a
-// deterministic tick step are pure functions, so a world is rewoundable. The
-// per-run replay log (ui/src/replay.js) records the heading chosen every tick;
-// sim.js replays those headings from Tick 0 through the deterministic step, so
-// the world you scrub to is — by construction — the world that actually ran.
-//
-// Non-destructive by design. Entering review freezes the living simulation and
-// stashes its exact world state; scrubbing replays into a scratch world and
-// copies it into `game` (the renderer reads `game`); leaving review restores the
-// live world and resumes. A rewind never loses the run you were watching.
-//
-// The replay config (`game._runConfig`, captured when the run started) carries
-// the world seed + rules AND a live reference to World Scribe's chronicle, so a
-// scrubbed sandbox world renders the same decorated cells the live world did.
-//
-// The controller (createScrubber) is pure — no DOM, no three.js — so
-// ui/test/scrubber.test.mjs exercises it against a fake game. mountScrubberUI is
-// the thin DOM layer main.js wires up.
 
 import * as sim from "./sim.js";
 

@@ -1,51 +1,4 @@
 // worm#190 (J5 under #170/#118): the GARDEN storm-and-repair story — local
-// cedar weather responses plus the confirmed storm furl / repair chain on the
-// lantern walk. Pure module: no THREE, no DOM, no RNG, no system clock — every
-// timestamp is injected through observe*/sample(atMs) so unit tests and the
-// renderer drive the exact same arithmetic.
-//
-// TWO STRICTLY SEPARATED LAYERS (worm#181 discipline, GARDEN dialect):
-//
-//   1. LOCAL layer — short-lived cedar responses driven ONLY by the ambient
-//      weather key (observeLocalWeather): wet bark + bead lines under the
-//      eaves (RAIN/STORM), snow loading the outer sprays (SNOW/SNOWSTORM),
-//      petals catching in the rope (PETALS), pools of amber in the fog
-//      (FOG/WETFOG). These NEVER create server state — a local storm by
-//      itself cannot produce a permanent server event — and they never
-//      duplicate global rain: no precipitation system lives here, only the
-//      bounded cedar surfaces the issue names.
-//
-//   2. SERVER layer — confirmed landmark pose facts ONLY (observePose): the
-//      crossing furl under a confirmed storm (phase REPAIRING once the
-//      crossing exists), the route-lantern dim and its return gated on the
-//      settling arrival, the role arrival that precedes the light (HERO
-//      secures a line, KEEPER fits a light timber splice, no actor → a
-//      generic worker), the rival's diverted offering leaving an empty hook
-//      until a real replacement, and the durable lashed splice on the scar
-//      seam (last_scar — persistent across reload, deterministic from the
-//      seam id, the SAME branch and sockets before and after).
-//
-// Parity anchors (mirrors of src/landmark.rs garden_profile + ui/src/data.js,
-// pinned by ui/test/garden-storm.test.mjs):
-//   - peak fronts: STORM, SNOWSTORM (profile.peak_front) → phase REPAIRING.
-//   - prep: SNOW/SNOWSTORM queue the bounded LOAD clearance (profile.prep_for).
-//   - stage effects: RAIN speeds BOUGH / halves CRADLE..ROOF; WETFOG holds the
-//     high crossing; PETALS marks a ready dedication (profile.stage_effect).
-//   - outcome actions: SECURED_HOLD, COMPLETED_REPAIR, STAGE_COMPLETE,
-//     RENEWED_SITE, DIVERTED_SHIPMENT, ODD_DETAIL (worm#176 ring, max 4).
-//   - bay vocabulary + per-stage home bays (parity: garden_profile().bays).
-//   - GARDEN weather roster (parity: THEME_REGISTRY.GARDEN.weatherSupport):
-//     weathers outside the roster are documented neutrals — the machine never
-//     fabricates a response for weather the theme does not run.
-//
-// worm#190 differs from the CYBER I4 precedent (works-weather.js) on exactly
-// one point the issue mandates: with no eligible actor the arrival settles as
-// GENERIC_WORKER (a role-agnostic worker figure), NOT CYBER's BRACE_ONLY (which
-// draws nothing). "Match actual outcome keys; generic workers if no actor."
-//
-// Scenery only: nothing here reads or feeds worm sensors, collision, path,
-// scoring, hazard, terrain or progress in any direction. The world owns
-// progress; the renderer only shows it.
 
 /**
  * GARDEN's supported weather roster (parity: THEME_REGISTRY.GARDEN.weatherSupport
@@ -402,11 +355,6 @@ export function createGardenStorm(opts = {}) {
         : 0;
 
       // --- furl target: a confirmed storm folds the crossing ------------------
-      // The crossing is the exposed span (landmark.rs: "the high crossing is the
-      // exposed span"). It furls under ANY confirmed storm once it exists
-      // (stage >= CROSSING); the durable splice still anchors to the actual
-      // scar bay, so a storm repairing a different bay folds the span AND splices
-      // the named bay — both honest about the server state.
       furlTarget = phase === "REPAIRING" && stageIdx >= CROSSING_STAGE ? 1 : 0;
 
       const outcomes = Array.isArray(pose.recent_outcomes) ? pose.recent_outcomes : [];
@@ -445,9 +393,6 @@ export function createGardenStorm(opts = {}) {
         lastAtMs = t;
         furl = furlTarget;
         // Snap to the SAME target sample() eases toward, so a re-hydrating
-        // observer never sees a load-in ease: a working site is lit, a
-        // shutting-down site is dark, and a mid-clearance arrival (light not yet
-        // returned) stays dark. Parity: the bayLightTarget formula below.
         bayLight = phase === "REPAIRING" ? 0 : (arrival.fired && !arrival.complete ? 0 : 1);
         wetBark = localHas("wetBark") ? 1 : 0;
         snowBend = Math.max(prepKind === "LOAD" ? clamp01(1 - prepTarget) : 0, localHas("snowBend") ? 0.6 : 0);
@@ -460,9 +405,6 @@ export function createGardenStorm(opts = {}) {
       }
 
       // --- live transition: fire one-shot events -----------------------------
-      // Process only genuinely NEW outcomes (unseen id, revision past the
-      // watermark) — stale event IDs and re-polled rings are ignored. This is
-      // the "stale hooks" guard: an old diversion can never re-empty a hook.
       for (const o of outcomes) {
         if (!o || typeof o !== "object" || typeof o.id !== "string") continue;
         if (processedIds.has(o.id)) continue;
