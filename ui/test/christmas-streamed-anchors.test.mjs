@@ -164,3 +164,115 @@ test("CHRISTMAS theme with alpine-market style enables anchors", () => {
   
   assert.equal(anchors.firs.n, 1);
 });
+
+// ---- issue #252 item 2: train rig consumes live anchors in Sandbox ----
+// Minimal THREE shim for the train rig (doesn't need the full folk rig).
+
+class FakeVector3 {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+  setScalar(s) { this.x = this.y = this.z = s; return this; }
+}
+class FakeQuaternion {
+  constructor() { this.x = 0; this.y = 0; this.z = 0; this.w = 1; }
+  setFromAxisAngle(axis, angle) {
+    const h = angle / 2, s = Math.sin(h);
+    this.x = axis.x * s; this.y = axis.y * s; this.z = axis.z * s; this.w = Math.cos(h);
+    return this;
+  }
+}
+class FakeMatrix4 {
+  constructor() { this.elements = new Array(16).fill(0); this.elements[0] = this.elements[5] = this.elements[10] = this.elements[15] = 1; }
+  compose(pos, quat, scl) {
+    // Simplified: just store position for bbox testing.
+    this.elements[12] = pos.x; this.elements[13] = pos.y; this.elements[14] = pos.z;
+    return this;
+  }
+}
+class FakeInstancedMesh {
+  constructor(geo, mat, count) {
+    this.geometry = geo; this.material = mat; this.count = count;
+    this.instanceMatrix = { needsUpdate: false };
+    this.instanceColor = { needsUpdate: false };
+    this._matrices = new Array(count).fill(null).map(() => new FakeMatrix4());
+  }
+  setMatrixAt(i, m) { this._matrices[i] = m; }
+  setColorAt(i, c) { /* no-op for testing */ }
+}
+class FakeBoxGeometry { constructor() {} }
+class FakeMaterial { constructor() {} }
+
+const THREE = {
+  Vector3: FakeVector3,
+  Quaternion: FakeQuaternion,
+  Matrix4: FakeMatrix4,
+  InstancedMesh: FakeInstancedMesh,
+  BoxGeometry: FakeBoxGeometry,
+  MeshStandardMaterial: FakeMaterial,
+  Color: class { set(c) { return this; } },
+};
+
+test("issue #252: sandbox train draws nothing when station pool is empty", async () => {
+  const { createChristmasTrain } = await import("../src/rigs/christmas-train.js");
+  const game = {
+    env: { theme: "CHRISTMAS" },
+    sandbox: true,
+  };
+  const anchors = makeChristmasAnchors();
+  // Empty station pool.
+  const scene = { add: () => {}, remove: () => {} };
+  const train = createChristmasTrain(THREE, {
+    box: new FakeBoxGeometry(), scene, game, anchors,
+    reducedMotion: () => true,
+  });
+  train.update(0.016, 1000);
+  assert.strictEqual(train.trainMesh.count, 0, "empty station pool => train draws nothing");
+  assert.strictEqual(train.state.src, "off");
+});
+
+test("issue #252: sandbox train tracks live station anchor, not TRACK_X", async () => {
+  const { createChristmasTrain } = await import("../src/rigs/christmas-train.js");
+  const game = {
+    env: { theme: "CHRISTMAS" },
+    sandbox: true,
+  };
+  const anchors = makeChristmasAnchors();
+  // Live station at a non-authored position.
+  anchors.station.n = 1;
+  anchors.station[0] = {
+    x: 50, z: 30, berthX: 50, berthZ: 30, gy: 0,
+    deckY: 1.2, canopyY: 3.8, signX: 50, signY: 2.5, signZ: 32, facing: 1,
+  };
+  const scene = { add: () => {}, remove: () => {} };
+  const train = createChristmasTrain(THREE, {
+    box: new FakeBoxGeometry(), scene, game, anchors,
+    reducedMotion: () => false,
+  });
+  train.update(0.016, 5000); // ts in ms
+  assert.ok(train.trainMesh.count > 0, "live station => train draws instances");
+  assert.strictEqual(train.state.src, "sandbox");
+  // The track x should be the station's berthX, not the authored TRACK_X (16.6).
+  assert.strictEqual(train.state.trackX, 50, "train tracks live station berthX");
+  // The bbox x should be near the station, not at TRACK_X.
+  const dbg = train.debug();
+  const bboxCenterX = (dbg.bbox.x[0] + dbg.bbox.x[1]) / 2;
+  assert.ok(Math.abs(bboxCenterX - 50) < 20, `train bbox centered near station, got ${bboxCenterX}`);
+});
+
+test("issue #252: arena mode still produces authored layout (regression guard)", async () => {
+  const { createChristmasTrain } = await import("../src/rigs/christmas-train.js");
+  const game = {
+    env: { theme: "CHRISTMAS" },
+    sandbox: false, // arena mode
+  };
+  const anchors = makeChristmasAnchors();
+  const scene = { add: () => {}, remove: () => {} };
+  const train = createChristmasTrain(THREE, {
+    box: new FakeBoxGeometry(), scene, game, anchors,
+    reducedMotion: () => false,
+  });
+  train.update(0.016, 5000);
+  assert.strictEqual(train.state.src, "arena");
+  assert.strictEqual(train.state.trackX, 16.6, "arena uses authored TRACK_X");
+  assert.ok(train.trainMesh.count > 0, "arena train draws instances");
+});
