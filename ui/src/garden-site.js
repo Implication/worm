@@ -1,50 +1,4 @@
 // Sandbox garden-landmark site origin + geometry contract (worm#193 / J6 under
-// #170/#118).
-//
-// "Keep the cedar rooted across Sandbox window changes." The GARDEN cedar +
-// lantern-walk landmark that Arena shows at a fixed board origin must ALSO
-// exist in the streamed Sandbox world at ONE reproducible world-space anchor
-// per (theme, seed) — so a roam away evicts it and a return finds the SAME
-// cedar at the SAME cells, already at its current confirmed revision (no
-// installation replay). This module is the GARDEN counterpart of
-// landmark-site.js (I5): the same site-lifetime discipline (ONE origin,
-// bounded deterministic scan, hard clearance, no system RNG), with GARDEN's
-// own geometry contract — NOT its CYBER styling.
-//
-// This module is PURE (no THREE, no DOM): it owns
-//   1. The geometry contract — GARDEN_SITE_GROUND / _CENTROID / _FOOTPRINT /
-//      _SOLID / _HEIGHT — derived from the FROZEN art tables (decor/
-//      garden-cedar.js CEDAR_ART + decor/garden-works.js WORKS_ART). The
-//      ground-contact mass (every box whose base sits at or below the highest
-//      ground-level bearing course) spans art-local x[4.460, 7.875],
-//      z[13.140, 16.130]; the centroid is that box's centre and the footprint
-//      half-extents round it up so a whole number of cells covers it. The
-//      parity test (ui/test/garden-site.test.mjs) re-derives every bound from
-//      the frozen art — never transcribed by hand.
-//   2. gardenSiteTransform() — the DOCUMENTED transform to the Arena
-//      composition: translation-only (no rotation, no scale — the arena
-//      composition's orientation survives: the pond side is art -z, which maps
-//      to the cell -y side), with the art ground plane (authored against the
-//      arena ground top G = -0.5) reseated onto the anchor's sandbox ground
-//      height: y = anchor.gy - G. Nothing floats.
-//   3. findGardenSite() — the deterministic anchor scan. ONE origin per
-//      (theme, seed): a bounded, radius-major lattice (same band rationale as
-//      I5: outside the spawn/downtown core, at the district outskirts). A
-//      candidate is REJECTED (hard) when its ground is not flat across the
-//      solid footprint (a floating base), when any solid-footprint cell is a
-//      WATER-band cell (the cedar must root in dry bank, never pond), or when
-//      any solid-footprint cell is solid terrain under EITHER district preset
-//      (the site would interpenetrate a block or a rendered kit structure).
-//      Checking both presets keeps the origin from depending on the obstacles
-//      dial. Candidates with pond-side water in the margin ring (the "backed
-//      pond bank" framing) are preferred; a clean fallback keeps the scan
-//      satisfiable on any seed. Seeded hashed start angle — never a system RNG.
-//
-// Scenery contract: the anchor is a RENDERER-ONLY choice. Nothing here reads
-// or feeds gameplay — no collision, sensor, path, scoring, hazard, terrain or
-// progress input. The world owns progress; this only says WHERE the scenery
-// sits. The streamed kit pools are never touched — no streamed tree becomes a
-// shrine; the site is a separate assembly at its own anchor.
 import { sandboxSkin } from "./data.js";
 import { resolveArchitecture, structureAt as specStructureAt } from "./architecture.js";
 import { BAND, bandAt, DIST, cellAt, districtOf, groundYAt } from "./sandbox.js";
@@ -253,10 +207,6 @@ export function findGardenSite(opts) {
   const { min: rMin, max: rMax } = GARDEN_SITE_RADIUS;
 
   // Chebyshev ring enumeration (same discipline as I5): a candidate at
-  // Chebyshev radius R sits on the square perimeter max(|x|,|y|) = R; walking
-  // R from rMin outward guarantees the band is a true Chebyshev distance. Each
-  // ring is walked from a hashed offset so different seeds land on different
-  // cells; the order is fully deterministic for a given seed.
   function ringCell(R, t, offset) {
     const u = (((t + offset) % (8 * R)) + 8 * R) % (8 * R);
     if (u < 2 * R) return [-R + u, R];             // top edge

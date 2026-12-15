@@ -1,35 +1,4 @@
 // replay.js — the per-run replay log (worm#68): the issue's "ChronicleEvent
-// log" that makes a world rewoundable, kept separate from World Scribe's
-// persistent chronicle (ui/src/chronicle.js).
-//
-// The premise from the issue: terrain (`seed`) + this log + a deterministic
-// tick step are pure functions, so a world can be replayed to any tick. The
-// log is the middle piece — it records, in order:
-//
-//   * the DIRECTION chosen every tick (`dirs[t]` = heading applied to the step
-//     from tick t -> t+1). This is the replay input: feeding the recorded
-//     headings back through the deterministic step reproduces Tick N exactly,
-//     without re-running the AI or re-rolling any randomness.
-//   * notable `ReplayEvent`s (eat / death / respawn / world / hop / run) with
-//     their tick + payload, which drive the Timeline Scrubber's markers and the
-//     audit trail.
-//
-// Why a separate module from chronicle.js: World Scribe's chronicle is a
-// persistent, wall-clock-stamped architectural memory that survives across runs
-// and feeds terrain decoration. This log is the opposite — a per-run,
-// tick-indexed input record that exists purely so `sim.replayTo` can reproduce
-// a run exactly. Keeping them apart is what lets the scrubber rewind
-// deterministically without fighting a chronicle that keeps mutating underneath
-// it. The replay config carries a live reference to the chronicle, so a scrubbed
-// sandbox world still renders the same decorated cells the live world did.
-//
-// Design notes:
-//   * Pure module: no DOM, no three.js, no game imports. The world config lives
-//     with the caller; the log only records what happened.
-//   * The direction history is kept in full (one small number per tick) so the
-//     scrubber can rewind all the way to Tick 0; the richer event annotations
-//     are bounded by `eventCap` (oldest dropped) to keep memory flat.
-//   * Unit tests: ui/test/replay.test.mjs.
 
 /**
  * @typedef {"run"|"eat"|"death"|"respawn"|"world"|"hop"} ReplayEventType

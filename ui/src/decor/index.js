@@ -24,9 +24,6 @@ const BUILDERS = { CYBER: cyber, MATRIX: matrix, GARDEN: garden, VOLCANO: volcan
 
 export function buildThemeDecor(themeId, ctx) {
   // worm#185: the VOLCANO decor reads its seasonal still registry from ctx —
-  // decor modules stay import-free (source-hygiene tested), so shared data is
-  // injected here exactly like ctx.volcanoAnchors. Idempotent: an explicit
-  // ctx.volcanoSeasons (tests) always wins.
   ctx.volcanoSeasons = ctx.volcanoSeasons || volcanoSeasons;
   const b = BUILDERS[themeId];
   if (b) b.build(ctx);

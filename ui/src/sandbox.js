@@ -1,53 +1,4 @@
 // Deterministic chunked world for SANDBOX mode.
-//
-// The sandbox world is an infinite integer grid. Every cell's terrain is a
-// pure function of (seed, x, y) — no borders, no wrap, no stored map. Chunk
-// streaming is a *presentation* concern only: the chunk cache below decodes
-// and caches terrain + district props per CHUNK×CHUNK block around the
-// camera focus (issue #57: the view streams, not the worm) and evicts
-// whatever falls behind, but the sensor path (game.js computeSensors v2 —
-// isLethal/isPhaseable) reads the pure cellAt()/cellSolid()/cellBlocked()
-// directly. That keeps the 12-dim sensor contract (worm#64) unchanged by
-// streaming: sensors always see the same world the renderer will stream in,
-// whether or not a chunk is cached.
-//
-// Determinism: hashCell uses 32-bit integer math only (Math.imul / xor /
-// shifts), which is identical across platforms and JS engines — the same
-// seed rebuilds the exact same world after any eviction or reload. hashCell
-// itself lives in chronicle.js (worm#66) so terrain and chronicle share one
-// mixer; this module re-exports it for existing callers.
-//
-// The World Scribe (worm#66) + World Mutation Ledger (worm#106): every terrain
-// read takes an optional chronicle (createChronicle() instance) and an
-// optional ledger (createWorldLedger() instance). The chronicle's overlay
-// layer is now boulevards only — the destructive voxel piles (ruins,
-// obelisks, billboards, reclamations, beacons) were retired in worm#106
-// because they fought the authored architecture. The ledger layers the
-// slot-based mutations instead: CONSTRUCT cells are solid terrain (sensors and
-// renderer read the same profile by construction), DAMAGE/COLLAPSE/REPAIR
-// reshape or clear them, COAT tints the ground. Both are part of the world
-// function: same seed + same chronicle + same ledger ⇒ same world (chunk
-// caches invalidate on chronicle/ledger rev bumps).
-//
-// Skins: terrain reads are theme-agnostic; the renderer paints them with the
-// active theme's SANDBOX_SKINS template (data.js). The one per-theme terrain
-// read is the OPTIONAL groundY elevation hook (groundYAt below) — flat themes
-// read 0, so it is inert unless a skin ships a strata profile. Nothing here
-// imports DOM, three.js, or the event bus — the bus stays the integration
-// point for cluster logic.
-//
-// Architecture specs (worm#83): every world read takes an optional resolved
-// architecture spec (architecture.js resolveArchitecture()). The spec decides
-// the generated world's CONTENT — structure blueprints (footprint/height/
-// facade), landmarks, prop mix, densities — so the generator never hardcodes
-// world content. Absent spec ⇒ the DEFAULT spec, which reproduces the pre-#83
-// world bit-identically (pinned by test/fixtures/legacy-world.json).
-// Structures are permanent terrain: chronicle overlays layer on base terrain
-// only (a structure cell is always solid — documented POC boundary). An
-// obstacles district preset (worm#61) lays the street grid over the same spec
-// world: avenue/plaza cells carve base blocks open, and a PROCEDURAL
-// structure never stands on a street (its whole footprint yields — sensors
-// and renderer agree by construction); authored placements are immune.
 
 import { hashCell, overlayOf, OV } from './chronicle.js';
 import { SAFE_RADIUS, structureAt as specStructureAt, propMixKind, defaultArchitecture, hasArchitecture } from './architecture.js';
@@ -72,16 +23,6 @@ export const SAND_HALF = SAND_WIN >> 1;   // ±half around the camera focus (sha
 // architecture spec (architecture.js) — DEFAULT keeps the legacy 6%/10% values.
 
 // ---- District layer (worm#61) ---------------------------------------------
-// `Obstacles: MAZE | CLEAR` wires into chunk structure/prop density:
-//   MAZE  — denser cyber blocks: more solid cells, more props, sparser
-//           (wider-spaced) avenue grid.
-//   CLEAR — wider plazas/avenues: fewer blocks, fewer props, denser avenue
-//           grid + more plaza pockets.
-// The layer is OPT-IN: callers passing no usable `obstacles` (undefined/null/
-// unknown string) get the byte-identical legacy base world, so the sensor
-// contract (game.js isDanger/isPhaseable), the headless terrain ports and
-// every pre-#61 test vector keep working untouched. All gates are 32-bit
-// integer hashes — the district layout is as deterministic as the terrain.
 const DISTRICTS = {
   MAZE:  { solidPct: 11, propPct: 14, avenueStep: 13, plazaPct: 2, ventPct: 12, pocketPct: 2 },
   CLEAR: { solidPct: 5,  propPct: 7,  avenueStep: 8,  plazaPct: 5, ventPct: 16, pocketPct: 4 },
@@ -90,11 +31,6 @@ const DISTRICTS = {
 // District cell codes (districtOf).
 export const DIST = { NONE: 0, AVENUE: 1, PLAZA: 2 };
 // District structure kinds (structureAt). Volumetric structures (billboard,
-// monorail pylon) register in cellBlocked/phasingSegments so phasing always
-// triggers the glitch-hologram effect; flush street furniture (steam-vent
-// grate, lit-snow pocket) stays outside the phase zone — same precedent as
-// floor studs (prop kind 2). Movement NEVER blocks on any of them: the
-// sandbox stays 100% phase-through (only hitsBody kills).
 export const ST = { NONE: 0, BILLBOARD: 1, MONORAIL_PYLON: 2, STEAM_VENT: 3, SNOW_POCKET: 4 };
 // Monorail deck bitmask (monorailDeckAt): elevated track segments run along
 // every third avenue line — X-running at y = k*AV (k ≡ 1 mod 3), Z-running
@@ -136,10 +72,6 @@ export function archStructureAt(seed, x, y, obstacles, arch, ledger) {
   if (!st || st.placed) return st;
   if (!districtPreset(obstacles)) return st;
   // worm#55: the zen garden is an open, contemplative landscape — the urban
-  // district grid (avenues/plazas) never suppresses garden structures, so the
-  // pagoda landmark and the torii/lantern/tree kit always place. Isolation
-  // contract: fires only when the resolved spec carries the garden layer
-  // (garden.style === "zen"), so CYBER/MATRIX/ARCTIC keep street-yielding.
   if (a.volcano?.style === "archipelago" || a.garden?.style === "zen") return st;
   for (let fx = st.ax; fx < st.ax + st.fw; fx++) {
     for (let fy = st.ay; fy < st.ay + st.fh; fy++) {
@@ -150,31 +82,6 @@ export function archStructureAt(seed, x, y, obstacles, arch, ledger) {
 }
 
 // Terrain for one cell. `solid` cells are district blocks the worm must
-// avoid (they feed game.js isDanger); `variant` 0..3 shapes the block look.
-// Cells inside the spawn safe zone are always open so a reset never traps —
-// chronicle overlays never touch the zone either (pristine spawn).
-// `chron` (optional, worm#66): World Scribe overlay mutations layered on the
-// base terrain — worm#106: HIGH_SCORE boulevards are the only kind that still
-// touches terrain (their trail cells open up as lit paths); the destructive
-// codes (RUIN/OBELISK/BILLBOARD/BEACON/RECLAIM) are retired — their events
-// stay in the log for lore, and world changes happen through the ledger.
-// Absent chron ⇒ pure base world (unchanged behavior for all callers).
-// `obstacles` (optional, worm#61): district density preset. With a usable
-// preset the avenue/plaza grid carves solid cells back open (streets read
-// clear to sensors and renderer alike). Block density: an active architecture
-// spec owns the filler (basePct — sparse blocks between towers); without
-// spec structures the preset's solidPct modulates the legacy lever instead.
-// `arch` (optional, worm#83): resolved architecture spec. When the spec
-// defines structures/landmarks, a cell covered by one is solid terrain (the
-// generator reads the blueprint, never hardcodes it); `struct` carries the
-// profile so the renderer can draw the tower. Structures are permanent —
-// chron overlay codes do not carve them (documented POC boundary). Absent
-// arch ⇒ DEFAULT spec, bit-identical to the pre-#83 world.
-// `ledger` (optional, worm#106): World Mutation Ledger. When present, the
-// structure source is the ledger (authored placements + slot-resolved
-// CONSTRUCT/DAMAGE/COLLAPSE/REPAIR state) — a ledger-built cell is solid
-// terrain like any block, and a COLLAPSED slot reads open again. Absent
-// ledger ⇒ pure procedural structures (unchanged behavior for all callers).
 export function cellAt(seed, x, y, chron, obstacles, arch, ledger) {
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return { solid: false, variant: 0, struct: null };
   const a = arch || defaultArchitecture();
@@ -202,18 +109,9 @@ export function cellSolid(seed, x, y, chron, obstacles, arch, ledger) {
 }
 
 // Strata band codes (issue #63 groundY hook, worm#55 Zen garden). One cell
-// maps to exactly one band, so pond/terrace placement, bridge anchors and
-// moss tinting can never disagree with the ground heights the tiles ride on.
-//   BASE    — ordinary meadow/ground (the remaining cells)
-//   WATER   — a koi-pond cell (the theme's `water` height; the renderer lays
-//             a dark water slab + koi on it, rain ripples it)
-//   TERRACE — a raised moss/earth bed (the theme's `terrace` height)
 export const BAND = { BASE: 0, WATER: 1, TERRACE: 2, MAGMA: 3 };
 
 // Deterministic 2D smooth value noise in [0, 1] on an integer lattice of step
-// `scale`. Pure, allocation-free, seed-sensitive — turns per-cell strata bands
-// into contiguous koi ponds, meandering streams, and stepped moss hills instead
-// of 1x1 white-noise speckles.
 function smoothLatticeNoise(seed, x, y, scale) {
   const gx = Math.floor(x / scale);
   const gy = Math.floor(y / scale);
@@ -241,13 +139,6 @@ function gardenElevation01(seed, x, y) {
 }
 
 // Per-cell strata band. `strata` is the active theme's SANDBOX_SKINS[theme]
-// .groundY profile ({water, base, terrace, waterPct, terracePct}). Deterministic
-// (integer hash, same seed => same bands) and presentation-only — sensors and
-// collision keep reading cellAt/cellSolid/propAt unchanged. The spawn safe zone
-// always reads BASE (flat, never a pond or a step edge), mirroring cellAt's
-// "a reset never traps" rule. Themes without a profile read BASE everywhere.
-// Water occupies the lowest elevation band and terrace the highest, so koi
-// ponds are naturally ringed by flat meadow banks rather than abrupt cliffs.
 export function bandAt(seed, x, y, strata) {
   if (!strata) return BAND.BASE;
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return BAND.BASE;
@@ -268,16 +159,6 @@ export function bandAt(seed, x, y, strata) {
 }
 
 // Per-cell elevation hook (issue #63 work item 3). `strata` is the active
-// theme's SANDBOX_SKINS[theme].groundY profile ({water, base, terrace,
-// waterPct, terracePct} — see data.js for the schema). Returns the cell's
-// VISUAL ground height so a theme can build stepped voxel hills, ponds and
-// terraces natively; the renderer rides ground, blocks, props, the worm and
-// fruit on it. Deterministic like the rest of this module (integer hash,
-// same seed => same terrain after any eviction). Themes without a profile
-// read 0 everywhere — inert for flat themes by construction. The spawn safe
-// zone always reads `base` (flat, never a step edge), mirroring cellAt's
-// "a reset never traps" rule. Presentation-only: sensors/collision keep
-// reading cellAt/cellSolid/propAt unchanged.
 export function groundYAt(seed, x, y, strata) {
   if (!strata) return 0;
   const base = strata.base ?? 0;
@@ -289,10 +170,6 @@ export function groundYAt(seed, x, y, strata) {
 }
 
 // Taiko-bashi anchor (worm#55): a deterministic arched wooden footbridge over
-// a koi-pond cell. Only WATER-band cells bordering dry land (a real crossing
-// edge) can host one, and the hash gate keeps them sparse so ponds get a
-// graceful crossing without clutter. Pure: same seed + strata => same bridges.
-// Presentation-only like groundYAt — collision never reads it.
 export function bridgeAt(seed, x, y, strata) {
   if (!strata || (strata.waterPct ?? 0) <= 0) return false;
   if (strata.style === "archipelago") return islandCrossing(seed, x, y, strata) !== 0;
@@ -315,15 +192,6 @@ export function islandCrossing(seed, x, y, strata) {
 }
 
 // Decor prop for one open cell. kind: 0 none, 1 neon pylon (glow),
-// 2 floor stud (glow), 3 low slab (solid-looking decor). `tint` 0..3 and
-// `h` 0..1 (rounded to a byte) vary look/height deterministically. Which
-// kinds appear and how densely is spec data (worm#83): props.pct + props.mix
-// (cumulative percent per kind) + props.heightScale — an active spec owns
-// prop content and density; without one an obstacles preset (worm#61) shifts
-// density with its propPct over the legacy kind mix (DEFAULT's mix reproduces
-// that mix exactly). Solid cells (worm#83 towers, worm#106 ledger-built
-// structures) carry no props; district street cells (avenues/plazas) carry
-// none either — streets stay clear.
 export function propAt(seed, x, y, chron, obstacles, arch, ledger) {
   if (cellSolid(seed, x, y, chron, obstacles, arch, ledger)) return { kind: 0, tint: 0, h: 0 };
   const d = districtPreset(obstacles);
@@ -340,10 +208,6 @@ export function propAt(seed, x, y, chron, obstacles, arch, ledger) {
 }
 
 // ---- District layer queries (worm#61) --------------------------------------
-// Pure functions of (seed, x, y) + the obstacles preset — sensors, food
-// placement, phasing and the renderer all read the same layout. Monorail
-// line membership is shared by the deck and pylon gates so the column and
-// the track it carries can never disagree.
 function monorailXLine(y, av) { return fmod(y, av) === 0 && fmod(Math.floor(y / av), 3) === 1; }
 function monorailZLine(x, av) { return fmod(x, av) === 0 && fmod(Math.floor(x / av), 3) === 2; }
 
@@ -397,10 +261,6 @@ export function structureAt(seed, x, y, chron, obstacles, arch, ledger) {
   const d = districtPreset(obstacles);
   if (!d) return ST.NONE;
   // worm#55: the open zen garden carries no urban district furniture — no
-  // billboards, monorail pylons, steam vents or snow pockets bleed into it.
-  // Returning NONE here also keeps cellBlocked honest (no invisible blockers
-  // and no phantom phasing glitches on empty garden cells). Same isolation
-  // contract as archStructureAt: only the garden-style spec opts out.
   if (arch?.volcano?.style === "archipelago" || arch?.garden?.style === "zen") return ST.NONE;
   if (Math.max(Math.abs(x), Math.abs(y)) <= SAFE_RADIUS) return ST.NONE;
   if (chron && overlayOf(chron, x, y, SAFE_RADIUS)) return ST.NONE;
@@ -447,23 +307,6 @@ export function towerAt(seed, x, y) {
 }
 
 // Phase-zone cells: district blocks (solid) plus cell-occupying props —
-// neon pylons (kind 1) and low slabs (kind 3) — plus the volumetric district
-// structures (worm#61: chunk billboards, monorail pylons), so phasing always
-// triggers the glitch-hologram effect. Floor studs (kind 2) are flush floor
-// lights and stay outside the zone, and so do the flush street furniture of
-// the district layer (steam vents, lit-snow pockets). The worm PHASES THROUGH
-// all of these cells (the renderer sells it with a themed glitch-hologram
-// effect — see SANDBOX_SKINS.phase); movement never blocks on them. Sensors
-// keep reading cellAt/cellSolid/propAt unchanged; food spawning avoids the
-// zone.
-// `chron` (optional, worm#66): chronicle mutations count as terrain — a
-// boulevard cell food can spawn on (worm#106: boulevards are the only
-// chronicle overlay left).
-// `obstacles` (optional, worm#61): district density preset — with it, the
-// district structures join the phase zone. `arch` (optional, worm#83): spec
-// structures are solid cells, inherited via cellSolid like any block.
-// `ledger` (optional, worm#106): ledger-built structures are solid cells,
-// inherited via cellSolid like any block.
 export function cellBlocked(seed, x, y, chron, obstacles, arch, ledger) {
   if (cellSolid(seed, x, y, chron, obstacles, arch, ledger)) return true;
   if (chron) {
@@ -721,15 +564,6 @@ export function createChunkStream(seed, radius = 4, chron = null, obstacles = nu
 }
 
 // ---- Reactive floor field (issue #62) ----------------------------------
-// World-coordinate ring buffer for the sandbox's reactive floor: slither
-// trails, eat/death ripples and weather-landing residue all tint the
-// streamed sandGround tiles through it, identically to the arena's
-// trailEnergy/ripple/resKind fields — but indexed by WORLD cell on a
-// 64×64 torus (`((x & 63) << 6) | (y & 63)`) instead of the arena's
-// bounded board, so an infinite world needs no unbounded map. Cells 64
-// apart alias by design (the render window is 72 cells wide; the far
-// taper hides the seam). Everything is preallocated typed arrays plus a
-// fixed ripple pool: deposit/decay/update are allocation-free per frame.
 
 export const TRAIL_MOD = 64;                  // torus side, in cells
 export const TRAIL_N = TRAIL_MOD * TRAIL_MOD; // 4096 slots
@@ -740,9 +574,6 @@ const RIP_MS = 90;                            // ms per expanding ring (arena ma
 const RIP_MAXR = 5;                           // rings before a ripple dies (arena math)
 
 // Residue kind ids + decay lifetimes — mirror weatherfx.js's arena decal
-// table (T_WET..T_SCORCH / LIFE) so both floors age residue identically.
-// "ember" is deliberately absent: it is a transient settle glow, not a
-// tile residue (the arena TYPE_BY_NAME excludes it too).
 export const RES_BY_NAME = { wet: 1, snow: 2, lava: 3, ash: 4, petals: 5, scorch: 6 };
 export const RES_LIFE = [0, 34, 52, 44, 40, 36, 58];
 

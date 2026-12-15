@@ -1,20 +1,4 @@
 //! Headless in-cluster world simulation (worm#65).
-//!
-//! One lightweight autonomous world per theme/seed, advanced **lazily on HTTP
-//! traffic** (`delta_ticks = clamp((now - last_tick) / TICK_MS, 0, cap)`) so
-//! idle pods burn zero CPU yet a world that nobody watched for an hour wakes
-//! up exactly where a 24/7 loop would have left it. The whole state — worms,
-//! food, district maturity, monuments, a bounded chronicle and the Living
-//! World bridge (worm#111: mutation ledger, director clock, resident cast,
-//! Living World feed) — serializes to one JSON checkpoint per world, persisted
-//! to the Spin default key-value store so history survives Argo pod rolls.
-//!
-//! Everything in here is pure `std` (no WASI imports): the terrain hash is a
-//! 1:1 port of `ui/src/sandbox.js` pinned by `ui/test/hash-parity.json`
-//! (checked on both sides in CI), the worms run the same `brains::step` MLP
-//! on the same 8-sensor contract as `ui/src/game.js`, movement keeps the
-//! sandbox phase-through rules, and the wedge detector is a port of
-//! `ui/src/stuck-guard.js` (chronicle events instead of the training corpus).
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -23,12 +7,6 @@ use serde_json::json;
 use crate::{brains, landmark, world_journal};
 
 /// Checkpoint schema version. Bump on any incompatible state-shape change;
-/// `World::from_checkpoint` rejects others so a stale blob degrades to a
-/// fresh world instead of a parse panic.
-///
-/// v2 (worm#111): added the Living World bridge block (`living` — mutation
-/// ledger, director clock, resident cast, feed, derived slot marks). v1 blobs
-/// are rejected and the route recreates a fresh world (graceful reset).
 pub const CHECKPOINT_VERSION: u8 = 2;
 
 // ---------------------------------------------------------------------------
@@ -44,9 +22,6 @@ const PROP_PCT: u32 = 10;
 const PROP_SEED_XOR: i32 = 0x5f3a7c11;
 
 /// Exact port of `hashCell` in `ui/src/sandbox.js`: 32-bit integer math only
-/// (`Math.imul` == `wrapping_mul`, `>>>` == unsigned shift). The JS side
-/// coerces its arguments with `|0` before hashing; callers here pass `i32`
-/// already. Parity is enforced by the committed fixture in `tests` below.
 pub fn hash_cell(seed: i32, x: i32, y: i32) -> u32 {
     let mut h = (seed ^ x.wrapping_mul(0x27d4eb2fu32 as i32)) ^ y.wrapping_mul(0x9e3779b1u32 as i32);
     h = (h ^ ((h as u32) >> 15) as i32).wrapping_mul(0x85ebca6bu32 as i32);
@@ -115,18 +90,11 @@ pub fn cell_blocked(seed: i32, x: i32, y: i32) -> bool {
 pub const DIRS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 pub const DIR_NAMES: [&str; 4] = ["RIGHT", "DOWN", "LEFT", "UP"];
 
-// ---------------------------------------------------------------------------
 // Simulation constants — the headless world runs the client's TURBO cadence
-// (52 ms/tick) with FEAST food, and catches up at most 60 s of wall time per
-// request so a long-idle world cannot melt the pod on the first poll.
-// ---------------------------------------------------------------------------
 
 pub const TICK_MS: u64 = 52;
 pub const MAX_CATCHUP_TICKS: u64 = 1152;
 /// Downtime (wall clock) below which a checkpoint reload re-anchors silently.
-/// Instance churn under steady traffic shows up as sub-threshold downtime on
-/// every request; only real restarts (pod rolls, deploys) should log a
-/// "recovered" chronicle event.
 pub const RECOVER_LOG_MIN_MS: u64 = 5_000;
 pub const FOOD_COUNT: usize = 6;
 pub const WORMS_PER_WORLD: usize = 3;
@@ -145,12 +113,7 @@ fn manhattan(a: (i32, i32), b: (i32, i32)) -> i32 {
     (a.0 - b.0).abs() + (a.1 - b.1).abs()
 }
 
-// ---------------------------------------------------------------------------
 // Deterministic PRNG — xorshift64*, state persisted in the checkpoint so food
-// placement stays deterministic across restarts. (The browser client seeds
-// food from Math.random; parity with the client is only claimed for the
-// terrain hash, which is what the fixture pins.)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rng(u64);
@@ -179,11 +142,7 @@ impl Rng {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Stuck guard — port of ui/src/stuck-guard.js (worm#45). The client keeps a
-// per-episode training corpus; the headless world keeps the same detection +
-// escape logic and reports episodes on the chronicle instead.
-// ---------------------------------------------------------------------------
 
 const GUARD_FRUIT_TICKS: u64 = 110;
 const GUARD_DISP_WINDOW: u64 = 40;
@@ -357,11 +316,6 @@ fn hits_body(body: &[(i32, i32)], x: i32, y: i32) -> bool {
 const FLOOD_CAP: usize = 48;
 
 /// Bounded self-body flood-fill (worm#58, sensor split worm#64): how much
-/// NON-LETHAL space is reachable from the cell ahead of `head` in direction
-/// `dir`? Sandbox lethality is the self-body only — terrain phases — so this
-/// mirrors openArea() in ui/src/sim.js (lethal-free BFS, capped) for the v2
-/// coil-clearance channel. A heading that coils into the worm's own body
-/// reaches far less area.
 fn open_area(body: &[(i32, i32)], head: (i32, i32), dir: u8) -> usize {
     let (dx, dy) = DIRS[dir as usize];
     let start = (head.0 + dx, head.1 + dy);
@@ -427,32 +381,7 @@ fn pick_escape_dir(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) ->
     best
 }
 
-// ---------------------------------------------------------------------------
 // Living World bridge (worm#111)
-// ---------------------------------------------------------------------------
-//
-// Server-side counterpart of the client's Living World systems: the slot-based
-// World Mutation Ledger (ui/src/world-ledger.js), the autonomous World Director
-// clock (ui/src/world-director.js) and the Named NPC Residents
-// (ui/src/residents.js). The client owns the RENDERING of these systems
-// (voxel structures, weather coats, resident sprites); the server owns the
-// HEADLESS WORLD STATE so a world keeps evolving between browser visits and
-// survives Spin pod restarts:
-//
-//   * every director proposal / coat / storm-damage / death mutation appends a
-//     ledger entry (bounded at LEDGER_CAP — the same cap the client store
-//     enforces, so hydration never exceeds what the client can hold),
-//   * director rows + resident milestones append Living World Feed rows
-//     (bounded at LIVING_FEED_CAP — the client's FEED_CAP),
-//   * the director clock advances with world ticks, so `World::step()`
-//     catch-up (lazy on HTTP traffic, capped at MAX_CATCHUP_TICKS) evolves
-//     the Living World exactly like the ecosystem lane.
-//
-// Slot geometry matches the client: a slot is 8×8 cells (the default
-// architecture's slot size), a district is 8×8 slots. The server's director
-// draws are its own deterministic stream — no cross-side parity claim: the
-// client re-derives its own cast/director locally and de-duplicates hydrated
-// entries by id on arrival (ui/src/server-world.js).
 
 /// Ledger store cap — mirrors the client's LEDGER_CAP.
 pub const LEDGER_CAP: usize = 512;
@@ -472,9 +401,6 @@ const SKIP_RETRY_TICKS: u64 = 60;
 const FRONT_MIN_TICKS: u64 = 220;
 const FRONT_MAX_TICKS: u64 = 480;
 /// Calm window between fronts (worm#202): drawn per front expiry — the next
-/// WEATHER_FRONT proposal waits until the director clock passes this, so
-/// repairs and clear weather are visible between events. Client
-/// FRONT_COOLDOWN_MIN/MAX_TICKS.
 const FRONT_COOLDOWN_MIN_TICKS: u64 = 1400;
 const FRONT_COOLDOWN_MAX_TICKS: u64 = 2800;
 /// Cells per ledger slot / slots per district (default architecture: slot 8).
@@ -682,48 +608,21 @@ pub struct LivingWorld {
     pub coat_cd: u64,
     pub damage_cd: u64,
     /// Calm window (worm#202): no WEATHER_FRONT proposal fires before this
-    /// director clock tick; armed on every front expiry. Additive
-    /// serde(default) field — pre-#202 v2 checkpoints parse with 0 (ready),
-    /// so no CHECKPOINT_VERSION bump is needed.
     #[serde(default)]
     pub front_cooldown_until: u64,
     /// NPC World Journal cache (worm#112): the once-per-world-day entry ring
-    /// + cooldown bookkeeping. Additive serde(default) field — pre-#112 v2
-    /// checkpoints parse with a default journal, so no CHECKPOINT_VERSION
-    /// bump is needed.
     #[serde(default)]
     pub journal: world_journal::JournalState,
     /// Bounded landmark project (worm#174, epic H leaf 2): the H1 landmark
-    /// clock state for this world, checkpointed in the existing world JSON
-    /// and served as the bounded `living.landmark` snapshot block. `None`
-    /// for themes without an activated profile (`landmark::landmark_profile_for`
-    /// — CYBER first) and for pre-#174 v2 checkpoints (additive serde(default)
-    /// field, so no CHECKPOINT_VERSION bump is needed); such worlds genesis
-    /// the project at first observation with elapsed starting from zero —
-    /// never reinitialized from time before the feature existed.
     #[serde(default)]
     pub landmark: Option<landmark::LandmarkState>,
     /// Stable work rotation (worm#176, epic H leaf 4): how many landmark
-    /// outcomes this world has recorded. The on-duty resident is the cast
-    /// scanned forward from `work_rotation % len` for the first eligible
-    /// one — deterministic, off the existing resident state, never from
-    /// worm proximity and never a new RNG draw. Additive serde(default):
-    /// pre-#176 v2 checkpoints parse with 0 (rotation starts at the cast
-    /// head), so no CHECKPOINT_VERSION bump is needed.
     #[serde(default)]
     pub work_rotation: u64,
     /// Ticks left in a capped VILLAIN diversion delay (worm#176): while
-    /// nonzero, each tick withholds the landmark's elapsed (the reducer's
-    /// zero-elapsed no-op freezes the site for a bounded window). Bounded
-    /// by `LANDMARK_DIVERSION_DELAY_TICKS` and armed at most once per
-    /// cycle, so progress always resumes — no repeated-delay deadlock.
-    /// Additive serde(default) field; pre-#176 blobs parse with 0.
     #[serde(default)]
     pub landmark_delay_ticks: u64,
     /// Cycle at which the last VILLAIN shipment diversion landed (worm#176):
-    /// at most one diversion per cycle (`0` = never). The once-per-cycle
-    /// gate is what bounds the delay and keeps a diverted site causal.
-    /// Additive serde(default) field; pre-#176 blobs parse with 0.
     #[serde(default)]
     pub diverted_cycle: u64,
     /// Cycle at which the last ANOMALY odd detail landed (worm#176): at most
@@ -763,9 +662,6 @@ impl LivingWorld {
             front_cooldown_until: 0,
             journal: Default::default(),
             // Landmark project (worm#174): genesis at world birth for
-            // activated themes — elapsed starts from zero here, so a world
-            // never carries pre-creation landmark time. Pre-#174 checkpoints
-            // (no field) parse as None and genesis lazily at first tick.
             landmark: landmark::landmark_profile_for(theme)
                 .map(|p| landmark::genesis(&p, theme, seed)),
             // Work-record bookkeeping (worm#176): rotation starts at the
@@ -804,17 +700,9 @@ fn archetype_index(archetype: &str) -> usize {
 }
 
 /// Capped VILLAIN diversion delay (worm#176): ticks whose landmark elapsed
-/// is withheld after a decorative shipment is diverted — a bounded pause on
-/// the site (4 ticks × 52 ms ≈ 208 ms of work). Armed at most once per
-/// cycle (`diverted_cycle` gate), so a diverted site always resumes
-/// progress — no repeated-delay deadlock.
 const LANDMARK_DIVERSION_DELAY_TICKS: u64 = 4;
 
 /// The ANOMALY's odd harmless details (worm#176): site-local scenery
-/// curiosities it occasionally leaves behind. Picked deterministically from
-/// the transition's own identity (cycle + revision) — no RNG draw, never
-/// terrain, never a wander-path input. "Harmless" is the contract: nothing
-/// here delays, damages, or blames.
 const ODD_DETAILS: [&str; 4] = [
     "left a bolt facing the wrong way, and it looks right that way",
     "painted one brick the color of tomorrow",
@@ -823,19 +711,11 @@ const ODD_DETAILS: [&str; 4] = [
 ];
 
 /// Whether a resident can be assigned site work (worm#176). Sheltered
-/// residents are excluded — no credit while the weather is out — and
-/// residents mid-task (INVESTIGATE/VISIT) or mid-shelter (SHELTER) are
-/// unavailable; IDLE and WANDER are available. Work is assigned off the
-/// existing resident state, never from worm proximity.
 fn resident_available(r: &Resident) -> bool {
     !r.sheltered && matches!(r.state.as_str(), "IDLE" | "WANDER")
 }
 
 /// Stable rotation (worm#176): scan the cast forward from `start` (bounded
-/// by the cast length) and return the first eligible resident's index.
-/// Deterministic — no RNG, no worm proximity, no tick timing. `None` when
-/// nobody is eligible: the transition proceeds ordinarily and no actor is
-/// fabricated.
 fn pick_work_actor(residents: &[Resident], start: u64) -> Option<usize> {
     let n = residents.len();
     if n == 0 {
@@ -1005,22 +885,11 @@ pub struct World {
     #[serde(skip)]
     last_tick_ms: u64,
     /// Wall-clock (epoch ms) anchor of the checkpoint — persisted. The
-    /// monotonic clock restarts with every instance, so downtime between
-    /// checkpoint saves is measured on the wall clock instead (see
-    /// `World::recover`). Public because the route refreshes it at every
-    /// checkpoint save.
     pub wall_ms: u64,
     /// Registry bookkeeping (eviction), runtime only.
     #[serde(skip)]
     pub last_seen_ms: u64,
     /// Landmark changed since the last checkpoint serialization (worm#174),
-    /// runtime only. The route ORs this into the cached-path checkpoint
-    /// condition so landmark-only changes are checkpointed explicitly —
-    /// with the tick-driven elapsed design every landmark change also comes
-    /// with ticks, so this is belt-and-braces for future landmark-only
-    /// mutation paths. Taken (not read) at serialization time, same
-    /// save-failure window as `journal_pushed`; a lost flag self-heals
-    /// because the landmark replays forward from the last persisted state.
     #[serde(skip)]
     pub landmark_dirty: bool,
 }
@@ -1085,11 +954,6 @@ impl World {
             anyhow::bail!("unsupported checkpoint version {}", w.v);
         }
         // Landmark block validation (worm#174): the persisted project must
-        // match this world's theme-policy seam (version, profile name, site
-        // identity). A mismatched or foreign block is dropped — the project
-        // genesis-fresh at the next observed tick — while everything else
-        // (cast, ledger, journal, director) is kept: a non-destructive
-        // reset of one bounded block, never a destructive migration.
         if let Some(lm) = &w.living.landmark {
             let valid = lm.version == landmark::LANDMARK_VERSION
                 && landmark::landmark_profile_for(&w.theme).is_some_and(|p| p.name == lm.profile)
@@ -1107,19 +971,6 @@ impl World {
     }
 
     /// Re-anchor after a checkpoint load and catch the world up on the
-    /// downtime since that checkpoint. Returns the number of ticks
-    /// simulated.
-    ///
-    /// Downtime is measured on the **wall clock** (stable across processes
-    /// and instances); `now_ms` is the current monotonic reading, only valid
-    /// as the new intra-instance anchor. Catch-up is clamped to
-    /// `MAX_CATCHUP_TICKS` — time beyond the clamp is skipped (the world
-    /// blinks through long downtime instead of grinding to catch up, so an
-    /// old world cannot melt the pod on the first poll after a long idle).
-    /// A wall clock *behind* the anchor (NTP step, clock skew) simply means
-    /// zero downtime. Downtime below `RECOVER_LOG_MIN_MS` re-anchors
-    /// silently — that is instance churn under steady traffic, not a
-    /// restart; only real restarts log a chronicle event.
     pub fn recover(&mut self, now_ms: u64, wall_now_ms: u64) -> u64 {
         let tick = self.tick;
         let downtime_ms = wall_now_ms.saturating_sub(self.wall_ms);
@@ -1143,11 +994,6 @@ impl World {
     }
 
     /// Lazy advance: whole ticks implied by elapsed monotonic time, clamped
-    /// to MAX_CATCHUP_TICKS. Returns the number of ticks simulated.
-    ///
-    /// A `now_ms` *behind* the anchor means the monotonic clock restarted
-    /// (process/host rebase): re-anchor and simulate nothing rather than
-    /// chasing negative time.
     pub fn advance_to(&mut self, now_ms: u64) -> u64 {
         if now_ms < self.last_tick_ms {
             self.last_tick_ms = now_ms;
@@ -1199,10 +1045,6 @@ impl World {
     }
 
     /// One simulation tick — the headless mirror of `stepGame` in
-    /// ui/src/game.js (sans LLM chaos and rendering): re-home food, then per
-    /// worm: sensors → brains → turn → stuck guard → move (phase-through) →
-    /// eat/grow → district tally, then the Living World lanes (worm#111):
-    /// director clock + weather lanes + resident routines.
     pub fn step(&mut self) {
         self.tick += 1;
         self.rehome_food();
@@ -1276,12 +1118,6 @@ impl World {
             );
             self.totals.deaths += 1;
             // Death mutation (worm#111, client rule from game.js): a crash
-            // chips the nearest built slot instead of stamping voxels —
-            // COLLAPSE when the slot was already damaged (or the crash is
-            // epic), DAMAGE otherwise. The client's intensity rides the crash
-            // payload; the headless proxy is the worm's meal count (an "epic"
-            // worm leaves a bigger ruin field), radius 1..3 cells like
-            // `crashRadius`.
             let intensity = ((meals as f64) / 40.0).clamp(0.0, 1.0);
             let radius = 1 + (intensity * 2.0).round() as i32;
             if let Some(slot) = self.nearest_built_slot(head.0, head.1, radius.max(1)) {
@@ -1336,12 +1172,6 @@ impl World {
     }
 
     /// The v2 12-sensor contract (worm#64) — mirrors computeSensors() in
-    /// ui/src/game.js: lethal danger S/L/R (self-body only in the sandbox —
-    /// terrain phases), phaseable terrain S/L/R, the nearest-food heading
-    /// frame, drought pressure and body-coil clearance. The old v1 vector
-    /// (3× v1 danger + fruit frame + a constant turbo flag) fed an 8-input
-    /// brain that no longer exists: brains::step is 12→16→3 and /api/step
-    /// rejects anything else.
     fn compute_sensors(&self, i: usize) -> [f32; 12] {
         let w = &self.worms[i];
         let head = w.body[0];
@@ -1593,9 +1423,6 @@ impl World {
     // -------------------------------------------------------------------------
 
     /// Journal generation plan: `Some((day, facts))` when a new entry is due
-    /// (new world day + cooldown elapsed + the world has material), `None`
-    /// otherwise. The facts are owned copies — safe to carry across the
-    /// lock-free inference await in lib.rs.
     pub fn journal_plan(&self, wall_now_ms: u64) -> Option<(u64, world_journal::JournalFacts)> {
         if self.living.residents.is_empty() {
             return None;
@@ -1697,9 +1524,6 @@ impl World {
     }
 
     /// Commit a generated entry: a WORLD_JOURNAL feed row (author name +
-    /// archetype + the entry text, re-wired as `text` by feed_row_wire) and
-    /// the bounded ring + cooldown bookkeeping. Re-checks the day so two
-    /// instances racing the same world day cannot regress the cache.
     pub fn push_journal_entry(&mut self, entry: world_journal::JournalEntry) {
         if self.living.journal.last_day >= entry.day {
             return; // already written today
@@ -1759,9 +1583,6 @@ impl World {
     }
 
     /// Append a ledger entry: stamp id/seq, cap the log at LEDGER_CAP and
-    /// maintain the derived slot marks. Eviction re-folds the remaining log —
-    /// the client's contract: evicted entries degrade resolution toward the
-    /// procedural world.
     fn living_append(
         &mut self,
         kind: &str,
@@ -1803,9 +1624,6 @@ impl World {
     }
 
     /// Incremental mark update for one appended entry (the client's fold,
-    /// slot-local: CONSTRUCT builds, DAMAGE chips, COLLAPSE clears the
-    /// structure but keeps coats, REPAIR un-chips, COAT writes/removes a
-    /// surface).
     fn apply_mark(&mut self, kind: &str, sx: i32, sy: i32, surface: Option<String>, depth: f64) {
         let key = Self::mark_key(sx, sy);
         let existing = self.living.marks.get(&key).cloned();
@@ -1949,9 +1767,6 @@ impl World {
     }
 
     /// worm#202 major-weather impact: chip up to `budget` undamaged built
-    /// slots within the coat window of the focus — a deterministic cluster
-    /// ranked by the impact salt (client weather-coats.js onset burst).
-    /// Already-damaged slots are skipped: they wait for the REPAIR lane.
     fn peak_impact_burst(&mut self, focus: (i32, i32), budget: usize) {
         let fsx = focus.0.div_euclid(SLOT_CELLS);
         let fsy = focus.1.div_euclid(SLOT_CELLS);
@@ -2009,10 +1824,6 @@ impl World {
             if self.living.director.clock >= f.ends_at {
                 self.living.director.front = None;
                 // worm#202 calm window: arm the drawn cooldown BEFORE the
-                // proposal work below, so a scheduled front can never replace
-                // one on expiry (the client's world-director.js arms the same
-                // window at expiry; the drawn value differs per RNG stream —
-                // the behavior is what mirrors).
                 let span = (FRONT_COOLDOWN_MAX_TICKS - FRONT_COOLDOWN_MIN_TICKS) as f64;
                 self.living.front_cooldown_until = self.living.director.clock
                     + (FRONT_COOLDOWN_MIN_TICKS as f64 + self.living.rng.next_f64() * span)
@@ -2026,19 +1837,6 @@ impl World {
     }
 
     /// Record one bounded assignment/outcome against a real project
-    /// transition (worm#176). The on-duty resident comes from a stable
-    /// rotation over the existing cast, checked for shelter and current
-    /// availability — never from worm proximity, and residents are never
-    /// mutated (the visible crew keeps its routine and role cues). No
-    /// eligible resident means no outcome and ordinary progress: the
-    /// transition already happened and the reducer owns progress.
-    ///
-    /// Role consequences (theme-facing action keys): the hold trigger
-    /// secures a hold, a finished repair is credited as a repair, the
-    /// VILLAIN may divert one decorative shipment per cycle with a capped
-    /// delay (active work windows only — a storm repair is never a
-    /// diversion, so no storm is blamed on a villain), and the ANOMALY may
-    /// leave one harmless odd detail per cycle.
     fn record_landmark_outcome(&mut self, trigger: WorkTrigger, change: &landmark::Change) {
         let Some(idx) = pick_work_actor(&self.living.residents, self.living.work_rotation) else {
             return; // No eligible cast: ordinary progress, no fabricated actor.
@@ -2065,9 +1863,6 @@ impl World {
         let mut delay_ms = 0u64;
         match self.living.residents[idx].archetype.as_str() {
             // VILLAIN: divert one decorative shipment — capped delay, at
-            // most once per cycle. Never during a storm repair (the damage
-            // belongs to the weather; the repair is credited as care) and
-            // never during the quiet hold.
             "VILLAIN"
                 if matches!(trigger, WorkTrigger::Stage | WorkTrigger::Renew)
                     && self.living.diverted_cycle != cycle =>
@@ -2112,38 +1907,6 @@ impl World {
     }
 
     /// Landmark project step (worm#174): advance the bounded landmark clock
-    /// by this tick's elapsed (`TICK_MS`) with the front overlap observed
-    /// this tick. Tick-driven on purpose: the world's lazy advance, its two
-    /// catch-up clamps and cold recovery all funnel through `step()`, so
-    /// passive elapsed is accounted exactly once per interval on warm
-    /// requests, cold recovery and stream-first access alike — extra viewers
-    /// never add progress, and the reducer stays deterministic (no wall
-    /// clock, no RNG).
-    ///
-    /// Front capture: the director state *after* this tick's director work —
-    /// a front that started this tick is included; a front that expires this
-    /// tick is not (it was active on the earlier ticks and was charged
-    /// there). A front that starts and ends wholly between polls is
-    /// therefore captured exactly, tick by tick, during catch-up. The front
-    /// id is its director-clock `starts_at` — unique per instance because
-    /// only one front runs at a time and the clock never repeats — so
-    /// checkpoint round-trips keep front identity stable (the reducer's
-    /// applied-front ring makes replays idempotent).
-    ///
-    /// Lazy genesis: a world checkpointed before this feature (no landmark
-    /// block) genesis-fresh at the first observed tick with elapsed starting
-    /// from zero — never reinitialized from time before the feature existed.
-    ///
-    /// Work recording (worm#176): after the advance, a revision bump in the
-    /// reducer's own delta is a real project transition — one bounded
-    /// assignment/outcome is recorded against it (stable rotation, shelter
-    /// and availability checks). Pure elapsed catch-up with no transition
-    /// (zero-elapsed replays, capped-gap discards, quiet work inside a
-    /// stage) records no actor, and the capped VILLAIN diversion delay
-    /// withholds elapsed for a bounded window (the reducer's zero-elapsed
-    /// no-op freezes the site; fronts observed inside the window are
-    /// captured on the first resumed tick — fronts live ≫ the cap and the
-    /// applied-front ring keeps identity, so nothing is lost or doubled).
     fn step_living_landmark(&mut self) {
         let Some(profile) = landmark::landmark_profile_for(&self.theme) else {
             return; // theme-policy seam: unrelated themes stay absent
@@ -2166,13 +1929,6 @@ impl World {
     }
 
     /// Commit a landmark advance and record the bounded work outcome for a
-    /// real project transition (worm#176): a revision bump in the reducer's
-    /// delta (last_change ids are deterministic and monotonic, so a reloaded
-    /// world sees the persisted id and never re-records the same transition).
-    /// Shared by the tick path ([`World::step_living_landmark`]) and the
-    /// worm#274 force seam ([`World::force_next_landmark_event`]) so both
-    /// record outcomes identically. Returns the transition change, if one
-    /// landed.
     fn commit_landmark_advance(
         &mut self,
         before: landmark::LandmarkState,
@@ -2197,9 +1953,6 @@ impl World {
         self.living.landmark = Some(after);
         self.landmark_dirty = true;
         // Record after the state is in place: the bounded ring lives inside
-        // the landmark itself, so the outcome must ride the state that is
-        // actually being kept (the rotation and cycle gates live on the
-        // living world alongside it).
         if let Some(trigger) = trigger {
             if let Some(change) = transition.as_ref() {
                 self.record_landmark_outcome(trigger, change);
@@ -2209,14 +1962,6 @@ impl World {
     }
 
     /// worm#274: force a weather front right now (debug/harness seam). This
-    /// bypasses the calm window and the director's RNG draw — the front is
-    /// placed at the current director clock with the natural maximum duration
-    /// ([`FRONT_MAX_TICKS`]), replacing any active front. The peak-front onset
-    /// chip cluster is intentionally NOT applied here: this seam demonstrates
-    /// the landmark weather effects and the ambient coat lane (both driven by
-    /// `director.front` on subsequent ticks), not the director's autonomous
-    /// onset burst. Returns `Err` for weather outside the [`FRONT_WEATHER`]
-    /// pool.
     pub fn force_front(&mut self, weather: &str) -> Result<Front, String> {
         if !FRONT_WEATHER.contains(&weather) {
             return Err(format!("unknown front weather '{weather}'"));
@@ -2248,14 +1993,6 @@ impl World {
     }
 
     /// worm#274: force the landmark's next visible change right now
-    /// (debug/harness seam). Advances ONLY the landmark clock by the exact
-    /// milliseconds until the next revision-bumping transition (stage
-    /// completion, repair, or renewal) via [`landmark::ms_to_next_change`] and
-    /// the chunk-invariant reducer — the result is identical to stepping the
-    /// world there in ticks, but it never touches the wall clock or the worm
-    /// simulation. The real outcome is recorded through the same
-    /// rotation/shelter gates as the tick path. Returns the change that landed,
-    /// or `None` if the theme has no landmark (or nothing advanced).
     pub fn force_next_landmark_event(&mut self) -> Option<landmark::Change> {
         let profile = landmark::landmark_profile_for(&self.theme)?;
         let before = match self.living.landmark.take() {
@@ -2381,10 +2118,6 @@ impl World {
     }
 
     /// Construction candidates: window slots that pass the density gate, are
-    /// not already built, and whose district is below the built cap. (The
-    /// client additionally skips authored downtown cores; the server can't
-    /// enumerate those — a CONSTRUCT there hydrates harmlessly under the
-    /// authored structure because the client fold never touches author cores.)
     fn build_candidates(
         &self,
         focus: (i32, i32),
@@ -3001,11 +2734,6 @@ impl World {
     }
 
     /// Bounded landmark block for `living.landmark` (worm#174): O(1) wire
-    /// shape — revision, last change, scar, phase progress and the derived
-    /// crew beat — with the stage/repair targets resolved from the theme's
-    /// profile so a reader never needs the pacing config. `null` for themes
-    /// without an activated profile (the issue contract: absent on
-    /// unrelated themes).
     fn landmark_wire(&self) -> serde_json::Value {
         let Some(lm) = &self.living.landmark else {
             return serde_json::Value::Null;
@@ -3013,10 +2741,6 @@ impl World {
         let profile = landmark::landmark_profile_for(&self.theme);
         let stage = profile.as_ref().and_then(|p| p.stages.get(lm.stage));
         // worm#177: consolidated "current impact" view — the affected bay,
-        // the weather driving it (reason), the phase and the repair seam —
-        // so I3/I4 read the weather→work outcome from one place. The bay is
-        // the repaired bay while repairing, else the active stage's home bay;
-        // the seam is the durable brace left by the last completed repair.
         let affected_bay = lm
             .repair
             .as_ref()
@@ -3058,9 +2782,6 @@ impl World {
                 "bay": r.bay,
             })),
             // worm#177: bounded prep step in flight (thaw/clean; worm#184:
-            // GARDEN load) — routine overhead charged before stage work
-            // resumes; null when none. The kind is profile-owned: the state
-            // carries the weather, the activated profile decides the step.
             "prep": lm.prep.as_ref().map(|p| json!({
                 "weather": p.weather,
                 "kind": profile.as_ref().and_then(|pr| pr.prep_for(p.weather)),
@@ -3076,16 +2797,8 @@ impl World {
                 "seam": s.seam,
             })),
             // worm#184 (J3) GARDEN: the durable festival mark on a ready
-            // lantern dedication (PETALS observed while the dedication was
-            // under work). Additive; always false for CYBER. J4/J5 read it
-            // to hang the marked lanterns.
             "dedication_marked": lm.dedication_marked,
             // worm#187 (K2) VOLCANO: the one previous cooled shelf retained
-            // on wrap — the ending cycle's channel (tongue), now basalt.
-            // Additive; always null for CYBER/GARDEN and until the first
-            // wrap. K3 (worm#189) reads it with `renewed_module` (the
-            // current channel) to reconstruct the island's land story from
-            // the snapshot alone.
             "last_shelf": lm.last_shelf.as_ref().map(|sh| json!({
                 "id": sh.id,
                 "channel": sh.channel,
@@ -3113,10 +2826,6 @@ impl World {
                 "revision": c.revision,
             })),
             // worm#176: who changed the project and what they actually did —
-            // the tiny bounded recent-outcomes ring (latest ≤ OUTCOME_RING,
-            // oldest first), each outcome carrying the theme-facing action
-            // key, the actual server resident identity and the transition's
-            // stable change id. Empty before the first recorded transition.
             "recent_outcomes": lm.recent_outcomes.iter().map(|o| json!({
                 "id": o.id,
                 "action": o.action,
@@ -3407,9 +3116,6 @@ mod tests {
     }
 
     /// The acceptance criterion "survives a pod restart" at the logic level:
-    /// a world checkpointed mid-run, reloaded in a "new process" (fresh
-    /// monotonic epoch, wall clock moved on), catches up on the downtime and
-    /// continues exactly where the uninterrupted world would be.
     #[test]
     fn checkpoint_roundtrip_survives_restart() {
         let mut a = World::new("GARDEN", 42, 0, 1_000);
@@ -3458,9 +3164,6 @@ mod tests {
     }
 
     /// Catch-up semantics of `recover`: sub-threshold downtime (instance
-    /// churn under steady traffic) is silent, multi-hour downtime is clamped
-    /// to MAX_CATCHUP_TICKS, and a wall clock behind the anchor (skew) is a
-    /// no-op instead of a panic.
     #[test]
     fn recover_catchup_clamps_and_churn_is_silent() {
         let base = World::new("CYBER", 7, 0, 1_000);
@@ -4006,9 +3709,6 @@ mod tests {
     // -- worm#174: landmark checkpoint + snapshot wiring ------------------------
 
     /// A pre-#174 v2 blob (no `landmark` key) parses with cast, ledger,
-    /// journal and director intact; the landmark block is absent (None) and
-    /// genesis-fresh at the first observed tick — elapsed starts from zero,
-    /// never backdated by the world's age before the feature existed.
     #[test]
     fn pre_feature_v2_blob_parses_and_landmark_genesis_fresh() {
         // Part A — a mature blob keeps everything except the new block.
@@ -4040,11 +3740,6 @@ mod tests {
         assert_eq!(parsed.living.director.clock, w.living.director.clock);
 
         // Part B — lazy genesis at a young world: 20 ticks old (1_040 ms),
-        // then 5 observed ticks. Correct elapsed-from-zero gives
-        // floor(5*52*4/250) = 4 work units (worm#274's sparse band delivers
-        // 4× while the site is sparse); a backdated genesis would charge
-        // floor(25*52*4/250) = 20 — the discriminator. (No proposal can fire
-        // before tick 70, so no front interferes.)
         let mut young = World::new("CYBER", 7, 0, 0);
         for t in 1..=20u64 {
             young.advance_to(t * TICK_MS);
@@ -4066,9 +3761,6 @@ mod tests {
     }
 
     /// Landmark state checkpoints and replays deterministically: same seed ⇒
-    /// identical evolution, the checkpoint round-trip preserves the block,
-    /// and the bounded snapshot wire carries revision / last change / scar /
-    /// phase progress.
     #[test]
     fn landmark_checkpoints_roundtrip_and_is_deterministic() {
         let mut a = World::new("CYBER", 1337, 0, 1_000);
@@ -4107,9 +3799,6 @@ mod tests {
     }
 
     /// Warm vs cold: a world reloaded from a checkpoint and recovered through
-    /// downtime charges the same landmark elapsed as one advanced through the
-    /// same ticks on the warm path — passive elapsed is accounted once per
-    /// interval on both paths (no double charge, no missed charge).
     #[test]
     fn warm_and_cold_recovery_charge_landmark_identically() {
         let mut a = World::new("CYBER", 1337, 0, 1_000);
@@ -4144,9 +3833,6 @@ mod tests {
     }
 
     /// Extra viewers add no landmark progress: same-time reads are no-ops,
-    /// stream/snapshot interleaving does not disturb the block (the compact
-    /// stream view never carries it), and a cold reload of the same
-    /// checkpoint converges to the identical state.
     #[test]
     fn extra_viewers_and_same_time_reads_add_no_landmark_progress() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
@@ -4171,16 +3857,10 @@ mod tests {
     }
 
     /// A front wholly between polls: a STORM front injected at clock 0 and
-    /// expiring at clock 250 is captured by the single 400-tick catch-up —
-    /// the peak overlap opens the bounded repair exactly once (front-id
-    /// dedup), and the repair is still in flight at the 360-unit scale.
     #[test]
     fn front_wholly_between_polls_is_captured_once() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
         // Inject before any proposal can fire (first delay ≥ 70 ticks) and
-        // before the first step observes anything. The director can never
-        // replace an active front (front_candidates gates on it), and the
-        // post-expiry calm window (≥ 1400 ticks) outlasts the catch-up.
         w.living.director.front = Some(Front {
             weather: "STORM".to_string(),
             baseline: "CLEAR".to_string(),
@@ -4206,13 +3886,6 @@ mod tests {
     }
 
     /// worm#180 (H6) — the server-side half of the departure/return proof:
-    /// a departure that outlasts the catch-up cap returns to a world charged
-    /// EXACTLY the clamped elapsed (identical to a warm path through the same
-    /// ticks), the injected peak front is captured once as the bounded
-    /// repair, and a later restart plus a second cold viewer neither
-    /// re-charge nor re-record anything. The front is explicit simulated
-    /// input (the reducer's documented front path, injected at the director
-    /// seam) — this test never claims naturally observed weather.
     #[test]
     fn departure_beyond_the_cap_charges_exactly_and_replays_nothing() {
         // Genesis + a short warm-up so the project has real elapsed history.
@@ -4247,9 +3920,6 @@ mod tests {
         assert!(ret.chronicle.iter().any(|e| e.kind == "recovered"));
 
         // The injected front was captured exactly once: the peak overlap
-        // opened the bounded repair and charged it instead of stage work —
-        // still in flight (a 360-unit repair cannot finish inside one
-        // clamped window). The frozen stage work is never erased.
         let lm = ret.living.landmark.as_ref().expect("landmark active");
         assert_eq!(lm.phase, landmark::Phase::Repairing);
         let repair = lm.repair.as_ref().expect("peak front opened a repair");
@@ -4264,9 +3934,6 @@ mod tests {
         assert!(lm.recent_outcomes.is_empty(), "no actor for a front charge");
 
         // --- Exact charge across the cap: the warm path through the same
-        // clamped ticks converges on the identical Living World — no double
-        // charge at the clamp boundary, no missed charge, the front observed
-        // identically on both paths. ---
         let mut warm = World::from_checkpoint(&cp).unwrap();
         // Mirror the instance that never left: it holds the pre-departure
         // anchor (last_tick_ms is runtime-only, serde-skipped by design) and
@@ -4280,10 +3947,6 @@ mod tests {
         );
 
         // --- Restart after the return: checkpoint, cold reload ("new
-        // process"), 10 s of downtime (below the cap → full catch-up, but
-        // logged as a real restart). The resumed world equals a warm run
-        // through the same ticks: the restart neither re-charges elapsed
-        // already charged nor re-records anything. ---
         let restart_downtime_ms = 10_000;
         let cp2 = ret.to_checkpoint().unwrap();
         let mut re = World::from_checkpoint(&cp2).unwrap();
@@ -4339,10 +4002,6 @@ mod tests {
     }
 
     /// worm#177 acceptance: snapshot examples for I3/I4. The consolidated
-    /// weather→work impact (affected bay / reason / phase / repair seam), the
-    /// bounded prep step, the named-bay vocabulary and the renewed module are
-    /// all published on the existing `living.landmark` block — I3/I4 read the
-    /// weather→work outcome from one place without re-deriving pacing.
     #[test]
     fn landmark_wire_publishes_weather_impact_for_i3_i4() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
@@ -4372,9 +4031,6 @@ mod tests {
         assert_eq!(wire["renewed_module"], serde_json::json!("WEST_WING"));
 
         // After the repair completes: the durable brace names the bay + seam,
-        // and `affected.seam` mirrors it (a later visit recognises the brace).
-        // Advance in catch-up-sized chunks — a single 1_700-tick jump would be
-        // clamped to MAX_CATCHUP_TICKS and silently drop the elapsed.
         w.advance_to(1_100 * TICK_MS); // ticks 100 → 1_100
         w.advance_to(1_800 * TICK_MS); // ticks 1_100 → 1_800
         let wire = w.landmark_wire();
@@ -4405,10 +4061,6 @@ mod tests {
     }
 
     /// worm#184 (J3) acceptance: the GARDEN profile activates at the existing
-    /// server selection seam — a GARDEN world carries the bounded landmark
-    /// block with the garden stage/socket vocabulary, and the unsupported
-    /// front (HURRICANE — outside the garden roster) maps to neutral project
-    /// behavior: an equal-duration trace matches the calm control exactly.
     #[test]
     fn garden_world_activates_the_landmark_with_neutral_unsupported_fronts() {
         let mut calm = World::new("GARDEN", 1337, 0, 1_000);
@@ -4449,10 +4101,6 @@ mod tests {
     }
 
     /// worm#184 (J3) acceptance: the wire publishes the garden stage/socket
-    /// semantics for J4/J5 — the LOAD prep step (snow loads the supports),
-    /// the storm closing one exposed span (the repair names the affected
-    /// socket, the pale splice follows) and the durable dedication mark
-    /// (PETALS over a ready lantern dedication).
     #[test]
     fn garden_wire_publishes_load_prep_storm_spans_and_dedication_mark() {
         // SNOW loads the supports: the bounded LOAD prep step is published
@@ -4473,9 +4121,6 @@ mod tests {
         assert_eq!(prep["target_ms"], serde_json::json!(30_000));
 
         // STORM closes one exposed span: mid-crossing, the repair names
-        // PLANK_CROSSING and the cleared storm leaves the pale splice. The
-        // deep walk is per-tick (advance_to clamps at MAX_CATCHUP_TICKS);
-        // assertions are diversion-robust (work captured before the front).
         let mut s = World::new("GARDEN", 1337, 0, 1_000);
         s.living.director.next_at = u64::MAX / 2;
         for t in 1..=7_700u64 {
@@ -4541,9 +4186,6 @@ mod tests {
     }
 
     /// worm#184 (J3): a pre-#184 GARDEN checkpoint (the block absent — the
-    /// profile did not exist yet) parses and genesis-freshes at the first
-    /// observed tick with the garden profile — elapsed from zero, never
-    /// backdated. (Same lazy-genesis contract as the pre-#174 CYBER blob.)
     #[test]
     fn garden_pre184_blob_regenises_with_the_garden_profile() {
         let mut w = World::new("GARDEN", 42, 0, 0);
@@ -4571,11 +4213,6 @@ mod tests {
     }
 
     /// worm#187 (K2) acceptance: the VOLCANO profile activates at the
-    /// existing server selection seam — a VOLCANO world carries the bounded
-    /// landmark block with the island's four-season/socket/channel
-    /// vocabulary, and the unsupported front (HURRICANE — outside the
-    /// volcano roster) maps to neutral project behavior: an equal-duration
-    /// trace matches the calm control exactly.
     #[test]
     fn volcano_world_activates_the_landmark_with_neutral_unsupported_fronts() {
         let mut calm = World::new("VOLCANO", 1337, 0, 1_000);
@@ -4593,9 +4230,6 @@ mod tests {
         hw.advance_to(40 * TICK_MS);
 
         // The island vocabulary rides the existing wire block (K3 reads this
-        // shape: the season is the stage name, the channel is the renewal
-        // set, the harbor is the storm's socket). The shelf is null before
-        // the first wrap (additive field).
         let wire = hw.landmark_wire();
         assert_eq!(wire["profile"], serde_json::json!("VOLCANO"));
         assert_eq!(wire["site_id"], serde_json::json!("volcano:1337"));
@@ -4620,12 +4254,6 @@ mod tests {
     }
 
     /// worm#187 (K2) acceptance: the wire publishes the island contract for
-    /// K3 — ASHFALL loading the paths (bounded LOAD prep), the storm closing
-    /// the harbor (the bounded repair names HARBOR; the cleared storm leaves
-    /// the harbor scar + seam; a brief storm cannot flip the season) and the
-    /// wrap cooling cycle 1's channel into the one durable shelf. The
-    /// snapshot alone reconstructs the land story: `last_shelf.channel`
-    /// (previous) + `renewed_module` (current).
     #[test]
     fn volcano_wire_publishes_seasons_channel_harbor_and_shelf() {
         // ASHFALL loads the paths: the bounded LOAD prep step is published
@@ -4646,11 +4274,6 @@ mod tests {
         assert_eq!(prep["target_ms"], serde_json::json!(30_000));
 
         // STORM closes the harbor: reposition mid-AUTUMN_OVERFLOW with pure
-        // advances (the worm#176 idiom — spring + summer complete on elapsed
-        // at 315 s, then 60 s of autumn work), then let the world's own
-        // ticks cross the storm. The repair names HARBOR; in-flight autumn
-        // work is frozen (never erased); the cleared storm leaves the harbor
-        // scar and its seam.
         let mut s = World::new("VOLCANO", 1337, 0, 1_000);
         let profile = landmark::landmark_profile_for("VOLCANO").expect("VOLCANO profile");
         let mut lm = landmark::genesis(&profile, "VOLCANO", s.seed);
@@ -4724,10 +4347,6 @@ mod tests {
     }
 
     /// worm#187 (K2): a pre-#187 VOLCANO checkpoint (the block absent — the
-    /// profile did not exist yet) parses and genesis-freshes at the first
-    /// observed tick with the volcano profile — elapsed from zero, never
-    /// backdated, no shelf before the first wrap. (Same lazy-genesis
-    /// contract as the pre-#174 CYBER and pre-#184 GARDEN blobs.)
     #[test]
     fn volcano_pre187_blob_regenises_with_the_volcano_profile() {
         let mut w = World::new("VOLCANO", 42, 0, 0);
@@ -4755,14 +4374,6 @@ mod tests {
     }
 
     /// worm#177 acceptance: ordinary building-mutation counts and the seeded
-    /// RNG are unaffected by the weather→work lane. The landmark reducer takes
-    /// no RNG (`advance(state, profile, elapsed, front)`) and `step_living_landmark`
-    /// writes only `living.landmark` + `landmark_dirty` — never the ledger,
-    /// never `living.rng`. So two worlds with *different* seeds but the same
-    /// injected front schedule evolve the landmark identically; only the
-    /// `(theme, seed)` site provenance differs. (The COAT/DAMAGE weather lanes
-    /// are a separate pre-existing mechanism that does draw from `living.rng`;
-    /// they are out of scope for this leaf.)
     #[test]
     fn landmark_weather_evolution_is_rng_and_ledger_independent() {
         let run = |seed: i32| {
@@ -4784,9 +4395,6 @@ mod tests {
         assert_eq!(a.site.site_id, landmark::site_id("CYBER", 1337));
         assert_eq!(b.site.site_id, landmark::site_id("CYBER", 9999));
         // Forcing provenance equal, the full landmark states are identical:
-        // building-mutation counts (pieces / revision / stage_work), the repair
-        // in flight, the carry and the applied-front ring all evolve the same
-        // across seeds — the weather lane cannot perturb them.
         let mut a2 = a;
         a2.site = b.site.clone();
         assert_eq!(a2, b, "landmark weather evolution must be RNG-independent");
@@ -4803,9 +4411,6 @@ mod tests {
     }
 
     /// Unrelated themes stay absent: the theme-policy seam keeps the
-    /// landmark out of state, checkpoint and snapshot for every theme
-    /// without an activated profile, while the simulation itself runs
-    /// normally.
     #[test]
     fn unrelated_themes_carry_no_landmark() {
         // worm#184 activated GARDEN and worm#187 activated VOLCANO at the
@@ -4828,28 +4433,8 @@ mod tests {
     }
 
     // -- worm#176: who changed the project and what they actually did ---------
-    //
-    // Deterministic native fixtures with explicit clock inputs: each test
-    // repositions the landmark clock with pure `landmark::advance` calls
-    // (no wall time), makes the cast's availability explicit, then lets the
-    // world's own tick cross the boundary. What is proven by tests: the
-    // trigger detection, rotation, eligibility, role consequences, the
-    // capped delay, reload safety and the wire shape. What is NOT proven
-    // here: a real KV read (the checkpoint round-trip below uses the same
-    // serde path the route uses, but the live Spin KV is deploy-side).
 
     /// Deterministic clock fixture: place the landmark one work unit short
-    /// of a cumulative stage boundary. worm#274: the sparse band delivers
-    /// the first `EARLY_BAND_PIECES` pieces at `EARLY_RATE_NUM`× the base
-    /// rate, so the elapsed that lands one unit short is no longer
-    /// `units × WORK_DEN − TICK_MS`. Invert the banded work curve instead:
-    /// the band covers `band_units = EARLY_BAND_PIECES × piece_work` units at
-    /// `EARLY_RATE_NUM`×, then base rate. We want cumulative work
-    /// `units − 1` with remainder `WORK_DEN − TICK_MS` (198), so the next
-    /// tick delivers exactly the last unit and the boundary is crossed in one
-    /// step (the tick's delivery — base 52 or banded 208 work-ms plus the
-    /// 198 remainder — lands the boundary unit exactly). Recorded outcomes
-    /// ride along — the fixture repositions the clock, never the history.
     fn place_one_unit_before_boundary(w: &mut World, units: u64) {
         let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
         let target = units - 1;
@@ -4926,9 +4511,6 @@ mod tests {
     }
 
     /// A real stage transition records one bounded outcome against it: the
-    /// rotation head (cast order HERO first) is on duty with its actual
-    /// server id/name/archetype, the theme-facing action key describes the
-    /// transition, and the residents themselves are never mutated.
     #[test]
     fn landmark_stage_transition_records_rotation_actor() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
@@ -4962,11 +4544,6 @@ mod tests {
     }
 
     /// worm#274 force seam: `force_next_landmark_event` lands the landmark's
-    /// next visible transition exactly — the band-aware `ms_to_next_change`
-    /// computes the precise milliseconds and the chunk-invariant reducer
-    /// delivers them in one step, so a fresh site completes FOUNDATION (two
-    /// banded pieces) and records the real outcome through the same rotation
-    /// gates as the tick path.
     #[test]
     fn force_next_landmark_event_lands_exact_transition() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
@@ -4993,9 +4570,6 @@ mod tests {
     }
 
     /// worm#274 force seam: `force_front` validates the weather against the
-    /// server front pool and places the front at the current director clock
-    /// with the natural maximum duration. AURORA is deliberately NOT in the
-    /// pool (it can never become a forced front); RAIN is.
     #[test]
     fn force_front_sets_the_front_and_validates_weather() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
@@ -5017,10 +4591,6 @@ mod tests {
     }
 
     /// worm#274 pacing probe: on a sparse site the banded early cadence must
-    /// land the first visible piece well inside the ~30-60 s observation
-    /// window. Steps the real server world clock one TICK_MS tick at a time
-    /// with the director parked (proposal-free, so no front interferes) and
-    /// records the first tick the site shows a durable piece.
     #[test]
     fn first_visible_piece_lands_within_observation_window() {
         let mut w = World::new("CYBER", 1337, 0, 0);
@@ -5039,10 +4609,6 @@ mod tests {
         }
         let ms = landed_ms.expect("the first piece lands inside the 1200-tick window");
         // Band rate: EARLY_RATE_NUM (4) units per WORK_DEN (250) ms; one piece
-        // is piece_work (720) units => 45 000 ms. At 52 ms tick granularity the
-        // install lands on the first tick with elapsed >= 45 000 ms (tick 866 =
-        // 45 072 ms). The old base cadence needed 180 000 ms (3 min) for the
-        // same first piece — the whole point of worm#274.
         assert!(
             ms >= 44_000 && ms <= 46_000,
             "first visible piece at {} ms (band lands ~45 s; base cadence was 180 s)",
@@ -5125,9 +4691,6 @@ mod tests {
     }
 
     /// The VILLAIN diverts one decorative shipment with a capped delay:
-    /// timing measurably differs from a no-actor control (the site freezes
-    /// for exactly the bounded window, then resumes — no deadlock), the
-    /// diversion lands at most once per cycle, and a new cycle re-arms it.
     #[test]
     fn villain_diversion_delays_bounded_once_per_cycle() {
         let delay_ms = LANDMARK_DIVERSION_DELAY_TICKS * TICK_MS;
@@ -5400,9 +4963,6 @@ mod tests {
     }
 
     /// A pre-#176 v2 blob (no work-record fields) parses with the additive
-    /// defaults — rotation at the cast head, no delay armed, no cycle gates
-    /// fired — and the world keeps working from it. No CHECKPOINT_VERSION
-    /// bump.
     #[test]
     fn pre_176_v2_blob_parses_with_work_record_defaults() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);
@@ -5437,10 +4997,6 @@ mod tests {
     }
 
     /// Stable rotation cycles the cast across successive transitions — and
-    /// each role's consequence is observable: HERO sees the stage through,
-    /// VILLAIN diverts with the capped delay, KEEPER's hold trigger secures
-    /// the hold, ANOMALY leaves its odd detail. All four differ from the
-    /// no-actor control (empty ring, identical progress).
     #[test]
     fn stable_rotation_cycles_the_cast_across_transitions() {
         let mut w = World::new("CYBER", 1337, 0, 1_000);

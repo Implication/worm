@@ -1,18 +1,4 @@
 // worm#185 (K1) — the four seasonal stills of the VOLCANO peak and shore,
-// as PURE DATA. One frozen pose per season; the decor builder maps the
-// records into the existing instanced batches and anchor pools (no new
-// emitters, no rig changes). Nothing here reads a clock: the review seam
-// (?volcanoSeason= / ctx.volcanoSeason) picks a pose, and the product default
-// is SPRING_RUNOFF. The season CLOCK is worm#187 (K2) and the animated tongue
-// is worm#186 (K3) — this module only authors the stills and the named
-// registries (channel segments, terrace caps, old/new shoreline, beacon
-// sockets) they bind to.
-//
-// Coordinate DNA is unchanged from the arena: peak center PK(-25,-19),
-// crater bowl CRATER(-23.8,-19.7) on the top tier, shelf top y=0.2,
-// harbor pier (25.5,10.6) on the SE islet. The notch faces the harbor at
-// az 0.4 (the rim-hex-0 phase); the channel switchbacks down the SE face;
-// the fossil scar stays on the SW flank in every pose.
 
 export const VOLCANO_SEASONS = Object.freeze([
   "SPRING_RUNOFF", "SUMMER_PRESSURE", "AUTUMN_OVERFLOW", "WINTER_CRUST",
@@ -102,12 +88,7 @@ const lanternRec = (x, y, z, sx, sy, tag, kind = "torch") => ({ x: r2(x), y: r2(
 const floraRec = (x, y, z, sx, sy, sz, color, tag) => ({ x: r2(x), y: r2(y), z: r2(z), sx: r2(sx), sy: r2(sy), sz: r2(sz), color, tag });
 const capRec = (x, y, z, sx, sz, id, tier) => ({ x: r2(x), y: r2(y), z: r2(z), sx: r2(sx), sz: r2(sz), id, tier });
 
-// ---------------------------------------------------------------------------
 // The channel plan — one connected ribbon: rim notch -> three switchback
-// traverses -> base run -> delta apron -> shore run. Waypoints ride tier lips;
-// drops happen at the turn points (short descending ribbons), exactly like
-// the original braided flows did. Segment ids/names/bays are the K3 seam.
-// ---------------------------------------------------------------------------
 const TRAVERSE_AZ = {
   upper: [0.40, 0.675, 0.95],       // tier 4 lip, sweep S
   mid: [0.95, 0.625, 0.30],         // tier 3 lip, sweep back N
@@ -159,9 +140,6 @@ export const VOLCANO_CHANNEL_SEGMENTS = deepFreeze([
 ]);
 
 // The permanent fossil flow: one old cooled ribbon on the SW flank, identical
-// through all four poses (the "old flow scar" the epic asks to keep visible).
-// Waypoints ride the tier lips (never mid-air); the builder bridges the tier
-// faces between them with descending crust slabs.
 export const FOSSIL_SCAR = Object.freeze({
   id: "FOSSIL_SCAR", name: "FOSSIL_SCAR", bay: "OVERFLOW_FLANK",
   waypoints: Object.freeze([
@@ -189,9 +167,6 @@ export const VOLCANO_SHORELINE_OLD = deepFreeze([
 ]);
 
 // Beacon sockets for K4: the pier lamp line + the new-coast beacon line.
-// Winter lights them; the other seasons keep the sockets dark and named.
-// Pier x positions deliberately dodge the existing deck fixtures (bollards
-// 21.5/24.5/27.5/30.2 at z 9.8, torches 22.0/26.5/29.5, shed x 26.75-28.45).
 export const VOLCANO_BEACON_SOCKETS = deepFreeze([
   ...[20.5, 22.3, 23.7, 25.3, 28.3, 29.3].map((x, i) =>
     Object.freeze({ id: `BEACON_SOCKET_PIER_S${i + 1}`, name: `PIER_S${i + 1}`, x: r2(x), y: 0.45, z: 9.75, line: "pier" })),
@@ -201,10 +176,7 @@ export const VOLCANO_BEACON_SOCKETS = deepFreeze([
     Object.freeze({ id: `BEACON_SOCKET_COAST${i + 1}`, name: `COAST${i + 1}`, x: r2(p.x - 0.4), y: SHELF_TOP, z: r2(p.z), line: "coast" })),
 ]);
 
-// ---------------------------------------------------------------------------
 // Pose builders — one per season. Each returns the full frozen record set the
-// decor builder maps 1:1 into batches/pools.
-// ---------------------------------------------------------------------------
 function buildTiers(season) {
   const dark = season === "WINTER_CRUST";
   const hexes = [];
@@ -404,9 +376,6 @@ function buildShore(season) {
     stones.push(stoneRec(-16.4, -0.52, -12.0, 1.1, 0.36, 0.9, PAL.obsidian, "step"));
   }
   // Autumn: the protruding lobe — new land pushing the coast east/southeast
-  // past the arc line (winter keeps the footprint as cooled dark crust).
-  // Every lobe stone rides a skirt down to the seabed: a rock raft, not a
-  // floating slab.
   let lobeStones = [];
   if (season === "AUTUMN_OVERFLOW" || season === "WINTER_CRUST") {
     const cold = season === "WINTER_CRUST";
@@ -543,11 +512,7 @@ function buildFossil() {
   return { stones };
 }
 
-// ---------------------------------------------------------------------------
 // Silhouette signatures — the grayscale contract, computed from the records.
-// rim: 12 azimuth bins around the crater, max crest height per bin.
-// coast: 12 azimuth bins around the shelf SE corner, max radius per bin.
-// ---------------------------------------------------------------------------
 const RIM_ORIGIN = CRATER;
 const COAST_ORIGIN = { x: -19.5, z: -13.0 };
 const BIN = TAU / 12;

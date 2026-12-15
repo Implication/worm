@@ -1,72 +1,4 @@
 // Deterministic shot planner (worm#121). Pure module: the callers own the
-// clock, the input and the renderer — this file reads no globals, runs no
-// timers and touches no DOM. Given elapsed seconds, aspect, motion
-// preference, the current pose and a stable candidate list it plans a
-// repeatable camera sequence: wide hold → slow lateral arc → follow, with
-// quiet holds between moves. Every choice comes from a private seeded
-// splitmix64 stream (ui/src/rng.js) — never the game RNG, never an unseeded
-// source — so the same seed replays the identical shot list at any frame rate.
-//
-// Contract highlights (all verified by ui/test/shot-planner.test.mjs):
-//   * Phases: hold (quiet wide framing, 12–22 s seeded), arc (slow lateral
-//     move, 3–6 s seeded, eased, bounded speed) and follow (quiet tracking
-//     on the framed subject). The opening three shots are hold → arc →
-//     follow; afterwards the walk is arc → quiet → arc, so every move is
-//     followed by a rest.
-//   * Shortest-angle interpolation for azimuth; every angle, distance and
-//     target is finite-clamped. Smoothstep easing peaks at 1.5× mean rate,
-//     so eased-move durations extend (never shorten) when needed to keep
-//     peak angular/target speed within maxAzSpeed/maxElSpeed/maxDistSpeed/
-//     maxTargetSpeed. No hard cut on dropped frames: elapsed deltas are
-//     clamped to resumeClampS (hidden-tab gaps) and pose changes resume
-//     from the last commanded pose.
-//   * A user drag/wheel (an input pose deviating from the command) is
-//     adopted verbatim for one cooldown beat, then the schedule resumes
-//     from the adopted pose through a bounded ease — never a target cut to
-//     the new shot's subject (worm#205) — the planner never fights the
-//     player.
-//   * Missing/nonfinite candidates are rejected; an empty candidate list
-//     holds a safe wide fallback; a vanished or teleported subject triggers
-//     a bounded reframe instead of a cut. Reduced motion freezes static
-//     framing — no orbit, no shake, no move.
-//   * Rate parity: scheduled boundaries are logically anchored (each chained
-//     shot starts at the previous shot's logical end), so the boundary
-//     timeline is a pure function of the seed and 30 Hz / 60 Hz fake-clock
-//     runs agree within 1e-6 at common sample times. When an event is
-//     detected on a non-identical frame (vanished subject), the rates anchor
-//     it one sample apart and may differ by at most one sample of
-//     independent motion at the lower rate — bounded per quantity by the
-//     planner's own speed limits (maxAzSpeed/maxElSpeed/maxDistSpeed/
-//     maxTargetSpeed × 1/30 s).
-//
-// Shot IDs are monotonic (`shot-0001`, …): unique per shot, so a trace can
-// show them; "no consecutive repeats" is enforced at selection events —
-// arcs and the opening hold never re-select the same candidate when another
-// qualifies, while quiet phases intentionally inherit the subject the
-// preceding arc revealed (continuity, not repetition).
-//
-// worm#124 (A5 signature shots): candidates may carry an optional `frame`
-// hint (composed per authored world by ui/src/signature-shots.js). A HOLD or
-// FOLLOW that frames a hinted subject eases its azimuth/elevation/distance
-// toward the preferred values over a bounded smoothstep — lead room, horizon
-// and foreground without new geometry. Arcs keep the seeded sweep; the quiet
-// phase that always follows an arc settles the composition on the inherited
-// subject. Bias rates are constructed inside the same speed caps (a convex
-// blend of two capped rates is capped), the feedback pose stays exact for
-// takeover detection, reduced motion ignores hints, and frameless candidates
-// behave byte-identically to the pre-#124 schedule.
-//
-// worm#125 (A6 event-motivated follow): plan() accepts an optional
-// `motivation` input (a subject id, or { id } as granted by
-// ui/src/story-follow.js). At the next SELECTION event — the opening hold or
-// an arc — an available, non-recent motivated subject takes that selection,
-// so an occasional live event (resident milestone, weather front) frames the
-// next shot without ever interrupting the current one: the in-flight shot is
-// untouched and the event draw stream stays a pure function of the attempt
-// counter (the override resolves a draw differently, it never consumes extra
-// draws). Quiet phases inherit as usual, unavailable or repeated motivation
-// is ignored, reduced motion never applies it, and with no (or an unusable)
-// motivation the schedule is byte-identical to the pre-#125 planner.
 
 import { createRng } from "./rng.js";
 
@@ -96,10 +28,6 @@ export const MOTION = Object.freeze({
 
 const DEG = Math.PI / 180;
 // Speed-bound keys are divisors in boundedDuration() and the reframe/fallback
-// easings, so a 0 or negative override would yield Infinity/NaN durations.
-// Only true finite numbers are accepted as overrides (Number(null),
-// Number("") and Number(false) are all 0 and would silently fake a zero
-// bound); speed keys are additionally floored to stay positive.
 const SPEED_KEYS = new Set(["maxAzSpeed", "maxElSpeed", "maxDistSpeed", "maxTargetSpeed"]);
 const SPEED_FLOOR = 1e-6;
 
@@ -242,12 +170,6 @@ export function createShotPlanner(opts = {}) {
   const EL_MIN = D.elMin;
   const EL_MAX = D.elMax;
   // worm#205: tolerance for "the adopted target already sits on the live
-  // subject" when resuming after a takeover cooldown. A HOLD/FOLLOW entry
-  // snaps its target to the live subject on the first frame, so ANY
-  // residual beyond this is an instantaneous translation — unbounded at
-  // the frame rate and outside the bounded re-ease contract. It must go
-  // through the bounded reframe ease instead. (takeoverTargetUnits is the
-  // takeover *detection* threshold, not a resume-snap allowance.)
   const RESUME_TARGET_EPS = 1e-6;
 
   // ---- state (all deterministic; no wall-clock, no globals) --------------
@@ -256,17 +178,8 @@ export function createShotPlanner(opts = {}) {
   let internalT = 0;
   let lastWallT = null;
   // worm#124: aspect of the last emitted frame (step 8). The feedback pose is
-  // the display-space shot the renderer applied verbatim at that aspect —
-  // takeover comparisons must un-widen it at cmdAspect, not the current one
-  // (see step 6).
   let cmdAspect = null;
   // worm#124: the last emitted shot — the pose the renderer applied verbatim
-  // and therefore what the next frame's feedback pose reflects (plus any user
-  // delta). The takeover baseline: comparing against the NEW command instead
-  // folds the planner's own per-frame motion into the "deviation" — with a
-  // stall-clamped dt (resumeClampS = 0.25 s) and the bias easing at peak rate
-  // (maxAzSpeed × 0.25 = 0.075 rad) that alone crosses takeoverAzRad (0.05)
-  // and false-triggers a takeover on every frame gap (e.g. a resize stall).
   let lastCmd = null;
   let attempts = 0; // stream position: schedule attempts made (draws are fixed per attempt)
   let lastEntry = null; // last activated scheduled entry (phase walk)
@@ -322,9 +235,6 @@ export function createShotPlanner(opts = {}) {
   }
 
   // worm#124: per-candidate framing hint. Only true finite numbers qualify
-  // (never coerced); az wraps to the shortest representation and el/dist clamp
-  // into the planner's own bounds, so a hint can never command an
-  // out-of-range pose. An object with no valid axis is no hint at all.
   function sanitizeFrame(raw) {
     if (!raw || typeof raw !== "object") return null;
     const f = {};
@@ -393,10 +303,6 @@ export function createShotPlanner(opts = {}) {
   }
 
   // ---- schedule generation (fixed draw count per attempt) ----------------
-  // Seven u64 draws per attempt keep the stream position a pure function of
-  // the attempt count: phase, duration, candidate index, arc sign, sweep,
-  // elevation drift, distance drift. Unused draws (dead candidate branch,
-  // quiet-phase candidate draw) are still consumed.
 
   /**
    * @param {Object} from starting pose (logical space)
@@ -432,9 +338,6 @@ export function createShotPlanner(opts = {}) {
       : D.holdMinS + durDraw * (D.holdMaxS - D.holdMinS);
 
     // Candidate resolution. Selection events (arcs, opening hold) pick a
-    // fresh candidate and never repeat the previous selection when another
-    // qualifies. Quiet phases inherit the subject the preceding arc revealed
-    // — continuity, and it keeps arc→quiet handoffs cut-free.
     let targetId = null;
     const selection = phase === SHOT_PHASE.ARC || index === 0;
     if (valid.length) {
@@ -443,10 +346,6 @@ export function createShotPlanner(opts = {}) {
         const pool = valid.length >= 2 && alt.length ? alt : valid;
         targetId = pool[drawIndex % pool.length].id;
         // worm#125 (A6): event motivation. An available, non-recent motivated
-        // subject takes THIS selection. The draw above was consumed either
-        // way — the stream stays a pure function of the attempt counter and
-        // only the resolution changes. Unavailable or repeating motivation
-        // leaves the seeded pick standing (byte-identical schedule).
         if (motivation !== null && motivation !== String(lastSelectedId) && hasId(valid, motivation)) {
           targetId = motivation;
         }
@@ -485,9 +384,6 @@ export function createShotPlanner(opts = {}) {
       };
     }
     // worm#124: signature framing. A HOLD/FOLLOW whose subject carries a frame
-    // hint eases its az/el/dist toward the composed preference over a bounded
-    // span; arcs keep the seeded sweep untouched (the quiet phase that always
-    // follows an arc inherits the subject and settles the composition there).
     if (entry.phase !== SHOT_PHASE.ARC && entry.targetId !== null && valid.length) {
       const cand = posOf(valid, entry.targetId);
       const hint = cand && cand.frame;
@@ -554,10 +450,6 @@ export function createShotPlanner(opts = {}) {
     // span to cover it (never cut), exactly like the speed bound above.
     if (entry.bias) entry.durS = Math.max(entry.durS, entry.bias.easeDur);
     // Logical anchoring: a chained shot starts at the previous shot's
-    // logical end, not at the observed sample time. The boundary timeline
-    // is then a pure function of the seed — identical at every frame rate —
-    // so 30 Hz and 60 Hz runs chain at the same logical times and only the
-    // observation of the boundary differs by at most one frame.
     entry.startT = anchorT !== null ? anchorT : internalT;
     entry.endT = entry.startT + entry.durS;
     current = { kind: "entry", entry };
@@ -664,12 +556,6 @@ export function createShotPlanner(opts = {}) {
     };
     const wasEntry = current && current.kind === "entry";
     // worm#205: a real drag spans several deviating frames, so startAdopt
-    // fires repeatedly for one gesture. The first adopt parks the
-    // interrupted entry as `pausedEntry`; every later adopt of the SAME
-    // gesture sees the adopt-cooldown as `current` and must CARRY that
-    // paused entry forward instead of degrading to "generate" — otherwise
-    // the bounded reanchor guard in resolveCooldown never runs and the
-    // resume cuts the target straight to the new shot's subject.
     const carried = !wasEntry && current && current.kind === "cooldown" && current.mode === "reanchor"
       ? current.pausedEntry
       : null;
@@ -705,9 +591,6 @@ export function createShotPlanner(opts = {}) {
         e.deltas.dDist = clampMag(e.deltas.dDist, (D.maxDistSpeed * e.durS) / 1.5);
       }
       // worm#124: the adopted pose replaced `from` — re-bound the framing
-      // bias against it (the goals are absolute preferences and still hold;
-      // only the required ease span changes), extending durS when the
-      // adopted pose sits farther from the composition.
       if (e.bias) {
         e.bias.easeDur = makeBias(e.from, e.bias.hint).easeDur;
         e.durS = Math.max(e.durS, e.bias.easeDur);
@@ -724,14 +607,6 @@ export function createShotPlanner(opts = {}) {
     } else if (valid.length) {
       startEntry({ ...c.pose }, valid, null, motivation);
       // worm#205: a HOLD/FOLLOW entryPose snaps the target to the live
-      // subject on its first frame. Resuming from an adopted (user-panned)
-      // pose that is an unbounded cut — the #156 soak measured 202–466 u/s
-      // landing on the arena `center` candidate against the 40 u/s
-      // snap-back ceiling. Any residual must ease back through the bounded
-      // reframe. An ARC is exempt: it eases from the adopted pose and
-      // boundedDuration already covers its target distance, so replacing it
-      // would discard the seeded orbit for a transition that is already
-      // bounded.
       const e = current.kind === "entry" ? current.entry : null;
       const live = e && e.targetId !== null ? posOf(valid, e.targetId) : null;
       if (live && (e.phase === SHOT_PHASE.HOLD || e.phase === SHOT_PHASE.FOLLOW)
@@ -834,10 +709,6 @@ export function createShotPlanner(opts = {}) {
       };
     }
     // worm#122: a pullback entry chains on at its eased wide distance, so the
-    // opening hold's pullback is never undone by the next shot's start pose.
-    // worm#124: the goal carries the same bias blend at the entry's end (the
-    // span extension in startEntry guarantees p === 1 there), so chained
-    // entries start from the composed framing and never step.
     return applyBias(e, {
       azimuth: e.from.azimuth,
       elevation: clamp(e.from.elevation, EL_MIN, EL_MAX),
@@ -933,9 +804,6 @@ export function createShotPlanner(opts = {}) {
     const r = reduced;
     if (!valid.length) {
       // Empty-candidate fallback: a bounded ease with fixed endpoints over an
-      // interval anchored at the transition. The previous per-frame chase of
-      // lastOut was frame-rate dependent (each rate took a different number of
-      // lerp steps) and hard-cut once that stale interval elapsed.
       if (!r.fallback) {
         const span = r.easeEnd - r.startT;
         const pNow = span > 0 ? smooth01(clamp01((internalT - r.startT) / span)) : 1;
@@ -1052,9 +920,6 @@ export function createShotPlanner(opts = {}) {
     const dAz = Math.abs(shortestAngleDelta(cmd.azimuth, pose.azimuth));
     const dEl = Math.abs(cmd.elevation - pose.elevation);
     // worm#122: the planner's reachable range is [distMin, finalDistMax] in
-    // display space. A pose beyond the cap (a phone viewer entering from the
-    // follow cam's widened distance) is out of range, not a deviation — the
-    // commanded output already sits at the furthest the planner can reach.
     const poseDist = clamp(pose.distance, D.distMin, D.finalDistMax);
     const dDist = Math.abs(cmd.distance - poseDist);
     const dTarget = Math.hypot(cmd.target.x - pose.target.x, cmd.target.z - pose.target.z);
@@ -1082,10 +947,6 @@ export function createShotPlanner(opts = {}) {
     const reducedWanted = input.motion === MOTION.REDUCED || input.prefersReducedMotion === true;
 
     // 1. Clock: elapsed deltas are clamped (hidden-tab gaps never hard-cut).
-    //    lastWallT is a monotonic high-water mark of *valid* timestamps only:
-    //    a nonfinite (NaN) or backward t is a true no-op — no delta and no
-    //    mark corruption — so a dropped or out-of-order frame can never make
-    //    the next valid frame leap forward by resumeClampS.
     const rawT = Number(input.t);
     let dt = 0;
     if (Number.isFinite(rawT)) {
@@ -1122,18 +983,11 @@ export function createShotPlanner(opts = {}) {
     // 4. Ensure a current shot exists.
     if (!current) {
       // worm#122: seed the opening shot from the live camera pose when one is
-      // fed back, and ease it out to the wide establishing distance, so
-      // entering Observe pulls back from the viewer's framing instead of
-      // cutting to the planner default and tripping takeover detection on
-      // the first frame.
       const from = pose ? poseToLogical(pose, aspect) : defaultPose();
       if (valid.length) {
         startEntry(from, valid, null, motivation);
         if (pose && current.kind === "entry" && current.entry.index === 0) {
           // Opening-hold pullback: a bounded ease from the viewer's distance
-          // out to the wide establishing distance, with the target easing to
-          // the chosen subject over the same span — the held pose never snaps
-          // to the subject and the takeover check sees no deviation.
           const e = current.entry;
           const live = posOf(valid, e.targetId);
           const dDist = Math.abs(D.wideDist - from.distance);
@@ -1145,10 +999,6 @@ export function createShotPlanner(opts = {}) {
             easeDur: Math.max(D.reframeMoveS, (1.5 * dDist) / D.maxDistSpeed, (1.5 * dTgt) / D.maxTargetSpeed),
           };
           // worm#124: when the opening hold frames a hinted subject, the
-          // pullback IS the composition — the distance goal becomes the
-          // preferred distance and both eases share one span (the blend then
-          // collapses algebraically to a single bounded ease from the viewer's
-          // distance to the composed one), and the hold extends to cover it.
           if (e.bias && e.bias.hint.dist !== undefined) {
             const wEase = Math.max(e.widenIn.easeDur, e.bias.easeDur);
             e.widenIn.easeDur = wEase;
@@ -1165,11 +1015,6 @@ export function createShotPlanner(opts = {}) {
     }
 
     // 4b. Forced reframe (worm#122 death reacquisition): a death request
-    // reacquires the named subject with a bounded ease on the first frame it
-    // is a valid candidate, whichever shot kind was active. The ease starts
-    // from the fed-back camera pose — the viewer's actual framing — so a
-    // respawn under the teleport threshold eases into view instead of
-    // cutting, and the takeover check on the same frame sees no deviation.
     if (pendingReframe !== null && current && hasId(valid, pendingReframe)) {
       const reacquire = pendingReframe;
       pendingReframe = null;
@@ -1177,16 +1022,6 @@ export function createShotPlanner(opts = {}) {
     }
 
     // 5. Subject integrity: a vanished/teleported subject reframes, never cuts.
-    //    worm#124: every transition here eases from the VIEWER'S ACTUAL
-    //    FRAMING — the fed-back pose (un-widened at the aspect it was
-    //    commanded at), exactly like the 4b forced reframe. currentPose()
-    //    reads the live candidate position through the entry output, so a
-    //    teleported subject or a vanished pool would otherwise seed the ease
-    //    FROM the jump itself (targetFrom = post-teleport live position) and
-    //    the "bounded" reframe would cut on its first frame. With the
-    //    worm#124 takeover baseline (lastCmd), the old accidental adopt that
-    //    masked this no longer fires on planner-side jumps, so the ease must
-    //    be genuinely anchored on the feedback pose.
     const fbPose = () => (pose
       ? poseToLogical(pose, cmdAspect === null ? aspect : cmdAspect)
       : currentPose(valid));
@@ -1234,17 +1069,6 @@ export function createShotPlanner(opts = {}) {
     // 6. User takeover (drag/wheel): adopt the input pose verbatim for a beat.
     if (pose && current && lastCmd) {
       // worm#124: the baseline is lastCmd — the shot the renderer applied
-      // verbatim, so the feedback pose reflects lastCmd plus any user delta
-      // and nothing else. Comparing against the NEW command instead folded
-      // two planner-side motions into the "deviation": (a) the stall-clamped
-      // dt moves it up to maxRate × resumeClampS (az: 0.075 rad >
-      // takeoverAzRad 0.05), reading the planner's own motion as a user grab
-      // on every frame gap (e.g. a resize stall); (b) an aspect change
-      // rescales it (base × ΔwidenOf ≈ 8.8 units across the 947/759 →
-      // 1280/800 dock transition — #195 idle-hide resizes the canvas), far
-      // past takeoverDistUnits. The feedback pose (cam.*) is aspect-independent
-      // under Observe — the renderer never rewrites it on resize — so against
-      // lastCmd the plain display-space comparison is exact on both axes.
       if (deviates(lastCmd, pose)) startAdopt(pose, cmdAspect === null ? aspect : cmdAspect);
     }
 
@@ -1276,11 +1100,6 @@ export function createShotPlanner(opts = {}) {
 
   function snapshot() {
     // Resolve the *active* descriptor. While reduced motion is active the
-    // scheduled `current` is stale (or null if reduced started at t=0), so
-    // the frozen reduced frame is the source of truth; otherwise an "entry"
-    // descriptor keeps its identity on the nested entry — reading
-    // current.shotId directly yields undefined there. Phase never depends on
-    // the candidate list, so the empty-candidate shotOf() call is exact.
     let shotId = null;
     let phase = null;
     let targetId = null;

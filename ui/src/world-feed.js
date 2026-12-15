@@ -1,31 +1,4 @@
 // The Living World Feed (worm#109): turn the chronicle log into a readable,
-// scrollable World History Feed. Pure module — no DOM, no three.js, no event
-// bus — so the entry mapping is unit-testable (ui/test/world-feed.test.mjs)
-// and the DOM layer (main.js) stays a thin renderer over these entries.
-//
-// Families of entries share one feed:
-//   • Play events (HIGH_SCORE / CRASH_SITE / STUCK_ESCAPE / LLM_SURGE) shape
-//     the world (boulevards, ruins, reclaim patches, beacons) — they are
-//     SPATIAL: clicking an entry focuses the camera on the affected slot.
-//   • GitOps history (MERGED_PR / GITOPS_COMMIT) is READ-ONLY feed data: it
-//     never spawns map geometry (no voxel obelisks — worm#109) and never
-//     focuses the camera (there is no world presence to jump to).
-//   • Landmark provenance (LANDMARK_MILESTONE, worm#178) records confirmed
-//     server-side project transitions from the bounded outcomes ring:
-//     read-only records that never focus the camera — the site is a remote
-//     project with no scene position yet (the rig art leaves own that later).
-//
-// World-day metadata: one world day = one real day (WORLD_DAY_MS) counted
-// from the chronicle epoch (the earliest recorded event timestamp). Same
-// chronicle ⇒ same epoch ⇒ same day numbers on every client — the feed is
-// display-only, so this never touches the (seed, chronicle) ⇒ world contract.
-//
-// Extension point (worm#108 World Director): LANDED — the autonomous director
-// emits WORLD_BUILD / WORLD_REPAIR / WORLD_FRONT / WORLD_MATURE chronicle
-// kinds (world-director.js); their FEED_META rows above render them as
-// spatial director-tone entries with no other change. Unknown kinds still
-// fall back to a generic entry (kind name as label) instead of disappearing
-// from history.
 
 import { loreFor } from "./chronicle.js";
 
@@ -57,9 +30,6 @@ export const FEED_META = {
   MERGED_PR: { label: "Merged PR", glyph: "▮", tone: "gitops", readOnly: true },
   GITOPS_COMMIT: { label: "Branch Commit", glyph: "▪", tone: "gitops", readOnly: true },
   // World Director (worm#108): autonomous evolution rows. The world presence
-  // lives in the World Mutation Ledger (build/repair marks) or the weather
-  // system (fronts) — the feed row is the readable record, and stays SPATIAL
-  // like play events so a click focuses the camera on what the world did.
   WORLD_BUILD: { label: "New Build", glyph: "▦", tone: "director" },
   WORLD_REPAIR: { label: "Repair", glyph: "✚", tone: "director" },
   WORLD_FRONT: { label: "Weather Front", glyph: "≋", tone: "director" },
@@ -69,20 +39,12 @@ export const FEED_META = {
   // where the milestone happened. Log/lore only: never map geometry.
   RESIDENT_MILESTONE: { label: "Resident", glyph: "✦", tone: "ok" },
   // NPC World Journal (worm#112): the once-daily entry a resident wrote about
-  // the world (server-generated via the local LLM endpoint, KV-cached). The
-  // x,y anchor is the author's position — spatial like the milestones, so a
-  // click focuses the camera on who wrote it. Log/lore only: no geometry.
   WORLD_JOURNAL: { label: "World Journal", glyph: "📖", tone: "journal" },
   // Worm-to-structure contact (worm#204): spatial record of a building
   // crashed/damaged by the main worm so it shows in the Chronicle / Event Feed
   // with click-to-focus. Log/lore only: terrain mutations live in the ledger.
   WORM_DAMAGE: { label: "Worm Impact", glyph: "❖", tone: "warn" },
   // Landmark project outcomes (worm#178, epic H leaf 5): one row per
-  // confirmed server transition from the bounded recent_outcomes ring. The
-  // site is a server-side project with no scene position yet, so the row is
-  // a RECORD — `noFocus` keeps it out of the camera even though it carries a
-  // deterministic anchor (never a (0,0) fallback). Log/lore only: no
-  // geometry, no worm interaction, no replay input.
   LANDMARK_MILESTONE: { label: "Landmark", glyph: "⌂", tone: "landmark", noFocus: true },
 };
 

@@ -1,19 +1,4 @@
 // ui/src/decor/christmas.js
-//
-// Issue #250 (M1 of epic #247): Lofi Alpine Christmas Market & Steam-Train
-// Village — the still composition.
-//
-// Read the way the default camera sees it (north = -z, near edge = +z):
-//   north  four timber chalets, the decorated great fir, the lantern walk
-//   east   three striped-awning market stalls against the chalet row
-//   south  frozen skating pond, snowman, drifts
-//   s-e    station platform + steam-train track bed (an L into the east edge)
-//   ring   dense snowy conifer slopes, then a far ridge silhouette
-//
-// M1 is composition only: motion/rig is M2, the sandbox kit is M3, audio is
-// M4. The whole village renders as three InstancedMesh batches (structure,
-// glow, ice) so the detail costs three draw calls instead of one per box —
-// ui/test/christmas-market.test.mjs locks the art contract and that budget.
 
 // Snow surface. Ground tiles are centred at y=-0.25 with height 0.5, so the
 // playfield surface the village is built on sits at y=0.
@@ -56,9 +41,6 @@ function B(x, y, z, sx, sy, sz, c, k) {
 }
 
 // ---- Prop templates ------------------------------------------------------
-// Each prop is authored facing +z with its base at y=0, then placed with a
-// position, a quarter-turn rotation and a uniform scale. Authoring once and
-// placing many is what keeps the village cheap.
 
 const PROPS = {
   // Snow-laden conifer, ~3.6 units tall at s=1.
@@ -149,10 +131,6 @@ function awning() {
 }
 
 // The decorated great fir: the same tree plus warm golden lights and a star
-// cap. Its own template rather than a scale test on `fir`, so the slope firs
-// stay bare and cheap and the ornament count is explicit. The glow boxes here
-// are what the `star`/lights anchor flags point at, and what M2's twinkle rig
-// and M3's kit hang off.
 function firLights() {
   // Baubles set into the three visible foliage tiers, evenly spaced and
   // angularly staggered so the pattern reads as a garland, not noise.
@@ -270,9 +248,6 @@ PROPS.station = [
  */
 
 // ---- Steam train -------------------------------------------------------
-// The village's namesake: a toy voxel locomotive, tender and lit passenger
-// carriages standing on the ridge track bed just short of the switch, as if
-// just arrived. Authored facing +z; placed along the run.
 const TRAIN_DARK = "#2b2f38";
 const TRAIN_IRON = "#3d434f";
 const TRAIN_CAB = "#7a2f38";
@@ -341,9 +316,6 @@ PROPS.carriage = [
 ];
 
 // ---- Gingerbread folk --------------------------------------------------
-// The village's people are gingerbread men: baked-cedar bodies with royal-icing
-// faces and buttons, arms held out in the classic pose. Small and toy-like so
-// they read against the chalets without competing with them.
 const GINGER = "#a9662f";
 const GINGER_D = "#8a4f24";
 const ICING = "#fdf7ec";
@@ -398,9 +370,6 @@ PROPS.skateRed = gingerbread(CRIMSON, CRIMSON, true);
 PROPS.skateGreen = gingerbread(GOLD, PINE_GREEN, true);
 
 // ---- Housing density ---------------------------------------------------
-// Two more dwelling types so the village can be packed without repeating the
-// one chalet silhouette: a three-storey Tudor townhouse and a one-storey
-// cottage. Both front (door + lit windows) on +z.
 const ROCK = "#4b5a66";
 const ROCK_D = "#33414d";
 const ROCK_L = "#5d6f7c";
@@ -480,15 +449,6 @@ PROPS.cottage = [
 ];
 
 // ---- Snowy mountain ----------------------------------------------------
-// Far-distance fill. At the distances these stand the camera never resolves
-// surface detail, only SILHOUETTE and the light/dark split, so the template
-// is built around two things: a dark rock lower two-thirds against a snow
-// cap that starts high enough to read, and vertical gullies rather than
-// scattered patches. The earlier version capped only the top ~20% and
-// scattered four small snow boxes on the faces, which at r=86 blurred into
-// a grey-and-white checkerboard wall instead of peaks.
-// Widest extent is +/-4.0 (the buttresses), which is what horizon coverage
-// is measured against.
 PROPS.mountain = [
   B(0, G + 0.0, 0, 7.0, 2.8, 6.2, ROCK_D),
   B(0, G + 2.4, 0, 6.0, 2.6, 5.4, ROCK_D),
@@ -615,10 +575,6 @@ PROPS.portal = [
 
 
 // ---- Placement plan ----------------------------------------------------
-// [prop, x, z, rotation(deg), scale]. North is -z. This single table is the
-// composition: chalets and the great fir across the north, stalls down the
-// east side, pond and snowman along the south, station and track bed in the
-// south-east corner, conifer slopes and a far ridge closing the ring.
 /** @type {XmasPlacement[]} */
 const PLAN = [
   // north: chalet row (fronts face the square) + the decorated great fir
@@ -682,9 +638,6 @@ const PLAN = [
 ];
 
 // ---- Density fill ------------------------------------------------------
-// The apron is wide; leaving it bare is what made the first pass read as a
-// few buildings in a field. This table packs the ring around the plaza with
-// housing, fences, freight and gingerbread folk so there is no dead ground.
 /** @type {XmasPlacement[]} */
 const FILL = [
   // north: a second row of townhouses behind the chalets, closing the square
@@ -758,30 +711,9 @@ const TRAIN = [
 ];
 
 // ---- The mountain range ------------------------------------------------
-// Owner directive (Dusk, #250 review): the peaks are not a decoration parked
-// at the village radius — they are the FILL for the negative space behind the
-// village. So this is a closed ring of overlapping peaks at two depths, with
-// no gaps left for bare sky to show through between them.
-//
-// Sizing is camera-driven, not apron-driven. Measured frame ceilings (max
-// world y still inside the frame) at the poses a reviewer actually uses:
-//   el 25deg / dist 40 -> ~16 units across H 30..110
-//   el 18deg / dist 60 -> ~22 units at H 30, ~28 at H 110
-//   el 41deg / dist 60 -> ~24 units at H 60, ~18 at H 80
-// The `mountain` template tips out at 10.3 units at s=1, so the high band is
-// scaled to top at ~27-34 units: tall enough that at every zoomed-out pose it
-// reaches or overshoots the top of frame — which is what kills the empty band —
-// instead of sitting below it with dead sky above.
-//
-// Angular spacing is set from the base width so consecutive peaks overlap:
-// arc = r * dtheta must stay under 7.0 * scale (the template's base width).
 /** @type {{r:number,n:number,sMin:number,sMax:number,northBoost:number,jit:number}[]} */
 const RANGE_BANDS = [
   // Near ridge: forested foothills, the first layer of the backdrop.
-  // The spread is deliberately wide (1.8x between shortest and tallest) so
-  // the skyline undulates. A narrow band like 1.25..1.75 puts every peak at
-  // the same height and the ring reads as a flat-topped wall, which is the
-  // defect the low-elevation screenshots showed.
   { r: 56, n: 64, sMin: 1.15, sMax: 2.10, northBoost: 0.30, jit: 3 },
   // High alpine wall: the far range. 2x height spread, with the north
   // boosted hardest so the tallest mass sits behind the village.
@@ -789,9 +721,6 @@ const RANGE_BANDS = [
 ];
 
 // Deterministic bearing wobble, kept deliberately tiny. An earlier value of
-// 0.0016 swung each peak by up to +/-4.6deg against a ~8deg spacing, which
-// opened bare-sky holes between neighbours — exactly the defect the horizon
-// contract exists to catch.
 const RANGE_WOBBLE = 0.00016;
 
 /**
@@ -831,9 +760,6 @@ function rangePlacements() {
 }
 
 // Half-width of the mountain template at its widest (the buttresses at
-// +/-4.0, conservatively taken as 3.9). Horizon coverage is measured with
-// this, not the 7.0 nominal base, because the buttresses are what knit
-// neighbouring peaks into a continuous ridge.
 const MOUNTAIN_BASE_HALF = 3.9;
 
 /**
@@ -868,9 +794,6 @@ function horizonGaps(bandIndex) {
 }
 
 // The crowd: gingerbread folk walking the plaza edge. They are laid on the
-// four walks that ring the playfield (never on the board itself) and are
-// filtered against the stalls, lanterns, station deck and railway so nobody
-// is born inside a building.
 const CROWD_KINDS = ["gingerRed", "gingerGreen", "gingerGold", "gingerSanta", "gingerHolly"];
 // [x, z, radius] — things the crowd must not stand on.
 const CROWD_BLOCKED = [
@@ -933,21 +856,8 @@ const BOARD_X = 10.5, BOARD_Z = 7.5;   // playfield half-extents (22x16 cells)
 const APRON_STEP = 5, APRON_REACH = 30;
 
 // How far the ground has to reach. Measured against the real camera
-// (renderer.js: PerspectiveCamera(45, 22/16, 0.1, 220), pose at
-// target + (sin az cos el, sin el, cos az cos el) * dist * 1.0545):
-//   default pose (el 41deg, dist 23) -> visible ground radius ~39
-//   max zoom-out at default el       -> visible ground radius ~103
-//   low elevation (el 18.3deg)      -> ground runs to the far clip
-// Stopping the snow at r=30 is exactly what left the void beyond the slab
-// edge, so the plain is carried out to WORLD_REACH in coarse LOD bands.
 const WORLD_REACH = 136;
 // One continuous coarse grid instead of annulus-culled bands. Culling by
-// CENTRE radius left 1764 uncovered sample points across r30..112 (measured
-// with aproncover.py) — those were the uniformly-black cells in the
-// screenshots, holes in the ground plane, not sky. A slab is now dropped
-// only when it is entirely inside the near apron (redundant) or entirely
-// outside the world reach (unreachable), so the plane tiles with no gaps.
-// The top sits 0.15 under the near apron so overlap never z-fights.
 const FAR_PLAIN = { step: 16, size: 16.4 };
 
 // Deterministic per-cell hash: same world, same numbers, every run.
@@ -956,13 +866,6 @@ function hash2(x, z) {
 }
 
 // issue #250: the village apron slabs (5.6u wide, step 5) are dropped when
-// their CENTRE sits inside the board rect. Slabs straddling the arena edge
-// (centres at |x|=10/12.5, |z|=7.5/10) were kept and drew their far half
-// UNDER the arena field — with the apron's dimmer snow (#cbd8e3) showing
-// through the 0.04u seams between the 0.96-scale arena tiles as the torn,
-// stair-stepped boundary. Drop by FOOTPRINT overlap instead: a slab that
-// touches the board yields the whole tile to the arena field, whose own
-// tiles run edge-to-edge to |x|=10.5, |z|=7.5.
 /** @param {number} x @param {number} z @param {number} half @returns {boolean} */
 function apronOverlapsBoard(x, z, half) {
   return Math.abs(x) - half <= BOARD_X && Math.abs(z) - half <= BOARD_Z;
@@ -1000,10 +903,6 @@ function groundSlabs() {
 }
 
 // Snow apron: chunky slabs near the village, then one continuous coarse
-// plain out to the fog line, skipping the playfield itself. The tint
-// alternates by hash so the plain reads as wind-swept snow rather than one
-// uniform sheet. The far plain sits 0.05 under the near apron's top so the
-// two never z-fight where they overlap.
 function apronBoxes() {
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
@@ -1038,10 +937,6 @@ function bermBoxes() {
 }
 
 // Steam-train running line. This is a THROUGH line, not a stub: it carries the
-// full depth of the visible world so M2 can drive the train past the village
-// as the one object that moves as time passes, and it threads the mountain
-// ring through a carved pass instead of dying at a buffer stop. The short arm
-// into the station is the berth; the long arm is the line.
 const TRACK = {
   v: { x: 16.6, z0: -96, z1: 96 },
   h: { z: 9.6, x0: 12.6, x1: 16.6 },
@@ -1049,15 +944,6 @@ const TRACK = {
 };
 
 // Protected railway right-of-way. A prop is inside the corridor when its OWN
-// footprint — rotated by its placement turn and scaled — reaches within
-// TRAIN_VERGE of the running line or the station spur.
-//
-// This is measured against the prop's nearest edge rather than its centre on
-// purpose. The village was authored before the through line existed, and a
-// centre-point test admits far less than a chalet's eave or a fat fir's
-// canopy actually reach: six hand-placed props and three generated firs ended
-// up over the rails, one fir growing straight through the locomotive at
-// (16.6, 7.4). Every placement path now consults this.
 const TRAIN_HALF = 1.3;             // widest train part (locomotive cab roof)
 const TRAIN_VERGE = 0.4;            // visible clear band beside the moving train
 const TRAIN_CORRIDOR = TRAIN_HALF + TRAIN_VERGE;
@@ -1115,14 +1001,6 @@ function inTrainCorridor(name, x, z, deg = 0, s = 1) {
 }
 
 // ---- Door frontage -----------------------------------------------------
-// Every dwelling's door sits on its local +z face. The apron of ground
-// straight outside that door has to stay walkable, and the village was
-// authored with no notion of it: 27 of 31 frontages had something standing
-// in them, 48 of them trees. A fir parked in a doorway reads as a house
-// nobody can leave.
-//
-// `z` is the local door plane and `w` the door width, read off the CRIMSON
-// door box in each template. `croft` inherits `cottage`'s door verbatim.
 const DOORFRONT = {
   chalet: { z: 1.90, w: 0.90 },
   houseTall: { z: 1.78, w: 0.85 },
@@ -1219,11 +1097,6 @@ function blocksDoorFront(name, x, z, deg = 0, s = 1) {
 }
 
 // ---- Resident walk network --------------------------------------------
-// The gingerbread folk are the village's residents, so they need somewhere
-// to walk that is actually walkable. Rather than hand-authoring routes, the
-// village exposes its door aprons, market walks and haunts as nodes and the
-// rig walks a graph over them whose edges have been checked, once, against
-// the real geometry: an edge exists only if nothing solid stands along it.
 
 /**
  * The same apron projection as `doorFrontage`, but also carrying the unit
@@ -1317,16 +1190,9 @@ function corridorBlocked(x, z, pad) {
 function obbMTV(a, b) {
   const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
   // SAT axes: the world-space face normals of each OBB. These MUST use the same
-  // convention as the overlap predicate the layout is validated against
-  // (verify-buildings.mjs): local x -> (cos r, sin r), local z -> (-sin r, cos r).
-  // A mismatched handedness here makes the pass "converge" while overlapping
-  // pairs remain — the exact failure this pass exists to prevent.
   const e1a = [Math.cos(ar), Math.sin(ar)], e2a = [-Math.sin(ar), Math.cos(ar)];
   const e1b = [Math.cos(br), Math.sin(br)], e2b = [-Math.sin(br), Math.cos(br)];
   // Support function: the same one the validating predicate uses —
-  // pa = |nx*hx| + |nz*hz| (the support of the half-extent box in direction n).
-  // Using the rotated-box support here instead would disagree with the predicate
-  // for any deg != 0 and reproduce the "converged but still overlapping" bug.
   let minDepth = Infinity, bestAxis = null;
   for (const [nx, nz] of [e1a, e2a, e1b, e2b]) {
     const pa = Math.abs(nx * a.hx) + Math.abs(nz * a.hz);
@@ -1363,9 +1229,6 @@ function separateBuildings(footprints) {
         const mtv = obbMTV(items[i], items[j]);
         if (!mtv) continue;
         // Push both apart along the MTV axis by half the penetration depth
-        // plus the gap. Moving both keeps the pair centre roughly in place,
-        // which is gentler on the hand-authored layout than shoving one
-        // building a whole depth away.
         const areaA = items[i].hx * items[i].hz;
         const areaB = items[j].hx * items[j].hz;
         // Weight the smaller building to move more (lighter object).
@@ -1485,11 +1348,6 @@ function applySeparation(placements, separated) {
 }
 
 // The worm's own arena. The square is where the worm plays, so it is not
-// resident ground: the walk network wraps the village instead of filling
-// the middle of it. Before this, 164 of 252 walk nodes sat inside the
-// board and the whole crowd wandered through the worm's path.
-// Half-extents are the playfield's own (22x16 cells); the margin keeps folk
-// off the lip rather than merely off the tiles.
 const PIT = { x: 10.5, z: 7.5, margin: 0.4 };
 function inWormPit(x, z) {
   return Math.abs(x) <= PIT.x + PIT.margin && Math.abs(z) <= PIT.z + PIT.margin;
@@ -1555,18 +1413,6 @@ function residentGraph() {
   };
 
   // The walk network has three layers, all validated against the same
-  // openAt() ground truth, then fused by a proximity pass:
-  //
-  //   street — a nominal loop at the village street line. This is the layer
-  //            that *defines* the walkway: the clearance pass keeps trees
-  //            out of it and the candy-cane lining follows it.
-  //   lane   — open ground inside the village, so a route can leave the
-  //            street when the street alone cannot reach a door.
-  //   door / haunt — the places worth walking to.
-  //
-  // The earlier single-lattice attempt shattered into 18 components once
-  // the arena came out of the ground plane. The street loop plus the
-  // fuse-and-keep-largest pass below is what stops that recurring.
   const nodes = [];
   const adj = [];
   const add = (x, z, kind) => { nodes.push({ x, z, kind }); adj.push([]); return nodes.length - 1; };
@@ -1651,9 +1497,6 @@ function residentGraph() {
         stubbed.push({ name, x, z, px, pz });
         let last = add(px, pz, "door");
         // Walk straight out from the threshold first — the one bearing that is
-        // guaranteed clear of the building. A stub hugging the wall cannot
-        // throw a straight rope to the street without clipping its own corner,
-        // which is what left nine dwellings with a door and no route.
         for (let k = 0; k < 4; k++) {
           const nx = nodes[last].x + a.outX * 1.4, nz = nodes[last].z + a.outZ * 1.4;
           if (!openAt(nx, nz)) break;
@@ -1831,14 +1674,6 @@ function portalPlacements() {
 
 /** @returns {XmasPlacement[]} */
 // Conifer coordinates solved offline against the module's own oracles
-// (blocksDoorFront, inTrainCorridor) plus each house's VISUAL silhouette —
-// footprint inflated by ROOF_OVERHANG, which is what the canopy actually
-// reads against. 85 firs overlapped a house silhouette; all 85 moved clear
-// with none unfixable and a worst-case shift of 5.06u, so the grove keeps
-// its authored shape. Buildings are deliberately NOT relocated here: door
-// aprons are derived from the authored tables, so moving a building would
-// strand its apron. Ordinals are stable because the generators are
-// deterministic and this table covers the conifer list exactly, in order.
 const SOLVED_TREES = [
   [0, -12.4],
   [-0.6, -12.2],
@@ -2051,9 +1886,6 @@ function allPlacements() {
   const postSep = footprintsFromPlacements(placements);
   applyBuildingClearance(placements, postSep);
   // Stage 5: conifers to their jointly-solved coordinates. Runs last so it is
-  // the final word on tree placement; the clearance pass above only guarantees
-  // a minimum gap, whereas these positions were solved directly against each
-  // house's visual silhouette plus the door-apron and railway oracles.
   applySolvedTreeLayout(placements);
   // Invalidate the resident walking network so it rebuilds with the new positions.
   networkCache = null;
@@ -2092,17 +1924,10 @@ function grovePlacements() {
       const h = ((x * 73856093) ^ (z * 19349663)) >>> 0;
       if (h % 100 < 45) continue;
       // A conifer tips out at ~3.5 units at s=1. The grove is capped at
-      // ~1.55 (≈5.4 units) so trees read as *taller than a chalet* rather
-      // than as towers: at the old ceiling of 2.6 the firs stood ~9 units,
-      // two-and-a-half times the houses, and the ring read as a wall that
-      // swallowed the square instead of framing it.
       const s = 0.85 + ((h >>> 7) % 100) / 140;
       const px = x + ((h >>> 3) % 7) * 0.2 - 0.6;
       const pz = z + ((h >>> 11) % 7) * 0.2 - 0.6;
       // The railway right-of-way. The previous guard here was
-      // `x > 14 && z > 8`, which only cleared the station approach quadrant
-      // and left firs on the through line everywhere south of it — including
-      // one at (16.6, 7.4) standing inside the locomotive.
       if (inTrainCorridor("fir", px, pz, 0, s)) continue;
       // ...and the same goes for somebody's front door. The grove ring runs
       // straight through the dwelling frontages on the south side.
@@ -2114,10 +1939,6 @@ function grovePlacements() {
 }
 
 // ---- The countryside between the village and the range -----------------
-// Owner directive: the ring outside the village is not empty apron, it is
-// settled valley. Sparse conifer stands, drifts, outlying crofts and the
-// workshop fill r 23..53 so a zoomed-out frame reads as countryside rather
-// than a white floor with a village dropped on it.
 const COUNTRY = { inner: 23, outer: 53 };
 const WORKSHOP = { x: -31, z: -27, deg: 22, s: 1.0 };
 
@@ -2717,10 +2538,6 @@ export function build(ctx) {
 }
 
 // ---- Anchors -----------------------------------------------------------
-// Typed, stable world-space hooks for M2 (motion/rig) and M3 (sandbox kit):
-// where the pond ice is, where the train runs, where a lantern flame or a
-// chalet chimney lives. Slot arrays are preallocated by the renderer; `.n` is
-// the live count, so a rebuild never allocates.
 function writeAnchors(ctx) {
   const a = ctx.christmasAnchors;
   if (!a) return;

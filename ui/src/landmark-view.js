@@ -1,48 +1,4 @@
 // Landmark view bridge (worm#175, epic H leaf 3): the client half of the
-// server-owned bounded landmark project. The server (src/landmark.rs +
-// world_sim.rs::landmark_wire) runs ONE durable construction project per
-// (theme, seed) and serves it as the bounded `living.landmark` snapshot
-// block; this module is the read-only client consumption layer:
-//
-//   * an EXPLICIT supported-theme list (the issue contract: CYBER, GARDEN,
-//     VOLCANO — the three art-standard worlds). A theme outside the list is
-//     never polled for landmarks; a supported theme whose server-side
-//     profile is not yet activated simply receives `landmark: null` and
-//     produces no live project (nothing is fabricated client-side);
-//   * validation of the wire block (version, world key/site, ranges and
-//     vocabulary) into a fresh plain pose;
-//   * a deep-frozen read-only copy for rigs and the debug probes;
-//   * a PURE pose sampler: the initial hydration snaps to the current
-//     state, later confirmed poses ease in over a bounded window, exactly
-//     one install per new site id, no replay backlog, no extrapolated
-//     completion.
-//
-// Scenery only: nothing here feeds worm sensors, collision, path, scoring,
-// hazard, terrain or progress in either direction. The world owns progress;
-// the renderer only shows it.
-//
-// Wire parity anchors (keep in lockstep with the Rust side):
-//   * LANDMARK_WIRE_VERSION  == landmark::LANDMARK_VERSION (src/landmark.rs)
-//   * landmarkSiteId()       == landmark::site_id ("<theme lc>:<seed>")
-//   * PHASES / FRONT_WEATHERS / CHANGE_KINDS / PREP_KINDS == the serde
-//     UPPERCASE enums.
-//   * OUTCOME_ACTIONS        == landmark::OutcomeAction (SCREAMING_SNAKE_CASE,
-//     worm#176); LANDMARK_OUTCOME_RING_MAX == landmark::OUTCOME_RING. The
-//     ring is optional + additive (absent on pre-#176 blocks ⇒ normalized
-//     to []) and is provenance only: it never enters the ease and never
-//     gates progress.
-//   * worm#177 (consumed by worm#181): `repair.bay`, `prep`, `last_scar.bay`
-//     /`last_scar.seam`, `affected`, `bays` and `renewed_module` are the
-//     additive weather→work-bay fields already on the v2 wire; they are
-//     optional here (absent ⇒ normalized to null/[]/"" exactly like the
-//     Rust #[serde(default)]s) so pre-#177 fixtures keep validating.
-//   * worm#187 (K2, consumed by K3/worm#189): `last_shelf` is the one
-//     previous cooled shelf retained on a VOLCANO cycle wrap — optional +
-//     additive (absent/null ⇒ normalized to null exactly like the Rust
-//     #[serde(default)]; pre-#187 blocks and CYBER/GARDEN never set it),
-//     LANDMARK_WIRE_VERSION stays 2. Read together with `renewed_module`
-//     (the current channel) it reconstructs the island's land story from
-//     the snapshot alone.
 
 /**
  * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
@@ -239,9 +195,6 @@ export function validateLandmarkBlock(block, theme, seed) {
     prep = { weather: p.weather, kind: p.kind, ms_done: p.ms_done, target_ms: p.target_ms };
   }
   // worm#177: the consolidated current-impact view (affected bay / reason /
-  // phase / seam) — optional + additive (absent ⇒ normalized to the empty
-  // view); present ⇒ strictly typed. `reason` is the Option<FrontWeather>
-  // (null when no front is charged to the site); `seam` the Option<String>.
   /** @type {{bay: string, reason: string|null, phase: string, seam: string|null}} */
   let affected = { bay: "", reason: null, phase: "", seam: null };
   if (block.affected != null) {
@@ -263,12 +216,6 @@ export function validateLandmarkBlock(block, theme, seed) {
   // like the Rust #[serde(default)]); present ⇒ strictly boolean.
   if (block.dedication_marked != null && typeof block.dedication_marked !== "boolean") return null;
   // worm#187 (K2): the one previous cooled shelf retained on a VOLCANO
-  // cycle wrap — optional + additive (absent/null ⇒ normalized to null,
-  // exactly like the Rust #[serde(default)]; pre-#187 blocks and
-  // CYBER/GARDEN never set it); present ⇒ strictly bounded and typed
-  // (parity: landmark::Shelf — id/channel strings, cycle ≥ 1, uint
-  // revision). Read with `renewed_module` (the current channel) it
-  // reconstructs the island's land story from the snapshot alone (K3).
   /** @type {{id: string, channel: string, cycle: number, revision: number}|null} */
   let shelf = null;
   if (block.last_shelf != null) {
@@ -294,10 +241,6 @@ export function validateLandmarkBlock(block, theme, seed) {
   const renewedModule = typeof block.renewed_module === "string" ? block.renewed_module : "";
   if (!isUint(block.crew_beat)) return null;
   // worm#176 outcome ring: optional + additive — absent (or null) on
-  // pre-#176 blocks and normalized to []; present ⇒ strictly bounded and
-  // typed. Provenance only: it never enters the ease (poseKey) and never
-  // gates progress. `archetype` is a plain String server-side (no serde
-  // vocabulary), so it is type-checked, not enumerated.
   /** @type {LandmarkOutcome[]} */
   let outcomes = [];
   if (block.recent_outcomes != null) {

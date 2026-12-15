@@ -10,17 +10,7 @@ const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
 const WALLS = ["SOLID", "WRAP"];
 const OBSTACLES = ["CLEAR", "MAZE"];
 const FOODS = ["SINGLE", "FEAST", "FRENZY"];
-// ---------------------------------------------------------------------------
 // World foundation registries. Adding a theme / fruit / weather = adding one
-// entry here; the renderer, page chrome, world controls and cue system all
-// read from these tables.
-//   palette    — voxel world colors (grid/head/body/food/rock/border/bg)
-//   atmosphere — fog + light rig + ambient mote style
-//   chrome     — page-wide CSS vars written to :root by applyChrome()
-//   fruits     — FRUIT_SHAPES pool spawned while this theme is active
-//   audio      — synth voice + fx character for the theme's sound rig
-//   weatherHint— weather applied on theme switch unless the user set one
-// ---------------------------------------------------------------------------
 const THEME_REGISTRY = {
   CYBER: {
     palette: { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
@@ -28,12 +18,6 @@ const THEME_REGISTRY = {
     chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
     fruits: ["datacore", "gem"],
     // worm#274: CYBER's baseline weather is AURORA — a CYBER-native,
-    // atmosphere-only spectacle (works-weather.js marks it `server: null`, so
-    // it is never a server front). The old RAIN baseline made the board read
-    // "almost always raining" and buried every non-rain front effect under
-    // constant rain; AURORA (rain: 0, auroraLight) clears the default lane so
-    // fronts land visibly when they do. GARDEN keeps RAIN on purpose (the
-    // rainy-garden solitude feel target, below).
     weatherHint: "AURORA",
     audio: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.16, del: 0.1 }, death: "sub" },
   },
@@ -59,11 +43,6 @@ const THEME_REGISTRY = {
     // with drifting sakura petals riding along.
     weatherHint: "RAIN",
     // Feature-flagged weather roster: gates off cyber/apocalyptic weathers
-    // (EERIE, AURORA, EMBERFALL, LAVARAIN, ASHFALL, HURRICANE) that bleed
-    // cyberpunk cyan/magenta or don't belong in a contemplative garden.
-    // worm#220: METEORS joins the roster as a theme-native jade meteor event —
-    // its green/emerald styling rides weatherOverrides + meteorStyle() below,
-    // never CYBER's neon or VOLCANO's molten red.
     weatherSupport: ["RAIN", "PETALS", "CLEAR", "FOG", "WETFOG", "STORM", "SNOW", "SNOWSTORM", "FIREFLIES", "METEORS"],
     // Theme-scoped weather lighting/fog overrides so shared weathers keep
     // authentic Japanese-garden color harmony instead of CYBER neon tints.
@@ -98,9 +77,6 @@ const THEME_REGISTRY = {
     weatherOverrides: {
       CLEAR: { wind: 0.38, fogColor: "#302539", colorBlend: 0.22 },
       // `strikes: true` (worm#221): this weather's projectiles physically
-      // strike structures through the L1 debris lane (see rigs/voxel-debris.js
-      // weatherStrike). Declared per-theme so the strike seam stays isolated:
-      // the same weather id in another theme never damages through it.
       EMBERFALL: { fogColor: "#442936", colorBlend: 0.52, fillTint: "#fbbf59", lightTint: "#f8cfaa", rainColor: "#fbbf59", lightMul: 1.04, wind: 1.5, strikes: true },
       // VOLCANO meteor: crimson/molten re-entry over the harbor — red fog
       // wash, molten-red streaks, deep-crimson fill light. Distinct from
@@ -144,14 +120,8 @@ const THEME_REGISTRY = {
     audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
     weatherHint: "SNOW",
     // issue #250: the village is a winter night, so the roster is the cold
-    // weathers plus AURORA over the ridge. Cyber/apocalyptic events (EERIE,
-    // EMBERFALL, LAVARAIN, ASHFALL, HURRICANE, METEORS) stay gated off —
-    // none of them belong over a Christmas market.
     weatherSupport: ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA"],
     // Theme-scoped overrides so the shared cold weathers keep the village's
-    // deep-evergreen-and-hearth-amber harmony instead of a generic winter look:
-    // the fill light stays mulled-wine/amber (the market's own glow) while the
-    // key goes snow-bright.
     weatherOverrides: {
       SNOW:      { fogColor: "#16222c", colorBlend: 0.45, lightTint: "#f2f7ff", lightBlend: 0.55, fillTint: "#fbbf24", fillBlend: 0.28, lightMul: 1.18 },
       SNOWSTORM: { fogColor: "#1b2836", colorBlend: 0.62, lightTint: "#f6faff", lightBlend: 0.70, fillTint: "#dbeafe", fillBlend: 0.45, lightMul: 1.10 },
@@ -234,51 +204,7 @@ const ALL_THEMES = Object.keys(THEME_REGISTRY);
 // reading these exactly as before.
 const THEME_PALETTES = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.palette]));
 const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map(([k, v]) => [k, v.atmosphere]));
-// ---------------------------------------------------------------------------
 // Sandbox mode registries.
-//   SANDBOX_SKINS  — the per-theme ground/skin template the renderer reads
-//     instead of hardcoding one theme's styling, so a per-theme sandbox look
-//     is a data change, not a code change. Issue #63 unlocked the sandbox for
-//     EVERY theme (the old SANDBOX_THEMES = ["CYBER"] phase-1 gate is gone):
-//     each theme enters the infinite world with its own skin + default biome
-//     rules; skins never change the world, only its look.
-//       checkerDim — darker checker-tile multiplier for the ground grid
-//       traceTile  — occasional glowing "circuit trace" tile color (null: none)
-//       solidDim   — ground shading multiplier under district blocks
-//       blockTint  — district-block color scale
-//       glowProps  — true: pylons/studs render as unlit neon; false: they
-//                    render as plain lit blocks (same collision footprint —
-//                    skins never change the world, only its look)
-//       headLight  — extra ground-light intensity riding with the worm
-//       phase      — phase-through treatment for worm segments standing on
-//                    phase-zone cells (solid blocks / cell-occupying props):
-//                    mode "glitch" = CYBER glitch-hologram (additive core +
-//                    wireframe shell + voxel-shard scatter, 60ms digital-
-//                    stutter flicker); mode "fade" = plain translucency.
-//                    Issue #63 custom treatments: "dissolve" = MATRIX
-//                    digital-code rain, "ember" = VOLCANO molten-ember rise,
-//                    "rustle" = GARDEN leaf-rustle / grass-part, "wisp" =
-//                    HALLOWEEN spectral wisps, "shatter" = ARCTIC frost-
-//                    shatter burst. color/wire/shard tints, base opacities,
-//                    flicker rate, scale jitter, shard count, body-segment
-//                    dim while phased.
-//       groundY    — OPTIONAL per-cell elevation/strata hook (issue #63 work
-//                    item 3): sandbox.groundYAt(seed, x, y, skin.groundY)
-//                    returns the cell's visual ground height, so a theme can
-//                    build stepped voxel hills, ponds, terraces natively.
-//                    Profile bands: water/terrace = band heights (e.g. -0.15
-//                    shallow water / +0.25 stepped terrace), waterPct/
-//                    terracePct = % of cells per band, base = the remaining
-//                    cells (default 0.0 meadow). The spawn safe zone always
-//                    reads `base` — flat, never a step edge. Themes WITHOUT a
-//                    profile read 0 everywhere: inert for flat themes by
-//                    construction. Presentation-only — sensors/collision keep
-//                    reading cellAt/cellSolid/propAt unchanged. GARDEN ships
-//                    the Zen-garden profile (worm#55): koi-pond basins + moss
-//                    terraces —
-//                      groundY: { water: -0.16, base: 0, terrace: 0.24, waterPct: 9, terracePct: 14 }
-//     Themes without an entry fall back to SANDBOX_SKINS.DEFAULT (plain).
-// ---------------------------------------------------------------------------
 const SANDBOX_SKINS = {
   CYBER: { checkerDim: 0.78, traceTile: "#155e75", solidDim: 0.62, blockTint: 1.0, glowProps: true, headLight: 3.5,
     phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
@@ -300,13 +226,6 @@ const SANDBOX_SKINS = {
     phase: { mode: "fade", color: "#e879f9", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
   CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.82, blockTint: 0.9, glowProps: true, headLight: 1.5,
     // Snow here reads as packed ground colour, never as a plate. The glow
-    // snow-pocket slab lies coplanar with the tile top (shimmers at grazing
-    // angles) and is fog-immune, so it stayed bright while the village around
-    // it was obscured — the "struggling to render" white tiles. issue #250 review.
-    // issue #250 fix: on bright snow, solidDim 0.6 created dark holes and
-    // traceTile at 0.3 lerp created mismatched lighter patches. Raise solidDim
-    // toward checkerDim parity (0.82) and remove traceTile so the snow reads
-    // as one continuous solid surface.
     snowPocket: false,
     phase: { mode: "fade", color: "#f8fafc", wire: null, shard: null, coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },
   HALLOWEEN: { checkerDim: 0.78, traceTile: "#581c87", solidDim: 0.55, blockTint: 0.92, glowProps: true, headLight: 4.0,
@@ -333,10 +252,6 @@ const SANDBOX_SKINS = {
 function sandboxSkin(themeId) { return SANDBOX_SKINS[themeId] || SANDBOX_SKINS.DEFAULT; }
 
 // Reactive mood palettes: while a reactive event holds, the renderer blends
-// the active theme's look toward one of these (per-channel lerp, k 0..1) so
-// the whole world shifts color instead of only adding weather. THINKING =
-// violet "cogitation", STRAINED = hot ember, INFERNO = red alert. Keys not
-// listed (motes, glow, weatherHint) pass through from the theme untouched.
 const MOODS = {
   THINKING: {
     palette: { bg: "#0b0217", grid: "#210a3e", head: "#a78bfa", body: "#7c3aed", food: "#d946ef", rock: "#3b2a52", border: "#8b5cf6" },
@@ -351,27 +266,7 @@ const MOODS = {
     atmosphere: { sun: "#fca5a5", sunI: 1.15, amb: "#450a0a", ambI: 0.60, fill: "#dc2626", fillI: 0.36 },
   },
 };
-// ---------------------------------------------------------------------------
 // Dream events (issue #67). Rare world-spanning sweeps: the scheduler in
-// dreams.js picks one on a seeded deterministic timeline (~90 s each) and the
-// wiring in game.js applies the morph with NO user input, then resolves back
-// to the captured baseline. Each entry is a full morph descriptor:
-//   weather     — WEATHER_REGISTRY key applied for the sweep (restored after)
-//   mood        — palette + atmosphere blend targets (same shape as MOODS —
-//                 fog stays weather-owned per the renderer's mood contract,
-//                 so atmospheres carry color + light intensities only;
-//                 DREAM_MOODS below is the renderer-facing view)
-//   audio       — synth rig override ({synth, scale, base, fx, death}); synth
-//                 keys must exist in SYNTH_PROFILES (audio-profiles.js) — the
-//                 golden-locked voices are referenced, never modified
-//   fruit       — behavior morph: spawnMul (target-count multiplier),
-//                 drift (per-tick probability of re-homing one fruit — a
-//                 migration wave, not a synchronous jump),
-//                 glitch (per-tick chance one fruit teleports),
-//                 glowMul (fruit emissive multiplier)
-// Adding a dream = adding one entry here (scheduler + validation tests pick
-// it up automatically).
-// ---------------------------------------------------------------------------
 const DREAM_REGISTRY = {
   SOLAR_FLARE: {
     id: "SOLAR_FLARE", label: "Solar Flare",
@@ -426,9 +321,6 @@ const DREAM_REGISTRY = {
 // so setMood("SOLAR_FLARE") rides the existing palette-blend machinery).
 const DREAM_MOODS = Object.fromEntries(Object.entries(DREAM_REGISTRY).map(([k, v]) => [k, v.mood]));
 // Issue #200: the intended dream presentation is the SUBTLER one — the
-// renderer caps a dream's palette/atmosphere blend at this fraction of the
-// full morph (reactive moods keep their full-intensity blend). Keeps the
-// sweep readable against the theme without flooding the whole world.
 const DREAM_MOOD_INTENSITY = 0.55;
 // stem/leaf/gold are fixed). Adding a fruit = adding one shape here.
 const FRUIT_SHAPES = {
@@ -469,24 +361,6 @@ const FRUIT_SHAPES = {
 };
 
 // Weather is a presentation-layer axis (client-side only; the WASI director
-// contract is unchanged). rain = fraction of the instanced streak pool that
-// is active; fogMul scales the theme fog; vignette darkens the arena edges;
-// flash enables storm lightning; snow renders round flakes instead of
-// streaks; rainColor tints the streaks (lava rain, embers, meteors…);
-// rise flips particles upward (ember fall, fireflies); speed overrides the
-// fall/rise rate; glow raises opacity for luminous particles.
-// Physics layer (src/rigs/weatherfx.js): splash enables landing bursts;
-// residue names the ground mark particles leave ("wet" sheen, "snow"
-// accumulation, "lava" cooling puddles, "ash" dusting, "petals" specks,
-// "scorch" impact marks, "ember" transient ignition glow); sheen makes
-// ground/decor read wet-reflective (WETFOG); dark dims the lights and
-// thickens the murk (FOG); bright lifts the town's light rig so snow gleams
-// icy-white against the dark city (SNOW/SNOWSTORM — Dusk: the sky itself stays
-// locked pitch-black, snow's whiteness lives in the LIGHTING, not the sky);
-// wind/gust drive the blizzard slant in the renderer's snow branch
-// (SNOWSTORM); pockets flags the Vegas lit-snow landmark hotspots
-// (SNOW/SNOWSTORM). brokenCity flags the EERIE horror-cyberpunk town rig.
-// Adding weather = adding one entry here.
 const WEATHER_REGISTRY = {
   CLEAR: { rain: 0, fogMul: 1.0, vignette: 0, sound: "chime" },
   RAIN: { rain: 0.5, fogMul: 1.45, vignette: 0.16, sound: "swell", residue: "wet", splash: true },
@@ -495,24 +369,10 @@ const WEATHER_REGISTRY = {
   FOG: { rain: 0, fogMul: 3.8, vignette: 0.54, sound: "air", dark: true },
   WETFOG: { rain: 0.18, fogMul: 3.0, vignette: 0.42, sound: "air", rainColor: "#9fb3c2", speed: 2.2, residue: "wet", splash: true, sheen: true },
   // EERIE: horror-cyberpunk (Dusk: FNAF/Poppy Playtime — a dying, trapped-in
-  // it town). Registry tints ride the SNOW pass's applySceneColors blend:
-  // fogColor/clearColor toward dead industrial green-black, lightTint toward
-  // cold dead fluorescent green-grey, fillTint toward bruised rust/sodium,
-  // decorFog makes the towers loom as half-swallowed silhouettes, lightMul
-  // crushes ambient/sun into chiaroscuro, and the brokenCity rig (citylife)
-  // runs the dead-power-grid state machine + animatronic worm pass.
   EERIE: { rain: 0, fogMul: 3.3, vignette: 0.78, dim: true, sound: "air", brokenCity: true,
     fogColor: "#060908", colorBlend: 0.88, lightTint: "#4d5a45", lightBlend: 0.82,
     fillTint: "#7a4a1e", fillBlend: 0.8, lightMul: 0.26, decorFog: true },
   // SNOW/SNOWSTORM: "Vegas at night" dark winter (Dusk): sky/fog stay locked
-  // to pal.bg — no fogColor/colorBlend — so the city is always isolated in a
-  // pitch-black void. Cool-white lightTint/fillTint light only the town
-  // surfaces (snow gleams icy-white against dark buildings, never brightens
-  // the sky), fogMul stays light for subtle night depth (never whiteout
-  // murk), decorFog stays off so distant towers keep crisp neon outlines.
-  // snowCover (0..1) drives the town snow-cap buildup; SNOWSTORM adds
-  // blizzard (dedicated dense particle pool + gust sheets) and pockets
-  // (Vegas lit-snow hotspots at CYBER landmarks).
   SNOW: { rain: 0.7, fogMul: 1.1, vignette: 0.10, snow: true, bright: true, sound: "shimmer", residue: "snow", splash: true, pockets: true,
     lightTint: "#dce9f7", lightBlend: 0.4, snowCover: 0.45 },
   SNOWSTORM: { rain: 1.0, fogMul: 1.35, vignette: 0.22, snow: true, bright: true, wind: 2.6, gust: 0.9, sound: "rumble", speed: 3.4, residue: "snow", splash: false,
@@ -539,28 +399,6 @@ const WEATHER_REGISTRY = {
 };
 
 // Theme-native meteor styling (worm#220). The METEORS spectacle (weatherfx.js
-// rock/holo/rings/trails + renderer.js meteorLoom lighting) resolves its
-// palette through this table instead of a CYBER-vs-rest branch, so each theme
-// owns a meteor identity that cannot bleed:
-//   CYBER   — neon cyan/magenta holographic containment (the pre-#220 look)
-//   GARDEN  — emerald/jade celestial event (green cores, jade trails,
-//             mint impact flashes; harmonizes with the garden's #56a082 body)
-//   DEFAULT — molten orange/red re-entry (VOLCANO + every unstyled theme)
-// Colors are numbers for THREE.Color.set(); flash/spark/sheet are hex strings
-// (sparkBurst / flash tint take strings). Field semantics:
-//   rockEmissive/rockEmissiveI/rock — giant rock ball material
-//   holoA/holoB                     — holo shell lerp pair (equal ⇒ solid)
-//   shell                           — outer projection shell
-//   rings[4]/ringInnerMul           — scan-ring colors + inner-ring dim
-//   trailCore/trailA/trailB         — falling-rock trail (seg0 core, seg1/2)
-//   trailParity                     — swap A/B per meteor index (neon/jade shimmer)
-//   trailBase/trailStep             — per-segment fade profile
-//   bowA/bowB/bowLerp/bowMul      — re-entry bow glow (lerped toward white)
-//   wakeA/wakeB/wakeMul             — trailing re-entry wake
-//   sparkA/sparkB                   — landing spark colors (hex strings)
-//   flash                           — screen flash tint (hex string)
-//   sheet                           — cloud sheet color (hex string)
-//   loom*                           — renderer meteorLoom sky lighting
 const METEOR_STYLES = Object.freeze({
   CYBER: Object.freeze({
     id: "cyber-neon",
@@ -641,9 +479,6 @@ const SPEED_MS = { SLOW: 155, NORMAL: 95, TURBO: 52 };
 const FOOD_COUNT = { SINGLE: 1, FEAST: 6, FRENZY: 12 };
 const COLS = 22, ROWS = 16;
 // Endless-mode length cap (worm#99): in endless play (any mode) the worm never
-// grows past this many segments — fruit past the cap still scores/bursts/sfx,
-// the tail just pops anyway. LLM drive caps here UNCONDITIONALLY (the
-// overgrowth fix); tunable.
 const ENDLESS_MAX_LENGTH = 40;
 const DIRS = [
   { x: 1, y: 0 },  // 0: RIGHT
@@ -710,9 +545,6 @@ const WORLD_CUES = [
 ];
 
 // Theme weather feature flags & resolution helpers.
-// Themes without `weatherSupport` accept every weather (CYBER and legacy
-// themes stay untouched). Themes with `weatherSupport` gate unsupported
-// weathers cleanly and can ship per-weather lighting/fog overrides.
 function isWeatherSupported(themeId, weatherId) {
   const t = THEME_REGISTRY[themeId];
   if (!t || !Array.isArray(t.weatherSupport)) return true;

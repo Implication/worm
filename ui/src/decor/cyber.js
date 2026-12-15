@@ -9,9 +9,6 @@ export const cityFlicker = [];          // {m, base, sp, ph} billboard materials
 export const cityHazards = [];          // {m, base, sp, ph} amber hazard strobes
 export const cityState = { beaconMat: null };  // pulsing antenna-tip material
 // EERIE dead-ables: static emissive sign/band/glyph materials (no per-frame
-// writer) that the broken-grid pass kills under brokenCity weather and
-// restores to their build-time emissiveIntensity on weather change. Deduped
-// by material — dmat() can share one material across several panels.
 /** @type {{ m: any, base: number, ph: number, grid?: { mode: number, t: number } }[]} */
 export const cityDead = [];
 const cityDeadSeen = new Set();
@@ -22,40 +19,15 @@ function regDead(mesh, ei) {
   cityDead.push({ m, base: ei, ph: 0.7 + cityDead.length * 1.61 });
 }
 // Per-instance color snapshots of every window InstancedMesh, for the EERIE
-// broken-city rig (src/rigs/cyber.js reads it via citylife.js). Base colors
-// are copied at build time so the rig can flicker/drop/surge windows in
-// eerie mode and restore the EXACT baseline when the weather changes away —
-// no persistent visual state. `gen` bumps on every decor rebuild so the rig
-// discards stale mesh references. Visual only.
 /** @type {{ gen: number, meshes: { mesh: any, base: Float32Array, count: number, grid?: { n: number, mode: Uint8Array, t: Float32Array } }[] }} */
 export const cityWindows = { gen: 0, meshes: [] };
 // Instanced city blocks the CYBER hurricane rig can shake when a mini
-// tornado passes close by (Dusk: tornadoes going THROUGH buildings "which
-// doesn't make sense to see"). Filled by build() below; the rig reads it
-// live and springs every shaken block back to its exact base transform when
-// it deactivates, so nothing is ever left mid-wobble. Visual only.
-// kind: 0 = low-rise instanced draw (blockMesh), 1 = far-ring draw (ring2Mesh),
-// 2 = individual db() mesh group (towers + far silhouette blocks; `parts`
-// move together, `base` holds each part's rest position). Facade wear and
-// windows stay static during a shake — sub-decimeter jitter, invisible at
-// skyline distance.
-// c = the block's own base color, reused to tint reaction dust.
 /** @type {{ gen: number, list: any[], meshBlock: any, meshRing2: any }} */
 export const cityBlocks = { gen: 0, list: [], meshBlock: null, meshRing2: null };
 // Town snow cover (SNOW/SNOWSTORM): one instanced mesh of caps over every
-// CYBER rooftop plus thin blankets over the streets, built from the same
-// cityBlocks coordinates + road list. `cover` (0..1) is eased by citylife.js
-// from WEATHER_REGISTRY.snowCover — light dusting in SNOW, heavy white
-// blanket in SNOWSTORM — and the mesh renders at count 0 when cover hits 0,
-// so switching weather away leaves no trace. `gen` bumps per decor rebuild.
 /** @type {{ gen: number, mesh: any, mat: any, caps: { x: number, y: number, z: number, sx: number, sz: number }[], cover: number }} */
 export const citySnow = { gen: 0, mesh: null, mat: null, caps: [], cover: 0 };
 // worm#173 (I1) east worksite: staged CYBER construction art (two offset
-// cores, an incomplete span the crane hoists across the gap). Populated by
-// build() below from ctx.worksStage (1..3; default 3). `components` carries
-// stable IDs + world coords/full sizes/base-vs-center Y; `anchors` carries
-// the hook/pickup/bridge-seat/crown points I3 will animate against. Scenery
-// only — nothing here feeds worm collision/sensor/path/scoring/hazard.
 /** @type {{ built: boolean, stage: number, components: any[], anchors: any, meshes: any[], art: any }} */
 export const cityWorks = { built: false, stage: 3, components: [], anchors: {}, meshes: [], art: null };
 
@@ -109,11 +81,6 @@ export function build(ctx) {
     }
   };
   // ---- Building wear pass: the Flats' run-down language bleeding into the
-  // new districts so no block reads as a perfect box at zoom-out range.
-  // Patched facade panels, exposed roof frames, scaffolds, roof clutter and
-  // stepped tops land deterministically by index. Collected into ONE
-  // instanced draw (bwear); the animated/static emissive bits (hazard tips,
-  // graffiti tags) ride db() like the other landmark accents.
   const bwear = [];  // [x, yBase, z, sx, sy, sz, color]
   const BW = (x, y, z, sx, sy, sz, c) => bwear.push([x, y, z, sx, sy, sz, c]);
   const PATCH_C = ["#1a2340", "#0a1024", "#232c4e", "#7c5a1e", "#155e75"];
@@ -198,10 +165,6 @@ export function build(ctx) {
       base: parts.map((m) => [m.position.x, m.position.y, m.position.z]) });
   }
   // Density pass — mid-ground low-rise clusters fill the ring between
-  // the board and the towers (the empty "white space" Dusk flagged),
-  // and a second, darker skyline ring layers the sky so the city reads
-  // as endless. One instanced draw each; windows join the shared
-  // winMesh above. Entries are [x, z, w, h].
   const lowries = [
     [-15.3, -4.8, 2.0, 2.6], [-16.6, -0.8, 2.2, 3.0], [-14.8, 4.4, 1.8, 2.2],
     [-16.4, 7.6, 2.0, 2.6], [-19.3, -5.8, 1.9, 2.4], [-15.6, -8.6, 1.8, 2.4],
@@ -371,9 +334,6 @@ export function build(ctx) {
   }
 
   // Neon billboards on the faces that look over the board; the first
-  // two flicker (rare cut-outs included) via the city-life loop. The
-  // flickering panels carry unique emissive intensities so their
-  // dmat cache keys never share a material with the tower bands.
   /** @type {[number, number, number, string, number, boolean][]} */
   const signs = [[0, 2.2, 5.4, CY, 1.55, true], [1, 1.6, 3.9, PK, 1.6, true], [2, 3.0, 6.5, IN, 1.3, false], [4, 1.8, 4.2, CY, 1.35, false], [9, 1.4, 3.6, PK, 1.4, false]];
   for (const [ti, yb, ph, c, ei, flick] of signs) {
@@ -414,9 +374,6 @@ export function build(ctx) {
   regDead(db(16.5, 4.06, -14.5, 4.4, 0.1, 0.94, PK, PK, 1.2), 1.2);
 
   // Street level: avenue from the board's back edge to the torii +
-  // cross street, light dashes instanced into one draw call. The
-  // avenue sits right of center (x=5.5) so the torii nears the camera
-  // axis — see the torii comment for why that matters for framing.
   db(5.5, -0.5, -16.1, 2.3, 0.06, 13.8, ROAD);
   db(0, -0.5, -10.9, 43, 0.05, 1.7, ROAD);
   db(0, -0.5, 12.6, 31, 0.05, 1.7, ROAD);       // near-side cross street
@@ -470,10 +427,6 @@ export function build(ctx) {
   decorGroup.add(dashMesh);
 
   // Vending machines and lamps lining the avenue (faces toward x=5.5).
-  // worm#219: the emissive faces + lamp heads register as dead-ables so the
-  // blizzard grid blackout (and the EERIE broken-city pass) kill the street
-  // lighting along with the signs — the whole electrical grid, not just the
-  // towers. dmat() dedup means each shared material is one grid circuit.
   /** @type {[number, number, string][]} */
   const vendMachines = [[3.8, -12.3, CY], [7.2, -14.6, PK], [3.8, -17.2, PK], [7.2, -19.6, CY]];
   for (const [vx, vz, c] of vendMachines) {
@@ -490,10 +443,6 @@ export function build(ctx) {
   }
 
   // ---- Set dressing: the ground reads as a lived-in street, not a
-  // black box. Clutter (crates, dumpsters, AC units, pipes, barricades)
-  // is one instanced draw; wet-asphalt puddle glows another. Hand-
-  // placed along street edges, building bases and the crane's
-  // construction zone — clear of the board, traffic lanes and landmarks.
   const props = [];   // [x, z, sx, sy, sz, color, rotY]
   const P = (x, z, sx, sy, sz, c, rot = 0) => props.push([x, z, sx, sy, sz, c, rot]);
   const CRATE = "#1a2340", GEAR = "#2a3352", BIN = "#16203c";
@@ -554,9 +503,6 @@ export function build(ctx) {
   P(-21.2, -13.6, 0.13, 1.0, 0.13, GEAR);
   P(-21.45, -13.5, 0.13, 0.75, 0.13, GEAR);
   // Density keyed to the night profiles: buildings whose window grids
-  // rolled bright (fracOf >= 0.55 — lowries seed i+50, towers i+200)
-  // get the clutter clusters; the dark ones stay austere. Girder
-  // pylons and garage columns ride this draw too.
   P(-17.9, -5.2, 0.42, 0.38, 0.42, CRATE, 0.3);
   P(-6.4, -13.1, 0.88, 0.52, 0.5, BIN, 0.3);
   P(-3.4, -14.6, 0.4, 0.34, 0.4, GEAR, 0.6);
@@ -620,9 +566,6 @@ export function build(ctx) {
   decorGroup.add(pudMesh);
 
   // Vertical blade signs at key corners — the Shinjuku stack: panels
-  // mounted perpendicular to the wall, readable from the street. One
-  // instanced draw each for panels, glyphs and mount arms. The west
-  // tower's stack is offset along the wall to clear its billboard.
   const bladePanels = [], bladeGlyphs = [], bladeArms = [];
   const BLADE_C = [CY, PK, IN];
   /** @type {[number, number, number, boolean, number, number, number][]} */
@@ -705,17 +648,8 @@ export function build(ctx) {
   db(0, 1.02, -10.75, 1.2, 0.3, 0.08, PK, PK, 1.55);
 
   // Staging for the local review harness (worm#173): 1 = low open steel +
-  // lit work deck, 2 = amber truss hoisted on the crane's hook, 3 = seated
-  // span + glazed lower floors under an unfinished crown. Shipping default 3
-  // keeps the normal unsynced view coherent. See the worksite block below.
   const worksStage = Math.min(3, Math.max(1, Math.round(ctx.worksStage ?? 3)));
   // Construction crane on the east side — the city is always being
-  // built. West placement projected above the frame top in every
-  // camera state (dead draws); at this distance only geometry within
-  // ~30 units keeps its top inside the frame. Jib leans over the
-  // right avenue, hook and all. The hook stays down only while lifting
-  // (stage 2); once the span is seated (stage 3) it retracts up toward the
-  // jib so "bridge seated, crane clear" reads unambiguously.
   db(19.5, -0.5, -0.5, 0.28, 8, 0.28, "#1a2340");
   db(17.65, 7.5, -0.5, 3.7, 0.22, 0.26, "#1a2340");       // jib (-x)
   db(20.45, 7.3, -0.5, 1.7, 0.3, 0.3, "#1a2340");         // counter-jib (+x)
@@ -730,20 +664,6 @@ export function build(ctx) {
   cityWorks.meshes.push(hookCableMesh, hookLightMesh);
 
   // ---- worm#173 (I1) east worksite ----------------------------------------
-  // An unfinished pair of offset cores rising around a strip of open sky,
-  // with the lit truss the crane hoists across the gap. Scenery only — NO
-  // worm interaction in either direction (no collision, sensor, path,
-  // scoring, hazard, terrain or progress input). The crane above is the ONLY
-  // crane: this reuses its hook (16.6, 5.72, -0.5) as the lift anchor and
-  // never draws a second mast/jib. Staged for the local review harness via
-  // ctx.worksStage — 1 = low open steel + lit work deck, 2 = amber truss
-  // hoisted across the gap, 3 = seated span + glazed lower floors under an
-  // unfinished crown — with a shipping default of 3 so the normal unsynced
-  // view stays coherent. cityWorks records stable component IDs plus the
-  // hook/pickup/bridge-seat/crown anchors (world coords, full sizes,
-  // base-vs-center Y) so I3 can animate the hoist without re-measuring
-  // meshes. Palette per the issue: deep indigo steel, patchy warm occupancy,
-  // restrained cyan edges — never an emissive slab.
   const WSTEEL = "#1a2340", WSTEEL2 = "#232c4e", WGLASS = "#101d42";
   const WARM = "#f59e0b", WARM2 = "#fbbf24";
   // Offset cores: A (west/south) and B (east/north) differ in z, footprint
@@ -763,9 +683,6 @@ export function build(ctx) {
   const PICKUP = { x: 18.8, z: 1.4 };         // truss staging yard (span <2)
   const midX = (coreA.x + coreB.x) / 2, midZ = (coreA.z + coreB.z) / 2;
   // Span runs east-west (axis-aligned). The cores are offset only ~0.3 in z,
-  // so the girder ends overlap both core footprints and read as seated without
-  // a per-mesh yaw — which also keeps the theme-isolation harness (whose stub
-  // db() has no .rotation) valid.
   const spanLen = Math.hypot(coreB.x - coreA.x, coreB.z - coreA.z) + 0.2;
 
   const wSteel = [];  // batched indigo steel {x,yBase,z,sx,sy,sz,c}
@@ -803,9 +720,6 @@ export function build(ctx) {
   }
 
   // Glazed lower floors + unfinished crown (stage 3). The glazed volume is a
-  // dark indigo mass inset inside the steel frame; warm occupancy rides one
-  // instanced draw and stays patchy (~30% of cells) so it never reads as an
-  // emissive slab. The crown above stays open steel.
   if (worksStage === 3) {
     for (let ci = 0; ci < 2; ci++) {
       const core = ci === 0 ? coreA : coreB;
@@ -845,9 +759,6 @@ export function build(ctx) {
   }
 
   // The span: girder + deck + amber light strip + restrained cyan deck-edge
-  // lighting, rotated to run core A -> core B. Hoisted (stage 2) it hangs from
-  // the hook above the cores on a lift cable; seated (stage 3) it lands at
-  // SEAT_Y, lands on both cores and the crane is clear (no cable).
   if (worksStage >= 2) {
     const trussY = worksStage === 2 ? suspCenter : seatCenter;
     const girderMesh = db(midX, trussY - GIRDER_H / 2, midZ, spanLen, GIRDER_H, 0.5, WSTEEL);
@@ -920,9 +831,6 @@ export function build(ctx) {
   };
   cityWorks.built = true;
   // worm#179 (I3): geometry contract for the animated worksite sequence —
-  // the SAME numbers the static art above is built from, exported once so
-  // rigs/cyber-works.js + works-sequence.js never re-measure meshes. Pure
-  // data, frozen at build time.
   cityWorks.art = Object.freeze({
     hookRest: Object.freeze({ x: 16.6, y: 6.82, z: -0.5 }),
     yard: Object.freeze({ x: PICKUP.x, y: GIRDER_H / 2, z: PICKUP.z }),
@@ -941,10 +849,6 @@ export function build(ctx) {
   });
 
   // ---- City ground: the district finally sits on a surface. Plate
-  // jitter over the horizon plane (r <= 30) reads as worn asphalt
-  // panels; lot aprons + stall paint finish two lots. One instanced
-  // draw. Plate tops stay 0.005 under the street/tile undersides so
-  // nothing z-fights.
   const gdet = [];   // [x, yBase, z, sx, sy, sz, color]
   const G = (x, y, z, sx, sy, sz, c) => gdet.push([x, y, z, sx, sy, sz, c]);
   const PLATE_C = ["#0c142e", "#0e1734", "#0b1228", "#0d1530", "#101a3a"];
@@ -1048,9 +952,6 @@ export function build(ctx) {
   db(-18.92, 3.14, 0, 0.06, 0.07, 42, PK, PK, 1.4);
 
   // Two-level open-deck garage, NE district — due-east placement
-  // projected off-frame right in every camera state; here it fills
-  // the flat far band at 6/9. Cars ride the parked draw; columns the
-  // props draw.
   db(16.5, 1.5, -19.5, 5, 0.18, 3.5, DARK);
   db(16.5, 3.1, -19.5, 5, 0.16, 3.5, DARKER);
   db(16.5, 3.26, -17.79, 5, 0.08, 0.07, PK, PK, 1.6);
@@ -1070,12 +971,6 @@ export function build(ctx) {
   db(12.95, 1.2, -13.5, 0.1, 2.6, 0.4, PK, PK, 1.7);
 
   // Landmark: neon torii capping the avenue — Tokyo, in our palette.
-  // Corner-sweep projection probe: the follow-cam target wanders over
-  // x±6/z±4.5, and far-district geometry rises off the frame's top
-  // edge when the camera pans right (+x) — an off-axis perspective
-  // effect. Standing the gate near the camera axis (x=5.5, not 0) and
-  // capping its top at ~2.2 keeps every corner state clip-free; the
-  // centered 3.1-tall gate could not (ceiling drops to ~1.5 at x=0).
   const tz = -21.5;
   db(4.25, -0.5, tz, 0.44, 2.15, 0.44, PK, PK, 0.5);
   db(6.75, -0.5, tz, 0.44, 2.15, 0.44, PK, PK, 0.5);
@@ -1092,11 +987,6 @@ export function build(ctx) {
   }
 
   // Near-side kiosk row filling the bottom-left approach. Placed a
-  // bit right of the board edge so the camera's rightward pan states
-  // (target x=+6) do not sweep it off the left frame edge. Rooftop
-  // light beams and the holo-ring were cut: the default camera looks
-  // down, so sky-high geometry projects off-frame — dead draws. The
-  // row sits just north of the near-side cross street (shops facing it).
   /** @type {[number, number, string][]} */
   const kiosks = [[-10.6, 9.6, CY], [-11.4, 10.7, PK], [-9.8, 11.1, CY]];
   for (const [kx, kz, c] of kiosks) {
@@ -1107,10 +997,6 @@ export function build(ctx) {
   db(-10.8, 1.1, 10.1, 0.22, 0.12, 0.22, CY, CY, 2.0);
 
   // ---- The Flats: the broken side of the city (south of the board). ----
-  // Same neon vocabulary as the north district, run down: patched streets,
-  // skeletal frames, collapsed wings, hazard strobes where the power
-  // half-works. Two new streets + a spur complete the grid so the district
-  // reads as connected instead of cut off.
   db(-6.0, -0.5, 17.2, 1.7, 0.05, 10.8, ROAD);   // S1 runs z from the cross street
   db(-3.0, -0.5, 18.5, 22, 0.05, 1.7, ROAD);     // S2 runs x
   db(2.5, -0.5, 15.1, 1.4, 0.05, 5.1, ROAD);     // S3 spur: cross street -> S2
@@ -1338,12 +1224,6 @@ export function build(ctx) {
   GR(18.9, 1.5, -4.2, 0.44, 0.38, 0.44, TANK);
   GR(18.9, 1.5, 2.8, 0.26, 0.2, 0.26, ACU);
   // ---- Rooftop hobbies: the activity up there should read as something
-  // people DO. Each vignette is small — a welder on the R2 mast deck, a
-  // painter freshening the R6 wall beside the scorch, a busker with floating
-  // notes, a stargazer, a grill cook, a chess pair, a laundry line between
-  // the R5 posts and a drone handler. Static gear rides the instanced GR
-  // draw; only the animated bits (weld spark, grill embers, drone blink)
-  // join cityFlicker, each with a unique intensity so phases never sync. ----
   {
     // Welder repairing the R2 mast deck — spark flickers at the mast head.
     GR(-13.35, 3.82, 16.5, 0.11, 0.24, 0.11, "#f97316");

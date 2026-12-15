@@ -36,11 +36,11 @@
 - **Residents & Ecosystem default OFF (`#198`):** Prefs `worm-residents` / `worm-ecosystem`; only stored `"1"` enables.
 - **Dream sweeps rare by contract (`#200`):** First sweep 2–5 min in, 10–12 min apart, 30 s duration, 8% score nudge per 250-pt band (120 s floor); persisted toggle is source of truth; mood blend capped at `0.55`.
 - **Art & review bar:** CYBER, GARDEN, and VOLCANO set the art standard. CYBER steady-state lights are CYAN + MAGENTA (amber is transient power-on only). "Nothing the camera can see is margin." Green CI is not artistic approval — Dusk's judgment stands. SwiftShader timings are software-raster evidence only, never GPU truth.
-- **Product & previews:** Product is `/` (`ui/index.html` + `ui/src/`, served by Spin/WASI; `/rust` is reference only). PR previews share `https://worm-preview.alligator-darter.ts.net/pr/<N>/` — use relative assets, `apiPath()`, `storageKey()`, and check `/` for readiness.
+- **Product & previews:** Product is `/` (`ui/index.html` + `ui/src/`, served by Spin/WASI). PR previews share `https://worm-preview.alligator-darter.ts.net/pr/<N>/` — use relative assets, `apiPath()`, `storageKey()`, and check `/` for readiness.
 - **Read-only debug probes:** `__voxelDebug().{cameraOwner,cameraPose,shake,signature,landmark,works,npcPool}`, `__xmasFolkDebug()`, `__wormScrapes()`, `__residentsToggle()`, `__ecoState()`, `__arcologyStage`, `__forceWorldFront`, `__forceLandmarkEvent`, `__phaseThroughToggle`.
 
 ## Verify & hand off
 
 - New worktree: `npm --prefix ui ci`, then follow the build/test order in [AGENTS.md](AGENTS.md). Spin embeds `ui/dist/bundle.js` at compile time — rebuild before `spin up` and inspect the served client.
-- Harness lanes (`npm --prefix ui run <script>`): `smoke:visual` (`#128`), `perf:baseline` (`#129`), `evidence:preview` (`#130`), `ambient:e2e` (`#123`), `arcology:screening` (`#267`), `world:e2e` (`#180`), `fronts:e2e` (`#217`).
+- Harness lanes (`npm --prefix ui run <script>`): `smoke:visual` (`#128`), `perf:baseline` (`#129`), `evidence:preview` (`#130`), `ambient:e2e` (`#123`), `world:e2e` (`#180`), `fronts:e2e` (`#217`).
 - **Before leaving:** Update only the affected bullet above (do not append history logs). Attach screenshots and measured metrics directly on the PR. Dusk reviews and merges; never call an open PR shipped.

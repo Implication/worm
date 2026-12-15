@@ -1,30 +1,4 @@
 // Dream-event scheduler (issue #67, retuned by issue #200). Pure state machine
-// — no DOM, no clock reads of its own: callers feed it `nowMs` (the game
-// ticks it from performance.now() inside stepGame, headless probes can feed
-// synthetic time).
-//
-// Cadence (issue #200): sweeps are RARE and intentional, not a loop.
-//   DETERMINISTIC — a seeded timeline: first sweep at 120-300 s after
-//     scheduler creation, then one every 600-720 s (10-12 min), event pick
-//     drawn from a seeded RNG. Same seed + same tick timeline ⇒ byte-identical
-//     event history, so a world's dream schedule is reproducible from its seed.
-//   REACTIVE — notifyScore() nudges the next sweep 8% per new 250-point score
-//     band, hard-floored at 120 s out: score can anticipate a sweep but can
-//     never make it constant (the pre-#200 20%-per-band / 15 s-floor lane
-//     converged to back-to-back sweeps under active play). force() fires a
-//     named event immediately (probes/demos); it is refused while one is
-//     active. A world that was away (no ticks for 5+ min) keeps its promise:
-//     an overdue sweep fires at once on resume; a still-future one KEEPS its
-//     seeded time — resuming never pulls a sweep forward (rarity is the
-//     contract, #200).
-//
-// Lifecycle ("fires and resolves cleanly"): idle → fired(def) → holds for the
-// event's durationMs (~30 s) → resolved(def) → idle. The scheduler owns only
-// the timeline; game.js owns applying/reverting the morph against a captured
-// baseline, and the node tests assert the resolve lands back on it. The
-// game.js side gates every activation on the persisted dreamsEnabled flag
-// (#200 no-leak contract), so the scheduler can never activate a sweep the
-// toggle has turned off.
 
 import { DREAM_REGISTRY } from "./data.js";
 

@@ -1,38 +1,4 @@
 // Sandbox landmark-site origin + geometry contract (worm#182 / epic-I leaf 5).
-//
-// "Find the same tower again after a Sandbox roam." The CYBER worksite that
-// Arena shows at a fixed board origin must ALSO exist in the streamed Sandbox
-// world at ONE reproducible world-space anchor per (theme, seed) — so a roam
-// away evicts it and a return finds the SAME tower, at the SAME cells, already
-// at its current confirmed revision (no installation replay).
-//
-// This module is PURE (no THREE, no DOM): it owns
-//   1. SITE_ART  — the worksite geometry contract, a byte-for-byte mirror of
-//      the frozen `cityWorks.art` (decor/cyber.js). Sandbox never builds the
-//      Arena decor, so `cityWorks.art` is null there; the site rig carries this
-//      mirrored copy instead. Parity is locked by ui/test/landmark-site.test.mjs
-//      (it re-derives every field from decor/cyber.js's own constants).
-//   2. SITE_CRANE — the construction crane (mast/jib/counter-jib/counterweight/
-//      cab). In Arena the crane is STATIC art that is deliberately NOT in
-//      `cityWorks.meshes` (it stays visible while the I3 sequence animates the
-//      span); Sandbox never builds it, so the site rig owns this copy. Y is the
-//      mesh CENTRE (the rig's addMesh convention); the Arena `db()` calls use a
-//      base-Y, so centre = base + sy/2 (documented per part below).
-//   3. findLandmarkSite() — the deterministic anchor scan. ONE origin per
-//      (theme, seed): a bounded, radius-major lattice outside the downtown core
-//      box. A candidate is REJECTED (hard) when its ground is not flat across
-//      the solid footprint (a floating base) or when any solid-footprint cell is
-//      solid terrain under EITHER district preset (the site would interpenetrate
-//      a block or a rendered tower). Checking both presets keeps the origin from
-//      depending on the obstacles dial. Candidates ringed by an avenue (the
-//      "single skyline gap behind the avenue" framing) are preferred; a clean
-//      fallback keeps the scan satisfiable on any seed. Seeded hashed start
-//      angle — never a system RNG, so the anchor is reproducible.
-//
-// Scenery contract: the anchor is a RENDERER-ONLY choice. Nothing here reads or
-// feeds gameplay — no collision, sensor, path, scoring, hazard, terrain or
-// progress input. The world owns progress; this only says WHERE the scenery
-// sits.
 import { sandboxSkin } from "./data.js";
 import { resolveArchitecture, structureAt as specStructureAt } from "./architecture.js";
 import { DIST, cellAt, districtOf, groundYAt } from "./sandbox.js";
@@ -96,11 +62,6 @@ export const SITE_CRANE = Object.freeze([
 ]);
 
 // ---- Placement footprint (derived from the art extents above) --------------
-// Full art ground extent, art-local: x in [13.55, 21.35] (cores + mast + staged
-// span + counterweight), z in [-1.25, 1.65] (cores + yard/staged span). The
-// centroid is that box's centre; the footprint half-extents round it up so a
-// whole number of cells covers every mesh. The parity test re-derives these
-// bounds and asserts the footprint contains them all.
 /** Art-local point that maps onto the world anchor (the site's ground centre). */
 export const SITE_CENTROID = Object.freeze({ x: 17.45, z: 0.2 });
 /** Ground footprint half-extents in cells (9x5 box) + the skyline margin ring. */
@@ -234,11 +195,6 @@ export function findLandmarkSite(opts) {
   const { min: rMin, max: rMax } = SITE_RADIUS;
 
   // Chebyshev ring enumeration. A candidate at Chebyshev radius R sits on the
-  // square perimeter max(|x|,|y|) = R (8R cells); walking R from rMin outward
-  // guarantees the band is a true Chebyshev distance (a Euclidean lattice would
-  // put diagonal anchors at Chebyshev R/√2 — inside the downtown core box).
-  // Each ring is walked from a hashed offset so different seeds land on
-  // different cells; the order is fully deterministic for a given seed.
   function ringCell(R, t, offset) {
     const u = (((t + offset) % (8 * R)) + 8 * R) % (8 * R);
     if (u < 2 * R) return [-R + u, R];             // top edge

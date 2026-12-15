@@ -27,14 +27,6 @@ import { createSpectator, mountSpectatorUI } from './spectator.js';
 import { mountAmbientHud } from './ambient-hud.js';
 
 // Server World bridge (worm#111 + worm#175): one sync driver for the page
-// lifetime. Polls /api/world/:theme while the sandbox is on and hydrates the
-// Living World (ledger + feed); supported themes (worm#175: CYBER/GARDEN/
-// VOLCANO) additionally poll the read-only landmark lane in Arena. Fail-open
-// — no server leaves client-only evolution untouched. Started in boot();
-// probes: window.__serverWorld/__serverWorldSync + __voxelDebug().landmark.
-// worm#175: the timeline scrubber (set by mountTimelineUI) — its `reviewing`
-// flag gates live landmark reads (historical replay never fabricates a past
-// project state).
 let scrubberRef = null;
 const serverWorldSync = createServerWorldSync({
   game,
@@ -45,11 +37,6 @@ const serverWorldSync = createServerWorldSync({
   },
 });
 // worm#175: read-only landmark view surface. Rigs consume it through the
-// renderer ctx's `game` (frozen confirmed pose + per-frame eased install
-// state); the debug probes through __voxelDebug().landmark. SCENERY ONLY —
-// nothing here feeds worm sensors, collision, path, scoring, hazard, terrain
-// or progress in either direction; the world owns progress, the renderer
-// only shows it. No DOM controls: the lane is passive by contract.
 game.landmarkView = {
   pose: () => serverWorldSync.state.landmark,
   install: () => serverWorldSync.landmarkInstall(),
@@ -163,12 +150,6 @@ function initCollapsibles() {
 }
 
 // Side-panel sections: same w-min-btn toggle + persistence as panels, but the
-// header row stays and only the body shrinks. Opt in with the attribute on a
-// <section> + a button with id collapse-sec-<name> and a body with id
-// sec-<name>-body.
-// worm#123: ambient-HUD snapshot/restore seam — published by initDockTabs so
-// the Observe-only idle hide can save the ACTUAL dock/tab state on entry and
-// restore it on exit (the ambient cycle never clobbers the viewer's layout).
 let dockTabsApi = null;
 function initDockTabs() {
   const dock = document.getElementById("side-dock");
@@ -319,12 +300,6 @@ function applyWorld(patch, showFeedback = true) {
     }
   }
   // Themes may carry their own primary weather (e.g. GARDEN -> RAIN, ARCTIC -> SNOW)
-  // unless the user explicitly picked a weather supported by that theme.
-  // worm#217: a live World Director front owns the weather across a theme
-  // hop — it is kept/restored when the target theme supports it, and only
-  // temporarily rendered as the theme's supported fallback when it doesn't
-  // (the front itself survives, so returning to a supporting theme brings
-  // it back). resolveThemeHopWeather encodes the full precedence.
   if (patch.theme && !patch.weather) {
     const activeFront = game.director ? game.director.snapshot().activeFront : null;
     const resolved = resolveThemeHopWeather(patch.theme, game.env.weather, activeFront, weatherTouched);
@@ -332,21 +307,9 @@ function applyWorld(patch, showFeedback = true) {
   }
   game.env = { ...game.env, ...patch };
   // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps
-  // the infinite world and simply reskins it. rebuildSandWindow /
-  // applyPhaseSkinIfNeeded pick up the new theme's SANDBOX_SKINS on the next
-  // frame, so no arena restore is needed here anymore (the old CYBER-only
-  // phase-1 gate used to force setSandbox(false) on theme change).
-  // Per-world architecture (worm#83): a theme change re-resolves the
-  // generator's spec (theme default + per-world override); the renderer
-  // rebuilds the streamed window when the spec object identity changes.
   if (patch.theme && prevTheme !== game.env.theme) {
     refreshArch();
     // worm#175: one-shot re-sync on EVERY theme hop (not just sandbox): the
-    // driver's sync prologue observes the new world key synchronously —
-    // clearing the previous world's landmark pose immediately (no phantom
-    // up to the next 60s poll) — and fetches only when the lane applies
-    // (sandbox, supported arena theme, forced journal); it never adds an
-    // interval of its own.
     serverWorldSync.syncNow();
     // worm#120: drop a live feed focus synchronously on the hop; the
     // renderer's render() check stays as a same-frame fallback.
@@ -425,10 +388,6 @@ document.getElementById("btn-mode").addEventListener("click", () => {
 });
 
 // Endless mode (worm#99): deathless play in ALL modes — lethal moves degrade
-// (phase own coil / slide / hold) instead of killing, growth is capped at
-// ENDLESS_MAX_LENGTH, and LLM drive caps unconditionally. Toggling mid-run
-// starts a fresh run: `endless` is part of simConfigKey (worm#68
-// replay-exactness), so stepGame's key guard resets the world on the next tick.
 function syncEndlessBtn() {
   const b = /** @type {HTMLButtonElement} */ (document.getElementById("btn-endless"));
   b.textContent = game.endless ? "Endless: On" : "Endless: Off";
@@ -543,10 +502,6 @@ function syncFreeCamBtn() {
   b.className = on ? "w-btn w-btn-primary" : "w-btn";
 }
 // worm#122: Free Cam entering ends an active Observe session outside the
-// button path — reconcile the spectator controller immediately so the next
-// Observe click is never consumed by a stale flag (setObserve's want===active
-// guard would swallow it and the toast would lie). The 400 ms poll inside
-// mountSpectatorUI stays as the backstop for every other external change.
 function reconcileSpectator() {
   if (spectatorCtl && voxel3D) {
     spectatorCtl.setActive(!!voxel3D.observe);
@@ -637,13 +592,6 @@ document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
 syncChronicleBtn();
 
 // ---- Sandbox mode: infinite chunked world (per-theme SANDBOX_SKINS skins).
-// Default OFF — the arena stays the default. The event bus remains the
-// integration point: toggling emits a {source:"sandbox"} event; the world
-// modules (sandbox.js / game.js) never import the bus or cluster logic.
-// Issue #63 unlocked every theme: the infinite world ships for ALL themes
-// with each one's own skin + default biome rules (the old CYBER-only
-// phase-1 gate is gone). The toggle is never disabled.
-// sandboxAllowed() stays as the __sandboxState contract — always true now.
 function sandboxAllowed() { return true; }
 // Phase-through: sandbox movement never blocks on terrain — solid cells are
 // phased (renderer glitch-hologram effect). Probes verify phase state via
@@ -668,10 +616,6 @@ function updateSandboxStats() {
   el.textContent = `seed ${d.seed} · arch ${d.arch || "DEFAULT"} · towers ${st.towers} · landmarks ${st.landmarks} · head ${d.head ? d.head.x + "," + d.head.y : "?"} · chunks ${ch.loaded} (+${ch.generated}/-${ch.evicted}) · blocks ${d.blocks} · props ${d.props}`;
 }
 // World Chronicle panel → Living World Feed (worm#66 → worm#109): milestone
-// counts + the scrollable World History Feed. Entry mapping lives in
-// world-feed.js (pure); the DOM rebuilds only when the chronicle rev bumps,
-// and spatial entries focus the camera on click. GitOps entries render as
-// read-only rows (never map geometry, never camera-focusable).
 let feedRenderedRev = -1;
 /** @type {Record<string, any>[]} */
 let feedEntries = [];
@@ -879,11 +823,6 @@ function applySandbox(on, seed) {
   showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
   if (window.__fireEvent) window.__fireEvent({ source: "sandbox", severity: "info", payload: { mode: res.on ? "on" : "off", seed: res.seed } });
   // Server World bridge (worm#111 + worm#175): hydrate the Living World from
-  // the headless server world the moment the sandbox turns on (fail-open).
-  // One-shot on EVERY sandbox/seed change: the driver observes the new world
-  // key synchronously (clearing the old world's landmark pose at once) and
-  // fetches only when the lane applies — supported arena themes keep their
-  // read-only landmark lane warm across the mode switch.
   serverWorldSync.syncNow();
   return res;
 }
@@ -1121,9 +1060,6 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // worm#122: Escape deliberately exits Observe (the viewer asked to stop
-  // watching). It routes through the controller's own toggle so the exit is
-  // reported like any other exit (toast, button state). Free Cam keeps its
-  // own toggle ("c") — Escape never touches it.
   if (e.key === "Escape" && spectatorCtl && spectatorCtl.active) {
     spectatorCtl.toggle();
     return;
@@ -1245,12 +1181,6 @@ window.__voxelDebug = () => ({
 });
 
 // worm#129 (B2): dev-only perf probes for the headless perf baseline harness
-// (scripts/perf-baseline.mjs). Both are inert observation seams — ordinary
-// views never call them, so there is no always-on profiling overhead; the
-// only cost is whatever the harness's own in-page sampler pays while it runs.
-// __perfStats is a flat renderer.info snapshot (property reads only; null
-// until the 3D renderer exists). __sceneCensus is a one-shot scene traverse
-// for the theme-switch leak bands (same-theme revisit object counts).
 window.__perfStats = () => {
   const r = voxel3D && voxel3D.renderer;
   if (!r) return null;
@@ -1282,14 +1212,6 @@ window.__sceneCensus = () => {
   return c;
 };
 // The fixed-step perf lanes pin the sim to the seeded core; the dream
-// scheduler (#67) is seeded but wall-clock driven — for seed 1337 its first
-// sweep lands ~106.7 s after page load, right at the edge of a fixed-step
-// trial's wall window — so whether it fires depends on machine load, and
-// applyDream then mutates sim state at a load-dependent tick. Quiesce it in
-// the fixed-step lanes so the roam determinism contract asserts what the lane
-// actually pins; the real-rAF lane keeps the live scheduler (its whole point
-// is wall-clock-paced variance). game.js null-guards the scheduler
-// everywhere it is read, so dropping it here is the supported off switch.
 window.__perfQuiesceDreams = () => {
   // #200: land any active sweep FIRST — nulling the scheduler underneath an
   // in-flight morph would orphan it (weather/mood/audio with no resolver).
@@ -1300,11 +1222,6 @@ window.__perfQuiesceDreams = () => {
 };
 
 // Synchronous frame pump for headless probes: rAF never fires under
-// --dump-dom virtual time, so drivers call this to advance the renderer
-// deterministically between assertions (render only — no game stepping).
-// worm#128: the optional t0Base pins the render clock (absolute ms base) so
-// visual-capture harnesses get time-deterministic animation phase; omitting
-// it keeps the wall-clock behaviour every existing probe relies on.
 window.__voxelStep = (n = 1, dt = 1 / 60, t0Base = null) => {
   const t0 = t0Base == null ? performance.now() : t0Base;
   for (let i = 0; i < n; i++) {
@@ -1317,21 +1234,11 @@ window.__voxelStep = (n = 1, dt = 1 / 60, t0Base = null) => {
 window.__stepWeather = (n = 1, dt = 1 / 60) => { window.__voxelStep(n, dt); };
 
 // Stuck-guard hooks (worm#45): headless wedge repro + training-corpus export.
-// __stuckState() reports live detector state (ticksSinceFruit, window
-// displacement, escaping/cooldown); __stuckCorpus() returns JSONL — one stuck
-// episode per line (schema + training-pair conversion: train/stuck-corpus.md).
 window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
 window.__stuckCorpus = () => corpusJSONL();
 window.__stuckCorpusClear = () => { clearCorpus(); };
 
 // World Scribe hooks (worm#66): chronicle observability + deterministic world
-// probes. __chronicle() = stats + recent lore lines; __chronicleClear() drops
-// local play events (GitOps seed stays); __chronicleWorld() reports base vs
-// mutated reads for a cell — the acceptance-criterion probe (same seed +
-// same chronicle ⇒ same world); __chronicleAdd() injects a milestone event
-// for headless drivers (same class as the __fireEvent debug hook).
-// worm#106: world reads are ledger-aware — __chronicleWorld() also reports the
-// World Mutation Ledger slot state at the cell.
 window.__chronicle = () => {
   const s = game.chron.stats();
   return {
@@ -1369,10 +1276,6 @@ window.__worldFeed = () => {
 };
 
 // World Mutation Ledger hooks (worm#106): slot-based world evolution replacing
-// the retired destructive voxel overlays. __ledger() = stats + recent
-// mutations; __ledgerClear() drops the whole ledger (fresh world state);
-// __ledgerAdd() appends a typed mutation for headless drivers. World state is
-// a pure function of (seed, themeSpec, ledger) — same inputs ⇒ same world.
 window.__ledger = () => {
   const s = game.ledger.stats();
   return {
@@ -1389,9 +1292,6 @@ window.__ledgerAdd = (kind, sx, sy, data) => {
 };
 
 // Ecosystem & dream hooks (worm#67): headless verification + demo lane.
-// __ecosystem(): sandbox NPC population + per-species telemetry (the #9 A/B
-// bridge data plane — brainVariant tags ride along). __dreamState(): the
-// seeded timeline + active sweep. __dreamForce(id): fire a named sweep now.
 window.__ecosystem = () => (game.eco ? {
   resident: game.species,
   playerMeals: game.speciesEaten,
@@ -1411,12 +1311,6 @@ window.__dreamsToggle = (on) => { const r = setDreamsEnabled(on); syncEcoControl
 window.__dreamsReset = () => { const r = resetDreams(); syncEcoControls(); return r; };
 
 // World Director hooks (worm#108): inspect + drive the autonomous evolution
-// clock. __director(): schedule state + district report + active front (the
-// determinism/debug seam). __directorForce(lane): queue one proposal and step
-// once so headless drivers see the result synchronously (named lane, or omit
-// for a weighted draw). __directorToggle(): session on/off. __directorSpeed(m):
-// fast-forward multiplier on the tick clock. __directorReset(): fresh clock
-// (an active front restores its baseline through the match guard).
 window.__director = () => (game.director
   ? { enabled: game.directorEnabled, speed: game.directorSpeed, ...game.director.snapshot() }
   : null);
@@ -1518,27 +1412,11 @@ window.__ecoState = () => ({
 window.__residents = () => residentSummary(game.residents);
 
 // Event-motivated camera follow (worm#125, A6): inject a live story event
-// through the SAME push seam the sim uses (headless acceptance: duplicate
-// events, bursts, a disappearing resident, an off-window storm), read the
-// bounded queue + episode state, and clear on demand. All null-safe outside
-// 3D mode / before renderer init.
 window.__storyOffer = (evt) => (voxel3D && voxel3D.storyEvent ? voxel3D.storyEvent(evt) : false);
 window.__storyDebug = () => (voxel3D && voxel3D.storyDebug ? voxel3D.storyDebug() : null);
 window.__storyClear = (reason) => (voxel3D && voxel3D.storyClear ? voxel3D.storyClear(reason) : false);
 
 // ---- Timeline Scrubber + Observe spectator (worm#68 / worm#122) -----------
-// The scrubber rewinds this run's replay log — a deterministic re-simulation
-// from the seed + recorded headings, so every Tick N reproduces exactly. The
-// spectator hops between evolving worlds (CYBER / GARDEN / VOLCANO /
-// HALLOWEEN) WITHOUT pausing the living simulation: a hop swaps
-// theme/chrome only (presentation), so the run and its replay log keep stepping
-// uninterrupted. Since worm#122 the spectator's camera mode is Observe: one
-// entry/exit in this control group runs the seeded cinematic shot sequence
-// (wide hold → lateral arc → follow) through the renderer's camera-ownership
-// machine; user drag/wheel/touch take over immediately, and Free Cam remains
-// a separate manual control. This is worm#68's per-run replay + hop UI; World
-// Scribe's persistent chronicle panel (updateChroniclePanel) is a separate
-// system.
 let scrubberUI = null;
 let spectatorUI = null;
 // worm#122: set by mountTimelineUI; the Escape handler exits Observe through
@@ -1563,10 +1441,6 @@ function mountTimelineUI() {
     // determinism is untouched — the spectator never interrupts the sim.
     onHop: (theme) => { applyWorld({ theme }); if (spectatorUI) spectatorUI.refresh(); },
     // worm#122: the spectator's camera mode is Observe — one entry/exit in
-    // this control group runs the seeded cinematic shot sequence through the
-    // renderer's camera-ownership machine. Free Cam stays a separate manual
-    // control (btn-freecam / "c"); entering Observe clears it, and the AI/pilot
-    // state is never touched — observing is not a control mode.
     onToggle: (active) => {
       sfx.play("ui");
       if (active && !(rendererMode === "3d" && voxel3D)) {
@@ -1582,9 +1456,6 @@ function mountTimelineUI() {
       const after = voxel3D ? voxel3D.observe : false;
       syncFreeCamBtn(); // Observe entry clears Free Cam — keep both buttons honest
       // The Escape path reaches onToggle without the button's own click
-      // refresh — repaint the Observe button now so every toggle path reports
-      // state immediately (the 400 ms poll stays as the reconciliation
-      // backstop for external changes).
       if (spectatorUI) spectatorUI.refresh();
       // worm#123: the ambient HUD follows the same authoritative state —
       // entering arms the idle hide + wake listeners, leaving restores the
@@ -1609,14 +1480,6 @@ function mountTimelineUI() {
     observeSupported: () => rendererMode === "3d" && !!voxel3D,
   });
   // worm#123: ambient HUD — Observe-only idle chrome hide + touch wake.
-  // Driven by the same ownership transitions as the spectator flag (the
-  // onToggle hook above + reconcileSpectator), and reconciled against the
-  // renderer's authoritative Observe state from its own single armed poll —
-  // external exits end the session the same way the button does. The
-  // dock/tab snapshot (captured each time the chrome hides, restored on
-  // exit) makes the ambient cycle state-neutral: whatever tab is selected
-  // and whatever dock visibility the viewer left, that is exactly what comes
-  // back on exit.
   ambientHud = mountAmbientHud({
     readObserve: () => !!(rendererMode === "3d" && voxel3D && voxel3D.observe),
     captureChrome: () => dockTabsApi
@@ -1672,26 +1535,11 @@ window.onload = async () => {
   window.__llmState = llmState;
   window.__wormHead = () => ({ ...game.worm[0] });
   // worm#156 (A7 soak): expose the worm#64 benchmark seam so a headless
-  // driver can install/remove a full-replacement pilot policy (e.g. an
-  // always-straight policy that drives a deterministic arena death/reset
-  // cycle). Null by default — product behavior is unchanged when unused.
   window.__pilotOverride = (policy) => {
     game.pilotOverride = policy === undefined ? null : policy;
     return game.pilotOverride === null;
   };
   // worm#264 (P1 massing study) headless-evidence seams. All null-by-default
-  // test surface — product behavior is unchanged when unused:
-  //  * __arcologyStage: plain property the renderer reads per frame ("early" |
-  //    "active" | "near-complete"); anything else falls back to near-complete.
-  //    Drives the staged landmark stills (the presentation choice, never
-  //    server state).
-  //  * __setCamPose: writes the free-look pose (az/el/dist, clamped like user
-  //    input) so a driver can frame the massing at normal gameplay zoom and
-  //    its extremes deterministically.
-  //  * __setWormCell: teleports the worm head to a cell (body snapped to a
-  //    straight trail behind it) so a driver can frame a FAR landmark — the
-  //    landmark never moves; the viewer does. Scenery framing only; the sim
-  //    keeps owning everything downstream of the state.
   window.__setCamPose = (pose) => (voxel3D && voxel3D.setCamPose ? voxel3D.setCamPose(pose) : null);
   window.__setWormCell = (x, y) => {
     const hx = Math.floor(Number(x)), hy = Math.floor(Number(y));
@@ -1730,10 +1578,6 @@ window.onload = async () => {
     sandbox: voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null,
   });
   // Per-world architecture (worm#83): override the generator's spec — the
-  // customization-proof hook. patch: null ⇒ theme default; a string ⇒ another
-  // registry spec id ("ARCADE"); an object ⇒ partial spec deep-merged over the
-  // theme default. Returns the resolved spec summary; the renderer rebuilds
-  // the streamed window on the next frame (spec identity changed).
   window.__sandboxArch = (patch) => {
     if (patch !== null && patch !== undefined && typeof patch !== "string" && typeof patch !== "object") {
       return { ok: false, reason: "patch must be null, a spec id string, or a spec object" };
@@ -1777,9 +1621,6 @@ window.onload = async () => {
   // trail/ripple/residue stats, cue counters, district-ring state.
   window.__sandboxDebug = () => (voxel3D && voxel3D.sandboxDebug ? voxel3D.sandboxDebug() : null);
   // Directed phase-through proof (review verification): drive the head
-  // straight at the nearest solid cell with the pilot off. The worm must GLIDE
-  // THROUGH it — head advances past, never stalls — while the renderer's phase
-  // state is active on the segments inside, and clears once they exit.
   window.__sandboxDriveThroughSolid = (maxSteps = 96) => {
     if (!game.sandbox) return { error: "sandbox is off" };
     const head0 = { ...game.worm[0] };
@@ -1804,10 +1645,6 @@ window.onload = async () => {
       const h = game.worm[0];
       const dx = target.x - h.x, dy = target.y - h.y;
       // Greedy Manhattan steering that never reverses into the neck: the
-      // movement layer rejects reversals, so a naive "always face the target"
-      // driver stalls when the target sits behind the head. Once the head is
-      // past the target, keep the current heading (steering back would
-      // oscillate around the cell instead of exiting it).
       if (!passedThrough) {
         let best = 0, bestScore = -1e9;
         for (let d = 0; d < 4; d++) {
@@ -1882,10 +1719,6 @@ window.onload = async () => {
   window.__serverWorld = () => ({ ...serverWorldSync.state, appliedIds: serverWorldSync.appliedIds.size });
   window.__serverWorldSync = () => serverWorldSync.syncNow();
   // worm#274 force seam: debug hooks that trigger a server-owned world action
-  // (a weather front, or the landmark's next visible change) and re-poll. They
-  // POST to /api/world/:theme/force — the server owns durable facts and the
-  // client never fabricates progress. Resolve with the forced summary + the
-  // new landmark state, or an error envelope; fail-open when offline.
   window.__forceWorldFront = (weather) => serverWorldSync.forceFront(weather);
   window.__forceLandmarkEvent = () => serverWorldSync.forceNextEvent();
 };
