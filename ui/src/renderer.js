@@ -3782,6 +3782,8 @@ import { createStoryFollow } from './story-follow.js';
         // The volcano anchor API attaches its pools by name; the collector
         // frames from the two it reads — caldera vents + harbor pier paths.
         const vulc = sandbox ? volcanoAnchors : arenaVolcanoAnchors;
+        // issue #252: the christmas reveal reads the live streamed pools.
+        const xmas = sandbox ? christmasAnchors : arenaChristmasAnchors;
         const input = {
           theme,
           sandbox,
@@ -3800,6 +3802,9 @@ import { createStoryFollow } from './story-follow.js';
             : { live: theme === "CYBER", avenueStep: 0 },
           garden: sandbox ? gardenAnchors : arenaGardenAnchors,
           volcano: { vents: vulc.vents, paths: vulc.paths },
+          // issue #252: station + great-fir pools; the collector suppresses
+          // anything outside the loaded stream window.
+          christmas: { station: xmas.station, firs: xmas.firs },
         };
         lastSigCandidates = collectSignatureCandidates(input);
         return lastSigCandidates;
