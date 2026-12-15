@@ -78,6 +78,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   // its per-frame sample. null until a confirmed pose lands.
   let story = null;
   let flowState = null;
+  /** @type {Record<string, number>} */
   const flowTmp = {};
   // K4 (worm#191): the harbor crew + weather machine (arena-only, pose-driven)
   // and its per-frame sample. null until a confirmed pose lands.
