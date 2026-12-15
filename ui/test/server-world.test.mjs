@@ -780,6 +780,52 @@ test("worm#187 (K2): the VOLCANO shelf validates, normalizes and freezes read-on
   assert.throws(() => { frozen.last_shelf.channel = "TONGUE_WEST"; }, TypeError);
 });
 
+test("worm#293: the rolled-stage completion signal validates, normalizes and freezes read-only", () => {
+  // The additive completion-instant signal the stage roll hides — absent
+  // (pre-#293 block) and explicit null both normalize to null, exactly like
+  // the Rust #[serde(default)]; present ⇒ strictly bounded and typed.
+  const block = landmarkFixture({
+    profile: "VOLCANO",
+    site_id: `volcano:${SEED}`,
+    stage: { index: 3, name: "WINTER_CRUST", work: 0, target: 1440 },
+    last_stage_complete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+  });
+  const pose = validateLandmarkBlock(block, "VOLCANO", SEED);
+  assert.ok(pose, "the VOLCANO block with the signal must validate");
+  assert.deepEqual(pose.last_stage_complete, { stage: "AUTUMN_OVERFLOW", cycle: 1 });
+
+  // Additive discipline: absent (pre-#293 block) and explicit null both
+  // normalize to null.
+  const unsignalled = landmarkFixture({ profile: "VOLCANO", site_id: `volcano:${SEED}` });
+  delete unsignalled.last_stage_complete;
+  const okPre = validateLandmarkBlock(unsignalled, "VOLCANO", SEED);
+  assert.ok(okPre, "a pre-#293 block must still validate");
+  assert.equal(okPre.last_stage_complete, null);
+  const okNull = validateLandmarkBlock(landmarkFixture({ last_stage_complete: null }), "CYBER", SEED);
+  assert.ok(okNull);
+  assert.equal(okNull.last_stage_complete, null);
+
+  // Strict-when-present: a drifted shape rejects the whole block (never a
+  // half-valid signal).
+  const bad = [
+    [landmarkFixture({ last_stage_complete: "AUTUMN_OVERFLOW" }), "signal not an object"],
+    [landmarkFixture({ last_stage_complete: [] }), "signal an array"],
+    [landmarkFixture({ last_stage_complete: { stage: "", cycle: 1 } }), "empty stage name"],
+    [landmarkFixture({ last_stage_complete: { stage: 7, cycle: 1 } }), "non-string stage"],
+    [landmarkFixture({ last_stage_complete: { stage: "AUTUMN_OVERFLOW", cycle: 0 } }), "zero cycle"],
+    [landmarkFixture({ last_stage_complete: { stage: "AUTUMN_OVERFLOW", cycle: 1.5 } }), "fractional cycle"],
+    [landmarkFixture({ last_stage_complete: { cycle: 1 } }), "missing stage name"],
+  ];
+  for (const [b, label] of bad) {
+    assert.equal(validateLandmarkBlock(b, "CYBER", SEED), null, `must reject: ${label}`);
+  }
+
+  // The frozen pose is read-only at EVERY level, signal included.
+  const frozen = freezeLandmarkPose(pose);
+  assert.ok(Object.isFrozen(frozen.last_stage_complete));
+  assert.throws(() => { frozen.last_stage_complete.stage = "WINTER_CRUST"; }, TypeError);
+});
+
 test("freezeLandmarkPose carries the #177 weather-bay fields read-only", () => {
   const pose = validateLandmarkBlock(landmarkFixture({
     prep: { weather: "SNOW", kind: "THAW", ms_done: 0, target_ms: 30000 },

@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as seasons from "../src/volcano-seasons.js";
 import { createTongueStory, tongueLaneForShelf, CONTACT_MS } from "../src/volcano-tongue.js";
+import { validateLandmarkBlock, freezeLandmarkPose } from "../src/landmark-view.js";
 import { makeVolcanoAnchors } from "../src/volcano-kit.js";
 import { createVolcanoRig } from "../src/rigs/volcano.js";
 
@@ -99,7 +100,7 @@ test("tonguePathPoint: endpoints + lateral lanes", () => {
 // ---------------------------------------------------------------------------
 // 2. The story machine: beats, snap, wrap, staleness, fail-safe.
 // ---------------------------------------------------------------------------
-function pose(season, { cycle = 1, revision = 1, work = 0, target = 4, lastShelf = null } = {}) {
+function pose(season, { cycle = 1, revision = 1, work = 0, target = 4, lastShelf = null, lastStageComplete = null } = {}) {
   return {
     site_id: "volcano-arena",
     cycle,
@@ -108,6 +109,9 @@ function pose(season, { cycle = 1, revision = 1, work = 0, target = 4, lastShelf
     stage: { index: 0, name: season, work, target },
     renewed_module: "SPILLWAY_HEAD",
     last_shelf: lastShelf,
+    // worm#293: the additive rolled-stage completion signal (null on
+    // pre-#293 blocks — the trigger must keep working without it).
+    last_stage_complete: lastStageComplete,
   };
 }
 
@@ -169,6 +173,121 @@ test("story: contact fires once at completion, decays, never replays", () => {
   // Same cycle: never re-fires.
   const r2 = s.observe(pose("AUTUMN_OVERFLOW", { work: 4, target: 4, revision: 3 }), 9000);
   assert.notEqual(r2.contact, true);
+});
+
+// worm#293: the server rolls a completed non-final stage into the next one
+// inside the same advance call, so AUTUMN_OVERFLOW @ target never appears in
+// a snapshot. The additive last_stage_complete signal exposes the completion
+// instant — the K3 contact beat must fire from it.
+test("story: the rolled-stage signal fires contact when the server already rolled to winter", () => {
+  const s = createTongueStory({ seed: 7 });
+  // Live flow: autumn under work, no completion yet.
+  s.observe(pose("AUTUMN_OVERFLOW", { work: 3, target: 4 }), 0);
+  s.sample(1000);
+  // The roll: the stage now reads WINTER_CRUST @ 0, the signal carries the
+  // completion instant.
+  const r = s.observe(pose("WINTER_CRUST", {
+    work: 0, target: 4, revision: 2,
+    lastStageComplete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+  }), 2000);
+  assert.equal(r.contact, true, "the rolled completion fires the contact beat");
+  assert.equal(s.debug().contactFired, true);
+  const f = s.sample(2100);
+  assert.ok(f.contactF > 0.9, `the fan plays at the landing, got ${f.contactF}`);
+  assert.ok(f.bandF > 0.5, "the cooled band reconstructs");
+  // Bounded fan, then silence — and never a second fire within the cycle.
+  const f2 = s.sample(2000 + CONTACT_MS + 100);
+  assert.equal(f2.contactF, 0, "fan is bounded");
+  const r2 = s.observe(pose("WINTER_CRUST", {
+    work: 1, target: 4, revision: 3,
+    lastStageComplete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+  }), 9000);
+  assert.notEqual(r2.contact, true, "never re-fires within the cycle");
+});
+
+test("story: a stale-cycle signal never fires in the new cycle", () => {
+  const s = createTongueStory({ seed: 7 });
+  // Cycle 1: autumn under work, then the rolled winter pose fires once.
+  s.observe(pose("AUTUMN_OVERFLOW", { cycle: 1, work: 3, target: 4 }), 0);
+  s.sample(1000);
+  s.observe(pose("WINTER_CRUST", {
+    cycle: 1, work: 0, target: 4, revision: 2,
+    lastStageComplete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+  }), 2000);
+  // The wrap: cycle 2 starts; the server stamp still carries cycle 1.
+  const r = s.observe(pose("SPRING_RUNOFF", {
+    cycle: 2, revision: 5,
+    lastStageComplete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+  }), 5000);
+  assert.equal(r.cycleChanged, true);
+  assert.notEqual(r.contact, true, "a stale-cycle stamp never fires in the new cycle");
+  assert.equal(s.debug().contactFired, false, "the wrap reset the gate; the stale stamp must not re-arm it");
+});
+
+test("story: only the AUTUMN_OVERFLOW stamp fires — other stages are ignored", () => {
+  const s = createTongueStory({ seed: 7 });
+  s.observe(pose("SUMMER_PRESSURE", { work: 2, target: 4 }), 0);
+  s.sample(1000);
+  const r = s.observe(pose("AUTUMN_OVERFLOW", {
+    work: 0, target: 4, revision: 2,
+    lastStageComplete: { stage: "SUMMER_PRESSURE", cycle: 1 },
+  }), 2000);
+  assert.notEqual(r.contact, true, "a non-autumn stamp never fires the K3 beat");
+  assert.equal(s.debug().contactFired, false);
+});
+
+test("story: joining a completed autumn via the signal snaps silently — no replayed fan", () => {
+  const s = createTongueStory({ seed: 7 });
+  const r = s.observe(pose("WINTER_CRUST", {
+    work: 0, target: 4,
+    lastStageComplete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+  }), 0);
+  assert.notEqual(r.contact, true, "the first observe must not fire the fan");
+  assert.equal(s.debug().contactFired, true, "the completion is registered, not replayed");
+  const f = s.sample(50);
+  assert.equal(f.contactF, 0);
+  assert.ok(f.bandF > 0.9, "the cooled band reconstructs immediately");
+});
+
+test("worm#293 end-to-end: the real wire block fires the beat through validate → freeze → observe", () => {
+  // The exact shape world_sim.rs::landmark_wire emits right after the roll:
+  // AUTUMN_OVERFLOW completed (675 s on the measured timeline), the stage
+  // already reads WINTER_CRUST @ 0, the signal carries the completion.
+  const wireBlock = {
+    version: 2,
+    profile: "VOLCANO",
+    site_id: "volcano:1337",
+    phase: "WORKING",
+    cycle: 1,
+    stage: { index: 3, name: "WINTER_CRUST", work: 0, target: 1440 },
+    pieces: 6,
+    revision: 3,
+    hold: { elapsed_ms: 0, duration_ms: 900000 },
+    repair: null,
+    prep: null,
+    last_scar: null,
+    last_change: { id: "chg:1:3:stage", kind: "STAGE", cycle: 1, revision: 3 },
+    affected: { bay: "OVERFLOW_FLANK", reason: null, phase: "WORKING", seam: null },
+    bays: ["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"],
+    renewed_module: "TONGUE_EAST",
+    dedication_marked: false,
+    last_shelf: null,
+    recent_outcomes: [],
+    last_stage_complete: { stage: "AUTUMN_OVERFLOW", cycle: 1 },
+    crew_beat: 45,
+  };
+  const frozen = freezeLandmarkPose(validateLandmarkBlock(wireBlock, "VOLCANO", 1337));
+  assert.ok(frozen, "the real wire shape must validate");
+  const s = createTongueStory({ seed: 1337 });
+  // A viewer watching autumn under work (pre-roll pose, no signal yet)...
+  s.observe(pose("AUTUMN_OVERFLOW", { work: 1300, target: 1440, revision: 2 }), 0);
+  s.sample(1000);
+  // ...sees the rolled pose: the wire block's signal fires the K3 beat.
+  const r = s.observe(frozen, 2000);
+  assert.equal(r.contact, true, "the rolled completion fires the contact beat");
+  assert.equal(s.debug().contactFired, true);
+  const f = s.sample(2100);
+  assert.ok(f.contactF > 0.9, "the steam fan plays at the landing");
 });
 
 test("story: joining at a completed autumn snaps silently — no replayed fan", () => {

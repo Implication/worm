@@ -2839,6 +2839,14 @@ impl World {
                 "at_ms": o.at_ms,
                 "delay_ms": o.delay_ms,
             })).collect::<Vec<_>>(),
+            // worm#293: the most recent rolled (non-final) stage completion
+            // — additive (null before the first roll; parity: the state's
+            // serde-default), so clients can observe the completion instant
+            // the same-call stage roll hides.
+            "last_stage_complete": lm.last_stage_complete.as_ref().map(|c| json!({
+                "stage": c.stage,
+                "cycle": c.cycle,
+            })),
             // Visual crew-activity beat (H1 contract): derived from processed
             // elapsed only — never gates work.
             "crew_beat": profile
