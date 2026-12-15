@@ -90,9 +90,12 @@ function angleDelta(from, to) {
  * @param {{box: any, scene: any, game: any, tmpColor: any,
  *   cx?: number, cz?: number,
  *   reducedMotion?: () => boolean,
- *   onSnack?: ((f: any) => void) | null}} ctx
+ *   onSnack?: ((f: any) => void) | null,
+ *   anchors?: any, arenaAnchors?: any}} ctx
  *   `cx`/`cz` are the renderer's grid->world centring offsets, so the snack
  *   lane can read the worm's head in the same space the village is drawn in.
+ *   `anchors`/`arenaAnchors`: issue #252 dual-source — sandbox uses live pool,
+ *   arena uses authored anchors.
  */
 export function createChristmasFolk(THREE, ctx) {
   const {
@@ -100,6 +103,8 @@ export function createChristmasFolk(THREE, ctx) {
     cx = 10.5, cz = 7.5,
     reducedMotion = () => false,
     onSnack = null,
+    anchors = null,
+    arenaAnchors = null,
   } = ctx;
   const roster = residentRoster();
   const graph = residentGraph();

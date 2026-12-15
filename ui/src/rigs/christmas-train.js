@@ -22,10 +22,13 @@ const SMOKE_DRIFT = -0.5;      // units/sec, against the run: wind off the train
 
 /**
  * @param {any} THREE
- * @param {{box: any, scene: any, game: any, reducedMotion?: () => boolean}} ctx
+ * @param {{box: any, scene: any, game: any, reducedMotion?: () => boolean,
+ *   anchors?: any, arenaAnchors?: any}} ctx
+ *   `anchors`/`arenaAnchors`: issue #252 dual-source — sandbox uses live pool,
+ *   arena uses authored anchors.
  */
 export function createChristmasTrain(THREE, ctx) {
-  const { box, scene, game } = ctx;
+  const { box, scene, game, anchors = null, arenaAnchors = null } = ctx;
   const reducedMotion = ctx.reducedMotion || (() => false);
 
   // ---- Part templates -------------------------------------------------
