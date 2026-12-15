@@ -25,9 +25,12 @@
  * Usage:
  *   node scripts/volcano-seasons-evidence.mjs [--base-url URL] [--out DIR]
  *                                              [--seed N] [--cases name1,name2]
+ *                                              [--compose-only DIR]
  * Defaults: base-url http://127.0.0.1:3005, out visual-out/volcano-seasons-<UTC>,
  * seed 1337. Weather pinned CLEAR for every case (matched comparison; the
  * silhouette contract needs geometry legibility, not weather noise).
+ * --compose-only DIR recomposes the review sheets from a recorded run's
+ * manifest (no browser captures, no server) — sheet-design iteration only.
  */
 
 import { createHash } from "node:crypto";
@@ -37,6 +40,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { decodePNG, pngStats as pngModuleStats } from "./visual-png.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
@@ -68,6 +72,10 @@ const RENDER_DT = 1 / 60;
 const RENDER_CLOCK_T0 = 1000;
 const WORLD_SEED = 1337;
 const DEVICE_SCALE = 1;
+// Blank-canvas contract (visual-smoke.mjs C4): a rendered low-poly scene has
+// far more than this many unique colors; a cleared/stale WebGL buffer (the
+// hudOff resize-clear failure mode) collapses to a handful. Proven threshold.
+const BLANK_MAX_UNIQUE_COLORS = 8;
 
 const DESKTOP = { width: 1280, height: 800 };
 const PORTRAIT = { width: 720, height: 1280 };
@@ -76,27 +84,41 @@ const PORTRAIT = { width: 720, height: 1280 };
 const SEASONS = ["SPRING_RUNOFF", "SUMMER_PRESSURE", "AUTUMN_OVERFLOW", "WINTER_CRUST"];
 
 // ---- Camera rig -------------------------------------------------------------
-// The peak center is PKX=−25, PKZ=−19 (decor/volcano.js section 4). The worm
-// is teleported to the harbor/pier deck so the camera (worm-anchored) looks
-// back across the water gap at the peak. The renderer's orbit convention
-// (renderer.js): camera = target + (sin az, cos az)·cos(el)·dist, so the
-// camera sits OPPOSITE the peak from the target:
-//   az = atan2(wormX − peakX, wormZ − peakZ) = atan2(49, 29) ≈ 1.0368 rad.
-const HARBOR_CELL = { x: 24, y: 10 }; // pier deck zone (beacon sockets x 20.5–30.4, z 9.75/11.45)
+// The peak center is PKX=−25, PKZ=−19 (decor/volcano.js section 4), in the
+// RENDERED world frame. The renderer places worm segments at
+// `seg.x − cx, seg.y − cz` (renderer.js worm placement loop): the game-cell
+// frame is offset from the rendered frame by a fixed world center. The pier
+// approach cell (24, 10) therefore snaps the render head to the deterministic
+// coast point (13.5, 2.5) — measured, not assumed: aimAtHarbor asserts the
+// snap and derives the camera azimuth from the ACTUAL head position.
+// The renderer's orbit convention: camera = target + (sin az, cos az)·cos(el)·dist.
+const PIER_APPROACH_CELL = { x: 24, y: 10 };
+const COAST_SNAP = { x: 13.5, z: 2.5 }; // deterministic render-frame landing point
 const PEAK = { x: -25, z: -19 };
-const WIDE_AZ = Math.atan2(HARBOR_CELL.x - PEAK.x, HARBOR_CELL.y - PEAK.z); // ≈ 1.0368
 const POSES = {
-  // Harbor wide: low-ish elevation, far enough to frame peak + shore + pier.
-  wide: { az: WIDE_AZ, el: 0.42, dist: 36 },
-  // Oblique rim-to-shore: rotated toward the shore side and dropped lower so
-  // the switchback → delta → shore-arc descent reads as one connected line.
-  oblique: { az: WIDE_AZ - 0.28, el: 0.36, dist: 30 },
+  // Harbor wide: the coast point, peak dead ahead — water, pier edge and the
+  // seasonal rim/coast read in one matched frame (pose verified legible under
+  // SwiftShader; ~50% fog at peak range, cone + plumes punch through).
+  wide: { el: 0.38, dist: 22 },
+  // Oblique rim-to-shore: rotated toward the switchback→delta→shore-arc line
+  // (the channel spans az ≈ peak±0.06 from the coast point) and dropped lower
+  // + closer so the descent reads as one connected run.
+  oblique: { azOffset: 0.05, el: 0.34, dist: 18 },
 };
 
 // HUD chrome hidden for the stills (product untouched — capture-only CSS).
+// Scoped to a body class so multi-phase cases (A→B→A) can toggle it: the
+// dock houses the seed input + theme/weather buttons, which must be visible
+// while the delegated setup/hop clicks fire.
 const HUD_HIDE_CSS = `
-  header.w-header, #side-dock, #toast, #quick-settings, #btn-dock-toggle,
-  .w-feed, #hud-brain { display: none !important; }
+  body.hud-off header.w-header, body.hud-off #side-dock, body.hud-off #toast,
+  body.hud-off #quick-settings, body.hud-off #btn-dock-toggle,
+  body.hud-off .w-feed, body.hud-off #hud-brain { display: none !important; }
+  /* The Spin dev server injects a fixed "server brains API" banner before
+     </body> (src/lib.rs with_banner) — capture noise unrelated to the render
+     under review. Hide it for the stills (staged loopback captures only). */
+  body.hud-off div:has(> a[href="./api"]),
+  body.hud-off div[style*="z-index:99"] { display: none !important; }
 `;
 
 const INIT_SCRIPT = `(() => {
@@ -190,6 +212,15 @@ async function probe(page) {
 // discipline): seed input → arena rebuild → theme → weather. The delegated
 // handlers fire the same applyWorld path the real clicks take.
 async function applyCaseSetup(page, baseUrl, { theme = "VOLCANO", weather = "CLEAR", seed = WORLD_SEED } = {}) {
+  // Narrow viewports collapse the dock by default on first load (main.js:
+  // window.innerWidth < 960, mobile-first "worm fills the screen") — open it
+  // through the production toggle so the seed input and the delegated
+  // theme/weather controls are reachable. At <=959px the dock is an absolute
+  // slide-over, so opening it never reflows the canvas.
+  if (!(await page.locator("#sandbox-seed").isVisible())) {
+    await page.click("#btn-dock-toggle");
+    await page.locator("#sandbox-seed").waitFor({ state: "visible", timeout: 5_000 });
+  }
   await page.fill("#sandbox-seed", String(seed));
   const st = await page.evaluate(() => window.__sandboxState());
   if (st.on) await page.click("#btn-sandbox"); // back to arena
@@ -201,21 +232,52 @@ async function applyCaseSetup(page, baseUrl, { theme = "VOLCANO", weather = "CLE
   if (after.seed !== seed) throw new Error(`world seed ${after.seed} ≠ pinned ${seed}`);
 }
 
-// Teleport to the harbor deck, settle the camera-target lerp, apply the pose.
+// Teleport to the pier-approach cell, let the render head snap to the coast
+// point, then derive the camera azimuth from the ACTUAL head position (the
+// render frame is offset from the game-cell frame by a fixed world center, so
+// we never assume the landing point — we measure it). Returns the resolved
+// pose (with the computed az) and the measured head for the record.
 async function aimAtHarbor(page, pose) {
-  await page.evaluate(([x, y]) => window.__setWormCell(x, y), [HARBOR_CELL.x, HARBOR_CELL.y]);
-  await pump(page, RENDER_FRAMES); // target lerp + decor settle
-  await page.evaluate((p) => window.__setCamPose(p), pose);
+  await page.evaluate(([x, y]) => window.__setWormCell(x, y), [PIER_APPROACH_CELL.x, PIER_APPROACH_CELL.y]);
+  await pump(page, RENDER_FRAMES); // head snap + decor settle
+  const head = await page.evaluate(() => window.__voxelDebug().headPos); // [x, z] render frame
+  const az = Math.atan2(head[0] - PEAK.x, head[1] - PEAK.z) + (pose.azOffset ?? 0);
+  const resolved = { az: +az.toFixed(4), el: pose.el, dist: pose.dist };
+  await page.evaluate((p) => window.__setCamPose(p), resolved);
   await pump(page, RENDER_FRAMES);
+  return { resolved, head };
 }
 
-async function captureCanvas(page, outDir, name) {
-  const box = await page.locator("#voxel-canvas").boundingBox();
-  const png = box
-    ? await page.screenshot({ clip: box, timeout: 60_000 })
-    : await page.screenshot({ timeout: 60_000 });
+async function captureCanvas(page, outDir, name, { attempts = 3 } = {}) {
+  // Hiding the HUD reflows the layout: the canvas grows from ~947×759 to the
+  // full viewport, and a canvas resize CLEARS the WebGL backing store. The
+  // last render therefore leaves a blank buffer — re-render at the new size
+  // before reading the box / capturing (diag5: 7 KB blank → 285 KB rendered).
+  // A mid-session theme rebuild can also present one stale cleared beat later
+  // (roundtrip pngC: the probe right after showed 42 draw calls while the
+  // capture was flat) — verify EVERY capture against the blank-canvas contract
+  // and re-pump with a real-time settle instead of shipping a blank still.
+  // The post-run guard stays the final authority: a capture still blank after
+  // the last attempt fails its case.
   const file = `${name}.canvas.png`;
-  writeFileSync(join(outDir, file), png);
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    await pump(page, RENDER_FRAMES);
+    const box = await page.locator("#voxel-canvas").boundingBox();
+    const png = box
+      ? await page.screenshot({ clip: box, timeout: 60_000 })
+      : await page.screenshot({ timeout: 60_000 });
+    writeFileSync(join(outDir, file), png);
+    const s = pngStats(join(outDir, file));
+    if (s.uniqueColors >= BLANK_MAX_UNIQUE_COLORS) return file;
+    if (attempt < attempts) {
+      const dbg = await page.evaluate(() => window.__voxelDebug());
+      console.log(
+        `\n    [${name}] attempt ${attempt}/${attempts} blank (${s.uniqueColors} unique colors; ` +
+        `drawCalls=${dbg.drawCalls} theme=${dbg.theme} ready=${dbg.ready}) — settling + re-pumping`,
+      );
+      await page.waitForTimeout(400);
+    }
+  }
   return file;
 }
 
@@ -274,27 +336,36 @@ async function runCase(browser, spec, baseUrl, seed, outDir) {
       entry.png = await page.screenshot({ path: join(outDir, `${spec.name}.page.png`), timeout: 60_000 })
         && `${spec.name}.page.png`;
     } else {
+      // Scoped hide rules injected once; the body class toggles per phase —
+      // the dock houses the setup controls, so chrome must be visible while
+      // the delegated clicks fire and hidden for every capture.
       await page.addStyleTag({ content: HUD_HIDE_CSS });
+      const hudOff = (on) => page.evaluate((v) => document.body.classList.toggle("hud-off", v), on);
       await applyCaseSetup(page, baseUrl, { seed });
       if (spec.kind === "roundtrip") {
         // A→B→A: VOLCANO(winter) → GARDEN (unrelated theme) → VOLCANO(winter).
         const wide = POSES.wide;
         await aimAtHarbor(page, wide);
+        await hudOff(true);
         entry.pngA = await captureCanvas(page, outDir, `${spec.name}-a-volcano-winter`);
         entry.poseA = await page.evaluate(() => window.__voxelDebug().cameraPose);
 
+        await hudOff(false);
         await page.click('[data-attr="theme"] [data-val="GARDEN"]');
         await settleUi(page);
         await pump(page, RENDER_FRAMES * 2);
         entry.garden = await probe(page);
         if (entry.garden.theme !== "GARDEN") failures.push(`unrelated theme hop: theme=${entry.garden.theme}`);
+        await hudOff(true);
         entry.pngB = await captureCanvas(page, outDir, `${spec.name}-b-garden`);
 
+        await hudOff(false);
         await page.click('[data-attr="theme"] [data-val="VOLCANO"]');
         await settleUi(page);
         // The seam re-resolves from the URL on every decor rebuild: the return
         // visit must land on the SAME winter pose without any re-injection.
         await aimAtHarbor(page, wide);
+        await hudOff(true);
         entry.pngC = await captureCanvas(page, outDir, `${spec.name}-c-volcano-winter-return`);
         entry.poseC = await page.evaluate(() => window.__voxelDebug().cameraPose);
         const dbg = await probe(page);
@@ -303,8 +374,9 @@ async function runCase(browser, spec, baseUrl, seed, outDir) {
         if (!dbg.ready || dbg.mode !== "3d") failures.push("return hop: renderer not ready-3d");
       } else {
         const pose = spec.kind === "oblique" ? POSES.oblique : POSES.wide;
-        await aimAtHarbor(page, pose);
-        entry.pose = pose;
+        const { resolved } = await aimAtHarbor(page, pose);
+        await hudOff(true);
+        entry.pose = resolved;
         const dbg = await probe(page);
         entry.debug = {
           mode: dbg.mode, ready: dbg.ready, drawCalls: dbg.drawCalls,
@@ -315,9 +387,12 @@ async function runCase(browser, spec, baseUrl, seed, outDir) {
         if (dbg.theme !== "VOLCANO") failures.push(`theme=${dbg.theme}`);
         if (dbg.weather !== "CLEAR") failures.push(`weather=${dbg.weather}`);
         if (!Number.isFinite(dbg.drawCalls) || dbg.drawCalls <= 0) failures.push(`drawCalls=${dbg.drawCalls}`);
+        // headPos is [x, z] in the RENDER frame; the pier-approach teleport must
+        // snap to the deterministic coast point. A miss means the world build
+        // changed — flag it loudly rather than mis-framing silently.
         const hp = dbg.headPos;
-        if (!hp || Math.abs(hp.x - HARBOR_CELL.x) > 2.5 || Math.abs(hp.z - HARBOR_CELL.y) > 2.5) {
-          failures.push(`worm not at harbor deck: ${JSON.stringify(hp)}`);
+        if (!Array.isArray(hp) || Math.abs(hp[0] - COAST_SNAP.x) > 0.75 || Math.abs(hp[1] - COAST_SNAP.z) > 0.75) {
+          failures.push(`worm not at coast snap ${JSON.stringify(COAST_SNAP)}: ${JSON.stringify(hp)}`);
         }
         entry.png = await captureCanvas(page, outDir, spec.name);
       }
@@ -331,52 +406,88 @@ async function runCase(browser, spec, baseUrl, seed, outDir) {
   return entry;
 }
 
-// ---- In-page PNG stats (mean luminance + spread) ---------------------------
+// ---- PNG stats (unique colors + luma), via the shared decoder --------------
+// Uses visual-png.mjs — the same decoder/stats visual-smoke.mjs relies on — so
+// the blank-canvas guard measures uniqueColors: the robust signal that catches
+// a cleared WebGL backing store, which a plain luminance spread misses (a dark
+// blank frame still carries sdLum > 1, so the old guard let it through).
 
-async function pngStats(browser, pngPath) {
-  const b64 = readFileSync(pngPath).toString("base64");
-  const page = await browser.newPage();
-  const stats = await page.evaluate(async (data) => {
-    const img = new Image();
-    img.src = `data:image/png;base64,${data}`;
-    await img.decode();
-    const c = new OffscreenCanvas(img.width, img.height);
-    const g = c.getContext("2d");
-    g.drawImage(img, 0, 0);
-    const d = g.getImageData(0, 0, img.width, img.height).data;
-    let sum = 0, sumSq = 0, n = 0;
-    for (let i = 0; i < d.length; i += 16) { // every 4th pixel
-      const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-      sum += lum; sumSq += lum * lum; n++;
-    }
-    const mean = sum / n;
-    return { width: img.width, height: img.height, meanLum: +mean.toFixed(2), sdLum: +Math.sqrt(Math.max(0, sumSq / n - mean * mean)).toFixed(2) };
-  }, b64);
-  await page.close();
-  return stats;
+function pngStats(pngPath) {
+  const img = decodePNG(readFileSync(pngPath));
+  return { width: img.width, height: img.height, ...pngModuleStats(img) };
 }
 
 // ---- Grayscale silhouette strip + contact sheet ----------------------------
 
 async function composeSheets(browser, entries, outDir) {
   const wides = entries.filter((e) => e.kind === "wide" && e.viewport.width === 1280 && e.png);
-  // Grayscale strip: the four matched wides through grayscale(1) — the
+  // Grayscale strip: the four matched harbor wides through grayscale(1) — the
   // rim/coast silhouette contract made visible (the pure-module tests pin
   // pairwise distinctness; this is the human-review view).
+  //
+  // Three stacked sections, each a 2×2 grid of the SAME four matched captures
+  // (no new renders — the zoom rows are CSS windows into the same frames, so
+  // the matched-camera discipline carries through):
+  //   1. full frames — scene context per season;
+  //   2. rim zoom — the cone region where the seasonal rim/vent geometry lands
+  //      (pixel-diff hot band, x 460–980 / y 0–280);
+  //   3. coast zoom — the shelf-edge waterline band where the seasonal coast
+  //      geometry lands: foam line, winter crust steps, autumn/winter lobe,
+  //      gap headland (projected from render coords x −22.5..−15.7 /
+  //      z −19..−10.3 through the wide camera → screen x ~590–790, y ~195–220;
+  //      crop x 520–880 / y 150–300 with margin);
+  //   4. oblique connection zoom — the rim-to-shore path (notch → switchback
+  //      channel → delta apron → shore) from the OBLIQUE camera family, cropped
+  //      to the cone+shelf band (x 520–1020 / y 0–360). This is the separate
+  //      "rim-to-shore connection from an oblique angle" acceptance item made
+  //      legible: at full-frame scale the connection reads as a faint dark-red
+  //      patch (bloom/postfx is bypassed on software GL, so emissive voxels do
+  //      not glow); zoomed, the stepped channel beds + revetment walls + delta
+  //      fan + shelf read as continuous geometry.
+  // Why the zoom rows: at full-frame scale the seasonal silhouette deltas fall
+  // below perception — a reviewer reading the old 2×2-only strip called all
+  // four panels identical even though the pixel diff shows the cone region
+  // changing (max Δlum 178). The contract must be legible, not just true.
+  // Grayscale safety: every delta below is proven on the LUMINANCE channel
+  // (region diff = 0.2126R+0.7152G+0.0722B), so grayscale(1) preserves it by
+  // construction; contrast(1.08) only amplifies deviation from mid-gray.
+  const obliques = entries.filter((e) => e.kind === "oblique" && e.viewport.width === 1280 && e.png);
   if (wides.length === 4) {
-    const cells = wides.map((e) => {
-      const b64 = readFileSync(join(outDir, e.png)).toString("base64");
-      return `<figure><img src="data:image/png;base64,${b64}" /><figcaption>${e.season}</figcaption></figure>`;
+    const CELL_W = 780;
+    const ZOOMS = [
+      { title: "1 · MATCHED HARBOR WIDES — full frames, identical camera/seed (grayscale)", crop: null, src: wides },
+      { title: "2 · RIM ZOOM — cone region cropped from the same matched frames (grayscale)", crop: [460, 0, 980, 280], src: wides },
+      { title: "3 · COAST ZOOM — shelf-edge waterline: foam line / winter steps / autumn lobe / gap headland, cropped from the same matched frames (grayscale)", crop: [520, 150, 880, 300], src: wides },
+    ];
+    if (obliques.length === 4) {
+      ZOOMS.push({ title: "4 · OBLIQUE CONNECTION ZOOM — rim notch → switchback channel → delta → shore, from the oblique camera (grayscale)", crop: [520, 0, 1020, 360], src: obliques });
+    }
+    const sections = ZOOMS.map(({ title, crop, src }) => {
+      const [cw, ch] = crop ? [crop[2] - crop[0], crop[3] - crop[1]] : [1280, 800];
+      const scale = CELL_W / cw;
+      const cellH = Math.round(ch * scale);
+      const cells = src.map((e) => {
+        const b64 = readFileSync(join(outDir, e.png)).toString("base64");
+        const img = crop
+          ? `<div class="win" style="height:${cellH}px"><img src="data:image/png;base64,${b64}" ` +
+            `style="width:${Math.round(1280 * scale)}px;margin-left:${Math.round(-crop[0] * scale)}px;margin-top:${Math.round(-crop[1] * scale)}px" /></div>`
+          : `<img src="data:image/png;base64,${b64}" style="width:${CELL_W}px" />`;
+        return `<figure>${img}<figcaption>${e.season}</figcaption></figure>`;
+      }).join("");
+      return `<section><h2>${title}</h2><div class="grid">${cells}</div></section>`;
     }).join("");
     const html = `<!doctype html><html><head><style>
-      body { background:#000; margin:0; }
-      #strip { display:grid; grid-template-columns:repeat(2, 1fr); gap:2px; }
+      body { background:#000; margin:0; color:#e5e7eb; font:13px/1.4 monospace; }
+      section { padding:10px 12px 4px; }
+      h2 { font-size:13px; font-weight:600; margin:0 0 8px; color:#9ca3af; }
+      .grid { display:grid; grid-template-columns:repeat(2, ${CELL_W}px); gap:6px; }
       figure { margin:0; position:relative; }
-      img { width:100%; display:block; filter:grayscale(1) contrast(1.05); }
-      figcaption { position:absolute; left:6px; top:6px; color:#fff; background:rgba(0,0,0,.55);
-                   font:11px/1.4 monospace; padding:2px 6px; }
-    </style></head><body><div id="strip">${cells}</div></body></html>`;
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      .win { overflow:hidden; position:relative; background:#000; }
+      img { display:block; filter:grayscale(1) contrast(1.08); }
+      figcaption { position:absolute; left:6px; top:6px; color:#fff; background:rgba(0,0,0,.6);
+                   font:12px/1.4 monospace; padding:2px 8px; z-index:2; }
+    </style></head><body>${sections}</body></html>`;
+    const page = await browser.newPage({ viewport: { width: CELL_W * 2 + 30, height: 900 } });
     await page.setContent(html);
     await page.screenshot({ path: join(outDir, "grayscale-strip.png"), fullPage: true });
     await page.close();
@@ -412,6 +523,22 @@ function arg(name, dflt) {
 async function main() {
   const baseUrl = arg("base-url", "http://127.0.0.1:3005");
   const seed = Number(arg("seed", WORLD_SEED));
+  // Recompose the review sheets from an existing run (no captures, no server
+  // needed) — iterates the strip/sheet design against the recorded manifest.
+  const composeOnly = arg("compose-only", null);
+  if (composeOnly) {
+    const dir = resolve(composeOnly);
+    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+    const browserInfo = resolveBrowser();
+    const browser = await chromium.launch({ executablePath: browserInfo.exe, args: BROWSER_ARGS });
+    try {
+      await composeSheets(browser, manifest.cases, dir);
+    } finally {
+      await browser.close();
+    }
+    console.log(`recomposed sheets in ${dir} from ${manifest.cases.length} recorded cases`);
+    return;
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const outDir = resolve(arg("out", join(UI_ROOT, "visual-out", `volcano-seasons-${stamp}`)));
   const only = arg("cases", null);
@@ -441,13 +568,17 @@ async function main() {
         : `ok · drawCalls ${entry.debug?.drawCalls ?? "—"} · triangles ${entry.debug?.triangles ?? "—"}`);
     }
 
-    // Non-blank proof for every 3D capture (mean luminance + spread).
+    // Non-blank proof for every 3D capture: unique-color count (the
+    // blank-canvas contract). A cleared WebGL buffer collapses to a handful of
+    // colors; a rendered scene is far above the threshold.
     for (const e of entries) {
       for (const key of ["png", "pngA", "pngB", "pngC"]) {
         if (!e[key]) continue;
-        e[`${key}Stats`] = await pngStats(browser, join(outDir, e[key]));
+        e[`${key}Stats`] = pngStats(join(outDir, e[key]));
         const s = e[`${key}Stats`];
-        if (s.sdLum < 1) e.failures.push(`${key}: near-uniform frame (sd ${s.sdLum}) — blank capture?`);
+        if (s.uniqueColors < BLANK_MAX_UNIQUE_COLORS) {
+          e.failures.push(`${key}: blank-canvas contract — ${s.uniqueColors} unique colors (< ${BLANK_MAX_UNIQUE_COLORS}), topColorFraction=${s.topColorFraction}`);
+        }
       }
     }
 
@@ -463,7 +594,7 @@ async function main() {
     bundleSha256: freshness.servedSha,
     browser: browserInfo,
     renderDiscipline: { frames: RENDER_FRAMES, dt: RENDER_DT, clockT0: RENDER_CLOCK_T0, deviceScale: DEVICE_SCALE, weather: "CLEAR" },
-    cameraRig: { harborCell: HARBOR_CELL, peak: PEAK, poses: POSES },
+    cameraRig: { pierApproachCell: PIER_APPROACH_CELL, coastSnap: COAST_SNAP, peak: PEAK, poses: POSES },
     cases: entries,
   };
   writeFileSync(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
