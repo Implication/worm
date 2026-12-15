@@ -91,12 +91,29 @@ const THEME_REGISTRY = {
     },
   },
   ARCTIC: {
-    palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
-    atmosphere: { fog: 0.011, sun: "#f0f9ff", sunI: 1.30, amb: "#c4d9e8", ambI: 0.85, fill: "#38bdf8", fillI: 0.22, motes: "snow" },
+    // #254 N1: sunlit morning — warm-white key so snow stays white (a gold
+    // key turns it khaki), glacier-teal fill for the blue shadow side.
+    palette: { bg: "#bae6fd", grid: "#dbeaf6", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#0284c7" },
+    atmosphere: { fog: 0.009, sun: "#fff7e8", sunI: 1.42, amb: "#bcd8ec", ambI: 0.9, fill: "#38bdf8", fillI: 0.34, motes: "snow" },
     chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
     fruits: ["gem", "berry"],
     audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
     weatherHint: "SNOW",
+    // Daylight-friendly roster only (no EERIE/LAVARAIN night-murk weathers).
+    weatherSupport: ["CLEAR", "SNOW", "SNOWSTORM", "FOG", "AURORA", "METEORS"],
+    // Overrides keep the default sunlit morning warm/cyan, then slide the
+    // whole diorama into polar night for AURORA/METEORS.
+    weatherOverrides: {
+      CLEAR:     { fogColor: "#cdeafc", colorBlend: 0.22, lightTint: "#fffaf0", lightBlend: 0.32, fillTint: "#7dd3fc", fillBlend: 0.34, lightMul: 1.10 },
+      SNOW:      { fogColor: "#d6eafa", colorBlend: 0.34, lightTint: "#f8fcff", lightBlend: 0.42, fillTint: "#93d5f6", fillBlend: 0.38, lightMul: 1.05 },
+      SNOWSTORM: { fogColor: "#dceaf5", colorBlend: 0.56, lightTint: "#f1f7fd", lightBlend: 0.58, fillTint: "#bae6fd", fillBlend: 0.52, lightMul: 1.0 },
+      FOG:       { fogColor: "#c4d8e8", colorBlend: 0.66, lightTint: "#e8f1f8", lightBlend: 0.42, fillTint: "#7dd3fc", fillBlend: 0.30, lightMul: 0.80, decorFog: true },
+      // Blue-hour: sky+fog sink to #0d1b2a, mint key + violet fill act as aurora
+      // light. auroraLight off so the generic emerald/magenta split-light pass
+      // can't overwrite the polar-blue sky tint.
+      AURORA:    { fogColor: "#0d1b2a", colorBlend: 0.92, lightTint: "#a7f3d0", lightBlend: 0.50, fillTint: "#c4b5fd", fillBlend: 0.70, lightMul: 0.44, rainColor: "#a7f3d0", decorFog: true, auroraLight: false },
+      METEORS:   { fogColor: "#0e1a2b", colorBlend: 0.90, lightTint: "#7dd3fc", lightBlend: 0.42, fillTint: "#c4b5fd", fillBlend: 0.52, lightMul: 0.50, rainColor: "#a5f3fc", sheenKey: "arcticMeteor", decorFog: true, dark: true },
+    },
   },
   DESERT: {
     palette: { bg: "#f2e3c2", grid: "#e3cfa3", head: "#0d9488", body: "#0f766e", food: "#ef4444", rock: "#92400e", border: "#b45309" },
@@ -433,6 +450,24 @@ const METEOR_STYLES = Object.freeze({
     loomL: 0x34d399, loomR: 0xa7f3d0,
     loomLBase: 1.35, loomLAmp: 0.35, loomRBase: 1.15, loomRAmp: 0.30, loomRAlt: true,
     loomEmisA: 0x0c3b2c, loomEmisB: 0x14532d, loomEmisBlend: 0.6,
+    loomEmisBase: 0.10, loomEmisAmp: 0.05, loomEmisSandK: 0.8,
+  }),
+  ARCTIC: Object.freeze({
+    id: "arctic-aurora",
+    natural: true,
+    rockEmissive: 0x0b2a45, rockEmissiveI: 0.25, rock: 0x55697b,
+    rockPal: Object.freeze([0x5d7385, 0x4a5e70, 0x6b8294, 0x3f5162]),
+    holoA: 0x7dd3fc, holoB: 0xe0f2fe, shell: 0xa5f3fc,
+    rings: Object.freeze([0x38bdf8, 0xbae6fd, 0x7dd3fc, 0x22d3ee]), ringInnerMul: 0.8,
+    trailCore: 0xf0f9ff, trailA: 0x38bdf8, trailB: 0x0284c7, trailParity: true,
+    trailBase: 0.78, trailStep: 0.21,
+    bowA: 0x7dd3fc, bowB: 0xbae6fd, bowLerp: 0.45, bowMul: 0.86,
+    wakeA: 0x0ea5e9, wakeB: 0x7dd3fc, wakeMul: 0.80,
+    sparkA: "#bae6fd", sparkB: "#e0f2fe",
+    flash: "#7dd3fc", sheet: "#cffafe",
+    loomL: 0x38bdf8, loomR: 0x7dd3fc,
+    loomLBase: 1.35, loomLAmp: 0.35, loomRBase: 1.15, loomRAmp: 0.30, loomRAlt: true,
+    loomEmisA: 0x0c4a6e, loomEmisB: 0x164e63, loomEmisBlend: 0.6,
     loomEmisBase: 0.10, loomEmisAmp: 0.05, loomEmisSandK: 0.8,
   }),
   VOLCANO: Object.freeze({

@@ -30,6 +30,8 @@ import { createVoxelDebrisRig } from './rigs/voxel-debris.js';
 import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
+import { createArcticRig } from './rigs/arctic.js';
+import { arcticDayNow, resetArcticDay, setArcticDayPhase } from './arctic-day.js';
 import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
@@ -415,6 +417,32 @@ import { createStoryFollow } from './story-follow.js';
         };
       }
       const arenaChristmasAnchors = makeChristmasAnchors();
+      // issue #254: arctic outpost anchors consumed by N2/N3 rigs.
+      function arcticSlots(n, extra) {
+        return Object.assign(
+          Array.from({ length: n }, () => ({ id: "", x: 0, y: 0, z: 0, ...(extra || {}) })),
+          { n: 0 });
+      }
+      function makeArcticAnchors() {
+        return {
+          gen: 0,
+          cableUpper: arcticSlots(1),                                     // ridge terminal eye
+          cableLower: arcticSlots(1),                                     // village lift-station eye
+          pylons: arcticSlots(8, { baseY: 0, h: 0 }),                     // cable pylon waypoints
+          dome: arcticSlots(1, { pivotY: 0, radius: 0 }),                 // observatory dome pivot
+          floes: arcticSlots(24, { r: 0 }),                               // fjord sea-ice floes
+          cabins: arcticSlots(16, { w: 0, d: 0, facing: 0, cableY: 0 }),  // gondolas on the wires
+          chimneys: arcticSlots(16, { topY: 0 }),                         // hut stove pipes (smoke)
+          beacon: arcticSlots(1, { tipY: 0, phase: 0 }),                  // radio-mast red beacon
+          wildlife: arcticSlots(24, { kind: "" }),                        // penguin shelf spots
+        };
+      }
+      const arenaArcticAnchors = makeArcticAnchors();
+      function resetArcticAnchors(a) {
+        const pools = /** @type {Record<string, any>} */ (a);
+        for (const k in pools) if (pools[k] && pools[k].n !== undefined) pools[k].n = 0;
+        a.gen++;
+      }
       const volcanoKit = createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: volcanoAnchors });
       function hasIslandKit() {
         return game.env.theme === "VOLCANO" && game.arch?.volcano?.style === "archipelago";
@@ -3403,6 +3431,8 @@ import { createStoryFollow } from './story-follow.js';
         // the neon meteor residue, recolored to emerald/jade so a meteor night
         // in the garden never reads cyan/magenta on the ground.
         gardenMeteor: { rough: 0.46, metal: 0.20, horizon: 0.56, hMetal: 0.14, decor: 0.50, emissive: "#123527", eIntensity: 0.12, fill: "#34d399", fillI: 0.34 },
+        // ARCTIC ice-meteor sheen: cold cyan rim light around embedded blue rocks.
+        arcticMeteor: { rough: 0.44, metal: 0.22, horizon: 0.56, hMetal: 0.14, decor: 0.48, emissive: "#0c4a6e", eIntensity: 0.14, fill: "#7dd3fc", fillI: 0.38 },
       };
       // Preallocated scratch colors for per-frame weather breathing (zero allocs)
       const dynColA = new THREE.Color(), dynColB = new THREE.Color(), dynColMix = new THREE.Color();
@@ -4070,6 +4100,10 @@ import { createStoryFollow } from './story-follow.js';
         box, scene, game,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
+      // issue #254 follow-up: living arctic outpost — wildlife, residents,
+      // ice fishers, sled team, lift cabins, balloon, growing tower, sun/moon.
+      const arcticRig = createArcticRig(THREE, { box, scene, game, anchors: arenaArcticAnchors });
+      let arcticCycleWasOn = false;
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
@@ -4110,6 +4144,8 @@ import { createStoryFollow } from './story-follow.js';
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       window.__xmasFolkDebug = () => xmasFolk.debug();
       window.__xmasTrainDebug = () => xmasTrain.debug();
+      window.__arcticDebug = () => arcticRig.debug();
+      window.__arcticDay = (phase) => setArcticDayPhase(phase);
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem(storageKey("worm-clouds")) !== "0"); } catch (e) { /* private mode */ }
@@ -4148,14 +4184,16 @@ import { createStoryFollow } from './story-follow.js';
         arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
         for (const list of Object.values(arenaChristmasAnchors)) list.n = 0;
+        resetArcticAnchors(arenaArcticAnchors);
         // worm#124: the arena anchor pools were just reset — stamp the new
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, arcticAnchors: arenaArcticAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
       }
 
       function applyWorldLook() {
+        if (game.env.theme === "ARCTIC" && appliedTheme !== "ARCTIC") resetArcticDay(performance.now());
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const atm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
         appliedTheme = game.env.theme;
@@ -4930,6 +4968,7 @@ import { createStoryFollow } from './story-follow.js';
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
         xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
+        arcticRig.update(dt, ts);  // issue #254: living arctic outpost (self-gating)
         xmasTrain.update(dt, ts);  // issue #250: the through train runs (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
@@ -5090,6 +5129,35 @@ import { createStoryFollow } from './story-follow.js';
           } else if (auroraL.intensity !== 0 || auroraR.intensity !== 0) {
             auroraL.intensity = 0;
             auroraR.intensity = 0;
+          }
+          // ARCTIC polar day/night cycle: grade the sky, fog and lights from
+          // the shared cycle clock; sun/moon discs are drawn by the arctic rig.
+          const arcticCycleOn = !!(game.env.theme === "ARCTIC" && !game.sandbox
+            && game.env.weather !== "AURORA" && game.env.weather !== "METEORS");
+          if (arcticCycleOn) {
+            const w = effectiveWeather(game.env.theme, game.env.weather);
+            const look = arcticDayNow(ts);
+            clearColor.copy(tintOf(livePal.bg));
+            if (w.colorBlend && w.fogColor) clearColor.lerp(tintOf(w.fogColor), w.colorBlend);
+            clearColor.lerp(tintOf(look.nightBg), look.night * 0.94);
+            if (look.twilight > 0.02) clearColor.lerp(tintOf(look.duskBg), look.twilight * 0.5);
+            scene.fog.color.copy(clearColor);
+            renderer.setClearColor(clearColor, 1);
+            ambient.color.set(curAtm.amb).lerp(tintOf(look.ambColor), 0.75);
+            sun.color.set(curAtm.sun).lerp(tintOf(look.sunColor), 0.85);
+            fillLight.color.set(curAtm.fill).lerp(tintOf(look.fillColor), 0.7);
+            ambient.intensity *= look.dayMul;
+            sun.intensity *= look.sunMul;
+            fillLight.intensity *= look.fillMul;
+            scene.fog.density = baseFog * (w.fogMul || 1) * (1 + look.night * 0.2);
+            if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
+            arcticCycleWasOn = true;
+          } else if (arcticCycleWasOn) {
+            arcticCycleWasOn = false;
+            applySceneColors(livePal, curAtm);
+            const w = effectiveWeather(game.env.theme, game.env.weather);
+            scene.fog.density = baseFog * (w.fogMul || 1);
+            if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
           }
           if (strobeOn) {
             if (ts > nextStrobeAt) {
@@ -5413,6 +5481,12 @@ import { createStoryFollow } from './story-follow.js';
           if (Number.isFinite(p.az)) cam.az = p.az;
           if (Number.isFinite(p.el)) cam.el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, p.el));
           if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(60, p.dist));
+          if (Array.isArray(p.target) && p.target.length === 3 && p.target.every(Number.isFinite)) {
+            // QA beauty-shot seam: hold free cam on an authored world point so
+            // close-ups of a specific landmark are not pulled back to the worm.
+            if (!camOwner.free) camOwner.setFree(true, performance.now());
+            cam.target.set(p.target[0], p.target[1], p.target[2]);
+          }
           return { az: cam.az, el: cam.el, dist: cam.dist };
         },
         // worm#198 read-only probe: live instance count of the shared NPC pool

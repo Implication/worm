@@ -82,8 +82,8 @@ export function createWeatherFx(THREE, ctx) {
   const PRECIP_MAX = 600;     // pool capacity (RAIN_MAX parity)
   const PRECIP_BASE = 200;    // arena drop budget at rain=1.0
   const PRECIP_SAND_MUL = 3;  // sandbox spreads precipitation over ~3.4x area
-  const BLIZZARD_MAX = 900;   // dedicated SNOWSTORM volume (front flakes + streaks)
-  const BLIZZARD_FRONT = 220; // first N instances = soft foreground flakes
+  const BLIZZARD_MAX = 3200;  // dedicated SNOWSTORM volume (front flakes + streaks)
+  const BLIZZARD_FRONT = 650; // first N instances = soft foreground flakes
   const SHEET_MAX = 14;       // drifting sheet slabs
   const SHEET_CELLS = 44;     // voxel cells per sheet (pixelated slab)
   const SHEET_CELL = 0.5;     // world units per cell
@@ -477,9 +477,10 @@ export function createWeatherFx(THREE, ctx) {
   for (let i = 0; i < BLIZZARD_MAX; i++) {
     const front = i < BLIZZARD_FRONT;
     bFront[i] = front ? 1 : 0;
-    bX[i] = (Math.random() - 0.5) * (COLS + 24);
-    bY[i] = Math.random() * 14;
-    bZ[i] = (Math.random() - 0.5) * (ROWS + 20);
+    // Seeded across the wide ARCTIC field; other themes wrap into their bounds.
+    bX[i] = (Math.random() - 0.5) * 180;
+    bY[i] = Math.random() * 24;
+    bZ[i] = (Math.random() - 0.5) * 180;
     bV[i] = front ? 0.5 + Math.random() * 0.3 : 0.95 + Math.random() * 0.55;
     bS[i] = front ? 0.13 + Math.random() * 0.06 : 0.045 + Math.random() * 0.02;
     bLen[i] = front ? 0 : 0.4 + Math.random() * 0.45;
@@ -535,7 +536,8 @@ export function createWeatherFx(THREE, ctx) {
   }
 
   function configurePrecip(w, mul) {
-    precipCount = Math.min(PRECIP_MAX, Math.round((w.rain || 0) * PRECIP_BASE * (game.sandbox ? PRECIP_SAND_MUL : 1) * mul));
+    const arcticStorm = game.env.theme === "ARCTIC" && w.blizzard ? 2.6 : 1;
+    precipCount = Math.min(PRECIP_MAX, Math.round((w.rain || 0) * PRECIP_BASE * (game.sandbox ? PRECIP_SAND_MUL : 1) * arcticStorm * mul));
     precip.count = precipCount;
     precipSpeed = w.speed || (w.snow ? 1.15 : 6 + 5 * (w.rain || 0));
     matPrecip.color.set(w.rainColor || (w.snow ? "#ffffff" : "#bcd7ff"));
@@ -760,6 +762,15 @@ export function createWeatherFx(THREE, ctx) {
       }
       if (w.meteor && Math.random() < 0.7) spawnEmber(wx, surfY + 0.08, wz, 1.6 + Math.random() * 1.2, 1);
       // worm#221: VOLCANO island craters + coastal ocean waves/flooding.
+      if (w.meteor && game.env.theme === "ARCTIC") {
+        const rcx0 = game.worm && game.worm.head ? Math.round(game.worm.head.x) - cx : 0;
+        const rcz0 = game.worm && game.worm.head ? Math.round(game.worm.head.y) - cz : 0;
+        if (surfY === 0 && (Math.abs(wx - rcx0) > 10.5 || Math.abs(wz - rcz0) > 7.5)) {
+          spawnOceanWave(wx, surfY + 0.08, wz, 9.5 + Math.random() * 4.5);
+          splashDrops(wx, wz, 10, "#a5f3fc");
+          if (onOceanImpact) onOceanImpact(wx, wz);
+        }
+      }
       if (w.meteor && game.env.theme === "VOLCANO") {
         const rcx0 = game.worm && game.worm.head ? Math.round(game.worm.head.x) - cx : 0;
         const rcz0 = game.worm && game.worm.head ? Math.round(game.worm.head.y) - cz : 0;
@@ -821,6 +832,14 @@ export function createWeatherFx(THREE, ctx) {
       } else {
         spawnCrater(wx, surfY, wz, 0.78 + Math.random() * 0.55);
       }
+    }
+    // ARCTIC meteors fracture the ice sea: icy tidal rings race outward from
+    // every off-board impact around the observatory coast.
+    if (w.meteor && game.env.theme === "ARCTIC" && !onBoard) {
+      spawnOceanWave(wx, 0.10, wz, 9.5 + Math.random() * 4.5);
+      splashDrops(wx, wz, 10, "#a5f3fc");
+      sparkBurst(wx, 0.22, wz, "#7dd3fc", 5, 1.1);
+      if (onOceanImpact) onOceanImpact(wx, wz);
     }
   }
 
@@ -926,8 +945,10 @@ export function createWeatherFx(THREE, ctx) {
     const snow = !!w.snow, rise = !!w.rise, meteor = !!w.meteor;
     const wind = windNow();
     const rcx = cam.target.x, rcz = cam.target.z;
-    const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
-    const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
+    // ARCTIC snowstorms blanket the whole polar map, not just the board-ring.
+    const arcticWide = game.env.theme === "ARCTIC" && w.blizzard;
+    const halfX = arcticWide ? 78 : (game.sandbox ? SAND_HALF : COLS / 2 + 9);
+    const halfZ = arcticWide ? 85 : (game.sandbox ? SAND_HALF : ROWS / 2 + 7);
     for (let i = 0; i < precipCount; i++) {
       let vx = 0;
       if (rise) {
@@ -969,7 +990,7 @@ export function createWeatherFx(THREE, ctx) {
             dropBudget--;
             splashDrops(pX[i], pZ[i], 1 + ((Math.random() * 2) | 0), w.rainColor || "#bcd7ff");
           }
-          pY[i] = 8.5 + Math.random() * 4.5;
+          pY[i] = arcticWide ? 10 + Math.random() * 13 : 8.5 + Math.random() * 4.5;
           pX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
           pZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
         }
@@ -1009,12 +1030,15 @@ export function createWeatherFx(THREE, ctx) {
     }
     const wind = windNow();
     const rcx = cam.target.x, rcz = cam.target.z;
-    const halfX = game.sandbox ? SAND_HALF : COLS / 2 + 9;
-    const halfZ = game.sandbox ? SAND_HALF : ROWS / 2 + 7;
+    // ARCTIC: a map-wide whiteout (the largest blizzard field in the game).
+    const arctic = game.env.theme === "ARCTIC";
+    const halfX = arctic ? 78 : (game.sandbox ? SAND_HALF : COLS / 2 + 9);
+    const halfZ = arctic ? 85 : (game.sandbox ? SAND_HALF : ROWS / 2 + 7);
     const g0 = Math.sin(ts * 0.0007) * 0.5 + Math.sin(ts * 0.0023) * 0.5;
     const drive = wind * (0.62 + 0.38 * g0) + (w.gust || 0) * g0 * 1.4;
-    blizzard.count = BLIZZARD_MAX;
-    for (let i = 0; i < BLIZZARD_MAX; i++) {
+    const stormN = arctic ? BLIZZARD_MAX : 900;
+    blizzard.count = stormN;
+    for (let i = 0; i < stormN; i++) {
       const front = bFront[i] === 1;
       const fall = bV[i] * precipSpeed;
       bY[i] -= fall * dt;
@@ -1023,7 +1047,7 @@ export function createWeatherFx(THREE, ctx) {
       bZ[i] += (Math.cos(ts * 0.0011 + bPh[i] * 1.7) * 0.35 + drive * 0.22) * dt;
       if (bY[i] < 0.06) {
         onLand(bX[i], bZ[i], w);
-        bY[i] = 8.5 + Math.random() * 5.5;
+        bY[i] = arctic ? 10 + Math.random() * 14 : 8.5 + Math.random() * 5.5;
         bX[i] = rcx + (Math.random() - 0.5) * 2 * halfX;
         bZ[i] = rcz + (Math.random() - 0.5) * 2 * halfZ;
       }
@@ -1729,11 +1753,12 @@ export function createWeatherFx(THREE, ctx) {
       if (craterPoolMesh.instanceColor) craterPoolMesh.instanceColor.needsUpdate = true;
     }
 
-    // Volcanic ocean shockwave rings (worm#221).
+    // Ocean shockwave rings (worm#221): volcanic surf + ARCTIC ice-sea surges.
+    const waveTheme = isVolcano ? "VOLCANO" : (game.env.theme === "ARCTIC" ? "ARCTIC" : null);
     let wvi = 0;
     for (let i = 0; i < WAVE_MAX; i++) {
       if (wvLife[i] <= 0) continue;
-      if (!isVolcano) { wvLife[i] = 0; continue; }
+      if (!waveTheme) { wvLife[i] = 0; continue; }
       wvLife[i] -= dt;
       if (wvLife[i] <= 0) { wvLife[i] = 0; continue; }
       const p = 1 - wvLife[i] / wvMax[i];
@@ -1743,7 +1768,7 @@ export function createWeatherFx(THREE, ctx) {
       dummy.scale.set(rad, rad, 1);
       dummy.updateMatrix();
       oceanWaveMesh.setMatrixAt(wvi, dummy.matrix);
-      SPEC_COL_C.set(0x7ca6b4).multiplyScalar((1 - p) * 0.95);
+      SPEC_COL_C.set(waveTheme === "ARCTIC" ? 0x7dd3fc : 0x7ca6b4).multiplyScalar((1 - p) * (waveTheme === "ARCTIC" ? 1.15 : 0.95));
       oceanWaveMesh.setColorAt(wvi, SPEC_COL_C);
       wvi++;
     }
