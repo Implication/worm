@@ -1,7 +1,7 @@
 // Spectator free-roam + cross-world hopping (worm#68) + Observe (worm#122).
 
-/** The four evolving worlds the spectator can hop between (issue-named). */
-export const SPECTATOR_WORLDS = ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"];
+/** The evolving worlds the spectator can hop between (issue-named). */
+export const SPECTATOR_WORLDS = ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS"];
 
 /**
  * @param {any} game live game object (reads game.env.theme for the current world)

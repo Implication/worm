@@ -416,6 +416,7 @@ import { createStoryFollow } from './story-follow.js';
           }),
         };
       }
+      const christmasAnchors = makeChristmasAnchors();
       const arenaChristmasAnchors = makeChristmasAnchors();
       // issue #254: arctic outpost anchors consumed by N2/N3 rigs.
       function arcticSlots(n, extra) {
@@ -604,11 +605,19 @@ import { createStoryFollow } from './story-follow.js';
         // worm#55: the zen-garden kit mounts ONLY when the resolved
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
+        // issue #252: the christmas village kit mounts ONLY when the resolved
+        // architecture spec carries the christmas layer (theme bleed guard).
+        const xmasKitOn = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
         // worm#55: rig anchor state resets with every rebuild (the cell loop
         // fills waters/bridges, writeGardenKit fills the kit anchors).
         gardenAnchors.waters.n = 0; gardenAnchors.bridges.n = 0;
         gardenAnchors.lanterns.n = 0; gardenAnchors.torii.n = 0;
         gardenAnchors.bamboos.n = 0; gardenAnchors.trees.n = 0; gardenAnchors.pagodas.n = 0;
+        // issue #252: the christmas village anchor pools reset with every
+        // streamed-window rebuild (the cell loop fills ponds from water band
+        // cells, collectStructure fills the landmark/structure pools).
+        for (const k of Object.keys(christmasAnchors)) christmasAnchors[k].n = 0;
         const winChunks = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
         // Performance: populate solid/overlay lookup from already-decoded chunks
         // instead of re-running cellAt() + archStructureAt() + overlayOf() 5,184 times.
@@ -736,6 +745,11 @@ import { createStoryFollow } from './story-follow.js';
                   ba.taper = taper;
                 }
               }
+              // issue #252: christmas skating-pond anchors from WATER band cells.
+              if (xmasKitOn && christmasAnchors.ponds.n < christmasAnchors.ponds.length) {
+                const pa = christmasAnchors.ponds[christmasAnchors.ponds.n++];
+                pa.x = x - cx; pa.z = y - cz; pa.gy = gy;
+              }
             }
             gi++;
           }
@@ -816,6 +830,33 @@ import { createStoryFollow } from './story-follow.js';
               rp.jacket = PED_JACKET[(rh >>> 16) % PED_JACKET.length];
               rp.head = PED_SKIN[(rh >>> 20) % PED_SKIN.length];
               rp.hScale = 0.9 + ((rh >>> 22) % 3) * 0.08;
+            }
+          }
+          // issue #252: christmas village anchors from streamed structures.
+          if (xmasKitOn) {
+            const bx = ccx - cx, bz = ccz - cz;   // decentered world coords
+            if (st.id === "great-fir" && christmasAnchors.firs.n < christmasAnchors.firs.length) {
+              const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
+              fa.x = bx; fa.z = bz; fa.gy = s.gy;
+              fa.h = st.height; fa.crownY = s.gy + st.height * 0.7;
+              fa.star = 1; fa.starY = s.gy + st.height; fa.lights = 8;
+            } else if (st.id === "timber-station" && christmasAnchors.station.n < christmasAnchors.station.length) {
+              const sa = christmasAnchors.station[christmasAnchors.station.n++];
+              sa.x = bx; sa.z = bz; sa.gy = s.gy;
+              sa.kind = "station";   // the signature-shot reveal filters on this
+              sa.deckY = s.gy; sa.canopyY = s.gy + st.height * 0.8;
+              sa.signX = bx; sa.signY = s.gy + st.height; sa.signZ = bz;
+              sa.berthX = bx; sa.berthZ = bz + 1.5; sa.facing = 0;
+            } else if (st.id === "chalet" && christmasAnchors.chalets.n < christmasAnchors.chalets.length) {
+              const ca = christmasAnchors.chalets[christmasAnchors.chalets.n++];
+              ca.x = bx; ca.z = bz; ca.gy = s.gy;
+              ca.doorZ = bz + 1.2; ca.roofY = s.gy + st.height;
+              ca.chimneyX = bx - 1.0; ca.chimneyY = s.gy + st.height + 0.8;
+            } else if (st.id === "market-stall" && christmasAnchors.stalls.n < christmasAnchors.stalls.length) {
+              const ma = christmasAnchors.stalls[christmasAnchors.stalls.n++];
+              ma.x = bx; ma.z = bz; ma.gy = s.gy;
+              ma.facing = 0; ma.awningY = s.gy + st.height;
+              ma.phase = (st.ax * 17 + st.ay * 31) % 1000;
             }
           }
         }
@@ -3742,6 +3783,8 @@ import { createStoryFollow } from './story-follow.js';
         // The volcano anchor API attaches its pools by name; the collector
         // frames from the two it reads — caldera vents + harbor pier paths.
         const vulc = sandbox ? volcanoAnchors : arenaVolcanoAnchors;
+        // issue #252: the christmas reveal reads the live streamed pools.
+        const xmas = sandbox ? christmasAnchors : arenaChristmasAnchors;
         const input = {
           theme,
           sandbox,
@@ -3760,6 +3803,9 @@ import { createStoryFollow } from './story-follow.js';
             : { live: theme === "CYBER", avenueStep: 0 },
           garden: sandbox ? gardenAnchors : arenaGardenAnchors,
           volcano: { vents: vulc.vents, paths: vulc.paths },
+          // issue #252: station + great-fir pools; the collector suppresses
+          // anything outside the loaded stream window.
+          christmas: { station: xmas.station, firs: xmas.firs },
         };
         lastSigCandidates = collectSignatureCandidates(input);
         return lastSigCandidates;
@@ -4094,16 +4140,22 @@ import { createStoryFollow } from './story-follow.js';
       // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
       // issue #289 adds the snack lane: cx/cz put the worm's head in the
       // village's own space, and chew() gives the bite its face.
+      // issue #252 item 2: in Sandbox the folk bind to live anchors;
+      // the arena path keeps using the authored graph/roster.
       const xmasFolk = createChristmasFolk(THREE, {
         box, scene, game, tmpColor, cx, cz,
+        anchors: christmasAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
         onSnack: () => chew(),
       });
       // issue #250: the through train runs instead of standing parked. The
       // consist is no longer emitted by the placement tables — this rig owns
       // it, so there is no static copy left ghosting the track behind it.
+      // issue #252 item 2: in Sandbox the run axis comes from the live
+      // station pool; the arena path keeps using TRACK_X/RUN_FROM.
       const xmasTrain = createChristmasTrain(THREE, {
         box, scene, game,
+        anchors: christmasAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
       // issue #254 follow-up: living arctic outpost — wildlife, residents,
@@ -5562,6 +5614,20 @@ import { createStoryFollow } from './story-follow.js';
         // confirmed-pose digest it renders (null seq before first hydration).
         gardenWorksDebug: () => gardenWorksRig.debug(),
         volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count, baked: builtDecor }),
+        // issue #252: christmas village anchor pool census for headless tests.
+        xmasDebug: () => {
+          const pool = (p) => ({ n: p.n, len: p.length });
+          return {
+            firs: pool(christmasAnchors.firs),
+            station: pool(christmasAnchors.station),
+            chalets: pool(christmasAnchors.chalets),
+            stalls: pool(christmasAnchors.stalls),
+            ponds: pool(christmasAnchors.ponds),
+            lanterns: pool(christmasAnchors.lanterns),
+            snowmen: pool(christmasAnchors.snowmen),
+            tracks: pool(christmasAnchors.tracks),
+          };
+        },
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({
           eerie: wormEerie,

@@ -242,6 +242,9 @@ const SANDBOX_SKINS = {
   DUSK: { checkerDim: 0.8, traceTile: "#4c1d95", solidDim: 0.58, blockTint: 0.95, glowProps: true, headLight: 2.8,
     phase: { mode: "fade", color: "#e879f9", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
   CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.82, blockTint: 0.9, glowProps: true, headLight: 1.5,
+    // issue #252 alpine strata: WATER = frozen skating ponds, TERRACE = drifted
+    // snow banks. Mirrors the GARDEN groundY keys so the generator reads unchanged.
+    groundY: { water: -0.16, base: 0, terrace: 0.22, waterPct: 12, terracePct: 18 },
     // Snow here reads as packed ground colour, never as a plate. The glow
     snowPocket: false,
     phase: { mode: "fade", color: "#f8fafc", wire: null, shard: null, coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },

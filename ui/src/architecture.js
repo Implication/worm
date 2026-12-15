@@ -24,6 +24,7 @@ const DEFAULT_SPEC = {
   landmarks: [],
   cityLife: null,          // opt-in city-life layer (ONLY CYBER ships cyber-tokyo; other themes stay clean)
   garden: null,            // opt-in zen-garden layer (ONLY GARDEN ships zen; other themes stay clean)
+  christmas: null,         // opt-in alpine-market layer (ONLY CHRISTMAS ships alpine-market; other themes stay clean)
   props: { salt: 0x5f3a7c11, pct: 10, mix: [[1, 4], [2, 7], [3, 10]], heightScale: 1 },
 };
 
@@ -142,6 +143,32 @@ export const ARCH_REGISTRY = {
     // read this to mount the dense voxel kit, koi, flora, wildlife, people & ripples.
     garden: { style: "zen" },
   },
+  // CHRISTMAS — the alpine Christmas-market biome (issue #252): chalets, market
+  // stalls, pines, a great fir landmark and a timber-station steam-train berth.
+  CHRISTMAS: {
+    id: "CHRISTMAS",
+    slot: 4,
+    salt: 0x2c0d15e5,
+    landmarkPct: 3,
+    structurePct: 68,
+    basePct: 2,
+    structures: [
+      bp("chalet", [[3, 2], [2, 3], [2, 2]], 1.8, 2.6, [1, 1], ["chalet"], 6),
+      bp("market-stall", [[2, 1], [1, 2]], 1.0, 1.4, [1, 1], ["stall"], 5),
+      bp("pine", [[1, 1], [2, 1], [1, 2]], 2.2, 3.6, [1, 2], ["pine"], 7),
+      bp("fir-cluster", [[2, 2], [1, 2], [2, 1]], 1.8, 2.8, [1, 1], ["fir"], 5),
+      bp("woodshed", [[2, 2], [2, 1]], 1.2, 1.8, [1, 1], ["woodshed"], 3),
+      bp("fence", [[3, 1], [1, 3]], 0.8, 1.1, [1, 1], ["fence"], 4),
+    ],
+    landmarks: [
+      bp("great-fir", [[2, 2]], 6.0, 8.5, [1, 1], ["greatfir"], 1, true),
+      bp("timber-station", [[3, 2], [2, 3]], 2.4, 3.2, [1, 1], ["station"], 1, true),
+    ],
+    // CHRISTMAS-only alpine-market layer (isolated like cityLife/garden): the
+    // renderer's christmas pass + rigs/christmas-*.js read this style.
+    christmas: { style: "alpine-market" },
+    props: { salt: 0x1a2b3c4d, pct: 18, mix: [[2, 8], [3, 16], [1, 22]], heightScale: 0.95 },
+  },
   VOLCANO: {
     id: "VOLCANO", slot: 5, salt: 0x54ff1037, landmarkPct: 4, structurePct: 76, basePct: 0,
     volcano: { style: "archipelago" },
@@ -254,6 +281,12 @@ export function resolveArchitecture(themeId, override) {
   const garden = merged.garden && typeof merged.garden === "object"
     ? { style: String(merged.garden.style || "zen") }
     : null;
+  // Alpine-christmas layer (issue #252): same opt-in isolation as cityLife and
+  // garden — only the CHRISTMAS spec ships it, so the christmas rig/pass can
+  // never bleed into another theme. `style` names the kit vocabulary the renderer reads.
+  const christmas = merged.christmas && typeof merged.christmas === "object"
+    ? { style: String(merged.christmas.style || "alpine-market") }
+    : null;
   return {
     id: String(merged.id || base.id || "DEFAULT"),
     slot,
@@ -266,6 +299,7 @@ export function resolveArchitecture(themeId, override) {
     placements,
     cityLife,
     garden,
+    christmas,
     ...(themeId === "VOLCANO" && merged.volcano?.style === "archipelago"
       ? { volcano: { style: "archipelago" } } : {}),
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
