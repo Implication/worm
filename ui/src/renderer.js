@@ -4092,7 +4092,13 @@ import { createStoryFollow } from './story-follow.js';
       // issue #251: gingerbread residents walk the Christmas village.
       // Constructed once; self-gates to CHRISTMAS the same way fireworks
       // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
-      const xmasFolk = createChristmasFolk(THREE, { box, scene, game, tmpColor });
+      // issue #289 adds the snack lane: cx/cz put the worm's head in the
+      // village's own space, and chew() gives the bite its face.
+      const xmasFolk = createChristmasFolk(THREE, {
+        box, scene, game, tmpColor, cx, cz,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+        onSnack: () => chew(),
+      });
       // issue #250: the through train runs instead of standing parked. The
       // consist is no longer emitted by the placement tables — this rig owns
       // it, so there is no static copy left ghosting the track behind it.
