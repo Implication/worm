@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, TRAIN } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, doorFrontage, obbOverlap, TRAIN } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -564,6 +564,45 @@ test("no tree grows inside a house yard", () => {
       const lz = dx * Math.sin(a) + dz * Math.cos(a);
       const d = Math.hypot(Math.max(Math.abs(lx) - b.hx, 0), Math.max(Math.abs(lz) - b.hz, 0));
       if (d < 1.0) offenders.push(`${t[0]} @ ${t[1].toFixed(1)},${t[2].toFixed(1)} is ${d.toFixed(2)} from building @ ${b.x},${b.z}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("no dwelling stands in another dwelling's door apron", () => {
+  const buildings = allPlacements()
+    .map(([name, x, z, deg = 0, s = 1], idx) => ({
+      idx,
+      name,
+      x,
+      z,
+      deg,
+      s,
+      apron: doorFrontage(name, x, z, deg, s),
+    }))
+    .filter((b) => b.apron);
+  const fps = buildingFootprints();
+  assert.equal(buildings.length, fps.length, "buildingFootprints matches dwelling list");
+  const offenders = [];
+  for (let i = 0; i < buildings.length; i++) {
+    for (let j = 0; j < buildings.length; j++) {
+      if (i === j) continue;
+      if (obbOverlap(fps[i], buildings[j].apron)) {
+        offenders.push(`${buildings[i].name}@(${buildings[i].x.toFixed(1)},${buildings[i].z.toFixed(1)}) blocks ${buildings[j].name}@(${buildings[j].x.toFixed(1)},${buildings[j].z.toFixed(1)})`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("no two buildings interpenetrate", () => {
+  const fps = buildingFootprints();
+  const offenders = [];
+  for (let i = 0; i < fps.length; i++) {
+    for (let j = i + 1; j < fps.length; j++) {
+      if (obbOverlap(fps[i], fps[j])) {
+        offenders.push(`#${i}@(${fps[i].x.toFixed(1)},${fps[i].z.toFixed(1)}) overlaps #${j}@(${fps[j].x.toFixed(1)},${fps[j].z.toFixed(1)})`);
+      }
     }
   }
   assert.deepEqual(offenders, []);
