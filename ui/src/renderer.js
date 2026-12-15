@@ -1047,8 +1047,12 @@ import { createStoryFollow } from './story-follow.js';
                 } else {
                   if (bi >= SAND_BLOCK_MAX) continue;
                   const v = ch.variant[i];
-                  const h = (0.9 + v * 0.45) * shrink;
-                  const w = (0.86 + (v & 1) * 0.06) * shrink;
+                  // issue #301: in the alpine kit a solid cell is a snow-covered
+                  // drift, not a grey city block. Footprint and collision are
+                  // unchanged — only the silhouette (low + wide) and the colour.
+                  const drift = xmasKitOn;
+                  const h = (drift ? 0.26 + (v % 3) * 0.12 : 0.9 + v * 0.45) * shrink;
+                  const w = (drift ? 0.94 : 0.86 + (v & 1) * 0.06) * shrink;
                   dummy.position.set(x - cx, h / 2 - 0.02 + gy, y - cz);   // base anchored to the cell's ground
                   dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
                   dummy.scale.set(w, h, w);
@@ -1057,7 +1061,8 @@ import { createStoryFollow } from './story-follow.js';
                   if (arcticKitOn) {
                     if (v === 3) sandRock.set("#8ed3e6").multiplyScalar(0.86 + (v * 0.04));
                     else sandRock.set((v & 1) ? "#cfe6f1" : "#b7d9e8");
-                  } else if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+                  } else if (drift) sandRock.set("#eef4fa").multiplyScalar(0.9 + (v % 4) * 0.03);
+                  else if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
                   else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
                   if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
