@@ -1169,12 +1169,16 @@ import { createStoryFollow } from './story-follow.js';
                 } else if (kind === 3) {
                   // Low slab decor (shares the standard-material block mesh).
                   if (bi < SAND_BLOCK_MAX) {
+                    // issue #301: this cpal.rock slab was the dark grey cube
+                    // scattered all over the village. Render it as snow-covered.
+                    const xmasSlab = xmasKitOn;
                     dummy.position.set(x - cx, 0.21 * shrink + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.7 * shrink, 0.42 * shrink, 0.7 * shrink);
                     dummy.updateMatrix();
                     sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint);
+                    if (xmasSlab) tmpColor.set("#e2eaf3").multiplyScalar(0.9);
+                    else tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint);
                     if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                     sandBlocks.setColorAt(bi, tmpColor);
                     bi++;
@@ -1189,7 +1193,10 @@ import { createStoryFollow } from './story-follow.js';
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandGlow.setMatrixAt(pi, dummy.matrix);
-                  sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
+                  // issue #301: cpal.border/cpal.head are neon green here — the
+                  // bright green bars over the snow. Warm lantern amber instead.
+                  if (xmasKitOn) sandGlowC.set((ch.propTint[i] & 1) ? "#f59e0b" : "#fbbf24");
+                  else sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
                   // Fog-immune neon: dissolve via colour (no fog lever out here).
                   if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
@@ -1198,14 +1205,18 @@ import { createStoryFollow } from './story-follow.js';
                   // Plain (non-glow) skin: pylons/studs render as lit dark
                   // blocks — same collision footprint, no neon.
                   const isPylon = kind === 1;
-                  const ph = (isPylon ? 1.2 + hh * 1.0 : 0.18) * shrink;
-                  const pw = (isPylon ? 0.24 : 0.34) * shrink;
+                  // issue #301: in the alpine kit these read as snow-covered
+                  // rocks, not dark city studs. Same footprint, low + pale.
+                  const xmasRock = xmasKitOn;
+                  const ph = (xmasRock ? 0.22 + hh * 0.18 : isPylon ? 1.2 + hh * 1.0 : 0.18) * shrink;
+                  const pw = (xmasRock ? 0.62 : isPylon ? 0.24 : 0.34) * shrink;
                   dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandBlocks.setMatrixAt(bi, dummy.matrix);
-                  tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45);
+                  if (xmasRock) tmpColor.set("#e2eaf3").multiplyScalar(0.88 + hh * 0.2);
+                  else tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45);
                   if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
@@ -1214,7 +1225,7 @@ import { createStoryFollow } from './story-follow.js';
               // ---- worm#61: chunk district architecture ----------------------
               if (districts && !ch.solid[i] && !gardenKitOn) {
                 const st = structureAt(game.seed, x, y, game.chron, obs, game.arch, game.ledger);
-                if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
+                if (st === ST.BILLBOARD && !xmasKitOn && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                   // post + glowing lore panel (district furniture; the
                   // chronicle lays no billboards since worm#109)
                   dummy.position.set(x - cx, 0.6 * shrink - 0.02 + gy, y - cz);
@@ -1247,7 +1258,7 @@ import { createStoryFollow } from './story-follow.js';
                   if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
-                } else if (st === ST.STEAM_VENT && bi < SAND_BLOCK_MAX) {
+                } else if (st === ST.STEAM_VENT && !xmasKitOn && bi < SAND_BLOCK_MAX) {
                   // flush street grate — the plume pool animates steam over it
                   dummy.position.set(x - cx, 0.015 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
@@ -3557,9 +3568,12 @@ import { createStoryFollow } from './story-follow.js';
               const band = sandBandBuf[gi];
               const dv = ((hashCell(game.seed ^ 0x2c0d15e5, x, y) & 7) - 3) * 0.018;
               if (band === BAND.WATER) {
-                tmpColor.lerp(sandIceC, 0.88);
+                tmpColor.lerp(sandIceC, 0.9);
               } else {
-                tmpColor.lerp(sandSnowC, 0.74).multiplyScalar(1 + dv);
+                // Avenue/plaza cells bake a very dark asphalt tint into sandBase, so
+                // a gentle lerp left them reading as grey slabs on the snow. 0.9
+                // keeps just enough of the base for packed-snow paths.
+                tmpColor.lerp(sandSnowC, 0.9).multiplyScalar(1 + dv);
               }
             }
             const rk = sandTrail.resKindAt(x, y);
