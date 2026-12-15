@@ -22,7 +22,7 @@
 
 - **Camera epic (#119):** Core leaves shipped (`#120`–`#124`, `#156`, `#199`, `#203`). Future authored worlds (Holiday, Arctic) can reuse the signature-shot collector lane.
 - **CHRISTMAS (`#250` M1 art, `#251` M2 motion, PR `#268`):** M1 art & M2 motion landed on `main` via PR `#268`; `#279` village placement polish is open on PR `#283`. **Open art question for Dusk:** near conifer faces read near-black (`~(10,21,13)`) at low elevation in the tree band; lifting `PINE_FAR`/`PINE_FART` fixes the read but shifts the night palette theme-wide.
-- **Landmarks (epic H):** Core/hydration/works/pacing leaves shipped (`#172`, `#174`–`#181`, `#184`, `#187`, `#190`, `#274`). Remaining scope: per-theme art leaves (`#169`–`#171`).
+- **Landmarks (epic H):** Core/hydration/works/pacing leaves shipped (`#172`, `#174`–`#181`, `#184`, `#187`, `#190`, `#274`). K3 lava-tongue (`#189`) is up for review but its contact beat is dead live: `landmark.rs::advance` rolls non-final stages with `stage_work = 0`, so no snapshot ever carries `AUTUMN_OVERFLOW` at target — the trigger needs a server-side signal. Remaining scope: per-theme art leaves (`#169`–`#171`).
 - **CYBER arcology (epic-P):** P1–P4 (`#264`–`#267`, PR `#275`) shipped.
 - **Measured follow-ups:** Rework resident visuals behind the `#198` toggle before any default-on flip; GARDEN+RAIN cache thrash and multi-second software-render stalls (`#129`) remain open perf items.
 - **Later work (`#118`):** Pixel Tablet / Divoom (`#131`), Holiday/Arctic/graveyard (`#134`, art review `#135`), district + resident history (`#143`), Studio/sharing (`#147`). Manual controls reported broken (`#152`; reproduce in `#153`).
