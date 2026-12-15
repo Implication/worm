@@ -40,6 +40,17 @@ const VOLCANO_DIST_MAX = 48;
 const VOLCANO_Y_LIFT = 1.2;
 const VOLCANO_MIN_SPAN = 8;     // a reveal axis needs real separation
 
+// CHRISTMAS — timber-station reveal toward the glowing great fir. The station
+// is the framed subject; the camera sits beyond it, away from the fir, so the
+// glowing great fir rises behind the station in one line of sight.
+const CHRISTMAS_LEAD = 0.62;      // target sits 62% of the way from fir toward station
+const CHRISTMAS_EL = 0.42;
+const CHRISTMAS_DIST_FACTOR = 0.8;
+const CHRISTMAS_DIST_MIN = 22;
+const CHRISTMAS_DIST_MAX = 42;
+const CHRISTMAS_Y_LIFT = 1.4;
+const CHRISTMAS_MIN_SPAN = 8;     // a reveal axis needs real separation
+
 const SIG_EMPTY = Object.freeze([]);
 
 /**
@@ -48,6 +59,7 @@ const SIG_EMPTY = Object.freeze([]);
  * @typedef {{ n: number, length: number, [index: number]: SigAnchor }} SigPool
  * @typedef {{ torii?: SigPool, lanterns?: SigPool, waters?: SigPool }} SigGardenPools
  * @typedef {{ vents?: SigPool, paths?: SigPool }} SigVolcanoPools
+ * @typedef {{ station?: SigPool, firs?: SigPool }} SigChristmasPools
  * @typedef {{ live?: boolean, avenueStep?: number }} SigCyber
  * @typedef {{ ox: number, oy: number, half: number }} SigWindow
  * @typedef {{
@@ -63,6 +75,7 @@ const SIG_EMPTY = Object.freeze([]);
  *   cyber?: SigCyber | null,
  *   garden?: SigGardenPools | null,
  *   volcano?: SigVolcanoPools | null,
+ *   christmas?: SigChristmasPools | null,
  * }} SignatureInput
  * @typedef {{
  *   id: string, generation: number, theme: string, kind: string,
@@ -356,6 +369,52 @@ function volcanoCandidate(input, generation, expiresAt) {
 }
 
 /**
+ * CHRISTMAS: the timber-station reveal. Fir = the great fir nearest the station
+ * (dominant landform); station = the timber-station berth nearest the focus
+ * (kind "station"). The station is the framed subject; the camera sits beyond
+ * it, away from the fir, so the glowing great fir rises behind the station in
+ * one line of sight.
+ * @param {SignatureInput} input
+ * @param {number} generation @param {number} expiresAt
+ * @returns {SignatureCandidate | null}
+ */
+function christmasCandidate(input, generation, expiresAt) {
+  const c = input.christmas;
+  if (!c) return null;
+  const focus = input.focus || input.subject;
+  if (!focus || !finiteNum(focus.x) || !finiteNum(focus.z)) return null;
+  const station = nearestIn(c.station, focus.x, focus.z, (r) => r.kind === "station");
+  if (!station) return null;
+  // The fir nearest the station anchors the reveal axis behind the subject.
+  const fir = nearestIn(c.firs, station.x, station.z, null);
+  if (!fir) return null;
+  if (!loadedInWindow(input, station) || !loadedInWindow(input, fir)) return null;
+  const dx = station.x - fir.x;
+  const dz = station.z - fir.z;
+  const span = Math.hypot(dx, dz);
+  if (span < CHRISTMAS_MIN_SPAN) return null; // degenerate reveal axis
+  const sy = finiteNum(station.y) ? station.y : (finiteNum(station.gy) ? station.gy : 0.4);
+  return makeRecord({
+    id: `sig:christmas:reveal:${fmtCoord(station.x)}:${fmtCoord(station.z)}`,
+    generation,
+    theme: "CHRISTMAS",
+    kind: "reveal",
+    x: fir.x + dx * CHRISTMAS_LEAD,
+    y: sy + CHRISTMAS_Y_LIFT,
+    z: fir.z + dz * CHRISTMAS_LEAD,
+    radius: span / 2 + 4,
+    expiresAt,
+    frame: {
+      // Camera offset direction = station − fir (looking station-ward; the
+      // glowing fir sits behind the station in frame).
+      az: Math.atan2(dx, dz),
+      el: CHRISTMAS_EL,
+      dist: clampNum(span * CHRISTMAS_DIST_FACTOR, CHRISTMAS_DIST_MIN, CHRISTMAS_DIST_MAX),
+    },
+  });
+}
+
+/**
  * Collect this frame's signature candidates. Bounded (≤ 1 record), read-only,
  * frozen value copies; [] whenever the theme has no signature world, the
  * anchors are missing/evicted/stale, or the liveness gate is off. Never
@@ -374,6 +433,7 @@ export function collectSignatureCandidates(input) {
   if (theme === "CYBER") candidate = cyberCandidate(input, generation, expiresAt);
   else if (theme === "GARDEN") candidate = gardenCandidate(input, generation, expiresAt);
   else if (theme === "VOLCANO") candidate = volcanoCandidate(input, generation, expiresAt);
+  else if (theme === "CHRISTMAS") candidate = christmasCandidate(input, generation, expiresAt);
   if (!candidate) return SIG_EMPTY;
   return Object.freeze([candidate]);
 }
