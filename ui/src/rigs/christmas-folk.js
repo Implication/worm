@@ -91,11 +91,11 @@ function angleDelta(from, to) {
  *   cx?: number, cz?: number,
  *   reducedMotion?: () => boolean,
  *   onSnack?: ((f: any) => void) | null,
- *   anchors?: any, arenaAnchors?: any}} ctx
+ *   anchors?: any}} ctx
  *   `cx`/`cz` are the renderer's grid->world centring offsets, so the snack
  *   lane can read the worm's head in the same space the village is drawn in.
- *   `anchors`/`arenaAnchors`: issue #252 dual-source — sandbox uses live pool,
- *   arena uses authored anchors.
+ *   `anchors`: issue #252 item 2 — in Sandbox the folk bind to live chalets/
+ *   stalls/ponds pools; the arena path keeps using the authored graph/roster.
  */
 export function createChristmasFolk(THREE, ctx) {
   const {
@@ -104,12 +104,20 @@ export function createChristmasFolk(THREE, ctx) {
     reducedMotion = () => false,
     onSnack = null,
     anchors = null,
-    arenaAnchors = null,
   } = ctx;
   const roster = residentRoster();
   const graph = residentGraph();
   const spots = platformTrespassSpots();
   const IDENTITY_Q = new THREE.Quaternion();
+
+  // ---- Dual-source anchor state (issue #252 item 2) --------------------
+  // Sandbox: walkers roam between live chalets/stalls; skaters skate on live
+  // ponds. Arena: authored graph/roster exactly as before.
+  let src = "arena";           // "arena" | "sandbox" | "off"
+  let liveWalkerAnchors = [];  // chalets + stalls merged, decentered world coords
+  let livePondAnchors = [];    // ponds pool, decentered world coords
+  let liveWalkerCount = 0;     // how many walkers are bound to live anchors
+  let liveSkaterCount = 0;     // how many skaters are bound to live ponds
 
   // ---- Per-variant local box transforms ------------------------------
   const variants = new Map();
@@ -269,6 +277,63 @@ export function createChristmasFolk(THREE, ctx) {
   let base = 0;
   for (const f of folk) { f.base = base; base += f.parts.length; }
 
+  // ---- Live anchor binding (issue #252 item 2) -------------------------
+  // In Sandbox, rebind walkers to live chalets/stalls and skaters to live
+  // ponds. Called each frame from update(); the pools are reset by the
+  // renderer's streamed-window rebuild, so we re-read them every frame.
+  function bindLiveAnchors() {
+    liveWalkerAnchors.length = 0;
+    livePondAnchors.length = 0;
+    if (!anchors) return;
+
+    // Collect chalets + stalls as walker destinations.
+    const ch = anchors.chalets;
+    const st = anchors.stalls;
+    if (ch) for (let i = 0; i < ch.n; i++) liveWalkerAnchors.push(ch[i]);
+    if (st) for (let i = 0; i < st.n; i++) liveWalkerAnchors.push(st[i]);
+
+    // Collect ponds as skater centers.
+    const pd = anchors.ponds;
+    if (pd) for (let i = 0; i < pd.n; i++) livePondAnchors.push(pd[i]);
+
+    // Bind walkers: each walker gets assigned to a live anchor (cycling).
+    // When no live anchors, liveWalkerCount = 0 => no walkers drawn.
+    liveWalkerCount = Math.min(WALKERS, liveWalkerAnchors.length);
+    for (let i = 0; i < WALKERS; i++) {
+      const f = folk[i];
+      if (f.skating) continue;
+      if (i < liveWalkerCount) {
+        const a = liveWalkerAnchors[i % liveWalkerAnchors.length];
+        // Rebind the walker's position to the live anchor.
+        // The walker's path/idle state is preserved; only the world position
+        // shifts to the live anchor. The gait/bob/roll animation is untouched.
+        f.x = a.x;
+        f.z = a.z;
+        f.node = 0;  // sandbox walkers don't use the authored graph
+        f.last = 0;
+        f.path = [];
+      }
+    }
+
+    // Bind skaters: each skater gets assigned to a live pond (cycling).
+    // When no live ponds, liveSkaterCount = 0 => no skaters drawn.
+    liveSkaterCount = Math.min(SKATERS, livePondAnchors.length);
+    for (let i = 0; i < SKATERS; i++) {
+      const f = folk[WALKERS + i];
+      if (i < liveSkaterCount) {
+        const a = livePondAnchors[i % livePondAnchors.length];
+        // Rebind the skater's pond center. The figure-8 math uses rx/rz
+        // (ellipse radii) which are preserved from the authored roster;
+        // only the pond center (x, z) shifts to the live anchor.
+        // Store the live pond center on the skater for stepSkater to use.
+        f.pondX = a.x;
+        f.pondZ = a.z;
+        f.pondW = a.w || 6.0;  // default pond width if anchor doesn't carry it
+        f.pondD = a.d || 3.0;  // default pond depth
+      }
+    }
+  }
+
   // ---- Stepping ------------------------------------------------------
   /** Walk `f` toward a ground point. Returns true on arrival. */
   function advanceToward(f, tx, tz, dt) {
@@ -345,7 +410,12 @@ export function createChristmasFolk(THREE, ctx) {
 
   function stepSkater(f, dt) {
     f.u += SKATE_SPEED * dt * f.dir;
-    const c = roster.pond;
+    // Dual-source pond center (issue #252 item 2):
+    // Sandbox: use the live pond anchor (f.pondX, f.pondZ).
+    // Arena: use the authored roster.pond.
+    const c = (src === "sandbox" && f.pondX !== undefined)
+      ? { x: f.pondX, z: f.pondZ }
+      : roster.pond;
     f.x = c.x + Math.sin(f.u) * f.rx;
     f.z = c.z + Math.sin(f.u * 2) * f.rz;
     const vx = Math.cos(f.u) * f.rx;
@@ -557,12 +627,32 @@ export function createChristmasFolk(THREE, ctx) {
       return;
     }
     lastTs = ts;
+
+    // ---- Dual-source binding (issue #252 item 2) -----------------------
+    // Sandbox: rebind folk to live anchors each frame. The pools are reset
+    // by the renderer's streamed-window rebuild, so we re-read them.
+    // Arena: src stays "arena", no rebinding.
+    if (game.sandbox) {
+      bindLiveAnchors();
+      src = (liveWalkerCount > 0 || liveSkaterCount > 0) ? "sandbox" : "off";
+    } else {
+      src = "arena";
+    }
+
     const head = wormHeadWorld();
     // The renderer's clock is wall-clock ms; every lane timer is seconds.
     stepSnackLane(dt, ts / 1000, head);
     let i = 0;
-    for (const f of folk) {
+    for (let fi = 0; fi < folk.length; fi++) {
+      const f = folk[fi];
       if (f.eaten) continue;   // taken; back when the bake timer lands
+
+      // In sandbox, skip folk that aren't bound to a live anchor.
+      if (src === "sandbox") {
+        if (f.skating && fi >= WALKERS && fi - WALKERS >= liveSkaterCount) continue;
+        if (!f.skating && fi >= liveWalkerCount) continue;
+      }
+
       // Eaten figures free their slice, so the slot is re-recorded per frame.
       f.base = i;
       if (f.skating) {
@@ -608,9 +698,12 @@ export function createChristmasFolk(THREE, ctx) {
     }
     return {
       theme: game.env.theme,
+      src,
       instances: mesh.count,
       walkers: WALKERS,
       skaters: SKATERS,
+      liveWalkers: liveWalkerCount,
+      liveSkaters: liveSkaterCount,
       moving,
       idle,
       skating,
@@ -628,6 +721,9 @@ export function createChristmasFolk(THREE, ctx) {
     debug,
     mats: [mat],
     mesh,
-    state: { folk, graph, spots, walkers: WALKERS, skaters: SKATERS },
+    state: { folk, graph, spots, walkers: WALKERS, skaters: SKATERS,
+      get src() { return src; },
+      get liveWalkers() { return liveWalkerCount; },
+      get liveSkaters() { return liveSkaterCount; } },
   };
 }

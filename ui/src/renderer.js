@@ -4134,18 +4134,22 @@ import { createStoryFollow } from './story-follow.js';
       // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
       // issue #289 adds the snack lane: cx/cz put the worm's head in the
       // village's own space, and chew() gives the bite its face.
+      // issue #252 item 2: in Sandbox the folk bind to live anchors;
+      // the arena path keeps using the authored graph/roster.
       const xmasFolk = createChristmasFolk(THREE, {
         box, scene, game, tmpColor, cx, cz,
-        anchors: christmasAnchors, arenaAnchors: arenaChristmasAnchors,
+        anchors: christmasAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
         onSnack: () => chew(),
       });
       // issue #250: the through train runs instead of standing parked. The
       // consist is no longer emitted by the placement tables — this rig owns
       // it, so there is no static copy left ghosting the track behind it.
+      // issue #252 item 2: in Sandbox the run axis comes from the live
+      // station pool; the arena path keeps using TRACK_X/RUN_FROM.
       const xmasTrain = createChristmasTrain(THREE, {
         box, scene, game,
-        anchors: christmasAnchors, arenaAnchors: arenaChristmasAnchors,
+        anchors: christmasAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
       // issue #254 follow-up: living arctic outpost — wildlife, residents,
