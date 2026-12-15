@@ -382,6 +382,8 @@ import { createStoryFollow } from './story-follow.js';
       const sandWaterC = new THREE.Color(), sandGardenC = new THREE.Color();   // garden pool scratch (worm#55)
       const sandMossC = new THREE.Color("#44704a");                            // moss terrace tint (worm#55)
       const sandRakedC = new THREE.Color("#c5bca8");                           // karesansui raked gravel (worm#55)
+      const sandSnowC = new THREE.Color("#e8eef5");                            // drifted snow floor (issue #301)
+      const sandIceC = new THREE.Color("#b9d5e8");                             // frozen pond ice (issue #301)
       const sandRakedGrooveC = new THREE.Color("#a89f8b");                     // karesansui rake groove (worm#55)
       const sandBandBuf = new Uint8Array(SAND_N);   // per-cell strata band (BAND.*), rebuild-local
       // worm#55: garden anchor state — collected per rebuild, read per frame
@@ -3514,6 +3516,11 @@ import { createStoryFollow } from './story-follow.js';
         // worm#55: garden ground pass — moss terraces read green and raked
         const garden = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
+        // issue #301: the alpine village must sit on drifted snow, not city
+        // asphalt. cpal.grid is a dark grey for CHRISTMAS, so the floor read as a
+        // plowed lot under the chalets no matter how good the facades looked.
+        const xmas = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
         for (let y = y0; y < y0 + SAND_WIN; y++) {
           for (let x = x0; x < x0 + SAND_WIN; x++) {
             const gi = (y - y0) * SAND_WIN + (x - x0);
@@ -3539,6 +3546,15 @@ import { createStoryFollow } from './story-follow.js';
                 } else if ((y & 1) === 0) {
                   tmpColor.multiplyScalar(0.95);
                 }
+              }
+            }
+            if (xmas) {
+              const band = sandBandBuf[gi];
+              const dv = ((hashCell(game.seed ^ 0x2c0d15e5, x, y) & 7) - 3) * 0.018;
+              if (band === BAND.WATER) {
+                tmpColor.lerp(sandIceC, 0.88);
+              } else {
+                tmpColor.lerp(sandSnowC, 0.74).multiplyScalar(1 + dv);
               }
             }
             const rk = sandTrail.resKindAt(x, y);
