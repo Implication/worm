@@ -2,107 +2,59 @@
 
 ## Project handoff
 
-Read [HANDOFF.md](HANDOFF.md) before starting. In the same PR, update it whenever behavior, priorities, architecture, verification, blockers or the next step change. Edit the affected section in place and preserve other agents' updates. If nothing changes for the next contributor, explain why in the PR instead of adding a no-op entry. Leave unfinished work and reproduction details on the linked issue or PR.
+Read [HANDOFF.md](HANDOFF.md) before starting. Update the affected bullet in place in the same PR when active behavior, priorities, contracts, or next steps change (keep `HANDOFF.md` under ~6 KB; historical details live in `docs/handoff-archive.md`). If nothing changes for the next contributor, say so in the PR instead of adding a no-op entry.
 
-WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2` and served as a [Spin](https://spinframework.dev) HTTP component on Kubernetes via SpinKube (`containerd-shim-spin`).
-
-Use this file as the top-level map. Scoped `AGENTS.md` files live inside each major subsystem for deeper detail.
+WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2` and served as a [Spin](https://spinframework.dev) HTTP component on Kubernetes via SpinKube (`containerd-shim-spin`). Scoped `AGENTS.md` files live inside each major subsystem.
 
 ## Repository layout
 
-Only stable directories and entrypoints are listed here (avoid relying on volatile file lists):
-
-- `src/` — Rust Spin HTTP component (`worm-lab-spin`): HTTP routes, embedded static assets, autopilot & director MLPs, and headless KV-persisted world simulation. See [`src/AGENTS.md`](src/AGENTS.md).
-- `ui/` — Product browser client: ES modules (`ui/src/`), esbuild + `tsc` toolchain (`ui/package.json`), HTML entrypoints (`index.html`, `legacy.html`, `rust.html`), committed Rust renderer artifacts (`ui/renderer/`), and Node test suite (`ui/test/`). See [`ui/AGENTS.md`](ui/AGENTS.md).
-- `renderer/` — Standalone Rust/wgpu browser renderer workspace (`wasm32-unknown-unknown`, WebGPU + WebGL2 fallback), served at `/rust`. See [`renderer/AGENTS.md`](renderer/AGENTS.md).
-- `train/` — Deterministic Python/Node training scripts that regenerate the committed neural network weights and baselines. See [`train/AGENTS.md`](train/AGENTS.md).
-- `deploy/` — Kustomize manifests synced by Argo CD (`local-platform-worm-lab`). See [`deploy/AGENTS.md`](deploy/AGENTS.md).
-- `spin.toml` — Spin v2 manifest (component wasm path, `allowed_outbound_hosts`, `key_value_stores`, watch list).
-- `Dockerfile` — Minimal `FROM scratch` OCI image containing only `spin.toml` and the compiled `wasm32-wasip2` binary.
-- `Cargo.toml` — Root Rust workspace for the Spin server component (`worm-lab-spin`).
-- `renovate.json` — Renovate dependency update rules (grouped Cargo/Actions/container updates; manual merge).
-- `.github/workflows/build.yaml` — Main branch CI: bakes chronicle seed, runs `ui` checks/bundle, builds `wasm32-wasip2`, pushes `ghcr.io/implication/worm-lab-spin:latest`, and commits the pinned sha256 digest into `deploy/deployment.yaml`.
-- `.github/workflows/preview-worm-image.yaml` — PR preview CI: builds and pushes `ghcr.io/implication/worm-lab-spin:pr-<N>-<headSha>` and comments the Tailscale preview URL on the PR.
+- `src/` — Rust Spin HTTP component (`worm-lab-spin`): HTTP routes, embedded static assets, autopilot & director MLPs, headless KV-persisted world sim. See [`src/AGENTS.md`](src/AGENTS.md).
+- `ui/` — Product browser client: ES modules (`ui/src/`), esbuild + `tsc` (`ui/package.json`), HTML entrypoints (`index.html`, `legacy.html`, `rust.html`), committed Rust renderer artifacts (`ui/renderer/`), Node tests (`ui/test/`). See [`ui/AGENTS.md`](ui/AGENTS.md).
+- `renderer/` — Standalone Rust/wgpu browser renderer (`wasm32-unknown-unknown`, WebGPU + WebGL2 fallback), served at `/rust`. See [`renderer/AGENTS.md`](renderer/AGENTS.md).
+- `train/` — Deterministic Python/Node training scripts that regenerate committed NN weights and baselines. See [`train/AGENTS.md`](train/AGENTS.md).
+- `deploy/` — Kustomize manifests synced by Argo CD (`local-platform-worm-lab`) and links to companion platform repos (`local-platform-control`, `local-platform-docs`). See [`deploy/AGENTS.md`](deploy/AGENTS.md).
+- Root config: `spin.toml`, `Dockerfile` (`FROM scratch`), `Cargo.toml`, `renovate.json`, `.rgignore`.
+- CI: `.github/workflows/build.yaml` (main branch build, GHCR push, pins sha256 digest into `deploy/deployment.yaml`), `.github/workflows/preview-worm-image.yaml` (PR preview `pr-<N>-<headSha>` -> `https://worm-preview.alligator-darter.ts.net/pr/<N>/`).
 
 ## Build and test
 
 **Build order matters:** `src/lib.rs` embeds `ui/dist/bundle.js` at compile time (`include_str!`), and `ui/dist/` is gitignored. Always build the UI bundle before compiling the Rust Spin component.
 
 ```bash
-# 1. UI typecheck, esbuild bundle, and unit tests
-npm --prefix ui run check
+# Fast iteration (prefer targeted runs while editing)
+node --test ui/test/<file>.test.mjs           # single UI test file
+cargo t <filter>                              # filtered native Rust tests
 
-# 2. Native tests on Linux x86_64 (.cargo/config.toml defaults builds to WASI)
-cargo t
-
-# 3. Compile the WASI Spin component
-cargo build --target wasm32-wasip2 --release
-
-# 4. Standalone Rust/wgpu browser renderer tests (when touching renderer/)
-cargo rt
+# Full verification (run before pushing)
+npm --prefix ui run check                     # tsc --noEmit + esbuild + all UI tests
+cargo t                                       # native Linux x86_64 tests (.cargo/config.toml defaults to WASI)
+cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
+cargo rt                                      # renderer/ tests (when touching renderer/)
 ```
+
+> **Minimal-shell PATH tip:** On dev hosts where non-login shells have a stripped `PATH`, `node`/`npm`/`spin` typically live in `~/.local/bin` and `cargo` in `~/.cargo/bin`.
+
+## Agent context & token hygiene
+
+- **Do not read large monoliths end-to-end:** `ui/src/renderer.js` (~6.1k L), `src/world_sim.rs` (~5.5k L), `src/landmark.rs` (~4.0k L), `ui/src/decor/christmas.js` (~2.8k L), `ui/src/rigs/weatherfx.js` (~2.1k L), `ui/src/main.js`, `ui/src/game.js`, and `ui/src/decor/cyber.js` are large. Search or outline first, then read targeted line ranges (`<=200` lines).
+- **Skip generated & archive blobs:** `.rgignore` excludes generated weights/bindings (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/renderer/worm_renderer.*`, `ui/test/hash-parity.json`) and `docs/handoff-archive.md` from default search. Do not read them unless specifically verifying generation.
+- **Avoid verbose full-suite loops:** Use targeted test commands during iteration and run full `npm --prefix ui run check` / `cargo t` once before pushing.
 
 ## Cross-cutting invariants
 
-- **Compile-time asset embedding:** `src/lib.rs` embeds `ui/index.html`, `ui/dist/bundle.js`, `ui/legacy.html`, `ui/rust.html`, and `ui/renderer/worm_renderer.{js,wasm}` directly into the `.wasm` binary so the scratch container needs no static file layer.
-- **Generated files (do not hand-edit):**
-  - `src/weights.rs`, `ui/src/autopilot-weights.js`, `src/autopilot_selftest.rs` — generated together by `train/build_autopilot_brain.py`.
-  - `src/weights_director.rs` — generated by `train/build_worm_brains.py`.
-  - `train/baselines.md` — updated by both training scripts.
-  - `ui/renderer/worm_renderer.{js,wasm}` — generated from `renderer/` via `wasm-bindgen` + `wasm-opt`.
-  - `deploy/deployment.yaml` image digest — pinned automatically by `.github/workflows/build.yaml` on `main`.
+- **Compile-time asset embedding:** `src/lib.rs` embeds `ui/index.html`, `ui/dist/bundle.js`, `ui/legacy.html`, `ui/rust.html`, and `ui/renderer/worm_renderer.{js,wasm}` into the `.wasm` binary.
+- **Generated files (do not hand-edit):** `src/weights.rs`, `ui/src/autopilot-weights.js`, `src/autopilot_selftest.rs` (`train/build_autopilot_brain.py`); `src/weights_director.rs` (`train/build_worm_brains.py`); `train/baselines.md`; `ui/renderer/worm_renderer.{js,wasm}` (`wasm-bindgen` + `wasm-opt`); `deploy/deployment.yaml` image digest (`build.yaml`).
 - **Autopilot contract:** 12-dim sensor vector (v2) → 16 ReLU → 3 actions; server (`src/brains.rs::step`) and client (`ui/src/pilot.js::runPilotStep`) share bit-identical weights and f32 math.
-- **Terrain parity:** `ui/src/sandbox.js` and `src/world_sim.rs` must produce identical terrain hashes, verified on both sides against `ui/test/hash-parity.json`.
-- **Director axis contract:** The 9 director heads in `src/lib.rs` (`HEADS`) and `src/brains.rs` (`ENV_SLICES`) must stay in lockstep with `train/build_worm_brains.py` and `renderer/src/game.rs` / `renderer/src/cues.rs`.
-
-## GitOps & PR preview flow
-
-```text
-PR opened/updated -> preview-worm-image.yaml pushes pr-<N>-<headSha>
-                  -> Argo CD worm-preview ApplicationSet (local-platform-control)
-                  -> https://worm-preview.alligator-darter.ts.net/pr/<N>/ (auto-pruned on close)
-
-Merge to main     -> build.yaml builds wasm + pushes ghcr.io/implication/worm-lab-spin
-                  -> commits pinned sha256 digest to deploy/deployment.yaml
-                  -> Argo CD local-platform-worm-lab syncs deploy/
-                  -> https://worm-lab.alligator-darter.ts.net/
-```
-
-## Related platform repositories
-
-`worm` owns only the application code, training scripts, and workload manifests in `deploy/`. Cluster infrastructure, runtime classes, namespaces, Argo CD wiring, observability dashboards, and platform documentation live in two companion repositories:
-
-### [`Implication/local-platform-control`](https://github.com/Implication/local-platform-control)
-
-The desired-state GitOps ledger for the single-node k3s cluster (Argo CD, Kyverno, Crossplane, SpinKube, Tailscale Operator).
-
-- **Production Argo CD Application:** [`argocd/worm-lab-application.yaml`](https://github.com/Implication/local-platform-control/blob/main/argocd/worm-lab-application.yaml) — watches `Implication/worm` (`main`, path `deploy/`) and syncs into namespace `app-local-platform-worm-lab`.
-- **PR Preview ApplicationSet & Chart:** [`argocd/worm-preview-applicationset.yaml`](https://github.com/Implication/local-platform-control/blob/main/argocd/worm-preview-applicationset.yaml) and [`worm-preview/`](https://github.com/Implication/local-platform-control/tree/main/worm-preview) — watches open PRs on `Implication/worm` and deploys ephemeral previews to `worm-preview-pr-<N>`.
-- **SpinKube Runtime & Operator:** [`argocd/spinkube-application.yaml`](https://github.com/Implication/local-platform-control/blob/main/argocd/spinkube-application.yaml), [`apps/spinkube/`](https://github.com/Implication/local-platform-control/tree/main/apps/spinkube) (defines `RuntimeClass` `wasmtime-spin-v2` and `SpinAppExecutor`), and [`bootstrap/spinkube/values.yaml`](https://github.com/Implication/local-platform-control/blob/main/bootstrap/spinkube/values.yaml).
-- **Observability:** [`apps/worm-lab-metrics/`](https://github.com/Implication/local-platform-control/tree/main/apps/worm-lab-metrics) (Grafana canary dashboard).
-- **Platform agent rules:** [`AGENTS.md`](https://github.com/Implication/local-platform-control/blob/main/AGENTS.md).
-
-### [`Implication/local-platform-docs`](https://github.com/Implication/local-platform-docs)
-
-Canonical platform documentation (Astro/Starlight) covering cluster architecture, SpinKube, GitOps, PR previews, and governance.
-
-- **WASI Worm Lab overview:** [`src/content/docs/ecosystem/worm-lab.mdx`](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/ecosystem/worm-lab.mdx)
-- **SpinKube (WASI on k3s):** [`src/content/docs/control-plane/spinkube.mdx`](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/control-plane/spinkube.mdx)
-- **Argo CD PR Previews:** [`src/content/docs/control-plane/argocd/pr-previews.mdx`](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/control-plane/argocd/pr-previews.mdx)
-- **App Deploy Contract:** [`src/content/docs/delivery/app-deploy-contract.mdx`](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/delivery/app-deploy-contract.mdx)
-- **Tailscale Exposure:** [`src/content/docs/security/tailscale-exposure.mdx`](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/security/tailscale-exposure.mdx)
-- **Changing the Cluster:** [`src/content/docs/start/changing-the-cluster.mdx`](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/start/changing-the-cluster.mdx)
+- **Terrain parity:** `ui/src/sandbox.js` and `src/world_sim.rs` must produce identical terrain hashes (`ui/test/hash-parity.json`).
+- **Director axis contract:** The 9 director heads in `src/lib.rs` (`HEADS`) and `src/brains.rs` (`ENV_SLICES`) stay in lockstep with `train/build_worm_brains.py` and `renderer/src/{game,cues}.rs`.
 
 ## Contribution rules
 
 1. **Branch → PR → human merge.** Never push directly to `main`.
-2. **Start from a fresh `main`:** `git fetch origin && git checkout main && git merge --ff-only origin/main` before creating a feature branch.
-3. **Verify before pushing:** Follow [Build and test](#build-and-test) and run `cargo check --target wasm32-wasip2`.
-4. **Never commit `ui/dist/` or secrets.**
-5. **Keep working trees clean:** Commit or discard all changes when finishing a task.
-6. **Follow the issue template:** When filing GitHub issues, follow [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md) (`Goal`, `Start here`, `Work in scope`, `Acceptance evidence`, and `Delivery`).
-7. **Wire native GitHub issue dependencies (`blocked_by` / `sub_issues`):** Whenever a newly filed task, bug, or epic leaf depends on another open issue, do not just mention it in prose — link it with GitHub's native dependency API so the Kanban board never dispatches it early:
-   - Mark blockers: `gh api -X POST repos/Implication/worm/issues/<dependent>/dependencies/blocked_by -F issue_id=<blocker_numeric_id>`
-   - Link epic leaves as native sub-issues: `gh api -X POST repos/Implication/worm/issues/<epic>/sub_issues -F sub_issue_id=<leaf_numeric_id>`
-   - Verify with `gh api repos/Implication/worm/issues/<dependent> --jq .issue_dependencies_summary`. Never label an epic tracker `ready`.
-8. **Attach visual & numeric acceptance evidence directly on the PR:** For any UI, renderer, visual, or browser-E2E change, embed or link **screenshots** (before/after frames, contact sheets, or key state captures) directly in the PR description or a PR comment (hosted via GitHub PR/issue attachments or a GitHub Gist — **never** commit screenshots, videos, `ui/visual-out/`, or `ui/dist/` to git). Screenshots are required so reviewers can immediately see what was intended and rendered even before a full local run. Always include the concrete measured values required by the issue's Acceptance Evidence (served-vs-built bundle SHA-256 parity, exact test counts, elapsed/revision/tick/persistence numbers, console/page error counts, restart scope, and explicit `live` vs `staged`/`injected` labeling). Pointing only to local gitignored paths (e.g. `ui/visual-out/...`) or saying evidence is "attached to the kanban card" does **not** satisfy PR review evidence.
+2. **Start from fresh `main`:** `git fetch origin && git checkout main && git merge --ff-only origin/main` before branching.
+3. **Verify before pushing:** Run the full build/test commands above plus `cargo check --target wasm32-wasip2`.
+4. **Keep working trees clean:** Never commit `ui/dist/`, `ui/visual-out/`, screenshots, or secrets.
+5. **Issue template & native dependencies:** Follow [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md). Wire blockers/epics via GitHub's native API (not prose-only) and verify with `gh api repos/Implication/worm/issues/<N> --jq .issue_dependencies_summary`. Never label an epic tracker `ready`:
+   - `gh api -X POST repos/Implication/worm/issues/<dependent>/dependencies/blocked_by -F issue_id=<blocker_numeric_id>`
+   - `gh api -X POST repos/Implication/worm/issues/<epic>/sub_issues -F sub_issue_id=<leaf_numeric_id>`
+6. **PR visual & numeric evidence:** For UI, renderer, visual, or browser-E2E PRs, embed/link screenshots (via GitHub upload or Gist — never committed to git) and concrete measured metrics (bundle SHA-256 parity, test counts, state/persistence numbers, console/page errors, `live` vs `staged`/`injected`) directly in the PR description or comment. Local gitignored paths or kanban cards alone do not satisfy review.
