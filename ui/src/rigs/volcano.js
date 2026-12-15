@@ -1,4 +1,6 @@
 import { effectiveWeather } from "../data.js";
+import { VOLCANO_TONGUE_PATH, tonguePathPoint, TONGUE_EAST, TONGUE_WEST, TONGUE_SOUTH } from "../volcano-seasons.js";
+import { createTongueStory } from "../volcano-tongue.js";
 
 const TAU = Math.PI * 2,
   gold = 0xfbbf24,
@@ -10,10 +12,12 @@ const wood = 0x6b442a,
   obsidian = 0x141218,
   slate = 0x35303a;
 const coats = [0x40818a, 0xc37353, 0x7179a0, 0xb08d54];
-const { sin, cos, abs, min, max } = Math;
+const { sin, cos, abs, min, max, atan2 } = Math;
+// last_shelf lane pick (0..2) mapped to named lateral lanes beside the live tongue.
+const TONGUE_SHELF_LANES = [TONGUE_EAST, TONGUE_WEST, TONGUE_SOUTH];
 
 /** Live island layer. Coordinates and rest transforms belong to the active anchor generation. */
-export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam, anchors, arenaAnchors }) {
+export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam, anchors, arenaAnchors, reducedMotion }) {
   const ring = new THREE.RingGeometry(0.43, 0.5, 16);
   ring.rotateX(-Math.PI / 2);
   const matte = new THREE.MeshStandardMaterial({ roughness: 0.76 });
@@ -65,6 +69,11 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   let lastWeather = "",
     crater = null,
     watchTime = 0;
+  // K3 (worm#189): the tongue story machine (arena-only, pose-driven) and
+  // its per-frame sample. null until a confirmed pose lands.
+  let story = null;
+  let flowState = null;
+  const flowTmp = {};
   function put(m, x, y, z, w, h, d, c, yaw = 0, roll = 0, gain = 1, pitch = 0) {
     if (m.count >= m.instanceMatrix.count) return;
     dummy.position.set(x, y, z);
@@ -83,6 +92,10 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     gen = -1;
     active = crater = null;
     lastWeather = "";
+    // K3: theme-retire drops the story too — a re-entry re-snaps from the
+    // next confirmed pose, never mid-animation.
+    story = null;
+    flowState = null;
   }
   function houses(a) {
     // Derive from immutable coordinates, never from last frame's displaced matrix.
@@ -185,10 +198,17 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     }
   }
   function glow(a) {
+    // K3 single-owner handoff: while the tongue story owns the flow lanes,
+    // the baked K1 stills must not double-draw them (A/B tested).
+    const live = !!flowState && (flowState.season === "AUTUMN_OVERFLOW" || flowState.headF > 0.002 || flowState.bandF > 0.002 || flowState.contactF > 0.002);
     for (let i = 0; i < a.magma.n; i++) {
-      const b = a.magma[i],
-        pulse = 0.5 + 0.33 * sin(t * (haze ? 0.53 : 1.7) + b.phase) + 0.17 * sin(t * 3.1 + b.phase * 2);
-      const gain = eruption ? 1.18 + pulse * 0.92 : fall ? 0.9 + pulse * 0.58 : haze ? 0.49 + pulse * 0.39 : 0.67 + pulse * 0.42;
+      const b = a.magma[i];
+      if (live && (b.kind === "tongue" || b.kind === "delta")) continue;
+      const pulse = 0.5 + 0.33 * sin(t * (haze ? 0.53 : 1.7) + b.phase) + 0.17 * sin(t * 3.1 + b.phase * 2);
+      let gain = eruption ? 1.18 + pulse * 0.92 : fall ? 0.9 + pulse * 0.58 : haze ? 0.49 + pulse * 0.39 : 0.67 + pulse * 0.42;
+      // Summer seam: warm pressure rides ONLY the head-kind anchors —
+      // never the whole mountain (no global pulse).
+      if (flowState && b.kind === "head") gain *= 1 + flowState.seam * 0.55;
       put(molten, b.x, b.y, b.z, b.sx, b.sy, b.sz, b.color === 0xffffff ? ember : b.color, b.yaw, 0, gain);
       if (wet && i % 3 === 0) {
         const f = (t * 0.63 + b.phase) % 1;
@@ -229,6 +249,58 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
           q,
           sin(t * 21),
         );
+      }
+    }
+  }
+  // K3 (worm#189): the live tongue layer on existing pools. The incandescent
+  // line rides VOLCANO_TONGUE_PATH behind the confirmed head; the cooled
+  // segment darkens into a faceted basalt band; the contact beat fans a
+  // brief mist over the sea terminus; last_shelf persists as an older dark
+  // band beside the new one. Arena-only, pose-driven — never camera-driven.
+  function flow(s) {
+    if (!s || !s.active) return;
+    const HOT = 44;
+    if (s.headF > 0.004) {
+      for (let i = 0; i < HOT; i++) {
+        const f = (i / (HOT - 1)) * s.headF;
+        tonguePathPoint(f, flowTmp, 0);
+        const heat = i / (HOT - 1);
+        const c = heat > 0.66 ? core : heat > 0.33 ? 0xff9a3c : ember;
+        put(molten, flowTmp.x, flowTmp.y + 0.03, flowTmp.z, 0.16, 0.07, 0.26, c, atan2(flowTmp.nx, flowTmp.nz), 0, 0.8 + heat * 0.6);
+      }
+      tonguePathPoint(s.headF, flowTmp, 0);
+      put(molten, flowTmp.x, flowTmp.y + 0.05, flowTmp.z, 0.22, 0.1, 0.3, 0xfff2c8, atan2(flowTmp.nx, flowTmp.nz), 0, 1.5);
+    }
+    // Cooled band behind the retreating head: dark faceted basalt.
+    if (s.bandF > s.headF + 0.004) {
+      const COOL = 40;
+      for (let i = 0; i < COOL; i++) {
+        const f = s.headF + (i / (COOL - 1)) * (s.bandF - s.headF);
+        tonguePathPoint(f, flowTmp, 0);
+        put(molten, flowTmp.x, flowTmp.y + 0.02, flowTmp.z, 0.2 + (i % 3) * 0.05, 0.08, 0.24,
+          0x2a2028, atan2(flowTmp.nx, flowTmp.nz) + (i % 5) * 0.13, 0, 1);
+      }
+    }
+    // The older cooled shelf beside the new band (bounded lane choice).
+    if (s.oldBand) {
+      const lane = TONGUE_SHELF_LANES[s.oldBand.lane] ?? TONGUE_EAST;
+      const OLD = 30;
+      for (let i = 0; i < OLD; i++) {
+        const f = i / (OLD - 1);
+        tonguePathPoint(f, flowTmp, lane);
+        put(molten, flowTmp.x, flowTmp.y + 0.015, flowTmp.z, 0.18, 0.07, 0.22,
+          0x1d1720, atan2(flowTmp.nx, flowTmp.nz) + i * 0.21, 0, 1);
+      }
+    }
+    // Contact: a short steam fan over the sea terminus, drifting seaward.
+    if (s.contactF > 0.002) {
+      const term = VOLCANO_TONGUE_PATH[VOLCANO_TONGUE_PATH.length - 1];
+      for (let j = 0; j < 10; j++) {
+        const ph = (j / 10 + (1 - s.contactF)) % 1;
+        const spread = 0.3 + ph * 1.5;
+        put(mist, term.x + spread * 0.55 + ((j % 3) - 1) * 0.22, term.y + 0.08 + ph * 1.15,
+          term.z + spread * 0.3 + (j % 2) * 0.3 - 0.15,
+          0.22 + ph * 0.5, 0.18 + ph * 0.4, 0.22 + ph * 0.5, 0xd8dde2, ph * 2, 0, s.contactF * (1 - ph * 0.65));
       }
     }
   }
@@ -458,6 +530,17 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     }
     t = ts * 0.001;
     bombs = 0;
+    // K3: the confirmed pose stream drives the tongue story (arena only —
+    // the landmark lane never exists in sandbox). No pose, no story.
+    flowState = null;
+    if (!game.sandbox && game.landmarkView && typeof game.landmarkView.pose === "function") {
+      const pose = game.landmarkView.pose();
+      if (pose) {
+        if (!story) story = createTongueStory({ seed: game.seed | 0, reducedMotion: reducedMotion || (() => false) });
+        story.observe(pose, ts);
+        flowState = story.sample(ts);
+      }
+    }
     if (!eruption) watchTime += dt;
     ashCover = ash ? min(1, ashCover + dt * 0.42) : max(0, ashCover - dt * 0.62);
     shake = eruption ? 0.042 * sin(37 * t) * max(0, sin(1.2 * t)) ** 6 : storm ? 0.014 * sin(24 * t) : 0;
@@ -468,6 +551,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     steam(a);
     sea(a);
     residents(a);
+    flow(flowState);
     for (let i = 0; i < pools.length; i++) {
       const m = pools[i];
       m.visible = m.count > 0;
@@ -508,6 +592,9 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       surf: rings.count,
       plants: plants.count,
       lights: lamps.count,
+      // K3 flow probes (evidence): story state + whether the flow layer drew.
+      flow: story ? story.debug() : null,
+      flowLive: !!flowState,
     }),
   };
 }

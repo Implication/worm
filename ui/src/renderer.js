@@ -10,6 +10,7 @@ import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
+import { VOLCANO_SEASONS, DEFAULT_VOLCANO_SEASON, volcanoSeasonFromSearch } from './volcano-seasons.js';
 import { createCyberRig } from './rigs/cyber.js';
 import { createCyberWorksRig } from './rigs/cyber-works.js';
 import { createCyberSiteRig } from './rigs/cyber-site.js';
@@ -4094,6 +4095,7 @@ import { createStoryFollow } from './story-follow.js';
       const volcanoRig = createVolcanoRig(THREE, {
         box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam,
         anchors: volcanoAnchors, arenaAnchors: arenaVolcanoAnchors,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
       const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
       // worm#188 (J4): GARDEN lantern-walk sequence — a bough grows in tapered
@@ -4113,14 +4115,30 @@ import { createStoryFollow } from './story-follow.js';
       try { skyClouds.setCloudsEnabled(localStorage.getItem(storageKey("worm-clouds")) !== "0"); } catch (e) { /* private mode */ }
 
       function releaseIslandBatches() {
-        if (builtDecor !== "VOLCANO") return;
+        if (!String(builtDecor).startsWith("VOLCANO")) return;
         for (const mesh of decorGroup.children) if (mesh.isInstancedMesh) mesh.dispose();
       }
 
+      // K3 (worm#189): the VOLCANO arena bake key carries the confirmed
+      // season so the shelf re-bakes on confirmed-season change and
+      // reconstructs immediately after reload. The URL review seam still
+      // wins for staged evidence; sandbox keeps the plain theme key.
+      function volcanoSeasonConfirmed() {
+        const seam = volcanoSeasonFromSearch(globalThis.location?.search ?? "");
+        if (seam) return seam;
+        const p = game.landmarkView && typeof game.landmarkView.pose === "function" ? game.landmarkView.pose() : null;
+        const name = p && p.stage ? p.stage.name : null;
+        return VOLCANO_SEASONS.includes(name) ? name : DEFAULT_VOLCANO_SEASON;
+      }
+      function decorKeyFor(themeId) {
+        return themeId === "VOLCANO" && !game.sandbox ? "VOLCANO:" + volcanoSeasonConfirmed() : themeId;
+      }
+
       function buildDecor(themeId) {
-        if (themeId === builtDecor) return;
+        const key = decorKeyFor(themeId);
+        if (key === builtDecor) return;
         releaseIslandBatches();
-        builtDecor = themeId;
+        builtDecor = key;
         for (const m of decorMats) m.dispose();
         decorMats.length = 0;
         decorMatCache.clear();
@@ -4134,7 +4152,7 @@ import { createStoryFollow } from './story-follow.js';
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
       }
 
       function applyWorldLook() {
@@ -4398,6 +4416,9 @@ import { createStoryFollow } from './story-follow.js';
       function render(ts, dt) {
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
+        // K3: a confirmed-season change re-bakes the VOLCANO shelf in place
+        // (thin binding — the season resolution lives with the bake key).
+        else if (game.env.theme === "VOLCANO" && !game.sandbox && decorKeyFor("VOLCANO") !== builtDecor) buildDecor("VOLCANO");
         if (game.env.theme !== lastCamTheme) {
           lastCamTheme = game.env.theme;
           // A hop drops any live feed focus — the focused cell belonged to
@@ -5460,7 +5481,7 @@ import { createStoryFollow } from './story-follow.js';
         // worm#188 (J4) GARDEN lantern-walk probe: rig lifecycle + the
         // confirmed-pose digest it renders (null seq before first hydration).
         gardenWorksDebug: () => gardenWorksRig.debug(),
-        volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count }),
+        volcanoDebug: () => ({ ...volcanoRig.debug(), kit: volcanoKit.debug(), seams: emberSeams.count, baked: builtDecor }),
         // EERIE animatronic-worm probe: pass state + light/material swaps.
         wormDebug: () => ({
           eerie: wormEerie,

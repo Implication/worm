@@ -641,3 +641,167 @@ export function volcanoPeakPose(season) {
   POSE_CACHE.set(named, pose);
   return pose;
 }
+
+// ---------------------------------------------------------------------------
+// K3 (worm#189) — the live tongue centerline. One connected, monotonically
+// descending path through the SAME K1 waypoints as the autumn tongue anchors
+// (SPILLWAY_HEAD notch -> tier switchbacks -> mouthPt -> DELTA_APRON ->
+// SHORE_RUN, terminus shoreRunEnd), resampled by arc length with per-point
+// lateral normals for the parallel bands.
+//
+// Burial treatment (measured against the renderer's real hex convention,
+// CylinderGeometry(0.5, 0.62, 1, 6) + tier yaw k*0.26): a sample riding
+// tier k's top plane sits inside tier k+1's bottom overlap band (the tier
+// base overhangs the plane by 0.18u). Each sample is pushed outward from
+// the overhanging tier's flare by exactly its own clearance need — per
+// point, never blanket-projected, so SPILLWAY_HEAD (which clears tier 5
+// on its own by ~0.01u) stays seated on the cone. Measured on the
+// resampled chords: switchback escapes peak ~1.13u mid-cone, the spillway
+// drop ~0.01u; the shore run keeps 0.21u clear of the quiet GAP.
+// ---------------------------------------------------------------------------
+
+/** Lateral lane width (world units) for bands running beside the live tongue. */
+export const TONGUE_LANE_W = 0.62;
+/** Lane offsets along the path's right-hand normal (flow-relative labels). */
+export const TONGUE_CENTER = 0;
+export const TONGUE_EAST = TONGUE_LANE_W;
+export const TONGUE_SOUTH = TONGUE_LANE_W * 2;
+export const TONGUE_WEST = -TONGUE_LANE_W;
+
+const TONGUE_SAMPLES = 96;
+const TONGUE_ESCAPE_MARGIN = 0.1;
+
+/**
+ * The tongue centerline's raw waypoints — the EXACT K1 autumn tongue anchor
+ * points (see buildChannel's autumn path), continued through the delta
+ * apron rows to the shore-run terminus. Pinned by test against the K1
+ * pose; the resampled VOLCANO_TONGUE_PATH is derived from these.
+ */
+export const VOLCANO_TONGUE_WAYPOINTS = deepFreeze([
+  headPt, upperEntry, ...TRAVERSE_AZ.upper.slice(1).map((a) => lip(4, a)),
+  midEntry, ...TRAVERSE_AZ.mid.slice(1).map((a) => lip(3, a)),
+  lowerEntry, ...TRAVERSE_AZ.lower.slice(1).map((a) => lip(2, a)),
+  baseEntry, { x: mouthPt.x, y: mouthPt.y, z: mouthPt.z },
+  ...APRON_ROWS.map((r) => ({ x: r.x, y: r.y, z: r.z })),
+  shoreRunEnd,
+]);
+
+// Hex boundary distance along a ray at direction phi from the hex center
+// (vertex at local +Z, edge normals at 30+60j deg — matches the tier hexes).
+function tongueHexBoundary(R, yaw, phi) {
+  const a = R * Math.cos(Math.PI / 6);
+  let x = (phi - yaw - Math.PI / 6) % (Math.PI / 3);
+  if (x < 0) x += Math.PI / 3;
+  x = Math.min(x, Math.PI / 3 - x);
+  return a / Math.cos(x);
+}
+
+// Outward push so (x,y,z) clears the flare of every tier whose bottom
+// overlap band [base, base+0.18] contains y. Returns the worst need.
+function tongueEscapeAt(x, y, z) {
+  let push = 0;
+  let cx = 0;
+  let cz = 0;
+  for (let j = 1; j <= 5; j++) {
+    const t = tierBase(j);
+    if (y < t.y - 1e-9 || y > t.y + 0.18 + 1e-9) continue;
+    const f = Math.min(1, (y - t.y) / t.sy);
+    const R = 1.24 * t.r + (t.r - 1.24 * t.r) * f;
+    const dx = x - t.cx;
+    const dz = z - t.cz;
+    const need = Math.max(0, tongueHexBoundary(R, j * 0.26, Math.atan2(dx, dz)) - Math.hypot(dx, dz) + TONGUE_ESCAPE_MARGIN);
+    if (need > push) {
+      push = need;
+      cx = t.cx;
+      cz = t.cz;
+    }
+  }
+  return { push, cx, cz };
+}
+
+function buildTonguePath() {
+  const raw = VOLCANO_TONGUE_WAYPOINTS;
+  const seg = [];
+  let total = 0;
+  for (let i = 1; i < raw.length; i++) {
+    const d = Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y, raw[i].z - raw[i - 1].z);
+    seg.push(d);
+    total += d;
+  }
+  const pts = [];
+  for (let s = 0; s < TONGUE_SAMPLES; s++) {
+    const target = (s / (TONGUE_SAMPLES - 1)) * total;
+    let acc = 0;
+    let si = 0;
+    while (si < seg.length - 1 && acc + seg[si] < target) {
+      acc += seg[si];
+      si++;
+    }
+    const t = seg[si] > 0 ? (target - acc) / seg[si] : 0;
+    const a = raw[si];
+    const b = raw[si + 1];
+    pts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+  }
+  // Max-preserving ramp: widen each lip transition at half strength so the
+  // push eases over the edge instead of kinking. Every sample keeps at
+  // least its own clearance, so nothing can be re-buried.
+  let esc = pts.map((p) => tongueEscapeAt(p.x, p.y, p.z));
+  for (let pass = 0; pass < 2; pass++) {
+    const prev = esc;
+    esc = prev.map((v, i) => {
+      const a = prev[i - 1];
+      const b = prev[i + 1];
+      const n = [a, b].reduce((m, c) => (c && c.push > m.push ? c : m), v);
+      if (n === v || v.push >= n.push) return v;
+      const half = n.push * 0.5;
+      return half > v.push ? { push: half, cx: n.cx, cz: n.cz } : v;
+    });
+  }
+  const out = pts.map((p, i) => {
+    const { push, cx, cz } = esc[i];
+    if (push <= 0) return { x: r2(p.x), y: r2(p.y), z: r2(p.z), nx: 0, nz: 0, s: i / (pts.length - 1) };
+    const d = Math.hypot(p.x - cx, p.z - cz) || 1;
+    return { x: r2(p.x + ((p.x - cx) / d) * push), y: r2(p.y), z: r2(p.z + ((p.z - cz) / d) * push), nx: 0, nz: 0, s: i / (pts.length - 1) };
+  });
+  for (let i = 0; i < out.length; i++) {
+    const a = out[Math.max(0, i - 1)];
+    const b = out[Math.min(out.length - 1, i + 1)];
+    const tx = b.x - a.x;
+    const tz = b.z - a.z;
+    const m = Math.hypot(tx, tz) || 1;
+    out[i].nx = tz / m;
+    out[i].nz = -tx / m;
+    out[i].s = i / (out.length - 1);
+  }
+  return out;
+}
+
+/** The K3 tongue centerline: 96 arc-length samples, escaped, with normals. */
+export const VOLCANO_TONGUE_PATH = deepFreeze(buildTonguePath());
+
+/**
+ * Sample the tongue centerline at fraction f (0 = notch head, 1 = sea
+ * terminus), offset `lateral` world units along the right-hand normal.
+ * @param {number} f @param {Record<string, number>} [out] @param {number} [lateral]
+ */
+export function tonguePathPoint(f, out = {}, lateral = 0) {
+  const P = VOLCANO_TONGUE_PATH;
+  const n = P.length;
+  const u = f <= 0 ? 0 : f >= 1 ? 1 : f;
+  const g = u * (n - 1);
+  const i = Math.min(n - 2, Math.floor(g));
+  const t = g - i;
+  const a = P[i];
+  const b = P[i + 1];
+  let nx = a.nx + (b.nx - a.nx) * t;
+  let nz = a.nz + (b.nz - a.nz) * t;
+  const nl = Math.hypot(nx, nz) || 1;
+  nx /= nl;
+  nz /= nl;
+  out.x = a.x + (b.x - a.x) * t + nx * lateral;
+  out.y = a.y + (b.y - a.y) * t;
+  out.z = a.z + (b.z - a.z) * t + nz * lateral;
+  out.nx = nx;
+  out.nz = nz;
+  return out;
+}
