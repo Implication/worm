@@ -28,6 +28,7 @@ import { createWeatherFx } from './rigs/weatherfx.js';
 import { createVoxelDebrisRig } from './rigs/voxel-debris.js';
 import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
+import { resolveVolcanoSeason } from './volcano-seasons.js'; // worm#189 (K3): confirmed-season decor bake
 import { createGardenRig } from './rigs/garden.js';
 import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
@@ -3935,6 +3936,7 @@ import { createStoryFollow } from './story-follow.js';
       const decorMats = [];
       const decorMatCache = new Map();
       let builtDecor = "";
+      let builtDecorKey = ""; // worm#189 (K3): theme + confirmed season
 
       function dmat(color, emissive, ei) {
         const k = color + "|" + (emissive || "") + "|" + (ei || 0);
@@ -4094,6 +4096,7 @@ import { createStoryFollow } from './story-follow.js';
       const volcanoRig = createVolcanoRig(THREE, {
         box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam,
         anchors: volcanoAnchors, arenaAnchors: arenaVolcanoAnchors,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches), // worm#189 (K3)
       });
       const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
       // worm#188 (J4): GARDEN lantern-walk sequence — a bough grows in tapered
@@ -4117,10 +4120,23 @@ import { createStoryFollow } from './story-follow.js';
         for (const mesh of decorGroup.children) if (mesh.isInstancedMesh) mesh.dispose();
       }
 
+      // worm#189 (K3): the confirmed season joins the bake key — when the
+      // server confirms a new season the arena shelf re-bakes, and a reload
+      // reconstructs the current shelf on first sync. Without a pose the K1
+      // seam (URL review > default) stands as before.
+      function volcanoBakeSeason() {
+        const pose =
+          game.landmarkView && typeof game.landmarkView.pose === "function" ? game.landmarkView.pose() : null;
+        return pose && pose.stage ? resolveVolcanoSeason(pose.stage.name) : null;
+      }
+
       function buildDecor(themeId) {
-        if (themeId === builtDecor) return;
+        const season = themeId === "VOLCANO" ? volcanoBakeSeason() : null;
+        const key = season ? `${themeId}|${season}` : themeId;
+        if (key === builtDecorKey) return;
         releaseIslandBatches();
         builtDecor = themeId;
+        builtDecorKey = key;
         for (const m of decorMats) m.dispose();
         decorMats.length = 0;
         decorMatCache.clear();
@@ -4134,7 +4150,7 @@ import { createStoryFollow } from './story-follow.js';
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, volcanoSeason: season });
       }
 
       function applyWorldLook() {
@@ -4398,6 +4414,7 @@ import { createStoryFollow } from './story-follow.js';
       function render(ts, dt) {
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
+        else if (game.env.theme === "VOLCANO") buildDecor(game.env.theme); // worm#189 (K3): confirmed-season re-bake (key-checked, no-op unless the season moved)
         if (game.env.theme !== lastCamTheme) {
           lastCamTheme = game.env.theme;
           // A hop drops any live feed focus — the focused cell belonged to

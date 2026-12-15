@@ -481,3 +481,27 @@ test("seasons: buildThemeDecor injects volcanoSeasons for the VOLCANO lane", () 
   buildThemeDecor("VOLCANO", ctx2);
   assert.equal(ctx2.volcanoSeasons, before, "explicit ctx.volcanoSeasons must not be overwritten");
 });
+
+// ---------------------------------------------------------------------------
+// 10. worm#189 (K3): the magma anchors carry the authored tag so the rig's
+// live flow layer can tell the autumn tongue/delta from the crater glow and
+// warm the summer head seam — the single-owner contract between decor and rig.
+// ---------------------------------------------------------------------------
+test("worm#189: magma anchors carry their authored kind tag for the rig flow layer", () => {
+  // Autumn authors tongue+delta (the live flow replaces them); spring, summer
+  // and winter author the head seam the rig warms under summer pressure.
+  const seasons = [["AUTUMN_OVERFLOW", ["tongue", "delta"]], ["SUMMER_PRESSURE", ["head"]], ["SPRING_RUNOFF", ["head"]], ["WINTER_CRUST", ["head"]]];
+  for (const [s, expected] of seasons) {
+    const { anchors } = buildSeason(s);
+    const pose = seasonsMod.volcanoPeakPose(s);
+    const kinds = new Set();
+    for (let i = 0; i < anchors.magma.n; i++) kinds.add(anchors.magma[i].kind);
+    // Every authored tag must survive the wire record into the anchor.
+    for (const m of pose.magma) {
+      assert.ok(m.tag, `${s}: magma record without a tag at (${m.x},${m.z})`);
+      assert.ok(kinds.has(m.tag), `${s}: tag "${m.tag}" missing from the built anchors`);
+    }
+    for (const tag of expected)
+      assert.ok(kinds.has(tag), `${s}: the rig flow layer must be able to find kind:'${tag}' (got ${[...kinds].join(",")})`);
+  }
+});

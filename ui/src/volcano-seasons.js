@@ -129,6 +129,120 @@ const shoreRunEnd = { x: -17.7, y: 0.24, z: -19.0 };
 // Quiet blue water gap: open inlet east of the arc, beside the hot path.
 const GAP = { x: -15.9, z: -16.2, r: 1.9 };
 
+// ---------------------------------------------------------------------------
+// worm#189 (K3) — the tongue centerline: ONE connected descending flow from
+// the spillway head to the sea off the new lobe. The cone section reuses the
+// exact K1 autumn-tongue waypoints (buildChannel's `path`), so the live flow
+// joins the baked channel without a seam (pinned in test/volcano-tongue).
+// Resampled at a fixed arc step with per-point XZ normals: the TONGUE_EAST/
+// SOUTH/WEST renewal modules shift the ribbon laterally within its bed, so
+// consecutive cycles read as renewed ribbons and the previous cycle's cooled
+// shelf (last_shelf) rests beside the new one.
+// ---------------------------------------------------------------------------
+const TONGUE_STEP = 0.4;
+const TONGUE_WAYPOINTS = (() => {
+  const cone = [
+    headPt, upperEntry, ...TRAVERSE_AZ.upper.slice(1).map((a) => lip(4, a)),
+    midEntry, ...TRAVERSE_AZ.mid.slice(1).map((a) => lip(3, a)),
+    lowerEntry, ...TRAVERSE_AZ.lower.slice(1).map((a) => lip(2, a)),
+    baseEntry, { x: mouthPt.x, y: mouthPt.y, z: mouthPt.z },
+  ];
+  const wp = cone.map((p) => ({ x: r2(p.x), y: r2(p.y + 0.02), z: r2(p.z), seg: "cone" }));
+  for (const row of APRON_ROWS) wp.push({ x: r2(row.x), y: r2(row.y + 0.02), z: r2(row.z), seg: "delta" });
+  // Shore: apron toe -> lobe tip along the rebuilt coast (lobe tops + 0.02 —
+  // the flow rides the new land out to its seaward edge).
+  wp.push({ x: -17.9, y: 0.28, z: -11.8, seg: "shore" });
+  wp.push({ x: -17.0, y: 0.24, z: -12.3, seg: "shore" });
+  wp.push({ x: -16.4, y: 0.12, z: -11.95, seg: "shore" });
+  wp.push({ x: -15.9, y: 0.02, z: -11.9, seg: "shore" });
+  // Sea: the flow enters the water off the lobe — the steam contact point,
+  // clear of the quiet gap (pinned in the tests).
+  wp.push({ x: -15.3, y: -0.5, z: -11.7, seg: "sea" });
+  return wp;
+})();
+
+function buildTonguePath(waypoints, step) {
+  const segLen = [];
+  let total = 0;
+  for (let i = 1; i < waypoints.length; i++) {
+    const a = waypoints[i - 1],
+      b = waypoints[i];
+    const L = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    segLen.push(L);
+    total += L;
+  }
+  // Per-waypoint XZ normals: adjacent segment directions averaged and turned
+  // a quarter turn, so a lateral offset follows the ribbon around the
+  // switchbacks instead of cutting corners.
+  const normals = waypoints.map((w, i) => {
+    let nx = 0,
+      nz = 0;
+    const dir = (a, b) => {
+      const dx = b.x - a.x,
+        dz = b.z - a.z,
+        l = Math.hypot(dx, dz);
+      if (l > 1e-9) {
+        nx -= dz / l;
+        nz += dx / l;
+      }
+    };
+    if (i > 0) dir(waypoints[i - 1], w);
+    if (i < waypoints.length - 1) dir(w, waypoints[i + 1]);
+    const l = Math.hypot(nx, nz);
+    return l > 1e-9 ? { nx: nx / l, nz: nz / l } : { nx: 0, nz: 0 };
+  });
+  const points = [];
+  const emit = (x, y, z, nx, nz, seg, cum) =>
+    points.push({ x: r2(x), y: r2(y), z: r2(z), nx: r2(nx), nz: r2(nz), seg, f: cum / total });
+  let cum = 0;
+  emit(waypoints[0].x, waypoints[0].y, waypoints[0].z, normals[0].nx, normals[0].nz, waypoints[0].seg, 0);
+  for (let i = 1; i < waypoints.length; i++) {
+    const a = waypoints[i - 1],
+      b = waypoints[i],
+      L = segLen[i - 1];
+    const n = Math.max(1, Math.ceil(L / step));
+    for (let j = 1; j <= n; j++) {
+      const k = j / n;
+      let nx = normals[i - 1].nx + (normals[i].nx - normals[i - 1].nx) * k;
+      let nz = normals[i - 1].nz + (normals[i].nz - normals[i - 1].nz) * k;
+      const l = Math.hypot(nx, nz) || 1;
+      cum += L / n;
+      emit(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k, nx / l, nz / l, b.seg, cum);
+    }
+  }
+  // Kill the float accumulation on the final f (cum can land at 1+2e-16).
+  points[points.length - 1].f = 1;
+  return Object.freeze({ length: total, step, points: deepFreeze(points) });
+}
+export const VOLCANO_TONGUE_PATH = buildTonguePath(TONGUE_WAYPOINTS, TONGUE_STEP);
+
+/**
+ * A point on the tongue centerline at arc fraction f (0 = spillway head,
+ * 1 = the sea terminus), shifted `lateral` units along the local bed normal.
+ * Mutates and returns `out` — allocation-free for per-frame sampling.
+ * @param {number} f @param {{x:number,y:number,z:number}} out @param {number} [lateral]
+ * @returns {{x:number,y:number,z:number}}
+ */
+export function tonguePathPoint(f, out, lateral = 0) {
+  const points = VOLCANO_TONGUE_PATH.points;
+  const t = f < 0 ? 0 : f > 1 ? 1 : f;
+  let i = 0;
+  while (i < points.length - 2 && points[i + 1].f < t) i++;
+  const a = points[i],
+    b = points[i + 1];
+  const span = b.f - a.f;
+  const k = span > 1e-12 ? (t - a.f) / span : 0;
+  const nx = a.nx + (b.nx - a.nx) * k,
+    nz = a.nz + (b.nz - a.nz) * k;
+  // Re-normalize: interpolating two unit normals across a bend shortens the
+  // chord, and the lateral offset must stay a true perpendicular distance.
+  const l = Math.hypot(nx, nz) || 1;
+  out.x = a.x + (b.x - a.x) * k + (nx / l) * lateral;
+  out.y = a.y + (b.y - a.y) * k;
+  out.z = a.z + (b.z - a.z) * k + (nz / l) * lateral;
+  return out;
+}
+
 export const VOLCANO_CHANNEL_SEGMENTS = deepFreeze([
   { id: "SPILLWAY_HEAD", name: "SPILLWAY_HEAD", bay: "OVERFLOW_FLANK", order: 0, from: headPt, to: { x: upperEntry.x, y: upperEntry.y, z: upperEntry.z } },
   { id: "SWITCHBACK_UPPER", name: "SWITCHBACK_UPPER", bay: "OVERFLOW_FLANK", order: 1, from: { x: upperEntry.x, y: upperEntry.y, z: upperEntry.z }, to: { x: upperEnd.x, y: upperEnd.y - 1.28, z: upperEnd.z } },

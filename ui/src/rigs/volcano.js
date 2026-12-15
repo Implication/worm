@@ -1,4 +1,6 @@
 import { effectiveWeather } from "../data.js";
+import { createVolcanoTongue } from "../volcano-tongue.js"; // worm#189 (K3)
+import { VOLCANO_TONGUE_PATH, tonguePathPoint } from "../volcano-seasons.js"; // worm#189 (K3)
 
 const TAU = Math.PI * 2,
   gold = 0xfbbf24,
@@ -10,10 +12,10 @@ const wood = 0x6b442a,
   obsidian = 0x141218,
   slate = 0x35303a;
 const coats = [0x40818a, 0xc37353, 0x7179a0, 0xb08d54];
-const { sin, cos, abs, min, max } = Math;
+const { sin, cos, abs, min, max, ceil } = Math;
 
 /** Live island layer. Coordinates and rest transforms belong to the active anchor generation. */
-export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam, anchors, arenaAnchors }) {
+export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam, anchors, arenaAnchors, reducedMotion }) {
   const ring = new THREE.RingGeometry(0.43, 0.5, 16);
   ring.rotateX(-Math.PI / 2);
   const matte = new THREE.MeshStandardMaterial({ roughness: 0.76 });
@@ -44,6 +46,15 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   const lamps = pool("volcanoLights", light, 1600),
     mist = pool("volcanoSteam", vapour, 1500);
   const rings = pool("volcanoSurf", water, 640, ring);
+  // worm#189 (K3): the lava-tongue story — a pure state machine over the
+  // confirmed VOLCANO landmark pose. The rig stays the single owner of the
+  // vent/magma/steam pools: the flow draws into the existing molten + mist +
+  // light batches, never new ones. Arena only; dormant in sandbox and
+  // without a confirmed pose (the baked stills keep their own glow).
+  const tongueReduced = typeof reducedMotion === "function" ? reducedMotion : () => false;
+  const tongueSeq = createVolcanoTongue({ reducedMotion: tongueReduced });
+  const tongueHead = { x: 0, y: 0, z: 0 },
+    tongueEnd = { x: 0, y: 0, z: 0 };
   let active = null,
     gen = -1,
     ashCover = 0,
@@ -83,6 +94,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     gen = -1;
     active = crater = null;
     lastWeather = "";
+    tongueSeq.reset();
   }
   function houses(a) {
     // Derive from immutable coordinates, never from last frame's displaced matrix.
@@ -184,10 +196,21 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       }
     }
   }
-  function glow(a) {
+  function glow(a, story) {
+    // worm#189 (K3): while the confirmed autumn flow is live the flow layer
+    // owns the tongue + delta light — the baked anchors are skipped, never
+    // double-drawn. Summer's seam pressure warms the head anchors only.
+    const autumnFlow = !!(story && story.active && story.season === "AUTUMN_OVERFLOW");
     for (let i = 0; i < a.magma.n; i++) {
-      const b = a.magma[i],
-        pulse = 0.5 + 0.33 * sin(t * (haze ? 0.53 : 1.7) + b.phase) + 0.17 * sin(t * 3.1 + b.phase * 2);
+      const b = a.magma[i];
+      if (autumnFlow && (b.kind === "tongue" || b.kind === "delta")) continue;
+      if (story && story.active && story.season === "SUMMER_PRESSURE" && b.kind === "head") {
+        const p = story.seam.pressure;
+        put(molten, b.x, b.y, b.z, b.sx, b.sy, b.sz, b.color === 0xffffff ? ember : b.color, b.yaw, 0,
+          0.5 + 0.5 * p * (0.85 + 0.15 * sin(t * 0.7 + b.phase)));
+        continue;
+      }
+      const pulse = 0.5 + 0.33 * sin(t * (haze ? 0.53 : 1.7) + b.phase) + 0.17 * sin(t * 3.1 + b.phase * 2);
       const gain = eruption ? 1.18 + pulse * 0.92 : fall ? 0.9 + pulse * 0.58 : haze ? 0.49 + pulse * 0.39 : 0.67 + pulse * 0.42;
       put(molten, b.x, b.y, b.z, b.sx, b.sy, b.sz, b.color === 0xffffff ? ember : b.color, b.yaw, 0, gain);
       if (wet && i % 3 === 0) {
@@ -231,6 +254,78 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
         );
       }
     }
+  }
+  // worm#189 (K3): the flow layer. One un-cut incandescent line down the
+  // sampled path, cooling to a dark faceted basalt band behind the head; at
+  // contact a short steam fan passes attention over the water, then the
+  // summit goes quiet. The light travels downhill — nothing here pulses the
+  // whole mountain, and nothing reads the camera.
+  function tongueBand(offset, upToF, heat, dark) {
+    const L = VOLCANO_TONGUE_PATH.length;
+    const step = 0.42;
+    const n = max(1, ceil((upToF * L) / step));
+    for (let i = 0; i <= n; i++) {
+      const f = min(upToF, (i * step) / L);
+      tonguePathPoint(f, tongueHead, offset);
+      const d = (upToF - f) * L; // arc distance behind the head
+      let color, gain, yaw = 0;
+      if (dark || heat < 0.05) {
+        color = i % 2 ? 0x221f26 : obsidian; // faceted cooled basalt
+        gain = 0.9;
+        yaw = i % 2 ? 0.42 : -0.36;
+      } else if (d < 0.7) {
+        color = heat < 0.3 ? ember : core; // the fading head ember
+        gain = 0.9 + 0.4 * heat;
+      } else if (d < 1.9) {
+        color = 0xf59e0b;
+        gain = 0.95 + 0.35 * heat;
+      } else if (d < 3.8) {
+        color = ember;
+        gain = 0.9 + 0.3 * heat;
+      } else if (d < 6.8) {
+        color = 0x8a4a2a;
+        gain = 0.92;
+      } else {
+        color = i % 2 ? 0x221f26 : obsidian;
+        gain = 0.88;
+        yaw = i % 2 ? 0.3 : -0.26;
+      }
+      put(molten, tongueHead.x, tongueHead.y, tongueHead.z, 0.6, 0.1, 0.6, color, yaw, 0, gain);
+    }
+  }
+  function tongueFlow(story) {
+    // The previous cycle's cooled shelf rests beside the new one.
+    if (story.oldBand.channel) tongueBand(story.oldBand.offset, 1, 0, true);
+    const mode = story.tongue.mode;
+    if (mode === "off") return;
+    const headF = story.tongue.headF;
+    if (headF > 0.002) tongueBand(story.tongue.offset, headF, story.tongue.heat, story.season === "WINTER_CRUST");
+    // The head marker rides the sampled path — the flow's brightest point.
+    if (mode === "rising" || (mode === "contact" && story.tongue.heat > 0.3)) {
+      tonguePathPoint(headF, tongueHead, story.tongue.offset);
+      put(molten, tongueHead.x, tongueHead.y + 0.03, tongueHead.z, 0.74, 0.12, 0.74, core, 0, 0, 1.05 + 0.5 * story.tongue.heat);
+      if (!tongueReduced())
+        put(lamps, tongueHead.x, tongueHead.y + 0.16, tongueHead.z, 0.1, 0.12, 0.1, core, 0, 0, 0.85 + 0.3 * sin(t * 3.1));
+    }
+    // Contact: a short steam fan over the water at the sea terminus.
+    if (story.steam.f > 0.02) {
+      tonguePathPoint(1, tongueEnd, 0);
+      for (let j = 0; j < 10; j++) {
+        const rise = (t * 0.31 + j / 10) % 1;
+        const spread = 0.22 + rise * 0.85;
+        put(mist, tongueEnd.x + sin(j * 2.4) * spread * 0.6, tongueEnd.y + 0.12 + rise * 1.55,
+          tongueEnd.z + cos(j * 2.4) * spread * 0.55,
+          0.3 + rise * 0.7, 0.26 + rise * 0.6, 0.34 + rise * 0.75, 0xc5ccd1, j, 0,
+          story.steam.f * (1 - rise * 0.75));
+      }
+    }
+  }
+  function tongueStory(ts) {
+    if (game.sandbox) return null; // arena-only story; sandbox keeps its own world
+    const pose =
+      game.landmarkView && typeof game.landmarkView.pose === "function" ? game.landmarkView.pose() : null;
+    tongueSeq.observe(pose, ts);
+    return tongueSeq.sample(ts);
   }
   function steam(a) {
     for (let i = 0; i < a.vents.n; i++) {
@@ -462,12 +557,15 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     ashCover = ash ? min(1, ashCover + dt * 0.42) : max(0, ashCover - dt * 0.62);
     shake = eruption ? 0.042 * sin(37 * t) * max(0, sin(1.2 * t)) ** 6 : storm ? 0.014 * sin(24 * t) : 0;
     for (let i = 0; i < pools.length; i++) pools[i].count = 0;
+    // worm#189 (K3): the confirmed-season story (arena only, fail-open).
+    const story = tongueStory(ts);
     houses(a);
     greenery(a);
-    glow(a);
+    glow(a, story);
     steam(a);
     sea(a);
     residents(a);
+    if (story && story.active) tongueFlow(story);
     for (let i = 0; i < pools.length; i++) {
       const m = pools[i];
       m.visible = m.count > 0;
@@ -508,6 +606,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       surf: rings.count,
       plants: plants.count,
       lights: lamps.count,
+      tongue: tongueSeq.debug(),
     }),
   };
 }
