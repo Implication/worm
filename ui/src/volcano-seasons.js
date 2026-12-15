@@ -212,6 +212,34 @@ function buildTonguePath(waypoints, step) {
   }
   // Kill the float accumulation on the final f (cum can land at 1+2e-16).
   points[points.length - 1].f = 1;
+  // Lift pass (worm#189 K3): the flow band rides ON TOP of whatever channel
+  // geometry covers it. Traverse beds top out at y-0.08 and the band's
+  // 0.08 half-height already clears them, but tier drops are thick slabs
+  // whose top reaches (from.y+to.y)/2+0.2 — a band centered on the raw path
+  // would be buried inside the riser at every drop. Each point gets the
+  // minimum lift that puts its top 0.02 above the covering slab, so the
+  // tongue reads continuous: seated on the beds, cascading over the risers.
+  const covers = buildChannel("AUTUMN_OVERFLOW").stones;
+  for (const p of points) {
+    let top = -Infinity;
+    for (const s of covers) {
+      if (Math.abs(p.x - s.x) > (s.sx + 0.3) / 2 || Math.abs(p.z - s.z) > (s.sz + 0.3) / 2) continue;
+      // Pose stone records are BASE-y (decor bakes stones with centered=true;
+      // the hex/cone geos are pre-translated to base-anchored): top = y + sy.
+      const sTop = s.y + s.sy,
+        sBot = s.y;
+      // Only slabs the raw band actually intersects can lift it: the
+      // switchback wraps the cone, so an upper tier's bed passes directly
+      // overhead in XZ — a ceiling, not a floor, and must not yank the band
+      // two units up onto it. The 0.1 probe half-height widens the raw
+      // 0.16-tall band enough to catch slab edges flush with the band top.
+      if (sBot >= p.y + 0.1 || sTop <= p.y - 0.1) continue;
+      if (sTop > top) top = sTop;
+    }
+    // Band center rides the covering top (half-seated, half-proud — the same
+    // 0.08 protrusion the traverse beds give), so drops read as cascades.
+    p.lift = top > p.y ? r2(top - p.y) : 0;
+  }
   return Object.freeze({ length: total, step, points: deepFreeze(points) });
 }
 export const VOLCANO_TONGUE_PATH = buildTonguePath(TONGUE_WAYPOINTS, TONGUE_STEP);
@@ -238,7 +266,10 @@ export function tonguePathPoint(f, out, lateral = 0) {
   // chord, and the lateral offset must stay a true perpendicular distance.
   const l = Math.hypot(nx, nz) || 1;
   out.x = a.x + (b.x - a.x) * k + (nx / l) * lateral;
-  out.y = a.y + (b.y - a.y) * k;
+  // y carries the per-point lift (see buildTonguePath): interpolated like the
+  // position so the band rides the covering surface instead of sinking into
+  // tier risers. Lateral offsets never change y — the flow still descends.
+  out.y = a.y + (b.y - a.y) * k + (a.lift || 0) + ((b.lift || 0) - (a.lift || 0)) * k;
   out.z = a.z + (b.z - a.z) * k + (nz / l) * lateral;
   return out;
 }

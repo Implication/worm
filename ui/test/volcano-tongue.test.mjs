@@ -71,6 +71,37 @@ test("the cone section matches the baked K1 autumn tongue anchors exactly", () =
   }
 });
 
+test("the flow path lifts over the channel slabs it intersects and never floats on open ground", () => {
+  const pts = VOLCANO_TONGUE_PATH.points;
+  for (const p of pts) {
+    assert.ok(Number.isFinite(p.lift) && p.lift >= 0, `lift is finite and non-negative at f=${p.f}`);
+  }
+  // Open ground (shore run + sea terminus) has no covering slabs to ride.
+  for (const p of pts) {
+    if (p.seg === "shore" || p.seg === "sea") assert.equal(p.lift, 0, `no lift on the ${p.seg} run at f=${p.f}`);
+  }
+  // The switchback drops are thick slabs: the band cascades over their tops.
+  assert.ok(pts.some((p) => p.seg === "cone" && p.lift > 0.5), "tier drops lift the band onto the riser tops");
+  // The lifted flow essentially never climbs: the junction sills (drop slabs
+  // standing 0.3 proud of the beds) ramp the band up by ≤0.09 per sample at
+  // the 200-step audit resolution, and a rise beyond the block height (0.16)
+  // would break the ribbon into disconnected steps — pin connectivity.
+  let prevY = Infinity;
+  for (let i = 0; i <= 200; i++) {
+    const out = { x: 0, y: 0, z: 0 };
+    tonguePathPoint(i / 200, out, 0);
+    assert.ok(out.y <= prevY + 0.12, `sampled flow never climbs at f=${(i / 200).toFixed(2)} (${out.y} over ${prevY})`);
+    prevY = out.y;
+  }
+  // tonguePathPoint interpolates the lift with the position.
+  const a = pts[0],
+    b = pts[1];
+  const mid = { x: 0, y: 0, z: 0 };
+  tonguePathPoint((a.f + b.f) / 2, mid, 0);
+  const expected = a.y + (b.y - a.y) / 2 + a.lift + (b.lift - a.lift) / 2;
+  assert.ok(Math.abs(mid.y - expected) < 0.02, "lift interpolates with the position");
+});
+
 test("lateral module offsets shift the ribbon within the bed and keep it descending", () => {
   const base = { x: 0, y: 0, z: 0 },
     east = { x: 0, y: 0, z: 0 },

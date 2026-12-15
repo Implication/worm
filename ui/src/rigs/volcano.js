@@ -262,7 +262,9 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   // whole mountain, and nothing reads the camera.
   function tongueBand(offset, upToF, heat, dark) {
     const L = VOLCANO_TONGUE_PATH.length;
-    const step = 0.42;
+    // Step 0.3 under 0.8-wide blocks: 2.7× overlap keeps the ribbon continuous
+    // (a dashed line reads as a faint crack at harbor-wide range, not a flow).
+    const step = 0.3;
     const n = max(1, ceil((upToF * L) / step));
     for (let i = 0; i <= n; i++) {
       const f = min(upToF, (i * step) / L);
@@ -271,26 +273,26 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       let color, gain, yaw = 0;
       if (dark || heat < 0.05) {
         color = i % 2 ? 0x221f26 : obsidian; // faceted cooled basalt
-        gain = 0.9;
+        gain = 1.0;
         yaw = i % 2 ? 0.42 : -0.36;
-      } else if (d < 0.7) {
+      } else if (d < 1.0) {
         color = heat < 0.3 ? ember : core; // the fading head ember
-        gain = 0.9 + 0.4 * heat;
-      } else if (d < 1.9) {
+        gain = 1.0 + 0.4 * heat;
+      } else if (d < 2.6) {
         color = 0xf59e0b;
-        gain = 0.95 + 0.35 * heat;
-      } else if (d < 3.8) {
+        gain = 1.0 + 0.35 * heat;
+      } else if (d < 4.8) {
         color = ember;
-        gain = 0.9 + 0.3 * heat;
-      } else if (d < 6.8) {
+        gain = 0.95 + 0.3 * heat;
+      } else if (d < 8.2) {
         color = 0x8a4a2a;
-        gain = 0.92;
+        gain = 0.95;
       } else {
         color = i % 2 ? 0x221f26 : obsidian;
-        gain = 0.88;
+        gain = 0.98;
         yaw = i % 2 ? 0.3 : -0.26;
       }
-      put(molten, tongueHead.x, tongueHead.y, tongueHead.z, 0.6, 0.1, 0.6, color, yaw, 0, gain);
+      put(molten, tongueHead.x, tongueHead.y, tongueHead.z, 0.8, 0.16, 0.8, color, yaw, 0, gain);
     }
   }
   function tongueFlow(story) {
@@ -303,7 +305,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     // The head marker rides the sampled path — the flow's brightest point.
     if (mode === "rising" || (mode === "contact" && story.tongue.heat > 0.3)) {
       tonguePathPoint(headF, tongueHead, story.tongue.offset);
-      put(molten, tongueHead.x, tongueHead.y + 0.03, tongueHead.z, 0.74, 0.12, 0.74, core, 0, 0, 1.05 + 0.5 * story.tongue.heat);
+      put(molten, tongueHead.x, tongueHead.y + 0.03, tongueHead.z, 0.95, 0.18, 0.95, core, 0, 0, 1.15 + 0.5 * story.tongue.heat);
       if (!tongueReduced())
         put(lamps, tongueHead.x, tongueHead.y + 0.16, tongueHead.z, 0.1, 0.12, 0.1, core, 0, 0, 0.85 + 0.3 * sin(t * 3.1));
     }
