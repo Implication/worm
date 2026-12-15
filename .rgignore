@@ -1,4 +1,4 @@
-# Exclude generated blobs, build outputs, and historical archives from default
+# Exclude generated blobs and build outputs from default
 # ripgrep / agent code searches to prevent context-window bloat.
 src/weights.rs
 src/weights_director.rs
@@ -7,4 +7,3 @@ ui/src/autopilot-weights.js
 ui/test/hash-parity.json
 ui/dist/
 ui/visual-out/
-docs/handoff-archive.md
