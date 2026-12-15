@@ -33,6 +33,18 @@
       "description": "Group GitHub Actions updates",
       "matchManagers": ["github-actions"],
       "groupName": "github-actions"
+    },
+    {
+      "description": "Non-major bumps are merge-eligible by the PR merge coordinator after current-head CI; native Renovate automerge is off (sole-merger contract).",
+      "matchUpdateTypes": ["patch", "pin", "minor", "digest"],
+      "labels": ["auto-merge"],
+      "automerge": false
+    },
+    {
+      "description": "Major upgrades require investigation; the coordinator merges safe upgrades after gates, else applies human-required.",
+      "matchUpdateTypes": ["major"],
+      "labels": ["major-investigate"],
+      "automerge": false
     }
   ]
 }
