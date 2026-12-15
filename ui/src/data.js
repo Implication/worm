@@ -91,9 +91,10 @@ const THEME_REGISTRY = {
     },
   },
   ARCTIC: {
-    // #254 N1: sunlit morning (peach-gold key, glacier-teal shadows, crisp snow).
+    // #254 N1: sunlit morning — warm-white key so snow stays white (a gold
+    // key turns it khaki), glacier-teal fill for the blue shadow side.
     palette: { bg: "#bae6fd", grid: "#dbeaf6", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#0284c7" },
-    atmosphere: { fog: 0.011, sun: "#fde68a", sunI: 1.28, amb: "#c4d9e8", ambI: 0.85, fill: "#0284c7", fillI: 0.26, motes: "snow" },
+    atmosphere: { fog: 0.009, sun: "#fff7e8", sunI: 1.42, amb: "#bcd8ec", ambI: 0.9, fill: "#38bdf8", fillI: 0.34, motes: "snow" },
     chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
     fruits: ["gem", "berry"],
     audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
@@ -103,9 +104,9 @@ const THEME_REGISTRY = {
     // Overrides keep the default sunlit morning warm/cyan, then slide the
     // whole diorama into polar night for AURORA/METEORS.
     weatherOverrides: {
-      CLEAR:     { fogColor: "#bae6fd", colorBlend: 0.20, lightTint: "#fde68a", lightBlend: 0.42, fillTint: "#38bdf8", fillBlend: 0.28, lightMul: 1.10 },
-      SNOW:      { fogColor: "#c9e2f4", colorBlend: 0.34, lightTint: "#fef3c7", lightBlend: 0.40, fillTint: "#7dd3fc", fillBlend: 0.34, lightMul: 1.06 },
-      SNOWSTORM: { fogColor: "#d7e8f5", colorBlend: 0.56, lightTint: "#f8fafc", lightBlend: 0.60, fillTint: "#bae6fd", fillBlend: 0.52, lightMul: 1.0 },
+      CLEAR:     { fogColor: "#cdeafc", colorBlend: 0.22, lightTint: "#fffaf0", lightBlend: 0.32, fillTint: "#7dd3fc", fillBlend: 0.34, lightMul: 1.10 },
+      SNOW:      { fogColor: "#d6eafa", colorBlend: 0.34, lightTint: "#f8fcff", lightBlend: 0.42, fillTint: "#93d5f6", fillBlend: 0.38, lightMul: 1.05 },
+      SNOWSTORM: { fogColor: "#dceaf5", colorBlend: 0.56, lightTint: "#f1f7fd", lightBlend: 0.58, fillTint: "#bae6fd", fillBlend: 0.52, lightMul: 1.0 },
       FOG:       { fogColor: "#c4d8e8", colorBlend: 0.66, lightTint: "#e8f1f8", lightBlend: 0.42, fillTint: "#7dd3fc", fillBlend: 0.30, lightMul: 0.80, decorFog: true },
       // Blue-hour: sky+fog sink to #0d1b2a, mint key + violet fill act as aurora
       // light. auroraLight off so the generic emerald/magenta split-light pass

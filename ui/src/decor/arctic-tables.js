@@ -7,6 +7,7 @@
 /** @typedef {[number, number, number, number, number]} ArcticFloe */
 /** @typedef {[string, number, number, number, number, number]} ArcticPenguin */
 /** @typedef {[number, number, number, number]} ArcticFarConifer */
+/** @typedef {[number, number, number, number]} ArcticPeak */
 
 // ---- Palette: sunlit winter morning -------------------------------------
 export const ARCTIC_PAL = Object.freeze({
@@ -448,6 +449,8 @@ export const CONIFERS = [
   ["conifer", -17.4, 18.0, 0, 1.2],
   ["conifer", -10.0, -10.4, 0, 1.15],
   ["conifer", 12.6, -12.4, 0, 1.0],
+  ["conifer", -2.5, 20.5, 0, 1.15],
+  ["conifer", 3.5, 21.5, 0, 1.0],
 ];
 
 // Distant conifers at the foot of the glacier ridge (all ground level, y=0,
@@ -458,6 +461,13 @@ export const FAR_CONIFERS = [
   [-13.0, -16.0, 0, 1.25], [-10.0, -14.4, 0, 1.2], [-6.2, -15.0, 0, 1.35],
   [-1.8, -14.6, 0, 1.3], [0.9, -15.4, 0, 1.35], [3.9, -15.8, 0, 1.2],
   [19.9, -15.5, 0, 1.2],
+  // outer ring: scattered stands on the polar plain (r 32..62)
+  [-30.0, -29.0, 0, 1.35], [-34.0, -25.0, 0, 1.2], [-34.0, -13.0, 0, 1.25],
+  [-36.0, 5.0, 0, 1.3], [-35.0, 12.0, 0, 1.15], [-30.0, 24.0, 0, 1.2],
+  [30.0, -23.0, 0, 1.3], [33.5, -25.0, 0, 1.15], [35.0, -8.0, 0, 1.25],
+  [35.0, 4.0, 0, 1.4], [33.0, 12.0, 0, 1.2], [29.0, 22.0, 0, 1.25],
+  [-28.0, 30.0, 0, 1.3], [-13.0, 32.0, 0, 1.4], [15.0, 32.0, 0, 1.2],
+  [27.0, 29.0, 0, 1.3],
 ];
 
 // Glacier ridge peaks behind the diorama: x, z, base width, height.
@@ -470,6 +480,18 @@ export const PEAKS = [
   [21.5, -21.5, 9.5, 6.2],
   [26.0, -14.0, 6.0, 3.6],
   [-26.5, -11.5, 6.0, 3.2],
+];
+
+// Distant glacier range ringing the polar plain: x, z, base width, height.
+// Fills the far horizon behind and beside the near ridge so the wide camera
+// never frames empty white slabs.
+/** @type {ArcticPeak[]} */
+export const FAR_PEAKS = [
+  [-40.0, -34.0, 12.0, 6.4], [-29.0, -38.0, 14.0, 8.0], [-17.0, -40.0, 13.0, 7.4],
+  [-5.0, -42.0, 15.0, 8.8], [8.0, -40.0, 13.0, 7.2], [20.0, -37.0, 12.0, 7.0],
+  [32.0, -34.0, 13.0, 7.6],
+  [-41.0, -18.0, 10.0, 6.4], [-43.0, -4.0, 9.0, 5.2], [-38.0, 20.0, 9.0, 4.2],
+  [41.0, -20.0, 10.0, 6.2], [43.0, -6.0, 9.0, 5.0], [39.0, 18.0, 10.0, 4.6],
 ];
 
 // Prism-ice arches: x, z, span, height, depth.
@@ -522,6 +544,16 @@ export const DRIFTS = [
   ["drift", -7.6, -12.4, 25, 0.9],
   ["drift", -27.0, 4.6, 10, 0.9],
   ["drift", 23.4, 9.0, -30, 0.9],
+  // outer snow mounds breaking up the far plain (larger scale = low hills)
+  ["drift", -8.0, -31.0, 20, 2.2], ["drift", 7.0, -31.5, -10, 2.4],
+  ["drift", 16.0, -28.5, 35, 2.0], ["drift", -19.0, -30.5, 0, 2.3],
+  ["drift", -32.0, -20.0, -15, 2.4], ["drift", -33.0, -9.0, 10, 2.0],
+  ["drift", -31.0, 9.8, 30, 2.2], ["drift", 30.0, -18.0, 15, 2.2],
+  ["drift", 32.0, -1.5, -25, 2.3], ["drift", 31.0, 8.0, 20, 2.0],
+  ["drift", 30.0, 17.0, -10, 2.0], ["drift", -22.0, 27.0, 15, 2.4],
+  ["drift", -8.0, 29.0, -20, 2.4], ["drift", 6.0, 28.0, 25, 2.2],
+  ["drift", 20.0, 27.0, 0, 2.4],
+  ["drift", 0.5, 23.0, 10, 1.8],
 ];
 
 // Loose ice blocks near the arches / cove rim (x, z, deg, scale).

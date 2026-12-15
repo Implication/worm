@@ -4,7 +4,7 @@
 // wildlife) and N3 (sandbox kit) consume from ctx.arcticAnchors.
 import {
   ARCTIC_PAL as P, PROPS, CHIMNEY, BOARD, COVE, CABLE, DOME, TERRACE,
-  PLAN, CONIFERS, FAR_CONIFERS, PEAKS, ARCHES, FLOES, PENGUINS, DRIFTS, ICE_CHUNKS,
+  PLAN, CONIFERS, FAR_CONIFERS, PEAKS, FAR_PEAKS, ARCHES, FLOES, PENGUINS, DRIFTS, ICE_CHUNKS,
 } from "./arctic-tables.js";
 
 const G = 0;                    // playfield surface y
@@ -77,6 +77,7 @@ const COUNTS = (() => {
   add("observatory");
   for (let i = 0; i < ARCHES.length; i++) add("arch");
   for (let i = 0; i < PEAKS.length; i++) add("peak");
+  for (let i = 0; i < FAR_PEAKS.length; i++) add("farPeak");
   return Object.freeze(c);
 })();
 
@@ -228,10 +229,14 @@ export function build(ctx) {
   for (const slab of groundSlabs()) {
     const h = hash2(slab.x, slab.z);
     if (slab.size === FAR_PLAIN.size) {
-      const farCols = [P.SNOW_D, "#d7e6f2", P.SNOW];
+      const farCols = ["#dfecf6", "#e8f1f9", "#f1f7fc", "#e3eef7"];
       push(std, slab.x, G - 1.15, slab.z, slab.size, 1.0, slab.size, farCols[h % farCols.length]);
+      if (h % 4 === 0) {
+        push(std, slab.x + ((h % 9) - 4) * 0.9, G - 0.15, slab.z + ((h % 13) - 6) * 0.7,
+          slab.size * 0.44, 0.15, slab.size * 0.38, P.SNOW_L);
+      }
     } else {
-      const nearCols = [P.SNOW_D, "#d3e2ef", P.SNOW, "#d9e7f2"];
+      const nearCols = ["#e6f0f9", "#dceaf5", "#f7fafd", "#e2eef8"];
       push(std, slab.x, G - 1.2, slab.z, slab.size, 1.2, slab.size, nearCols[h % nearCols.length]);
       if (h % 5 === 0) {
         push(std, slab.x + ((h % 7) - 3) * 0.2, G, slab.z + ((h % 11) - 5) * 0.16,
@@ -286,31 +291,38 @@ export function build(ctx) {
   }
 
   // ---- Glacier ridge peaks -----------------------------------------------
-  for (const [px, pz, pw, ph] of PEAKS) {
+  // Four-tier ice massif with a per-peak yaw: broad blue base, tapering
+  // shoulder, steep snow-white summit cap and a small bright tip, plus a
+  // snow ledge and crevices on the camera face. The steep upper taper keeps
+  // the skyline reading as a mountain from the high diorama camera.
+  const buildPeak = (px, pz, pw, ph) => {
     const h = hash2(px, pz);
     const jx = ((h % 5) - 2) * 0.06 * pw, jz = ((h % 7) - 3) * 0.04 * pw;
+    const yaw = ((h % 9) - 4) * 0.028;
     let y = 0;
-    /** @type {[number, number, number, string][]} */
+    /** @type {[number, number, number, string, number][]} */
     const stack = [
-      [pw, ph * 0.42, pw * 0.92, P.ICE_D],
-      [pw * 0.72, ph * 0.3, pw * 0.66, P.ICE_M],
-      [pw * 0.46, ph * 0.18, pw * 0.42, P.ICE_L],
-      [pw * 0.26, ph * 0.1, pw * 0.24, P.SNOW_L],
+      [pw, ph * 0.38, pw * 0.94, P.ICE_D, 0],
+      [pw * 0.6, ph * 0.28, pw * 0.55, P.ICE_M, 0.04],
+      [pw * 0.32, ph * 0.22, pw * 0.28, P.SNOW, -0.02],
+      [pw * 0.13, ph * 0.12, pw * 0.115, P.SNOW_L, 0.01],
     ];
     for (let ti = 0; ti < stack.length; ti++) {
-      const [tw, th, td, tc] = stack[ti];
-      const lean = (1.5 - ti) * 0.05 * pw;
-      push(std, px + jx + lean, y, pz + jz, tw, th, td, tc);
+      const [tw, th, td, tc, side] = stack[ti];
+      push(std, px + jx + side * pw, y, pz + jz, tw, th, td, tc, yaw);
       y += th;
     }
-    // teal crevices on the camera face + snow skirt at the foot
+    // snow ledge on the mid slope, teal crevices on the camera face, skirt
+    push(std, px + jx - pw * 0.14, ph * 0.6, pz + pw * 0.27, pw * 0.3, 0.22, pw * 0.16, P.SNOW, yaw);
     for (let ci = 0; ci < 3; ci++) {
       const cx = px + (ci - 1) * pw * 0.24 + ((h >> (ci + 1)) % 5) * 0.14 - 0.28;
       push(std, cx, 0.1, pz + pw * 0.44, 0.26, ph * (0.3 - ci * 0.05), 0.18, ci % 2 ? P.CREV : P.CREV_D);
     }
     push(std, px + jx, 0, pz + pw * 0.43, pw * 0.94, 0.34, 0.55, P.SNOW);
     push(ice, px + jx - pw * 0.22, 0.4, pz + pw * 0.3, pw * 0.2, ph * 0.36, 0.2, P.ICE_L);
-  }
+  };
+  for (const [px, pz, pw, ph] of PEAKS) buildPeak(px, pz, pw, ph);
+  for (const [px, pz, pw, ph] of FAR_PEAKS) buildPeak(px, pz, pw, ph);
 
   // ---- Prism-ice arches --------------------------------------------------
   const buildArch = (a) => {

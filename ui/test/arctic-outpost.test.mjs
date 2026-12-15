@@ -223,7 +223,9 @@ test("every authored prop is actually placed", () => {
   assert.equal(ARCTIC_ART.counts.arch, 3);
   assert.equal(ARCTIC_ART.counts.peak, 7);
   assert.ok(ARCTIC_ART.counts.conifer >= 14, "conifer grove fills the corners");
-  assert.ok(ARCTIC_ART.counts.coniferFar >= 8, "far conifers back the skyline");
+  assert.ok(ARCTIC_ART.counts.coniferFar >= 20, "far conifers back the skyline");
+  assert.ok(ARCTIC_ART.counts.farPeak >= 12, "distant glacier range rings the plain");
+  assert.ok(ARCTIC_ART.counts.drift >= 24, "mounds break up the far plain");
 });
 
 // ---- Placement bounds ---------------------------------------------------
