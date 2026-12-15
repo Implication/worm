@@ -368,6 +368,11 @@ import { createStoryFollow } from './story-follow.js';
       // issue #256: ARCTIC polar-outpost facades are drawn by the arctic kit
       // writer (writeGardenKit batch) instead of the generic tier stacker.
       const ARCTIC_KIT_FACADES = new Set(["stilt-cabin", "prism-arch", "radio-mast", "glacial-ridge", "observatory", "lift-station"]);
+      // issue #301: CHRISTMAS facade vocabulary owned by writeChristmasKit.
+      // Mirrors GARDEN_KIT_FACADES so the generic tower-tier writer skips
+      // these structures instead of painting them as grey city blocks with
+      // neon green bands (cpal.border = #22c55e for this theme).
+      const XMAS_KIT_FACADES = new Set(["chalet", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence"]);
       scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
@@ -1999,9 +2004,14 @@ import { createStoryFollow } from './story-follow.js';
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
         const arcticKitOn = game.env.theme === "ARCTIC" &&
           !!(game.arch && game.arch.arctic && game.arch.arctic.style === "glacier-outpost");
+        // issue #301: christmas kit facades belong to writeChristmasKit — the
+        // generic tier writer must not paint chalets/stalls/pines as grey city
+        // blocks wearing the theme's neon green border (#22c55e).
+        const xmasKitOn = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
         for (let t = 0; t < structSlotCount; t++) {
           const s = structSlots[t];
-          if (volcanoKitOn || (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade))) continue;
+          if (volcanoKitOn || (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade)) || (xmasKitOn && XMAS_KIT_FACADES.has(s.facade))) continue;
           if (arcticKitOn && ARCTIC_KIT_FACADES.has(s.facade)) continue;
           const isCut = !!structCutMark[t];
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
