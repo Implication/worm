@@ -1,9 +1,5 @@
 # AGENTS.md — WASI Worm Lab (`Implication/worm`)
 
-## Project handoff
-
-Read [HANDOFF.md](HANDOFF.md) before starting. Update the affected bullet in place in the same PR when active behavior, priorities, contracts, or next steps change (keep `HANDOFF.md` under ~6 KB; historical details live in `docs/handoff-archive.md`). If nothing changes for the next contributor, say so in the PR instead of adding a no-op entry.
-
 WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2` and served as a [Spin](https://spinframework.dev) HTTP component on Kubernetes via SpinKube (`containerd-shim-spin`). Scoped `AGENTS.md` files live inside each major subsystem.
 
 ## Repository layout
@@ -37,7 +33,7 @@ cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
 - **Keep files modular (<600–800 lines):** Never keep growing monoliths (`ui/src/renderer.js`, `src/world_sim.rs`, `src/landmark.rs`, `ui/src/decor/christmas.js`, `ui/src/rigs/weatherfx.js`). Put new features, authored coordinate tables, or theme variants in focused submodules. When editing an existing monolith, search/outline first and read targeted line ranges (`<=200` lines).
 - **Comments: concise "why", never PR essays:** Keep JSDoc types (`@param`/`@returns`/`@typedef`) for `tsc --noEmit`, plus short 1–2 line comments for non-obvious invariants. Do **not** write multi-paragraph issue narratives, PR histories, or ASCII banners in source comments — that belongs in git commits and GitHub PRs.
 - **Reuse harnesses; don't clone one-off scripts:** Do not add a new 500-line Playwright script per feature PR. Extend `ui/scripts/visual-smoke.mjs` or existing core lanes (`smoke:visual`, `perf:baseline`, `ambient:e2e`, `world:e2e`, `fronts:e2e`), and keep one-off PR verification scripts out of the repo.
-- **Skip generated & archive blobs:** `.rgignore` excludes generated weights (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/test/hash-parity.json`) and `docs/handoff-archive.md` from default search. Do not read them unless verifying generation.
+- **Skip generated blobs:** `.rgignore` excludes generated weights (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/test/hash-parity.json`) from default search. Do not read them unless verifying generation.
 - **Avoid verbose full-suite loops:** Use targeted test commands during iteration and run full `npm --prefix ui run check` / `cargo t` once before pushing.
 
 ## Cross-cutting invariants

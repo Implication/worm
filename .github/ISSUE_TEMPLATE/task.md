@@ -14,7 +14,7 @@ assignees: []
 <!-- 1–2 sentences describing the outcome and explicit non-goals (e.g., "Scenery only — no worm collision/sensor/HUD/audio changes."). -->
 
 ## Start here
-Recheck current `main` before branching. Read `AGENTS.md`, `HANDOFF.md`, and the scoped `AGENTS.md` for the directory you will touch.
+Recheck current `main` before branching. Read `AGENTS.md` and the scoped `AGENTS.md` for the directory you will touch.
 <!-- Point to exact files, merged prerequisite PRs, or contracts to inspect first. -->
 
 ## Work in scope
@@ -37,7 +37,6 @@ Recheck current `main` before branching. Read `AGENTS.md`, `HANDOFF.md`, and the
 - One isolated `git worktree` / branch from latest `main`; write tests first (confirm RED before implementing).
 - Product is `/` (`ui/index.html` + `ui/src/`). Preserve seeded RNG, JS/Rust terrain parity, approved audio, and unrelated themes.
 - **Code & context hygiene:** Keep new modules `<600–800` lines (don't grow monoliths; split data tables from builders), write concise "why" comments + JSDoc types (no PR-essay comments), and reuse `ui/scripts/visual-smoke.mjs` / existing lanes instead of adding one-off Playwright scripts.
-- **Handoff:** Leave `HANDOFF.md` untouched unless an active contract or epic status changes; if updated, edit in place and keep it under `6 KB` (never append history).
 - Iterate with targeted tests (`node --test ui/test/<file>.test.mjs`, `cargo t <filter>`), then run full verification once before pushing:
 ```sh
 npm --prefix ui run check        # run `npm --prefix ui ci` once first if ui/node_modules is missing
