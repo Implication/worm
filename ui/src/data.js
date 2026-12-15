@@ -143,6 +143,23 @@ const THEME_REGISTRY = {
     fruits: ["gift", "candyCane", "star"],
     audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
     weatherHint: "SNOW",
+    // issue #250: the village is a winter night, so the roster is the cold
+    // weathers plus AURORA over the ridge. Cyber/apocalyptic events (EERIE,
+    // EMBERFALL, LAVARAIN, ASHFALL, HURRICANE, METEORS) stay gated off —
+    // none of them belong over a Christmas market.
+    weatherSupport: ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA"],
+    // Theme-scoped overrides so the shared cold weathers keep the village's
+    // deep-evergreen-and-hearth-amber harmony instead of a generic winter look:
+    // the fill light stays mulled-wine/amber (the market's own glow) while the
+    // key goes snow-bright.
+    weatherOverrides: {
+      SNOW:      { fogColor: "#16222c", colorBlend: 0.45, lightTint: "#f2f7ff", lightBlend: 0.55, fillTint: "#fbbf24", fillBlend: 0.28, lightMul: 1.18 },
+      SNOWSTORM: { fogColor: "#1b2836", colorBlend: 0.62, lightTint: "#f6faff", lightBlend: 0.70, fillTint: "#dbeafe", fillBlend: 0.45, lightMul: 1.10 },
+      CLEAR:     { fogColor: "#0d1813", colorBlend: 0.16, lightTint: "#ffeed2", lightBlend: 0.24, fillTint: "#fbbf24", fillBlend: 0.40, lightMul: 1.12 },
+      FOG:       { fogColor: "#1c2724", colorBlend: 0.62, lightTint: "#dbe7e2", lightBlend: 0.40, fillTint: "#fbbf24", fillBlend: 0.34, lightMul: 0.70, decorFog: true },
+      WETFOG:    { fogColor: "#182428", colorBlend: 0.58, lightTint: "#cfe0e4", lightBlend: 0.38, fillTint: "#f59e0b", fillBlend: 0.32, lightMul: 0.76, decorFog: true, sheenKey: "wet" },
+      AURORA:    { fogColor: "#0b1a1c", colorBlend: 0.50, lightTint: "#b9f5e0", lightBlend: 0.42, fillTint: "#34d399", fillBlend: 0.50, lightMul: 0.85, rainColor: "#a7f3d0" },
+    },
   },
   HALLOWEEN: { headStyle: "pumpkin",
     palette: { bg: "#130a16", grid: "#2c1733", head: "#fb923c", body: "#7c3aed", food: "#f97316", rock: "#413449", border: "#a855f7" },
@@ -281,7 +298,16 @@ const SANDBOX_SKINS = {
     phase: { mode: "fade", color: "#fcd34d", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
   DUSK: { checkerDim: 0.8, traceTile: "#4c1d95", solidDim: 0.58, blockTint: 0.95, glowProps: true, headLight: 2.8,
     phase: { mode: "fade", color: "#e879f9", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
-  CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.6, blockTint: 0.9, glowProps: true, headLight: 1.5,
+  CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.82, blockTint: 0.9, glowProps: true, headLight: 1.5,
+    // Snow here reads as packed ground colour, never as a plate. The glow
+    // snow-pocket slab lies coplanar with the tile top (shimmers at grazing
+    // angles) and is fog-immune, so it stayed bright while the village around
+    // it was obscured — the "struggling to render" white tiles. issue #250 review.
+    // issue #250 fix: on bright snow, solidDim 0.6 created dark holes and
+    // traceTile at 0.3 lerp created mismatched lighter patches. Raise solidDim
+    // toward checkerDim parity (0.82) and remove traceTile so the snow reads
+    // as one continuous solid surface.
+    snowPocket: false,
     phase: { mode: "fade", color: "#f8fafc", wire: null, shard: null, coreOpacity: 0.24, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.72 } },
   HALLOWEEN: { checkerDim: 0.78, traceTile: "#581c87", solidDim: 0.55, blockTint: 0.92, glowProps: true, headLight: 4.0,
     phase: { mode: "wisp", color: "#c4b5fd", wire: null, shard: "#e9d5ff", coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 2, bodyDim: 0.7 } },

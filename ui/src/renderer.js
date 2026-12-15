@@ -20,6 +20,8 @@ import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from '
 import { findGardenSite, isGardenSiteArch, GARDEN_SITE_FOOTPRINT, GARDEN_SITE_HEIGHT } from './garden-site.js';
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
+import { createChristmasFolk } from './rigs/christmas-folk.js';
+import { createChristmasTrain } from './rigs/christmas-train.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
@@ -415,6 +417,30 @@ import { createStoryFollow } from './story-follow.js';
       const gardenAnchors = makeGardenAnchors();
       const arenaGardenAnchors = makeGardenAnchors();
       const volcanoAnchors = makeVolcanoAnchors(), arenaVolcanoAnchors = makeVolcanoAnchors();
+      // issue #250: christmas village anchors — pond ice, the train track bed,
+      // chalet chimneys, lantern flames and stall awnings. Same contract as the
+      // garden anchors: preallocated slot arrays, `.n` is the live count, so a
+      // decor rebuild allocates nothing. M2 (rig) and M3 (sandbox kit) read these.
+      function xmasSlots(n, extra) {
+        return Object.assign(
+          Array.from({ length: n }, () => ({ x: 0, z: 0, gy: 0, ...(extra || {}) })),
+          { n: 0 });
+      }
+      function makeChristmasAnchors() {
+        return {
+          ponds: xmasSlots(4, { w: 0, d: 0 }),                          // skating pond ice
+          tracks: xmasSlots(4, { axis: 0, from: 0, to: 0 }),            // steam-train runs
+          firs: xmasSlots(4, { h: 0, crownY: 0, star: 0, starY: 0, lights: 0 }),  // decorated great fir
+          lanterns: xmasSlots(32, { capY: 0, flameY: 0, phase: 0 }),    // lantern walk
+          stalls: xmasSlots(8, { facing: 0, awningY: 0, phase: 0 }),    // market stalls
+          chalets: xmasSlots(8, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0 }),
+          snowmen: xmasSlots(4, { h: 0, headY: 0 }),
+          station: xmasSlots(2, {                                       // the M2 train berth
+            deckY: 0, canopyY: 0, signX: 0, signY: 0, signZ: 0, berthX: 0, berthZ: 0, facing: 0,
+          }),
+        };
+      }
+      const arenaChristmasAnchors = makeChristmasAnchors();
       const volcanoKit = createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: volcanoAnchors });
       function hasIslandKit() {
         return game.env.theme === "VOLCANO" && game.arch?.volcano?.style === "archipelago";
@@ -1123,11 +1149,15 @@ import { createStoryFollow } from './story-follow.js';
                     ventSlots[ventCount].wy = gy;
                     ventCount++;
                   }
-                } else if (st === ST.SNOW_POCKET && skin.glowProps && pi < SAND_GLOW_MAX) {
-                  // lit-snow pocket: a drift catching the district light
-                  dummy.position.set(x - cx, 0.025 + gy, y - cz);
+                } else if (st === ST.SNOW_POCKET && skin.glowProps && skin.snowPocket !== false && pi < SAND_GLOW_MAX) {
+                  // lit-snow pocket: a drift catching the district light.
+                  // The slab is sunk THROUGH the tile top rather than rested on
+                  // it: at centre 0.025 / thickness 0.05 its underside was
+                  // coplanar with the ground surface, which shimmered at
+                  // grazing angles under the glow material's polygonOffset.
+                  dummy.position.set(x - cx, 0.0 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
-                  dummy.scale.set(0.72 * shrink, 0.05, 0.72 * shrink);
+                  dummy.scale.set(0.72 * shrink, 0.14, 0.72 * shrink);
                   dummy.updateMatrix();
                   sandGlow.setMatrixAt(pi, dummy.matrix);
                   sandGlowC.set("#e0f2fe").lerp(sandCA.set(cpal.head), 0.18).multiplyScalar(0.5);
@@ -4402,6 +4432,17 @@ import { createStoryFollow } from './story-follow.js';
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
+      // issue #251: gingerbread residents walk the Christmas village.
+      // Constructed once; self-gates to CHRISTMAS the same way fireworks
+      // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
+      const xmasFolk = createChristmasFolk(THREE, { box, scene, game, tmpColor });
+      // issue #250: the through train runs instead of standing parked. The
+      // consist is no longer emitted by the placement tables — this rig owns
+      // it, so there is no static copy left ghosting the track behind it.
+      const xmasTrain = createChristmasTrain(THREE, {
+        box, scene, game,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+      });
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
@@ -4460,6 +4501,8 @@ import { createStoryFollow } from './story-follow.js';
       window.__forceBolt = () => skyClouds.forceBolt();
       window.__hurricaneDebug = () => hurricane.debug();
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
+      window.__xmasFolkDebug = () => xmasFolk.debug();
+      window.__xmasTrainDebug = () => xmasTrain.debug();
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem(storageKey("worm-clouds")) !== "0"); } catch (e) { /* private mode */ }
@@ -4481,11 +4524,12 @@ import { createStoryFollow } from './story-follow.js';
         arenaGardenAnchors.waters.n = 0; arenaGardenAnchors.bridges.n = 0;
         arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
+        for (const list of Object.values(arenaChristmasAnchors)) list.n = 0;
         // worm#124: the arena anchor pools were just reset — stamp the new
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors });
       }
 
       function applyWorldLook() {
@@ -5303,6 +5347,8 @@ import { createStoryFollow } from './story-follow.js';
         weatherFx.update(dt, ts);
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
+        xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
+        xmasTrain.update(dt, ts);  // issue #250: the through train runs (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
