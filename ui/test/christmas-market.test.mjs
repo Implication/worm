@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, TRAIN } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, doorFrontage, obbOverlap, TRAIN } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -564,6 +564,72 @@ test("no tree grows inside a house yard", () => {
       const lz = dx * Math.sin(a) + dz * Math.cos(a);
       const d = Math.hypot(Math.max(Math.abs(lx) - b.hx, 0), Math.max(Math.abs(lz) - b.hz, 0));
       if (d < 1.0) offenders.push(`${t[0]} @ ${t[1].toFixed(1)},${t[2].toFixed(1)} is ${d.toFixed(2)} from building @ ${b.x},${b.z}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("no dwelling stands in another dwelling's door apron", () => {
+  const buildings = allPlacements()
+    .map(([name, x, z, deg = 0, s = 1], idx) => ({
+      idx,
+      name,
+      x,
+      z,
+      deg,
+      s,
+      apron: doorFrontage(name, x, z, deg, s),
+    }))
+    .filter((b) => b.apron);
+  const fps = buildingFootprints();
+  assert.equal(buildings.length, fps.length, "buildingFootprints matches dwelling list");
+  const offenders = [];
+  for (let i = 0; i < buildings.length; i++) {
+    for (let j = 0; j < buildings.length; j++) {
+      if (i === j) continue;
+      if (obbOverlap(fps[i], buildings[j].apron)) {
+        offenders.push(`${buildings[i].name}@(${buildings[i].x.toFixed(1)},${buildings[i].z.toFixed(1)}) blocks ${buildings[j].name}@(${buildings[j].x.toFixed(1)},${buildings[j].z.toFixed(1)})`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("no two buildings interpenetrate", () => {
+  const fps = buildingFootprints();
+  const offenders = [];
+  for (let i = 0; i < fps.length; i++) {
+    for (let j = i + 1; j < fps.length; j++) {
+      if (obbOverlap(fps[i], fps[j])) {
+        offenders.push(`#${i}@(${fps[i].x.toFixed(1)},${fps[i].z.toFixed(1)}) overlaps #${j}@(${fps[j].x.toFixed(1)},${fps[j].z.toFixed(1)})`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("no dark-green firFar backdrop tree sits inside the inner village", () => {
+  const offenders = allPlacements()
+    .filter(([name, x, z]) => name === "firFar" && Math.abs(x) < 16 && Math.abs(z) < 16)
+    .map(([name, x, z, , s]) => `${name}@(${x.toFixed(1)},${z.toFixed(1)}) s=${s}`);
+  assert.deepEqual(offenders, []);
+});
+
+test("no two conifers interpenetrate outside the Great Fir cluster", () => {
+  const trees = allPlacements().filter(([name]) => /^(fir|pine)/.test(name));
+  const treeR = (name, s = 1) => (name === "firGreat" ? 1.55 : name === "firFar" ? 1.05 : 1.0) * s;
+  const offenders = [];
+  for (let i = 0; i < trees.length; i++) {
+    const [n1, x1, z1, , s1 = 1] = trees[i];
+    const r1 = treeR(n1, s1);
+    for (let j = i + 1; j < trees.length; j++) {
+      if (i <= 2 && j <= 2) continue;
+      const [n2, x2, z2, , s2 = 1] = trees[j];
+      const minDist = (r1 + treeR(n2, s2)) * 0.85;
+      const dist = Math.hypot(x2 - x1, z2 - z1);
+      if (dist < minDist) {
+        offenders.push(`${n1}@(${x1.toFixed(1)},${z1.toFixed(1)}) <-> ${n2}@(${x2.toFixed(1)},${z2.toFixed(1)}) dist=${dist.toFixed(2)} < ${minDist.toFixed(2)}`);
+      }
     }
   }
   assert.deepEqual(offenders, []);
