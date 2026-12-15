@@ -1,49 +1,4 @@
 // worm#193 (J6 under #170/#118): the GARDEN cedar site rig — "keep the cedar
-// rooted across Sandbox window changes".
-//
-// The SANDBOX sibling of rigs/garden-works.js: the SAME reviewed assembly
-// (frozen J1 cedar + J2 lantern-walk + J4 bough growth + J5 storm surfaces)
-// rendered at ONE reproducible world-space anchor in the streamed Sandbox
-// window, with separate Arena and stream ownership (I5 site-lifetime pattern,
-// rigs/cyber-site.js discipline) — NOT its CYBER styling.
-//
-// Architecture:
-//   - Own group + materials + sequence + storm machines. The Arena rig owns
-//     its own; nothing is shared at runtime (a roam away evicts the SITE, not
-//     the assembly, and a return re-binds at the current revision).
-//   - Window binding: the renderer passes the anchor ONLY while it is inside
-//     the streamed window (storyInWindow gate in renderer.js). The group sits
-//     at the documented transform (garden-site.js gardenSiteTransform):
-//     translation-only, the arena ground plane (G = -0.5) reseated onto the
-//     anchor's sandbox ground. Never the camera, never the worm — scenery
-//     only, no collision/sensor/path/scoring/hazard/terrain/progress input in
-//     either direction.
-//   - Generation invalidation: a new anchor (seed / arch / window re-origin)
-//     re-places the group and drops the machines so the new site snaps fresh —
-//     a return NEVER replays the old site's installations; the first pose for
-//     a site snaps (garden-sequence needSnap), so a returning observer sees
-//     the CURRENT confirmed revision at once.
-//   - Explicit hide / reset / dispose: retire drops ALL state (sequence,
-//     storm, ghost) so nothing references an evicted object; the frozen
-//     contracts are re-readable, the art rebuilds once per session.
-//   - The cedar (J1) is PERMANENT scenery at the site (the product policy: the
-//     full-crown shipping pose always renders); the works (J2), growth (J4)
-//     and storm (J5) surfaces are staged by the confirmed pose exactly as the
-//     Arena rig stages them — same slots, same sockets, same matrix writes.
-//   - No static handoff: the Sandbox lane never mounts the Arena decor group
-//     (renderer.js hides decorGroup in sandbox), so gardenWorks.meshes stay
-//     untouched here; the site renders its OWN batches from the frozen tables.
-//   - The streamed kit anchor pools are never touched — no streamed tree
-//     becomes a shrine; the site is a separate assembly at its own anchor.
-//
-// Cutaway policy (existing, worm#182/#190 pattern): when the renderer asks
-// (worm under/overlapping the site, or the camera-to-worm sightline crosses
-// it) the OPAQUE structural materials fade; the emissive glow batch stays lit.
-// Reduced motion snaps the fade instead of easing it.
-//
-// Pure state lives in garden-sequence.js / garden-storm.js; this module owns
-// THREE only — instanced draws and per-frame matrix writes. It reads
-// game.landmarkView.pose() (confirmed state) and NEVER the worm.
 import { createGardenSequence, flattenGardenPlan } from "../garden-sequence.js";
 import { createGardenStorm } from "../garden-storm.js";
 import { CEDAR_ART } from "../decor/garden-cedar.js";
@@ -255,9 +210,6 @@ export function createGardenSiteRig(THREE, ctx) {
     group.add(P.figures);
 
     // worm#190 storm & repair surfaces — ONE standard-material instanced batch.
-    // Slot map (parity: rigs/garden-works.js):
-    //   0..4 bead lines   5..8 snow caps   9..13 petals
-    //   14..16 durable lashed splice       17..19 arriving role
     const stormCount = STORM_ART.beads.length + STORM_ART.snowCaps.length
       + STORM_ART.petals.length + 3 + 3;
     P.stormLocal = new THREE.InstancedMesh(box, matStorm, stormCount);
@@ -350,9 +302,6 @@ export function createGardenSiteRig(THREE, ctx) {
     P.growth.instanceMatrix.needsUpdate = true;
 
     // Chochin: the first four hang from their hook heads as the keeper's
-    // transfer lands; the three canopy lanterns fade in with the shrine reveal.
-    // worm#190: a confirmed storm DIMS the route lanterns (bayLight) and the
-    // rival's diverted offering leaves one hook EMPTY until a replacement grows.
     const light = storm.bayLight;
     for (let i = 0; i < 7; i++) {
       const h = CHOCHIN_HOOK[i];
@@ -495,9 +444,6 @@ export function createGardenSiteRig(THREE, ctx) {
   }
 
   // ---- Cutaway fade (existing policy: tall structure see-through) ----------
-  // Opaque structural materials fade when the renderer asks (worm under the
-  // site, or the camera-to-worm ray crosses it). The glow batch (lanterns,
-  // shoji, amber pools) stays lit — only the solid structure fades.
   function structuralMats() {
     return [matCedarBark, matCedarNeedles, matTimber, matStone, matCopper, matFiber, matGrowth, matFigure, matStorm];
   }
@@ -512,9 +458,6 @@ export function createGardenSiteRig(THREE, ctx) {
   }
 
   // ---- Retire: drop ALL state so nothing references an evicted object ------
-  // The group's only children are the rig's own instanced batches, so hiding
-  // the group zeroes every inactive draw (no per-part hiding needed — unlike
-  // the CYBER site, which keeps non-instanced actors in the group).
   function retire() {
     if (!wasActive) return;
     wasActive = false;

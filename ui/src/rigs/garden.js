@@ -1,26 +1,4 @@
 // Zen GARDEN living layer (worm#55) — the garden's per-frame animation rig.
-//
-// The streamed window (renderer.js) draws the STATIC garden kit: torii,
-// ishidoro stone lanterns, sakura/maple/bonsai canopies, taiko bridges,
-// raked sand, stepping stones, moss mounds, and the water slabs. What this
-// rig adds is everything that must MOVE with the weather:
-//   - koi circling the koi ponds (orange/white on dark water; glowing on
-//     clear nights),
-//   - rain ripples spreading across the ponds (storm = chop),
-//   - bamboo swaying in the wind (storm gusts bend the groves),
-//   - lantern flames that breathe, burn warmer when wet, and flicker in a
-//     storm,
-//   - snow settling on lantern caps, torii beams and bridge rails,
-//   - sakura petals drifting as the signature particle,
-//   - fireflies over clear nights,
-//   - the pond itself glowing as an ambient light source after dark.
-//
-// Gating mirrors the citylife contract: the layer mounts ONLY when the
-// theme is GARDEN and the resolved architecture carries `garden: { style:
-// "zen" }` — zero bleed into CYBER/MATRIX/ARCADE/DEFAULT (worm#93 lesson).
-// All pools are persistent InstancedMeshes; update() is allocation-free.
-// Focus follows cam.target exactly like the weather rig (issue #57), so the
-// garden lives wherever the camera looks in the streamed world.
 
 import { effectiveWeather } from "../data.js";
 
@@ -173,9 +151,6 @@ export function createGardenRig(THREE, ctx) {
     stats.koi = ki;
 
     // --- rain ripples / pond chop -------------------------------------------
-    // Stateless: ripple k lives on water anchor k, its life is a function of
-    // the clock. Rain rate scales the active count; storms speed everything
-    // up (chop) and widen the rings.
     let ri = 0;
     if (w.rain > 0 && wN > 0) {
       const want = Math.min(RIPPLE_MAX, Math.round(w.rain * (storm ? 20 : 13)));
@@ -235,9 +210,6 @@ export function createGardenRig(THREE, ctx) {
     stats.bamboo = bi;
 
     // --- lantern flames -------------------------------------------------------
-    // The flame box sits in the lantern's fire chamber (renderer stores the
-    // exact flame position). Breathing baseline; wet weather burns hotter and
-    // brighter; storms flicker with dropouts; clear nights glow warm and calm.
     let fi = 0;
     for (let n = 0; n < active.lanterns.n && fi < FLAME_MAX; n++) {
       const a = active.lanterns[n];
@@ -336,9 +308,6 @@ export function createGardenRig(THREE, ctx) {
     stats.caps = ci;
 
     // --- sakura petals -----------------------------------------------------------
-    // Signature particle: focus-relative closed-form drift so petals always
-    // surround the camera without per-petal spawn state. Density follows the
-    // weather — PETALS weather is the full blizzard of pink, snow kills them.
     const dens = weather === "PETALS" ? 1 : weather === "RAIN" ? 0.5 :
       weather === "CLEAR" ? 0.38 : weather === "FOG" || weather === "WETFOG" ? 0.3 :
       storm ? 0.16 : 0;
@@ -367,10 +336,6 @@ export function createGardenRig(THREE, ctx) {
     stats.petals = pWant;
 
     // --- fireflies -----------------------------------------------------------------
-    // Clear nights (and the FIREFLIES profile): slow orbits around trees and
-    // lanterns, hard on/off blink, warm yellow-green. Two-pass hosts: trees
-    // first, lanterns as fallback — a window whose trees all sit beyond the
-    // cull radius still gets fireflies from its lanterns (allocation-free).
     const flyOn = night || weather === "FIREFLIES";
     let li = 0;
     stats.trees = active.trees.n;
@@ -621,9 +586,6 @@ export function createGardenRig(THREE, ctx) {
     stats.wildlife = wi;
 
     // --- pond as ambient light ---------------------------------------------------
-    // The koi pond is the garden's light show after dark: emissive water lifts
-    // on clear/firefly nights, mirrors the sky when wet, keeps a faint glow
-    // otherwise. Storms darken it under the chop.
     const mw = ctx.matWater;
     if (mw) {
       const eT = night ? 0.6 : wet ? 0.34 : storm ? 0.18 : 0.24;

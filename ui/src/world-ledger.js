@@ -1,35 +1,4 @@
 // World Mutation Ledger (worm#106): the slot-based, theme-agnostic replacement
-// for the destructive Chronicle voxel overlays. Death used to stamp raw voxel
-// piles (RUIN) wherever the worm died, merged PRs obelisks + billboards, stuck
-// patches bamboo, load surges beacons — every one of them fought the authored
-// architecture in architecture.js and made the world look broken over time.
-// The ledger instead records TYPED mutations against architecture SLOTS
-// (slot = a.slot × a.slot cells, addressed sx = floor(x/slot)):
-//
-//   CONSTRUCT  build (or upgrade) a structure in an EMPTY slot using the
-//              active theme's blueprint registry (ARCH_REGISTRY specs)
-//   DAMAGE     reduce a slot structure's tiers/height (1–3 points)
-//   COLLAPSE   flatten a damaged structure back to empty ground
-//   REPAIR     restore a damaged structure to its pristine state
-//   COAT       apply a surface state (water / snow / petals / ash / scorch)
-//              to a slot region — independent of whatever the slot holds.
-//              A depth-0 write is the removal marker (worm#107 weather decay).
-//
-// DETERMINISM CONTRACT (same shape as chronicle.js): world state is a pure
-// function of (seed, themeSpec, ledger). No Math.random, no Date.now inside
-// resolution; every derivation is 32-bit integer math or plain field reads.
-// Mutation order is part of the state (the ledger is a sequential history —
-// DAMAGE after CONSTRUCT differs from CONSTRUCT after DAMAGE), and the
-// persisted log order IS the deterministic order; nothing depends on wall
-// clock or iteration order. The world is never corrupted: mutations only ever
-// target procedural slots — authored downtown cores (architecture.js
-// placements) and the spawn clearing are immune, and CONSTRUCT/COLLAPSE can
-// never trap the spawn.
-//
-// The ledger is additive data, NOT terrain stamping: readers (sandbox.js,
-// renderer.js) resolve slots on demand, so removing the ledger returns the
-// world to its pure procedural state. No DOM at import time; the localStorage
-// layer is feature-detected and quota-guarded exactly like chronicle.js.
 
 import { hashCell } from "./chronicle.js";
 import { storageKey } from "./preview-base.js";
@@ -61,9 +30,6 @@ export const COAT_CODE = Object.freeze(
 export const LEDGER_KEY = "worm:world-ledger:v1";
 
 // Bounded capacity (worm#106). Events are heavier than chronicle entries and
-// the weather lane (worm#107) will append COAT mutations at threshold rate, so
-// the cap is 2× CHRONICLE_CAP; the oldest entries evict first — resolution
-// degrades gracefully back toward the pure procedural world, never crashes.
 export const LEDGER_CAP = 512;
 
 // ---- normalization helpers (fail-soft, mirroring chronicle.js) -------------
@@ -95,9 +61,6 @@ const str = (v, max = 48) => {
 };
 
 // Damage tuning: DAMAGE removes 1–3 tier points per mutation; COLLAPSE
-// flattens. A structure never drops below 1 tier / 60% height from DAMAGE —
-// only COLLAPSE clears it — so the city never fully crumbles from chip damage
-// and a REPAIR always has something to restore.
 export const DAMAGE_MAX = 3;
 export const DAMAGE_MIN_TIER_FLOOR = 1;
 export const DAMAGE_MIN_HEIGHT_FRAC = 0.6;
@@ -392,9 +355,6 @@ export function createWorldLedger(opts = {}) {
   }
 
   // Resolution cache: keyed by (rev, seed, arch reference). Any change drops
-  // it — resolution is pure, so the cache is an optimization, never a source
-  // of truth. Two specs with the same id are still distinct references; the
-  // reference check is the safe one.
   const cache = { rev: -1, seed: NaN, arch: null, slots: new Map() };
   function slotState(seed, arch, sx, sy) {
     const a = arch || defaultArchitecture();

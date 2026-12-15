@@ -1,20 +1,4 @@
 // Live worm game engine: state, ticks, spawning, wrap logic.
-//
-// worm#68 (rewindable world chronicle): the world transition lives in sim.js —
-// a pure, deterministic, SEEDED module that is the single source of truth for
-// how one tick advances. This module keeps orchestration only: the AI pilot,
-// the stuck guard, the World Scribe emitters, LLM chaos, DOM and the renderer.
-// Every tick records its chosen heading into a per-run replay log (replay.js),
-// so the Timeline Scrubber can rewind to any Tick N and reproduce it exactly.
-//
-// The two logs are deliberately separate:
-//   * game.chron — World Scribe (worm#66): a PERSISTENT, wall-clock-stamped
-//     architectural memory (crash ruins, high-score boulevards, surges) that
-//     survives across runs and decorates sandbox terrain. GitOps history
-//     (worm#109) rides the same log but renders read-only in the Living World
-//     Feed — never map geometry.
-//   * game.replay — worm#68: a PER-RUN, tick-indexed input record (headings +
-//     beats) that exists purely so sim.replayTo can reproduce a run.
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin, DREAM_MOODS, resolveThemeWeather } from './data.js';
 import { storageKey } from './preview-base.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
@@ -42,9 +26,6 @@ import * as sim from './sim.js';
 import { createReplayLog } from './replay.js';
 
 // Persisted pref keys — declared before the game object because the load*()
-// helpers run during its init. Species, dreams, and sandbox NPC ecosystem are
-// independent toggles/picks so the main worm can run any species/brain
-// regardless of whether dreams or NPCs are enabled.
 const ECO_PREF_KEY = "worm-ecosystem";
 const DREAMS_PREF_KEY = "worm-dreams";
 const SPECIES_PREF_KEY = "worm-species";
@@ -72,12 +53,6 @@ const game = {
   // the arena (COLS×ROWS grid + border walls) remains the default mode.
   sandbox: false,
   // Endless mode (worm#99): a feature flag INDEPENDENT of aiMode/llmDrive —
-  // usable in manual, AI-pilot and LLM-driven play alike. Lethal moves degrade
-  // via the shared helper (phase own coil / slide / hold) instead of killing,
-  // and growth is capped at ENDLESS_MAX_LENGTH (the LLM-mode overgrowth fix
-  // caps there unconditionally, endless flag or not). Exposed as game config
-  // + HUD toggle + ?endless=1. Toggling mid-run starts a fresh run: `endless`
-  // is part of simConfigKey (worm#68 replay-exactness).
   endless: false,
   seed: 1337,
   // Living World Feed camera focus (worm#109), 2D fallback only: { x, y,
@@ -93,52 +68,21 @@ const game = {
   lastTick: 0,
   rafId: null,
   // LLM drive (set by llm-source.js when the LLM toggle is on): frozen = no
-  // inference work in flight, speedMul divides the step interval, chaos =
-  // per-step probability of an erratic 90° turn (safety-gated since worm#72:
-  // applied only when its target cell is non-lethal), hunger = per-step
-  // probability of a fruit-seeking bias turn (busy/overload tiers — panic
-  // reads as hunger, never as suicide).
   llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number, hunger: number } | null} */ (null),
   // LLM drive telemetry (worm#72), per run: chaosTurns = safety-gated erratic
-  // turns applied; chaosRefused = rolled chaos turns whose target cell was
-  // LETHAL — the gate caught them and never applied them (the #72 probe
-  // counter: chaos turns into lethal cells = 0 by construction); seekTurns =
-  // hunger-biased fruit-seeking turns applied; phases/holds = fix-direction-5
-  // collision degradations (phased through own coil / held a boxed tick —
-  // both are the LLM drive refusing to game-over). Reset by resetGame().
   llmDriveStats: { chaosTurns: 0, chaosRefused: 0, seekTurns: 0, phases: 0, holds: 0 },
   // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
   // Recreated per run in resetGame(); owns the stuck-episode training corpus.
   stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
   // Benchmark seam (worm#64): the headless harvest harness swaps in a
-  // full-replacement policy ({ sensors: () => number[], act: (s) => {action,
-  // probs} }) to measure the pre-#64 v1 baseline against the retrained
-  // autopilot on the same seeded worlds. Null in production — the built-in
-  // computeSensors → species warp → runPilotStep → shapeAction path is the
-  // only driver. The override bypasses species warp/action shaping so the
-  // baseline replays the pre-#64/pre-#67 stack verbatim.
   pilotOverride: /** @type {{ sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null} */ (null),
   // The World Scribe (worm#66): persistent ChronicleEvent log — play history
-  // (crash sites, high-score trails, stuck escapes, LLM surges) plus the
-  // committed GitOps seed (HEAD-branch PR + commit feed entries baked at CI
-  // build time; worm#109 renders them read-only, never as map geometry).
-  // Terrain reads (sandbox.js) layer its deterministic overlays on the world.
   chron: createChronicle({ seedEvents: GITOPS_CHRONICLE }),
   // World Mutation Ledger (worm#106): slot-based world mutations replacing the
-  // retired destructive voxel overlays. Bounded, localStorage-persisted,
-  // deterministic: world state = f(seed, themeSpec, ledger). Sandbox terrain
-  // reads (sandbox.js) + the renderer resolve it per cell.
   ledger: createWorldLedger(),
   // Weather lane driver (worm#107): sustained weather writes bounded COAT
-  // marks (and rare storm DAMAGE) into the ledger above; CLEAR weather decays
-  // them back to clean ground. Initialized right after the object (it needs
-  // the ledger reference); see the init line below.
   weatherCoats: /** @type {any} */ (null),
   // Worm contact lane (worm#204): while the main worm's head moves through a
-  // structure's footprint, a seeded, bounded, cooldown-gated draw chips the
-  // slot with a ledger DAMAGE — the worm occasionally physically interacts
-  // with the buildings it phases through. Initialized right after the object
-  // (it needs the ledger reference); see the init line below.
   wormScrapes: /** @type {any} */ (null),
   // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
   // (bounded), baked into the HIGH_SCORE event when a new best run ends.
@@ -149,21 +93,9 @@ const game = {
   bestAtRunStart: 0,
 
   // Species, sandbox NPC ecosystem, and dream events (decoupled):
-  // - species: the main worm's active personality/brain (independent of
-  //   ecoEnabled and dreamsEnabled so any brain can be tested in any mode).
-  // - eco / ecoEnabled: sandbox NPC worm population.
-  // - dreamScheduler / dream / dreamsEnabled: world-level dream sweeps.
   species: "FORAGER",
   eco: /** @type {ReturnType<typeof createEcosystem> | null} */ (null),
   // Named NPC Residents (worm#110): a small cast of persistent, NAMED central
-  // NPCs (HERO / VILLAIN / KEEPER + the universal ANOMALY easter-egg class)
-  // that coexist with the eco worms and live out visible routines. Gated by
-  // its OWN toggle residentsEnabled (worm#198, default OFF — the cast reads
-  // as incomplete floating voxel boxes until reworked): the lane is live only
-  // when sandbox && residentsEnabled. Cast is deterministic per (seed,
-  // theme), created by spawnSandboxNpcs(), stepped beside stepEcosystem in
-  // stepGame. Milestones ride the chronicle as RESIDENT_MILESTONE events →
-  // the Living World Feed (#109).
   residents: /** @type {ReturnType<typeof createResidents> | null} */ (null),
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
   dream: /** @type {{ id: string, def: Record<string, any>, startedAt: number, endsAt: number, weather: string, fruit: Record<string, any> } | null} */ (null),
@@ -174,15 +106,9 @@ const game = {
   dreamsEnabled: loadDreamsPref(),
   residentsEnabled: loadResidentsPref(),
   // Sandbox building phase-through toggle (worm#204): default ON so dense
-  // worlds stay fluid while occasionally scraping/damaging structures; OFF
-  // makes the worm steer around solid buildings and only punch through if
-  // boxed in (never gets permanently stuck or instant-dies).
   phaseThrough: loadPhasePref(),
   speciesOverride: loadSpeciesPref(),
   // World Director (worm#108): the autonomous world-evolution clock — built
-  // below against the persistent ledger + chronicle (same pattern as
-  // weatherCoats). directorEnabled is the toggle; directorSpeed is the
-  // fast-forward multiplier on the director's tick clock (dtTicks per step).
   director: /** @type {ReturnType<typeof createWorldDirector> | null} */ (null),
   directorEnabled: true,
   directorSpeed: 1,
@@ -194,32 +120,17 @@ const game = {
   // copied in by resetGame and advanced in place by sim.stepWorld).
   tick: 0,
   // Governing sim config the current replay run started with. It carries a
-  // LIVE reference to game.chron, so a scrubbed sandbox world renders the same
-  // decorated cells the live world did. _replayCfg is its sim-affecting key:
-  // when the key changes, a fresh run starts so replay stays exact.
   _replayCfg: "",
   _runConfig: /** @type {any} */ (null),
 };
 
 // Weather lane driver (worm#107): built once against the persistent ledger —
-// it owns only derived state (slot tracker + damage cooldowns); every mark is
-// a normal ledger mutation. Sandbox-only in practice: the ledger targets
-// streamed architecture slots (same gate as the death mutations below).
 game.weatherCoats = createWeatherCoatDriver({ ledger: game.ledger });
 
 // Worm contact lane (worm#204): built once against the persistent ledger —
-// it owns only derived state (per-slot scrape cooldowns); every mark is a
-// normal ledger DAMAGE mutation. Sandbox-only in practice: the ledger targets
-// streamed architecture slots (same gate as the weather coats above). DAMAGE
-// never changes terrain solidity, so sensors/collision/replay are untouched;
-// the World Director's REPAIR lane heals what the worm chips.
 game.wormScrapes = createWormScrapeDriver({ ledger: game.ledger });
 
 // World Director (worm#108): the autonomous evolution clock — constructs,
-// repairs, weather fronts, district maturation, with no player-death trigger.
-// Same lane discipline as the coats: every world change is a ledger mutation
-// or a weather front, never raw voxels. The module resyncs on world reseed;
-// game.js owns the weather seam (applyDirectorFront / resolveDirectorFront).
 game.director = createWorldDirector({ ledger: game.ledger, chron: game.chron });
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -238,14 +149,6 @@ function resizeCanvas() {
 }
 
 // ---- sim.js bridge (worm#68) ---------------------------------------------
-// sim.js is the single source of truth for the world transition. These helpers
-// build the governing config from live game state and expose the few sim entry
-// points the orchestration (and main.js) still call by their historical names.
-//
-// `chron` rides along so SIM SENSORS are chronicle-aware (the AI sees World
-// Scribe ruins as solid, worm#66). Food placement deliberately stays
-// on BASE terrain inside sim.js, which is what makes a replay reproduce Tick N
-// exactly even as the persistent chronicle keeps growing underneath the run.
 function simConfig() {
   return {
     seed: game.seed,
@@ -261,9 +164,6 @@ function simConfig() {
     endless: game.endless,
     chron: game.chron,
     // Architecture spec (worm#83): sensors/food reads see the live world
-    // content. NOT part of simConfigKey — the sandbox is 100% phase-through
-    // (solidity feeds sensors only, never collision), so a mid-run spec swap
-    // can't trap the worm and a spectator theme-hop keeps its simulation.
     arch: game.arch,
     // World Mutation Ledger (worm#106): live reference, same treatment as
     // chron — sensors and food placement see the ledger-built terrain the
@@ -273,9 +173,6 @@ function simConfig() {
 }
 
 // The sim-affecting subset of the config. theme / weather / speed / fruit
-// shapes are presentation: changing them must NOT reset the run, otherwise a
-// spectator world-hop would interrupt the living simulation (worm#68) and wipe
-// the replay log. A change to any key here starts a fresh run in stepGame.
 function simConfigKey(c) {
   return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode, c.endless].join("|");
 }
@@ -287,16 +184,6 @@ function isOccupied(x, y) {
 }
 
 // Phaseable matter: the sandbox cellBlocked zone (solid district blocks plus
-// cell-occupying pylons/slabs). Always false in the arena (no phase terrain).
-// Chronicle-aware (worm#66): overlay mutations are terrain — boulevards leave
-// the phaseable/blocking set (worm#106: the destructive overlays are retired).
-// District-aware (worm#61): the Obstacles preset is part of the world read,
-// so phasing sees exactly the structures the renderer draws.
-// Architecture-aware (worm#83): generated spec structures are terrain too —
-// food placement phases exactly what the renderer streams.
-// Ledger-aware (worm#106): ledger-built structures are terrain like any block.
-// Sensor contract v2 (worm#64): computeSensors reads this for its phase S/L/R
-// channel; movement phases straight through, so it is never lethal.
 function isPhaseable(pos) {
   return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles, game.arch, game.ledger);
 }
@@ -382,15 +269,8 @@ function syncFoodCount() {
 }
 
 // ---- The World Scribe (worm#66): milestone emitters -----------------------
-// Every milestone appends a typed ChronicleEvent; sandbox.js terrain reads
-// layer the events' deterministic overlays on the world (crash ruins solid,
-// boulevards open). Emitters run inside the game loop and
-// must never throw — makeEvent/append return null on anything invalid.
 
 // STUCK_ESCAPE: fired by the stuck guard when an episode closes (after the
-// guard's state is fully reset). Only successful breakouts become architecture
-// — wedges that ended in death/reset are memorialized by the CRASH_SITE at
-// the death cell instead.
 function recordStuckEscape(ep) {
   if (!ep || !ep.endHead) return;
   const broke = ep.resolution === "escaped" || (ep.resolution === "ate" && ep.escaped);
@@ -401,19 +281,6 @@ function recordStuckEscape(ep) {
 }
 
 // End-of-run milestones: the crash site (every run ends somewhere; "epic"
-// scales with score + body length) and — when the run beat the previous best
-// — the high-score boulevard inscribing the sampled trail. `deathPos` is the
-// cell the worm died ON. Score/length are passed in (not read off `game`)
-// because sim.stepWorld resets the field on AI auto-respawn before returning;
-// stepGame captures them immediately before the step.
-//
-// World Mutation Ledger (worm#106): death no longer stamps a voxel ruin pile
-// onto the landscape. Instead the nearest LIVE architecture slot takes a typed
-// mutation: an intact structure takes DAMAGE, an already-damaged one (or an
-// epic crash, intensity ≥ 0.75) takes COLLAPSE. No structure in range ⇒ no
-// mutation — the landscape stays clean. Sandbox only (the ledger targets
-// architecture slots); makeMutation/append/nearestStructureSlot are fail-soft
-// by contract, so this emitter can never throw into the game loop.
 function recordRunEnd(deathPos, score, length) {
   const head = deathPos || game.worm[0];
   if (!head) return;
@@ -443,10 +310,6 @@ function recordRunEnd(deathPos, score, length) {
 
 function resetGame() {
   // Stuck guard (worm#45): fold any open stuck episode into the corpus, then
-  // start the new run with a fresh detector. World tag marks the lane —
-  // infinite sandbox world vs bounded arena — and the sandbox seed rides
-  // along so corpus episodes stay reproducible. onEpisodeClose (worm#66)
-  // records successful breakouts as STUCK_ESCAPE chronicle milestones.
   if (game.stuck) game.stuck.onReset(game.worm[0] || null);
   game.stuck = createStuckGuard({
     world: game.sandbox ? "sandbox" : "arena",
@@ -486,20 +349,8 @@ function resetGame() {
 }
 
 // ---- Ecosystem & dream events (worm#67) ------------------------------------
-// The world schedule — resident species, NPC population, dream timeline — is
-// created per world: at module load and whenever setSandbox switches worlds
-// or reseeds. Death respawns (resetGame) deliberately keep it: the ecosystem
-// and the dream timeline outlive a single run, so a sweep in flight resolves
-// cleanly instead of being orphaned by a respawn.
 
 // (Re)create the sandbox NPC lane: the generic eco worms AND the named
-// Resident cast (worm#110). The two lanes have INDEPENDENT gates since
-// worm#198: eco rides ecoEnabled (default OFF), residents ride
-// residentsEnabled (default OFF) — residents coexist alongside the
-// ecosystem worms, never replace them, and no longer ride the eco lane.
-// Returns the arrival milestones of the fresh Resident cast (empty when the
-// lane is off); the caller appends them ONCE per world creation, so theme
-// re-skins (which re-cast inside stepResidents) never spam the feed.
 function spawnSandboxNpcs() {
   const focus = game.worm[0] || { x: 0, y: 0 };
   game.eco = game.sandbox && game.ecoEnabled
@@ -550,9 +401,6 @@ function dreamFruit() {
 
 function emitDream(type, def) {
   // Bus ownership stays with main.js/reactive.js (this module never imports
-  // it) — emit through the debug-hook channel when present. Observability
-  // only: reactive.react() skips dream-sourced events entirely, so the bus
-  // log grows without the reaction layer fighting the sweep's morph.
   if (typeof window !== "undefined" && typeof window.__fireEvent === "function") {
     // Bus normalize() keeps {source, severity, payload, ts} — everything
     // else rides inside payload.
@@ -615,15 +463,8 @@ function resolveDream() {
 }
 
 // World-time dream clock: frozen with the world (the paused / game-over /
-// LLM-frozen returns above), so a sweep never resolves while the sim is
-// stopped. Resolve runs BEFORE fire in the same tick — the timeline can do
-// both, and applying the new sweep first would overwrite the baseline the
-// old one restores.
 function tickDreams() {
   // #200 no-leak contract: the persisted toggle is the single source of
-  // truth. Anything that outlived the toggle — an orphaned sweep object, a
-  // scheduler dropped behind the flag's back — is cleaned here, so the off
-  // state can never activate, hold, or re-fire a sweep.
   if (!game.dreamsEnabled) {
     if (game.dream) resolveDream();
     if (game.dreamScheduler) game.dreamScheduler = null;
@@ -651,19 +492,8 @@ function forceDream(id) {
 }
 
 // ---- World Director proposal & weather seam (worm#108) ---------------------
-// A WEATHER_FRONT morphs env.weather — the renderer re-applies weather per
-// frame, so particles/fog/lighting follow automatically; the HUD pill, the
-// weather-menu selection and the toast are synced here (worm#201: every
-// weather writer funnels through syncWeatherHud so the menu never drifts
-// from the active state). Spatial proposals (CONSTRUCT/REPAIR/MATURATION)
-// announce themselves with a toast and a 3D particle/ripple burst right at the
-// affected slot so the player actually sees the world evolve.
 
 // worm#125 (A6): push a live event to the camera's event-motivated follow
-// queue (renderer-owned; push-only — no polling, no new sim timers). The
-// renderer stamps world identity and validates the event; outside 3D mode or
-// before renderer init this is a no-op. Never the reverse: nothing here
-// creates or moves a resident or a storm to get footage.
 function storyOffer(evt) {
   if (rendererMode === "3d" && voxel3D && voxel3D.storyEvent) voxel3D.storyEvent(evt);
 }
@@ -709,11 +539,6 @@ function applyDirectorProposal(p) {
 function resolveDirectorFront(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
   // worm#217: a resync-flagged resolution is the INCOMING ledger's own
-  // expired-while-away transition — it owns the world boundary, so the
-  // baseline is restored unconditionally (whatever the away ledger was
-  // showing must not stick). Every other resolution — natural expiry, or a
-  // leaving ledger's front dropped off a memoryless world — keeps the match
-  // guard so a manual player pick is never clobbered.
   if (!r.resync && game.env.weather !== r.weather) return; // superseded — never clobber
   game.env.weather = r.baseline;
   syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
@@ -721,10 +546,6 @@ function resolveDirectorFront(r) {
 }
 
 // worm#217: returning to a ledger that still has its own live front
-// re-applies that ledger's weather. Resolved through the current theme's
-// gating first: a theme that doesn't support the remembered front shows its
-// fallback WITHOUT cancelling the front — the same contract a theme hop
-// applies (resolveThemeHopWeather).
 function applyDirectorFrontRestored(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
   const weather = resolveThemeWeather(game.env.theme, r.weather);
@@ -883,12 +704,6 @@ function setPhaseThrough(on) {
 }
 
 // Issue #200 no-leak contract: idempotent hard release of dream-owned
-// presentation state. resolveDream() restores the captured baseline when a
-// sweep is active; this ALSO clears a mood blend or audio rig left holding a
-// dream id with no sweep to restore it (a morph orphaned by an external
-// scheduler drop), so the off state is truly zero-presentation no matter how
-// the timeline was stopped. Reads the renderer/audio seams defensively: null
-// outside 3D mode, and both calls are no-ops when nothing dream-owned holds.
 function releaseDreamMorphs() {
   if (rendererMode === "3d" && voxel3D && voxel3D.mood && DREAM_MOODS[voxel3D.mood.id]) {
     voxel3D.setMood(null);
@@ -1005,10 +820,6 @@ function refreshArch() {
 }
 
 // Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run:
-// arena and sandbox are different worlds. The event bus stays the
-// integration point — main.js emits on it; this module never imports it.
-// Issue #63: every theme runs the sandbox with its own SANDBOX_SKINS skin —
-// the old CYBER-only gate is gone, so setSandbox never refuses a theme.
 function setSandbox(on, seed) {
   const want = !!on;
   let seedChanged = false;
@@ -1030,11 +841,6 @@ function setSandbox(on, seed) {
 }
 
 // ---- Collision / sensor helpers delegate to sim.js (worm#68) --------------
-// The authoritative movement, collision (LETHAL vs PHASEABLE, worm#58), food
-// and escape-scoring logic lives in sim.js so the live tick and any replay
-// share ONE implementation. These thin wrappers keep the historical game.js
-// call signatures the stuck guard and computeSensors use, building the config
-// (chronicle-aware sensors) from live state on each call.
 function nextPos(head, dIdx) { return sim.nextPos(game, simConfig(), head, dIdx); }
 // v1 sensor semantics (lethal + phaseable) — kept for the harvest harness's
 // legacy benchmark policy replay (train/harvest_corpus.mjs); the live v2 pilot
@@ -1055,28 +861,6 @@ function hitsBody(x, y) { return sim.hitsBody(game, x, y); }
 const FLOOD_CAP = sim.FLOOD_CAP;
 
 // ---- Sensor contract v2 (worm#64): 12 dims, clean semantics --------------
-// The v1 8-dim vector conflated phaseable terrain with lethal danger (the
-// pilot feared blocks it could phase through -> avoidance limit cycles) and
-// spent a slot on the near-constant turbo flag. The trained autopilot
-// (train/build_autopilot_brain.py; mirrored bit-identically by
-// src/brains.rs::step behind /api/step and ui/src/pilot.js on the client)
-// consumes:
-//
-//   [0..2]  dangerS/L/R   LETHAL only — isLethal: sandbox self-body, arena
-//                         bounds+rocks+body. The only kill bits.
-//   [3..5]  phaseS/L/R    phaseable terrain (sandbox cellBlocked zone:
-//                         district blocks + pylons/slabs). Move-through —
-//                         its own channel, never in danger. Arena: always 0.
-//   [6..9]  fruit frame   fwd / left / right / behind (nearest fruit
-//                         projected onto the local heading frame, as v1).
-//   [10]    drought       min(1, ticksSinceFruit / fruitTicks) — loop /
-//                         starvation pressure (the stuck guard's clock).
-//   [11]    coil          openArea(head, heading) / FLOOD_CAP — body-coil
-//                         clearance; 1 = wide open, low = coiling/pocket.
-//
-// The resident-species warp (ui/src/species.js, worm#67) reshapes the v2
-// vector for non-neutral species BEFORE the net sees it; the stuck guard and
-// the training corpus record the RAW v2 vector (species-independent).
 function computeSensors() {
   const head = game.worm[0];
   const dS = game.dirIdx;
@@ -1120,10 +904,6 @@ function computeSensors() {
 }
 
 // Sandbox 2D fallback viewport: head-centered window over the infinite grid.
-// Arena mode returns (0,0) so every draw keeps absolute coordinates.
-// Living World Feed (worm#109): a clicked spatial event briefly owns the
-// viewport — game.focusView centers the sandbox window on the event cell
-// until its TTL expires, then head-follow resumes.
 function viewOffset() {
   if (game.sandbox && game.focusView && performance.now() < game.focusView.until) {
     return { vx: game.focusView.x - Math.floor(COLS / 2), vy: game.focusView.y - Math.floor(ROWS / 2) };
@@ -1180,10 +960,6 @@ function moveHead(cell) {
     document.getElementById("best-val").textContent = String(game.best);
     sfx.play("eat", { step: Math.floor(game.score / 10) });
     // Length cap (worm#99): at ENDLESS_MAX_LENGTH the fruit still scores/
-    // bursts/sfx (all above), but the tail pops anyway — no growth. Applies
-    // to endless play (any mode) and UNCONDITIONALLY under LLM drive — the
-    // overgrowth fix for undying LLM worms. moveHead only runs on the
-    // degrade path (llmDrive || endless), so the gate is belt-and-braces.
     if ((game.endless || game.llmDrive) && game.worm.length > ENDLESS_MAX_LENGTH) game.worm.pop();
     syncFoodCount();
   } else {
@@ -1196,26 +972,6 @@ function moveHead(cell) {
 }
 
 // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 --------
-// Shared lethal-collision degradation. Under LLM drive — and under the endless
-// flag in ANY mode (worm#99: manual endless play reuses this helper instead of
-// killWorm) — a lethal collision degrades gracefully instead of a game-over.
-// Measured residual (headless probe): the stateless pilot cannot out-steer its
-// own growing coil at LLM tick rates — body self-traps dominate the deaths
-// that survive chaos gating — so the drive is BOUNDED instead:
-//  - own body  -> phase through the coil (transient overlap; the tail keeps
-//    popping — the worm slides across its own tail);
-//  - rock / SOLID bounds -> slide along: perpendicular first, then retreat,
-//    when one is free; else hold this tick (no head-on into stone, no
-//    wall-clip);
-//  - fully boxed against stone -> the boulder yields (phase): a held tick
-//    never pops the tail, so a hold would seal the coil tighter every tick.
-// Movement/sandbox semantics: terrain is phase-THROUGH — only LETHAL matter
-// (sandbox: self-body; arena: bounds/rocks/body — see isLethal) reaches here.
-// Non-endless manual play keeps the full death semantics via sim.stepWorld.
-// Telemetry (phases/holds) stays LLM-only: endless manual runs never touch
-// llmDriveStats, so the worm#72 counters keep their meaning.
-// Returns true when the head actually moved this tick (the worm#204 contact
-// lane keys off it: a held/boxed worm never grinds a building).
 function degradeLethalStep() {
   const next = nextPos(game.worm[0], game.dirIdx);
   if (!isLethal(next)) { moveHead(next); return true; }
@@ -1264,11 +1020,6 @@ function stepGame() {
   if (simConfigKey(config) !== game._replayCfg) { resetGame(); return; }
 
   // Weather-driven surface persistence (worm#107): sustained weather writes
-  // bounded COAT marks (puddles, snow, petals, ash, scorch) — and rare peak
-  // storm DAMAGE — to the World Mutation Ledger around the live focus; CLEAR
-  // weather decays coatings back to clean ground. Theme-weather resolution
-  // happens inside the driver (weatherSupport / weatherHint). Sandbox-only,
-  // like the death mutations: the ledger targets streamed architecture slots.
   if (game.sandbox && game.weatherCoats) {
     game.weatherCoats.step({
       seed: game.seed,
@@ -1281,12 +1032,6 @@ function stepGame() {
   }
 
   // World Director (worm#108): the autonomous evolution clock ticks with the
-  // world — constructs, repairs, weather fronts, district maturation — with
-  // no death trigger and no player input. Sandbox-only, like the lanes above.
-  // The module owns determinism (seeded stream + tick clock, dtTicks scaled
-  // by directorSpeed); game.js owns the weather seam: a fired front morphs
-  // env.weather (the renderer re-applies weather per frame), an expired one
-  // restores its baseline through the match guard below.
   if (game.sandbox && game.director && game.directorEnabled) {
     const dirRes = game.director.step({
       seed: game.seed,
@@ -1316,9 +1061,6 @@ function stepGame() {
     let action;
     if (game.pilotOverride) {
       // Benchmark seam (worm#64): full-replacement policy — the harvest
-      // harness's legacy v1 replay or a test double. Bypasses the species
-      // warp + action shaping so the baseline replays the pre-#64 stack
-      // verbatim (game.pilotOverride docs on the game object).
       sensors = game.pilotOverride.sensors();
       const out = game.pilotOverride.act(sensors);
       probs = out.probs;
@@ -1326,10 +1068,6 @@ function stepGame() {
     } else {
       sensors = computeSensors();
       // Resident species warp (worm#67, bridges #8/#9): the species' sensor
-      // gains reshape what the pilot sees, bounded action shaping picks the
-      // move. The stuck guard still receives the RAW sensors (corpus stays
-      // species-independent). Arena residents are the neutral Forager — its
-      // zero warp/bias keeps the default mode byte-identical to the old path.
       const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
       const warped = warpSensors(sp, sensors);
       probs = sp.pilotBrain === "autopilot-v2"
@@ -1359,13 +1097,6 @@ function stepGame() {
   }
 
   // LLM chaos: heavier inference load → more erratic 90° turns on top of the
-  // pilot's (or manual) direction. SAFETY-GATED (worm#72): the old comment
-  // claimed "never a reversal, so it can't insta-kill" — but a 90° turn into
-  // a wall, rock or body cell IS lethal, and at overload (chaos 0.35) ~1 in
-  // 3 ticks turned at random until the worm random-walked into death. A
-  // chaos turn is now applied only when its target cell is non-lethal
-  // (isLethal is the exact movement predicate): rolled side lethal → try the
-  // other side; both lethal → hold heading. Frantic ≠ suicidal.
   if (game.llmDrive && game.llmDrive.chaos > 0 && Math.random() < game.llmDrive.chaos) {
     const head = game.worm[0];
     const side = Math.random() < 0.5 ? 1 : 3;
@@ -1382,13 +1113,6 @@ function stepGame() {
   }
 
   // Frantic fruit-seeking (worm#72): busy/overload drive carries a hunger
-  // bias — urgency reads as hunger, not panic ("Panic shouldn't mean the
-  // worm can't get any fruits, it just just be more frantic to grab them").
-  // AI runs only: manual steering stays the player's. With probability
-  // `hunger`, take one 90° step toward the nearest fruit when it is
-  // non-lethal and strictly cuts the Manhattan distance (greedy
-  // target-steering, the PR #71 M2 pattern). Never a reversal, never into
-  // lethal matter.
   if (game.aiMode && game.llmDrive && game.llmDrive.hunger > 0 &&
       game.foods.length > 0 && Math.random() < game.llmDrive.hunger) {
     const head = game.worm[0];
@@ -1411,10 +1135,6 @@ function stepGame() {
   }
 
   // Sandbox: food left far behind the roaming head is re-homed onto a fresh
-  // ring spot so there is always something reachable to chase. On the sim
-  // path sim.stepWorld re-homes deterministically (seeded); this game.js
-  // re-home serves the graceful-degradation paths (LLM drive / endless,
-  // worm#99), which bypass sim.stepWorld entirely.
   if ((game.llmDrive || game.endless) && game.sandbox && game.worm.length) {
     const head = game.worm[0];
     for (const f of game.foods) {
@@ -1430,16 +1150,6 @@ function stepGame() {
   const df = dreamFruit();
   if (df && (df.drift || df.glitch)) morphFruits(df);
   // Stuck guard (worm#45), AI runs only: the v2 pilot (worm#64) now sees
-  // drought + coil-clearance channels and can break loops on its own, but
-  // the guard remains the safety net for stateless wedges. Detect no-fruit /
-  // no-displacement / state-recurrence wedges here (after the driver and
-  // chaos have chosen, before movement), force an escape heading and hold it
-  // until progress resumes. Since worm#58 the guard also steers: `blocked`
-  // reports LETHAL matter only (phaseable terrain reads open — escapes punch
-  // through it), `target` is the nearest fruit (held escapes re-steer at it
-  // every tick) and `area` is the bounded self-body flood-fill score (coils
-  // rank low). Every episode is captured into the training corpus — the v2
-  // 12-dim vector computeSensors produces, species-independent (raw).
   if (game.aiMode && game.stuck) {
     const verdict = game.stuck.tick({
       head: game.worm[0],
@@ -1453,21 +1163,9 @@ function stepGame() {
   }
 
   // Replay log (worm#68): record the heading chosen for this tick BEFORE the
-  // step. Tick N is reproduced by replaying these recorded headings through
-  // the deterministic sim — no AI re-run, no re-rolled randomness. LLM-drive
-  // runs are approximate under replay by nature (the drive is non-deterministic
-  // and degrades collisions); the record still feeds the scrubber's chronicle.
-  // Movement itself is owned by sim.stepWorld below (LETHAL-domain collision,
-  // AI auto-respawn) — worm#64's sensors read the same isLethal predicate.
   game.replay.recordTick(game.dirIdx);
 
   // worm#204: did the head actually move this tick? Both movement paths
-  // report it — the contact lane below keys off it (fail-closed).
-  // Sandbox solid-building deflection (worm#204): when phaseThrough is OFF,
-  // try steering around a solid building cell into a non-lethal, open
-  // perpendicular cell (preferring the one closer to food). If boxed in on
-  // both sides, fall back to punching through with a forced scrape so the
-  // worm never gets permanently stuck in dense CYBER canyons.
   let forcedPunchThrough = false;
   if (game.sandbox && !game.phaseThrough && game.worm.length) {
     const head = game.worm[0];
@@ -1495,13 +1193,6 @@ function stepGame() {
 
   if (game.llmDrive || game.endless) {
     // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 ----
-    // Under LLM drive — and under the endless flag in ANY mode — the worm
-    // cannot fail: a lethal collision degrades gracefully via the shared
-    // helper (degradeLethalStep above: phase own coil / slide / hold) instead
-    // of a game-over. killWorm is never reached, so endless runs emit no World
-    // Scribe run-end events (acceptable: there are no runs to record).
-    // Manual play (no LLM, no endless) keeps the full death semantics via
-    // sim.stepWorld below, unchanged.
     movedThisTick = degradeLethalStep();
   } else {
     // Capture pre-step stats for the World Scribe run-end emitters:
@@ -1566,14 +1257,6 @@ function stepGame() {
   }
 
   // Worm-to-structure contact (worm#204): while the head travels through a
-  // structure's footprint, the contact lane draws a seeded, bounded,
-  // cooldown-gated chip — a ledger DAMAGE on the slot the worm is grazing,
-  // the same mutation vocabulary as the death (#106) and weather (#107/#202)
-  // lanes, so the renderer's damaged-state dimming and the Director's REPAIR
-  // lane come for free. Sandbox-only, like the lanes above. DAMAGE never
-  // changes terrain solidity (world-ledger.js floors at 1 tier / 60% height),
-  // so sensors, collision and food placement — and therefore replay
-  // determinism — read exactly the same world with or without chips.
   let wormHit = null;
   if (game.sandbox && game.wormScrapes && movedThisTick && game.worm.length) {
     const scrapeRes = game.wormScrapes.step({
@@ -1603,9 +1286,6 @@ function stepGame() {
   }
 
   // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
-  // field — their meals are competition and telemetry, not score. onEat
-  // replaces the fruit so syncFoodCount keeps the field at its (dream-scaled)
-  // target. Silent: background life never fires SFX.
   if (game.sandbox && game.eco && game.worm.length) {
     stepEcosystem(game.eco, {
       foods: game.foods,
@@ -1619,11 +1299,6 @@ function stepGame() {
   }
 
   // Named NPC Residents (worm#110, sandbox only): the named cast lives out
-  // its routines beside the eco worms — sheltering from storms, investigating
-  // new construction, pilgrimage to landmarks. Not fruit-gated: residents are
-  // home-anchored witnesses, not competitors. Milestones land in the chronicle
-  // as RESIDENT_MILESTONE events → the Living World Feed (#109) renders them
-  // with click-to-focus; log/lore only, residents never reshape terrain.
   if (game.sandbox && game.residents) {
     appendResidentMilestones(stepResidents(game.residents, {
       seed: game.seed,
@@ -1653,10 +1328,6 @@ function drawGame(ts = 0) {
   }
 
   // Sandbox terrain: deterministic district blocks inside the head-centered
-  // window (pure world function — no chunk cache needed for the 2D fallback).
-  // The ledger is part of the world function (worm#106), so the fallback view
-  // matches the sensor/renderer truth: ledger-built structures read solid,
-  // boulevards read open. Chronicle voxel overlays are retired (worm#106).
   if (game.sandbox) {
     ctx.fillStyle = pal.rock;
     for (let y = vy; y < vy + ROWS; y++) {
@@ -1681,9 +1352,6 @@ function drawGame(ts = 0) {
       }
     }
     // World Scribe (worm#66): high-score boulevard markers — a compact 2D read
-    // of the same deterministic trail the 3D renderer instances. worm#106: the
-    // destructive voxel overlay markers (ruins/obelisks/billboards/beacons/
-    // reclaim patches) are retired; only the boulevard remains.
     for (const ev of game.chron.events()) {
       if (ev.kind !== "HIGH_SCORE" || !ev.data.trail || ev.data.trail.length < 2) continue;
       ctx.save();
@@ -1770,14 +1438,6 @@ function drawGame(ts = 0) {
 }
 
 // ---- LLM speed governor (worm#72) -----------------------------------------
-// The stateless 8-input pilot stays competent only down to a bounded tick
-// rate. The old 28 ms floor let busy (52/2.2≈23.6) AND overload (52/3.2≈16.3)
-// both clamp to ~36 ticks/s at TURBO — faster than the policy could decide
-// under 18–35% chaos jitter ("the speed is to fast for the current algorithm
-// to make decisions"). LLM_MIN_INTERVAL_MS holds the floor where the pilot
-// still steers; LLM_SAFETY_SLOW eases the step when the cell ahead is
-// lethal, so panic near a wall reads as caution, not a head-on. Pure +
-// exported: unit-tested without the rAF loop (test/llm-drive.test.mjs).
 const LLM_MIN_INTERVAL_MS = 40;
 const LLM_SAFETY_SLOW = 1.5;
 /**
@@ -1824,9 +1484,6 @@ export {
   // probes): force one proposal, reset the clock, toggle the lane.
   forceDirector, resetDirector, setDirectorEnabled,
   // worm#64: sim primitives + the v2 sensor vector, exported for the
-  // headless harvest/benchmark harness (train/harvest_corpus.mjs) and the
-  // parity tests (ui/test/autopilot.test.mjs). Pure state reads — no side
-  // effects beyond the game object they already close over.
   computeSensors, isLethal, isDanger, isPhaseable, nextPos, hitsBody, nearestFood, blockedAhead, openArea, FLOOD_CAP,
   newWorldSchedule,
 };

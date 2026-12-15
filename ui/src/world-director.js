@@ -1,61 +1,4 @@
 // World Director (worm#108): the autonomous world-evolution clock. A pure,
-// deterministic scheduler — the sibling of dreams.js — that makes the world
-// keep evolving on its own: constructing buildings into empty architecture
-// slots, repairing storm-damaged structures, rolling theme-supported weather
-// fronts, and maturing districts — even while the player is idle (no death
-// trigger, no manual intervention). Everything it changes goes through the
-// worm#106 World Mutation Ledger (CONSTRUCT/REPAIR via the existing
-// makeMutation vocabulary) or the worm#109 Living World Feed (read-only
-// WORLD_BUILD/WORLD_REPAIR/WORLD_FRONT/WORLD_MATURE chronicle rows); the
-// ledger fold is the single applier for both player and director marks.
-//
-// Lanes (drawn per proposal, weighted + jittered from a seeded splitmix64):
-//   CONSTRUCT      build a blueprint into an empty slot near the focus,
-//                  inside a district below its build cap.
-//   REPAIR         fold a damaged slot back to its pristine shape (the
-//                  ledger's REPAIR marker). Weight scales with how much of
-//                  the world is damaged, so a broken world self-heals.
-//   WEATHER_FRONT  roll a theme-supported weather front in (and back out on
-//                  expiry). One front at a time, and a drawn calm window
-//                  (FRONT_COOLDOWN_*, worm#202) follows every expiry so
-//                  repairs and clear weather are visible between events;
-//                  peak fronts (STORM/SNOWSTORM/HURRICANE) are withheld once
-//                  the focus district carries its damage cap, and all fronts
-//                  are withheld once it carries its coating cap — the
-//                  readability contract. The force() debug seam bypasses the
-//                  calm window (an explicit operator action).
-//   MATURATION     infill the district closest to full below the build cap
-//                  inside the maturation ring, so districts visibly grow
-//                  toward their cap instead of the world filling evenly.
-//
-// Per-district caps (AC "per-district caps prevent unbounded clutter or ruin
-// accumulation"): districts are fixed 8×8-slot blocks; a district at its
-// build cap rejects CONSTRUCT/MATURATION targets, and the focus district's
-// damage/coating counts gate the weather lanes. Caps are policy constants —
-// exported so tests and tuning share one vocabulary.
-//
-// The director NEVER appends DAMAGE or COLLAPSE: autonomous evolution is
-// constructive (build + repair + weather), so an idle world never degrades
-// into unreadable ruin. Damage only ever arrives through the weather-coat
-// driver (#107) and the player's own death mutations (#106), and the REPAIR
-// lane works those off.
-//
-// Determinism contract: no Math.random, no Date.now, no wall clock — the
-// module is a pure function of (seed, theme, ledger marks, focus, tick
-// clock). The caller supplies `dtTicks` per step (game.js multiplies by
-// game.directorSpeed); `nowMs` is used ONLY for the feed row's `t` field,
-// never for scheduling. Same seed + same tick timeline ⇒ identical ledger
-// and chronicle histories (pinned by ui/test/world-director.test.mjs).
-//
-// No bus events on purpose: reactive.js reacts to every non-dream event
-// (weather/mood/toast by severity), so director-driven morphs would fight
-// it. Observability is the chronicle feed + the __director() debug hooks +
-// snapshot() instead.
-//
-// Fail-soft: every input is sanitized and every external store call is
-// treated as possibly-null; a proposal with no actionable target is SKIPPED
-// (counted in `skipped`, schedule rebaselined) rather than thrown into the
-// game loop.
 
 import { createRng } from "./rng.js";
 import { hashCell, makeEvent } from "./chronicle.js";
@@ -299,16 +242,6 @@ export function createWorldDirector(opts = {}) {
   let forceLane = null;   // null = draw; string = named lane
   let front = null;       // { weather, baseline, startsAt, endsAt, endsAtMs }
   // worm#217: per-world/ledger front memory. A front that is live when its
-  // world is left travels into this map keyed by the world's seed (world
-  // identity is the seed), carrying its remaining tick budget and its
-  // wall-clock end time. Returning to that ledger adopts the record back:
-  // still inside its duration ⇒ the front is restored; past its end time ⇒
-  // it resolves cleanly to its baseline. The wall clock enters ONLY through
-  // the caller-supplied ctx.nowMs (never Date.now inside the module) and
-  // ONLY for this cross-world expiry decision — in-world scheduling stays a
-  // pure function of the tick timeline, so ledger/chronicle determinism is
-  // untouched (fronts append no ledger marks; the WORLD_FRONT feed row is
-  // recorded at fire time only).
   const frontsByWorld = new Map();
   // worm#202 calm window: no scheduled WEATHER_FRONT fires before this
   // director tick (armed on every front expiry; reset on world resync).
@@ -359,21 +292,11 @@ export function createWorldDirector(opts = {}) {
     history.length = 0;
     front = null;
     // NOTE: a queued force SURVIVES the resync — "fire one proposal now"
-    // applies to whatever world is current when the next step runs (the
-    // probe pattern: force right after a reseed must not be swallowed).
-    // Adopt the incoming ledger's remembered front (worm#217). The
-    // incoming record governs the visible weather: live ⇒ restored,
-    // expired-while-away ⇒ resolves cleanly to its baseline. The leaving
-    // front's baseline belongs to the OLD ledger, so it never overrides
-    // the incoming ledger's own state.
     const remembered = frontsByWorld.get(nextSeed);
     if (remembered) {
       frontsByWorld.delete(nextSeed);
       if (ctxRef.nowMs >= remembered.endsAtMs) {
         // Expired while away: this is the INCOMING ledger's own state
-        // transition, so it owns the world boundary — the caller restores
-        // the baseline unconditionally (resync: true), regardless of what
-        // weather the away ledger was showing.
         return { resolved: { weather: remembered.weather, baseline: remembered.baseline, resync: true } };
       }
       front = {
@@ -386,10 +309,6 @@ export function createWorldDirector(opts = {}) {
       return { restored: { weather: front.weather, baseline: front.baseline } };
     }
     // No memory here: the old world's live front (if any) resolves to its
-    // baseline on the new world — the pre-#217 drop contract. NOT flagged
-    // resync: the leaving front belongs to the OLD ledger, so the caller
-    // keeps the match guard (a manual player pick on display is never
-    // clobbered by another ledger's baseline).
     if (leaving) {
       return { resolved: { weather: leaving.weather, baseline: leaving.baseline } };
     }
@@ -636,9 +555,6 @@ export function createWorldDirector(opts = {}) {
     const durationTicks = Math.round(FRONT_MIN_TICKS + rng.next() * (FRONT_MAX_TICKS - FRONT_MIN_TICKS));
     const baseline = typeof ctxRef.weather === "string" ? ctxRef.weather : "CLEAR";
     // worm#217: the front's tick duration doubles as its wall-clock
-    // persistence window (ctx.tickMs = real ms per director tick) so a
-    // ledger switch away and back can decide restore-vs-expire from the
-    // caller-supplied nowMs alone. In-world expiry stays tick-based.
     front = {
       weather,
       baseline,
@@ -752,9 +668,6 @@ export function createWorldDirector(opts = {}) {
     const sw = resync(nextSeed, nextTheme);
     if (sw) {
       // A world resync moves an active front into its ledger's memory and
-      // adopts the incoming ledger's own front state: emit the resolution
-      // (baseline restore) or the restoration so the visible weather never
-      // carries one ledger's front onto another (worm#217).
       if (sw.resolved) {
         out.resolved = { lane: "WEATHER_FRONT", weather: sw.resolved.weather, baseline: sw.resolved.baseline, t: Math.round(clock) };
         if (sw.resolved.resync) out.resolved.resync = true;

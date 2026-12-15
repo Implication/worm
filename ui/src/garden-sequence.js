@@ -1,35 +1,4 @@
 // worm#188 (J4 under #170/#118): the GARDEN lantern-walk sequence — the
-// bough growth, the builders' plank work and the keeper's dedication
-// procession, driven ONLY by confirmed landmark poses from the H3 read-only
-// lane (server-world.js ⇒ game.landmarkView.pose()). Pure module: no THREE,
-// no DOM, no RNG, no system clock — every timestamp is injected through
-// sample(atMs)/observe(pose, atMs) so unit tests and the renderer drive the
-// exact same arithmetic.
-//
-// Contract anchors (mirrors of src/landmark.rs garden_profile v2 — pinned by
-// ui/test/garden-sequence.test.mjs):
-//   - stage names + order: BOUGH / CRADLE / STAIR / CROSSING / ROOF /
-//     DEDICATION; the dedication is the final stage (its hold is phase
-//     "HOLDING", not a seventh stage).
-//   - bay vocabulary + per-stage home bays (stage_bays).
-//   - 8 durable pieces per cycle (2+1+1+1+2+1); renewals keep pieces and the
-//     completed envelope, so STRUCTURE is STICKY per site: once a piece is
-//     confirmed installed it never un-installs (no backwards reveal across
-//     cycles). The festival procession (keeper + lanterns) replays per cycle;
-//     lit hooks and the marked shrine persist.
-//
-// Progress semantics: the server owns progress. This module derives only
-// what confirmed work MEANS visually (what is built, where the keeper is,
-// which lanterns are lit) and eases between confirmed states on the
-// renderer's clock. It never extrapolates past a confirmed pose, never gates
-// work, and nothing here feeds worm sensors, collision, path, scoring,
-// hazard, terrain or progress in any direction. SCENERY ONLY.
-//
-// Two progress measures stay separate (J3, worm#184): the BOUGH stage is the
-// slow biological growth (tapered sections), every later stage is the
-// builders' staged work (pieces seat in confirmed order). The DEDICATION
-// stage is the payoff: one warm light walks the completed route, transferring
-// at each real hook; the last light reveals the shrine.
 
 /** Stage names in reducer order (parity: garden_profile().stages). */
 export const GARDEN_STAGE_NAMES = Object.freeze(["BOUGH", "CRADLE", "STAIR", "CROSSING", "ROOF", "DEDICATION"]);

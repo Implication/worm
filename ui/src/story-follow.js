@@ -1,41 +1,4 @@
 // Event-motivated camera follow (worm#125, A6). Pure module: no DOM, no
-// timers, no clock reads — the caller injects `now` (ms) on every call and
-// supplies world knowledge (live cast membership, streamed window, world
-// identity) as call arguments. Same inputs replay exactly.
-//
-// The contract, in the issue's words: an occasional event (a resident life
-// milestone, a weather front) may motivate the NEXT shot — never a storm or
-// a resident is created or moved to get footage, and the schedule is never
-// interrupted. This module is the bounded queue in front of the A2 planner:
-//
-//   * Live events only. Offers are validated at the seam: a known kind, a
-//     world anchor (finite cell coordinates), and an optional event timestamp
-//     that must be recent (history hydration is rejected — an event that
-//     happened minutes ago does not motivate a shot now). The caller stamps
-//     the current world identity (`worldKey`); entries from a different world
-//     (reseed, theme hop, sandbox toggle) are fenced at grant time, so a
-//     stale actor from the previous world is never framed.
-//   * Bounded, expiring, deduplicated. The queue is hard-capped (oldest
-//     evicted on overflow), every entry expires after its TTL, and one story
-//     per subject inside a dedup window — a burst of duplicate or rapid
-//     events costs bounded memory and never a burst of camera work.
-//   * One motivated shot per cooldown window. `motivation(now, ctx)` grants
-//     at most one entry per cooldown, and only when the subject is actually
-//     available (present in the caller's `subjects` list). Unavailable
-//     entries are skipped, never granted; with nothing available nothing is
-//     granted, so quiet wides keep the schedule (no starvation by
-//     construction). `release(now)` refunds a grant the caller invalidated
-//     (e.g. an off-window storm) so it cannot eat the motivation budget.
-//   * Explicit clears. `clear(now, reason)` empties the queue, the dedup
-//     memory and the cooldown — the renderer calls it on world switch and
-//     the scrubber on replay seek, so a rewind never carries stories from
-//     the run it left.
-//
-// What this module deliberately does NOT do: read the world, poll, subscribe,
-// or decide what is "filmable" beyond the offered data. Liveness (is the
-// resident still in the cast? is the front inside the streamed window?) is
-// the renderer's knowledge and reaches the planner through the candidate
-// list; this module only decides WHICH story the next selection may frame.
 
 /** Event kinds A6 follows. Weather fronts only (resident follow disabled). */
 export const STORY_KIND = Object.freeze({

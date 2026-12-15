@@ -1,10 +1,4 @@
 // CYBER city life: monorail trains, sky + ground traffic, hover drones,
-// beacon pulse and billboard flicker. Layout from decor/cyber.js.
-// Also carries the EERIE "broken city" treatment (Dusk: "horror version of
-// cyberpunk"): a broken-power-grid state machine — long dead stretches,
-// harsh ballast sputters, surge arcs, static-panel deaths, rooftop spark
-// shorts — gated on the weather's brokenCity flag, allocation-free per
-// frame, springing back to the EXACT decor baseline on weather change.
 import { CITY, cityBlocks, cityDead, cityFlicker, cityHazards, citySnow, cityState, cityWindows } from '../decor/cyber.js';
 import { WEATHER_REGISTRY } from '../data.js';
 import { createBlizzardGrid } from '../blizzard-grid.js';
@@ -76,9 +70,6 @@ export function createCityLife(THREE, ctx) {
     for (let i = 0; i < CAR_N; i++) cars.setColorAt(i, tmpColor.set(CAR_COLORS[i % CAR_COLORS.length]));
 
     // Sky-car detail: the body is the simple block (ground traffic keeps that
-    // read), but the hover lanes get a glass canopy up front, an additive
-    // thruster glow at the tail and a fin cap — detail that makes them stand
-    // out against the skyline without touching the ground-car simplicity.
     const canopyMat = new THREE.MeshBasicMaterial({ color: "#bae6fd", fog: false });
     const thrusterMat = new THREE.MeshBasicMaterial({
       color: "#7dd3fc", fog: false, transparent: true, opacity: 0.85,
@@ -172,9 +163,6 @@ export function createCityLife(THREE, ctx) {
     });
 
     // ---- Pedestrians: the sidewalks get life. Small voxel figures patrol
-    // the street shoulders and duck through doors — walk, shrink into the
-    // building, reappear at the far end. Covers the Flats plus the west
-    // and east streets so every side of the board has foot traffic. ----
     const PED_N = 30;
     const PED_SEGS = [
       { axis: "z", off: -7.05, lo: 12.2, hi: 22.2, doors: [14.7, 16.9] },   // S1 west shoulder
@@ -240,17 +228,6 @@ export function createCityLife(THREE, ctx) {
 
 
     // ---- EERIE "broken city" treatment ---------------------------------
-    // Dusk: eerie should turn the whole cybertown into "a horror version of
-    // cyberpunk" — a BROKEN POWER GRID, not disco blinking (the old smooth
-    // sine flicker was rejected: "rhythmic blinking over a normal city").
-    // Gated on WEATHER_REGISTRY.brokenCity + CYBER theme. Per-window/sign/
-    // lamp STATE MACHINES run long dead stretches (70-85% fully dark), harsh
-    // irregular ballast sputters, and rare overbright surge arcs that snap
-    // back to black; the old flicker survives only as sub-effect envelopes
-    // inside the sputter/surge states. Allocation-free per frame; switching
-    // weather away restores the EXACT decor baseline (window colors one-shot,
-    // sign/hazard intensities recomputed from base every frame, static-panel
-    // intensities restored one-shot).
     let eerieGen = -1;          // cityWindows.gen last synced
     let eerieApplied = false;   // modified colors currently on the meshes
     let eerieDropped = 0;       // debug: windows sputtering/surging this frame
@@ -261,9 +238,6 @@ export function createCityLife(THREE, ctx) {
       return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
     };
     // Broken-grid state machine: 0=dead (long), 1=sputter (harsh 2-4 frame
-    // ballast stutter), 2=surge arc (overbright, snaps to black), 3=weak
-    // (emergency glow, stepped hum). Timers in seconds; Math.random fires
-    // only on transitions (cold path) so per-frame cost stays flat.
     const GRID_DEAD = 0, GRID_SPUTTER = 1, GRID_SURGE = 2, GRID_WEAK = 3;
     function gridSeed(st) {
       const h = Math.random();
@@ -340,17 +314,6 @@ export function createCityLife(THREE, ctx) {
     }
 
     // ---- CYBER blizzard grid blackout (worm#219) ------------------------
-    // SNOWSTORM's gridBlackout flag drives a PROGRESSIVE failure of the
-    // whole CYBER electrical grid through the pure blizzard-grid core
-    // (src/blizzard-grid.js): cold ramps over BG_RAMP_S s, circuits drop
-    // out as severity crosses their seeded threshold (brownout flicker →
-    // hard cut at the cold peak), and when the front clears the grid
-    // recovers on a staggered restore ramp back to the EXACT decor
-    // baseline. Circuit space maps positionally: window instances first
-    // (each window is one circuit), then billboard flicker materials,
-    // hazard strobes, and the static dead-able sign/lamp materials.
-    // Allocation-free per frame; EERIE owns the grid when it's active, so
-    // the two passes never write the same surface in the same frame.
     const bgrid = createBlizzardGrid({ seed: (game.seed | 0) ^ 0xb117ed });
     let bgridGen = -1;             // cityWindows.gen the circuit layout belongs to
     let bgridLayout = null;        // { winOffsets[], flickerAt, hazardAt, deadAt, total }
@@ -477,9 +440,6 @@ export function createCityLife(THREE, ctx) {
       blizzardApplied = false;
     }
     // ---- EERIE derelict city life: stalled monorail, abandoned traffic,
-    // watching drones. Material colors restore one-shot when the weather
-    // (or theme) leaves; motion/counts recompute every frame, so there is
-    // no persistent state.
     const DRONE_BASE = droneMats.map((m) => m.color.clone());
     const TRAIN_HEAD_BASE = new THREE.Color("#fef9c3");
     const TRAIN_WIN_BASE = new THREE.Color("#dff6ff");
@@ -497,12 +457,6 @@ export function createCityLife(THREE, ctx) {
       derelictApplied = false;
     }
     // ---- EERIE building distortion: subtle crooked leans, slumps and
-    // misaligned offsets + rare micro-shudder jolts. Reads the same
-    // cityBlocks entries the hurricane rig drives (EERIE/HURRICANE are
-    // mutually exclusive weathers, so no write contention); every touched
-    // block is rewritten to its exact recorded rest transform on weather
-    // change. Amplitudes stay sub-decimeter so the static window decals
-    // never visibly detach.
     let distortGen = -1, distortApplied = false;
     const DIST_MAX = 128;
     const distJoltT = new Float32Array(DIST_MAX);
@@ -574,10 +528,6 @@ export function createCityLife(THREE, ctx) {
       distortApplied = false;
     }
     // ---- Town snow accumulation (SNOW dusting → SNOWSTORM blanket) ----
-    // citySnow.caps holds the rooftop/street base transforms built by
-    // decor/cyber.js; cover eases toward WEATHER_REGISTRY.snowCover and the
-    // mesh renders at count 0 when it hits 0, so clearing the weather leaves
-    // no trace. Rebuilds mid-snow snap (no pop) via the gen counter.
     let snowGen = -1;
     let lastCapWeather = "";
     const SNOW_DUST = new THREE.Color("#cdd9e8");
@@ -791,10 +741,6 @@ export function createCityLife(THREE, ctx) {
 
     function updateCityLife(dt, ts, twisters) {
       // Sandbox (worm#61): the fixed-origin city life NEVER mounts — the
-      // district streams per chunk inside the sand window (towers, decks,
-      // steam plumes). Trains/cars/drones/peds pinned to origin coordinates
-      // would float over the void as the terrain streams away, so sandbox
-      // hides all of it regardless of roam distance.
       const nearOrigin = !game.sandbox;
       const on = game.env.theme === "CYBER" && nearOrigin;
       const wEnv = WEATHER_REGISTRY[game.env.weather];
@@ -802,9 +748,6 @@ export function createCityLife(THREE, ctx) {
       const isHurr = on && game.env.weather === "HURRICANE";
       const isStorm = on && (game.env.weather === "STORM" || isHurr);
       // Blizzard grid clock (worm#219). Runs whenever the theme is CYBER
-      // (both modes) so severity stays continuous across sandbox↔arena
-      // toggles; writes only land in the arena pass below. EERIE owns the
-      // grid outright — entering it kills any blizzard storm state.
       const cyberTheme = game.env.theme === "CYBER";
       const blizzard = cyberTheme && !!(wEnv && wEnv.gridBlackout);
       blizzardPending = false;
@@ -849,9 +792,6 @@ export function createCityLife(THREE, ctx) {
       }
 
       // Trains ping-pong along their chords so the wrap never pops on screen.
-      // EERIE: stalled on the tracks — frozen between rare lurching bursts,
-      // position quantized into mechanical steps, headlights sputtering and
-      // interior bands half-dead.
       const a = CITY.trackA, b = CITY.trackB;
       if (eerie) {
         for (let ti = 0; ti < 2; ti++) {
@@ -1060,9 +1000,6 @@ export function createCityLife(THREE, ctx) {
       }
 
       // EERIE broken-city pass. Runs AFTER the flicker/hazard loops so the
-      // neon death/surge modifiers multiply the just-written intensities;
-      // those reset every frame, and window colors restore in one shot when
-      // the weather changes away — no persistent visual state either way.
       if (eerie) {
         updateEerieCity(dt, ts);
         updateEerieDistort(dt, ts);
@@ -1073,9 +1010,6 @@ export function createCityLife(THREE, ctx) {
       }
 
       // Blizzard grid writes (worm#219): applied AFTER the flicker/hazard
-      // loops so the grid multiplies the just-written intensities. When
-      // the recovery ramp finishes (clock idle, nothing pending), the
-      // baseline springs back in one shot — provably exact.
       if (blizzardPending) {
         if (stormApplied) restoreStormBrownout();
         applyBlizzardGrid(ts);

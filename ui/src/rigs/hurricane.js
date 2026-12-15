@@ -1,32 +1,4 @@
 // CYBER hurricane storm rig: turns HURRICANE-in-CYBER into a machine storm.
-// Gated on theme === "CYBER" && weather === "HURRICANE" — every other theme
-// keeps the stock HURRICANE look (rain + fog + skyclouds drama).
-//
-// Layers (all instanced, pooled, zero per-frame allocations):
-//   1. A Wizard-of-Oz-scale tornado on the horizon: a stacked/segmented
-//      funnel (unit-cylinder instances, stepped radii), neon edge rings,
-//      slow sway and counter-rotating segments. fog:false so it reads
-//      massive across the storm fog instead of dissolving into it.
-//   2. Huge orbiting debris field around the funnel — dark steel slabs and
-//      neon data shards at wizard scale, plus glitching "data shard" boxes
-//      that teleport and flash (cybernetic storm identity).
-//   3. 6-8 baby tornadoes scattered around the city ring (r=18..60 around
-//      the origin, never inside the arena bounds |x|<=11, |z|<=8): mini
-//      versions of the big funnel's stacked/segmented construction — varied
-//      heights/widths (tall+thin and short+wide), varied segment counts, a
-//      few slightly tilted — each kicking up spiralling rock debris. PLAIN
-//      dull rock per Dusk's retraction: no emissive, no neon, no jagged
-//      glowing lines at twister scale. The cyber identity lives on the big
-//      tornado only. VISUAL ONLY — gameplay/sensors/structures untouched.
-//      (Dusk round 3: the neon blue/pink wind-streak system was REMOVED —
-//      "color lines of shit ... get rid of those ... more baby tornado
-//      versions of the big tornado".)
-//   4. Building reaction: city blocks within a twister's reach shudder and
-//      shed tinted base dust, then spring back to their exact rest transform
-//      (Dusk round 4: tornadoes going THROUGH buildings "which doesn't make
-//      sense to see"). Registry: cityBlocks in decor/cyber.js.
-// The rig owns its own particle systems; the shared precipitation
-// particle code in renderer.js is untouched.
 import { cityBlocks } from "../decor/cyber.js";
 
 // Funnel constants: placed far out on the horizon (outside the cloud deck
@@ -42,10 +14,6 @@ const TWISTERS = 7;
 const MAX_TW_SEGS = 11;
 const TW_DEB_PER = 12;
 // Twisters live OUT in the environment: a mid-ground ring r=18..60 around the
-// origin (near/around the tornado's zone), never inside the arena bounds
-// (|x| <= 11, |z| <= 8). Scattered spots — four in the forward arc that the
-// default camera looks through (bearing ~232°, same side as the big tornado),
-// three further around the ring for depth when orbiting.
 const TW_RING_IN = 18, TW_RING_OUT = 60;
 const TW_SPOTS = [
   { a: 3.75, r: 26 }, { a: 3.98, r: 34 }, { a: 4.19, r: 45 }, { a: 4.40, r: 55 },
@@ -57,12 +25,6 @@ const ROCK = ["#4b5563", "#3f4756", "#57534e", "#44403c"];
 const NEON = ["#22d3ee", "#ec4899", "#a5b4fc", "#67e8f9"];
 const STEEL = ["#131c33", "#1e293b", "#0b1226"];
 // ---- Building reaction (Dusk: tornadoes going THROUGH buildings) ----------
-// cityBlocks (decor/cyber.js) registers every CYBER city block; when a baby
-// twister passes close by, the block shudders (sub-decimeter jitter + a
-// whisper of lean, amplitude proportional to closeness) and kicks up dust
-// tinted with the block's own base color. Fast attack, slow spring release;
-// every block springs back to its EXACT rest transform on deactivate, so
-// nothing is ever left mid-wobble across weather changes. Visual only.
 const BLD_MAX = 96;        // pool size; the registry holds 70 blocks
 const BLD_REACH = 3.5;     // wobble range from the building edge (Dusk: ~2-4 units)
 const BLD_PUSH_GAP = 1.6;  // path-skirt gap: twisters deflect off edges, not through
@@ -223,13 +185,6 @@ export function createHurricaneStorm(THREE, ctx) {
   for (const s of shardState) { respawnShard(s); s.t = Math.random() * s.life; }
 
   // Baby tornadoes roam in POLAR coordinates inside the annulus r=18..60
-  // around the origin — mid-ground environment, never inside the arena bounds
-  // (|x| <= 11, |z| <= 8). Polar motion guarantees r >= TW_RING_IN at all
-  // times (straight-line waypoints could chord through the arena interior),
-  // so max(|x|,|z|) >= 18/√2 ≈ 12.7 > 11 always holds.
-  // Each twister is a mini version of the big funnel's stacked/segmented
-  // construction: per-twister profile (segment count, height, radii, tilt)
-  // precomputed once — no clones, no per-frame allocations.
   const TW_PROFILES = [
     { segs: 9, h: 8.5, r0: 0.50, r1: 2.2, tilt: 0.00, spin: 1.6 },  // tall + thin
     { segs: 6, h: 4.2, r0: 0.70, r1: 2.9, tilt: 0.18, spin: 2.2 },  // short + wide, tilted
@@ -303,9 +258,6 @@ export function createHurricaneStorm(THREE, ctx) {
   const dustTint = new THREE.Color("#9fb0c8"); // slate lightener for dark block colors
 
   // Probe hook (same spirit as window.__forceBolt): pin a twister at a world
-  // position so headless probes can drive a deterministic close pass. Pinned
-  // means retarget is pushed to infinity — the twister holds station until
-  // moved again or the rig deactivates.
   function placeTwister(i, x, z) {
     const tw = twState[i];
     if (!tw) return false;
@@ -429,9 +381,6 @@ export function createHurricaneStorm(THREE, ctx) {
     shardMat.opacity = 0.55 + f * 0.4;
 
     // ---- baby tornadoes roaming the environment ring (polar, r >= 18) ------
-    // Same stacked/segmented construction as the big funnel, at city scale:
-    // stepped radii, per-segment counter-spin, gentle sway and a fixed lean
-    // per twister. Plain dull rock — no emissive, no neon (Dusk retraction).
     for (let ti = 0; ti < TWISTERS; ti++) {
       const tw = twState[ti];
       tw.spin += dt * tw.spinRate * 4.5;
@@ -481,11 +430,6 @@ export function createHurricaneStorm(THREE, ctx) {
     twDeb.instanceMatrix.needsUpdate = true;
 
     // ---- building reaction: wobble + base dust + path skirt ----------------
-    // Dusk: tornadoes going THROUGH buildings "which doesn't make sense to
-    // see". Any city block within BLD_REACH of a twister shudders — small
-    // positional jitter plus a whisper of lean, amplitude proportional to
-    // closeness — and sheds dust tinted with the block's own base color.
-    // Pooled state, capped reactor count, zero per-frame allocation.
     const list = cityBlocks.list;
     if (cityBlocks.gen !== bGenSeen) {
       // Decor rebuilt (theme round-trip): stale meshes are gone, fresh ones
@@ -519,9 +463,6 @@ export function createHurricaneStorm(THREE, ctx) {
       tw.a += (-nx * sa + nz * ca) * kick / Math.max(tw.r, 1);
     }
     // Wobble pass: amplitude eases toward the proximity target — fast attack
-    // (wind hits), slow spring release (settles back). At zero the written
-    // transform IS the rest transform (every jitter term vanishes), then the
-    // dirty flag clears: full recovery, provably.
     let nShake = 0, maxAmp = 0, shakeCount = 0;
     let blockDirty = false, ring2Dirty = false;
     for (let i = 0; i < bCount; i++) {
@@ -578,9 +519,6 @@ export function createHurricaneStorm(THREE, ctx) {
     lastShakeMax = maxAmp;
     lastShakeCount = shakeCount;
     // Base dust: motes orbit each shaking block's feet, tinted with the
-    // block's own color lightened toward slate (dark navy would vanish at
-    // night otherwise). Assign above 0.12 amp, release below 0.06 — the
-    // hysteresis stops mote flicker at the threshold.
     bDustCount.fill(0);
     for (let s = 0; s < BLD_DUST; s++) {
       const p = bldDustState[s];

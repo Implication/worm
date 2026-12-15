@@ -1,36 +1,4 @@
 // worm#179 (I3 under #169/#118): the east worksite's construction + skybridge
-// hoist state machine, driven ONLY by confirmed landmark poses from the H3
-// read-only lane (server-world.js ⇒ game.landmarkView.pose). Pure module:
-// no THREE, no DOM, no RNG, no system clock — every timestamp is injected
-// through sample(atMs)/observe(pose, atMs) so unit tests and the renderer
-// drive the exact same arithmetic.
-//
-// Contract anchors (mirrors of src/landmark.rs cyber_profile v2 — pinned by
-// ui/test/works-sequence.test.mjs):
-//   - stage names + order: FOUNDATION / CORES / BRIDGE_LIFT / GLAZING /
-//     CROWN_TEST; the occupied hold is NOT a sixth stage — it is the final
-//     stage (CROWN_TEST, work == target) with phase "HOLDING".
-//   - bay vocabulary + per-stage home bays (stage_bays).
-//   - 8 durable pieces per cycle (2+2+1+2+1); renewals keep pieces/revision
-//     and the completed envelope, so exposure is STICKY per site: once a
-//     feature is confirmed installed it never un-installs (no re-lift, no
-//     backwards snap across cycles).
-//
-// Progress semantics: the server owns progress. This module derives only
-// what confirmed work MEANS visually (what is built, where the hook is, what
-// the crew is doing) and eases between confirmed states on the renderer's
-// clock. It never extrapolates past a confirmed pose, never gates work, and
-// nothing here feeds worm sensors, collision, path, scoring, hazard, terrain
-// or progress in any direction. SCENERY ONLY.
-//
-// The hoist is ONE piece (BRIDGE_LIFT, 720u = 3 min at base rate). Its
-// in-stage confirmed fraction (stage.work / stage.target) maps onto bounded
-// beats — signal, tension, lift, travel, descent, lock, slack/retract — so
-// each confirmed poll advances the sequence and the renderer eases toward
-// it. Coarse polling steps the beats (each step eases); fine polling (the
-// staged evidence harness) plays them continuously. Between confirmations
-// only bounded ambient motion runs (crew, welding glints) — never a fake
-// repeating installation.
 
 /** Stage names in reducer order (parity: cyber_profile().stages). */
 export const WORKS_STAGE_NAMES = Object.freeze(["FOUNDATION", "CORES", "BRIDGE_LIFT", "GLAZING", "CROWN_TEST"]);
@@ -289,9 +257,6 @@ export function createWorksSequence(opts) {
     }
 
     // Cable + hook block: the block rides the cable end, hovering liftGap
-    // above the slung load. The lock beat keeps the cable taut at the seats
-    // AFTER seat confirmation (the piece is locked but still held); the
-    // retract runs with the piece fraction; parked otherwise.
     if (stageIdx === 2) {
       const f = seatConfirmed ? Math.max(liftF, stageFrac) : liftF;
       if (!seatConfirmed && f < LIFT_BEAT.tensionEnd) {

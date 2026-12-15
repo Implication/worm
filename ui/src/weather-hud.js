@@ -1,10 +1,4 @@
 // worm#201: the single weather-HUD sync. Every writer of game.env.weather —
-// the player's manual selection / theme changes (main.js syncWorldUI) and the
-// autonomous lanes that morph weather outside applyWorld (World Director
-// WEATHER_FRONT fronts and dream sweeps in game.js) — funnels through here so
-// #pill-weather AND the weather-menu selection (wc-on) never drift from the
-// active state. Per-theme gating is re-applied on every sync: a weather the
-// active theme does not support stays disabled (issue #201 scope item 3).
 import { isWeatherSupported } from "./data.js";
 
 /**

@@ -5,9 +5,6 @@ import { COLS, ROWS } from '../data.js';
 export function createCyberRig(THREE, ctx) {
   const { box, dummy, scene, game, cx, cz, head, BODY_MAX } = ctx;
     // ---- CYBER rig: worm-side animated layers (theme-gated) -------------
-    // The city itself (trains, traffic, drones, billboards, beacons) lives
-    // in updateCityLife; this rig carries the reactive floor, the worm's
-    // neural spine, the WRAP portals and the data-core reticles.
     const cyber = { group: new THREE.Group(), mats: [] };
     scene.add(cyber.group);
     cyber.group.visible = false;
@@ -24,10 +21,6 @@ export function createCyberRig(THREE, ctx) {
       vent: STEAM_VENTS[i % STEAM_VENTS.length], t: Math.random(), rate: 0.28 + Math.random() * 0.2,
     }));
     // Issue #57: the vents are FIXED world-coordinate district props (street
-    // corners around the origin board) — they never chase the roaming head.
-    // Sandbox (worm#61): hidden entirely — the streamed district carries its
-    // own street vents (structureAt STEAM_VENT + the renderer's plume pool),
-    // and origin-pinned plumes would float over void as terrain streams away.
     function updateSteam(dt) {
       steam.visible = !game.sandbox;
       if (!steam.visible) return;

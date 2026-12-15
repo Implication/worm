@@ -1,61 +1,4 @@
 // Server World bridge (worm#111): hydrate the client's Living World — the
-// World Mutation Ledger, the Living World Feed and the resident/director
-// summaries — from the headless server world served at `/api/world/:theme`.
-//
-// The server (src/world_sim.rs) evolves the same Living World systems lazily
-// on HTTP traffic and persists them in the Spin KV checkpoint, so a world
-// keeps building/repairing/coating and its residents keep living while no
-// browser is open. This module is the client half of that bridge:
-//
-//   * every synced ledger entry is applied through the ledger store's own
-//     `append` (normalizeStoredMutation validates `v:1`, kind vocabulary,
-//     slot bounds) and de-duplicated by id — the server log is append-only
-//     with stable ids, so repeated syncs are idempotent;
-//   * every feed row becomes a chronicle event via `makeEvent` (same kind
-//     vocabulary the client already renders) and is appended to the chronicle,
-//     which de-duplicates by id;
-//   * the director/resident summaries ride along for the HUD/debug probes.
-//
-// Fail-open by design: no server, a non-200, a malformed snapshot or a
-// missing `living` block simply leaves the client-only evolution untouched —
-// the Living World keeps running locally exactly as before this bridge
-// existed. The sync is a poll (one GET per minute while the sandbox is on),
-// never a push: the server stays headless and stateless between requests.
-//
-// worm#175 (epic H leaf 3) adds the READ-ONLY LANDMARK lane on top of the
-// same driver, cadence and in-flight guard:
-//
-//   * ARENA (sandbox off) now also polls the EXISTING snapshot for supported
-//     themes (CYBER/GARDEN/VOLCANO — ui/src/landmark-view.js) and consumes
-//     ONLY the bounded `living.landmark` block: never Sandbox mutations
-//     (ledger/feed application stays hard-gated to sandbox/forced-journal),
-//     never a forced journal. A not-yet-activated server profile serves
-//     `landmark: null` ⇒ no live project, nothing fabricated.
-//   * every accepted pose is validated (wire version, world key, ranges,
-//     vocabularies) and monotonicity-gated (irreversible revision/pieces
-//     counters), then handed to rigs + debug probes as a deep-frozen copy;
-//   * the active world key/generation is rechecked AFTER the await: a world
-//     switch (or an A→B→A round trip) during the fetch drops the stale
-//     response, and a missed switch is serviced by a one-shot follow-up in
-//     the existing single timer slot — never another interval;
-//   * historical replay (the timeline scrubber's review) suppresses live
-//     landmark reads; missing/invalid/offline data leaves the existing decor
-//     or the last safe same-world pose.
-//
-// worm#178 (epic H leaf 5) adds the landmark MILESTONE feed lane on the same
-// accepted-pose seam:
-//
-//   * every confirmed outcome in the pose's bounded `recent_outcomes` ring
-//     (worm#176) converts — strictly typed, never guessed — into exactly one
-//     `LANDMARK_MILESTONE` chronicle row, keyed by the server's stable
-//     `lm:<site>:<outcome>` id so the chronicle's id dedup is the backstop;
-//   * HISTORY HYDRATION IS SILENT: the ring a driver first sees for a world
-//     key records as history (catch-up), never as live news. Only an outcome
-//     that is genuinely new while the client watches classifies as live.
-//     A refresh re-marks everything as history — no stale notification;
-//   * rows are feed-only: a deterministic per-site RECORD anchor (never a
-//     focus target — the site has no scene position yet), no overlay writes,
-//     no replay/scrubber footprint, no worm interaction in either direction.
 
 import { makeEvent } from "./chronicle.js";
 import { apiPath } from "./preview-base.js";
@@ -395,10 +338,6 @@ export function createServerWorldSync(opts = {}) {
   let landmarkRevision = -1;
   let landmarkPieces = -1;
   // worm#178 milestone feed lane state. `landmarkOutcomeSeen` holds the row
-  // ids of the CURRENT world's ring (pruned to the ring every sync ⇒ bounded
-  // by the server's ring cap); `landmarkOutcomeFirstSynced` marks whether this
-  // driver has already observed a ring for the current world key — the ring
-  // at first sight is catch-up HISTORY, later new outcomes are LIVE news.
   /** @type {Map<string, boolean>} Row id → history classification at first observation. */
   const landmarkOutcomeSeen = new Map();
   let landmarkOutcomeFirstSynced = false;
@@ -493,9 +432,6 @@ export function createServerWorldSync(opts = {}) {
       }
     }
     // Prune to the current ring: ids evicted from the server ring can never
-    // come back (append-only server log + monotonic revisions), so dropping
-    // them bounds the seen-set at the ring cap without losing dedup that
-    // matters (the chronicle id dedup covers any pathological reappearance).
     for (const id of landmarkOutcomeSeen.keys()) {
       if (!ringIds.has(id)) landmarkOutcomeSeen.delete(id);
     }
@@ -573,16 +509,9 @@ export function createServerWorldSync(opts = {}) {
     // reviewing (sandbox keeps its ledger/feed poll, landmark skipped).
     const wantsLandmark = supported && !isReplaying();
     // Arena lane (worm#175): supported themes poll the EXISTING snapshot
-    // for the read-only landmark even with the sandbox off. Everything
-    // else keeps the old offline shape (explicit journal requests always
-    // allowed).
     if (!sandbox && !forceJournal && !wantsLandmark) return state;
     if (inFlight) {
       // Reuse the in-flight guard (no duplicate poll). When this call
-      // observed a switch while a request for the OLD world is pending,
-      // the response in flight is stale — the post-await recheck drops it;
-      // remember the missed switch so a one-shot follow-up services the
-      // new world without adding another interval.
       if (worldKey !== inFlightKey) pendingRefetch = true;
       return state;
     }
@@ -598,10 +527,6 @@ export function createServerWorldSync(opts = {}) {
       if (!resp || !resp.ok) throw new Error(`HTTP ${resp ? resp.status : "?"}`);
       const snap = await resp.json();
       // Recheck the active key/generation AFTER the await: a world switch
-      // during the fetch makes this response stale — drop it wholesale and
-      // let the one-shot follow-up service the current world. The
-      // generation gate also catches A→B→A round trips whose key text
-      // matches again but which crossed an observed switch.
       const nowKey = currentWorldKey();
       if (nowKey !== worldKey) {
         if (nowKey) observeKey(nowKey);
@@ -617,9 +542,6 @@ export function createServerWorldSync(opts = {}) {
       const living = livingBlock(snap);
       if (!living) throw new Error("snapshot has no living block");
       // Sandbox mutation lanes (worm#111): ledger + feed. HARD-gated to
-      // sandbox / forced-journal requests — the arena landmark lane
-      // consumes ONLY landmark data (worm#175: no Arena ledger append, by
-      // construction).
       if (sandbox || forceJournal) {
         if (game.ledger) {
           const r = hydrateLedger(living, game.ledger, { appliedIds });
@@ -628,9 +550,6 @@ export function createServerWorldSync(opts = {}) {
         }
         if (game.chron) {
           // worm#198: while the residents toggle is explicitly off, resident
-          // milestone rows stay out of the client feed. Strict `=== false` so
-          // game objects without the flag (tests, embeds) sync everything as
-          // before.
           const skipKinds = game.residentsEnabled === false ? RESIDENT_FEED_KINDS : null;
           const r = hydrateFeed(living, game.chron, seed, skipKinds);
           state.appliedFeed += r.applied;
@@ -655,9 +574,6 @@ export function createServerWorldSync(opts = {}) {
       state.theme = theme;
       state.seed = seed;
       // Fresh server worlds start with an empty ledger until a few seconds of
-      // lazy ticks elapse; schedule one fast follow-up poll so today's journal
-      // lands in ~12s instead of waiting a full 60s interval. (Sandbox/
-      // chronicle concern only — the arena landmark lane never warms up.)
       const key = `${theme}/${seed}`;
       const journalEntries = living.journal && Array.isArray(living.journal.entries)
         ? living.journal.entries
@@ -701,9 +617,6 @@ export function createServerWorldSync(opts = {}) {
       }
     }
     // HUD notification stays on the mutation lanes (sandbox / forced
-    // journal): the arena landmark lane is scenery-only and must not alter
-    // the journal card / chronicle panel behavior in Arena (worm#175 scope —
-    // landmark consumers read state.landmark / game.landmarkView directly).
     if (onSync && (sandbox || forceJournal)) {
       try { onSync(state); } catch { /* HUD callback must never break sync */ }
     }
@@ -740,11 +653,6 @@ export function createServerWorldSync(opts = {}) {
   }
 
   // worm#274 force seam: POST a debug force to the server-owned world, then
-  // re-poll. The server owns durable facts — this only triggers a confirmed
-  // server-side action and refreshes the snapshot the renderer already reads;
-  // it never fabricates progress client-side. Fail-open: no game/fetch
-  // (offline / client-only) or a failed request returns an error envelope
-  // rather than throwing, matching the bridge's offline posture.
   async function forceWorld(body) {
     if (!game || !fetchFn) return { ok: false, reason: "no-server" };
     const theme = game.env && typeof game.env.theme === "string" ? game.env.theme : null;

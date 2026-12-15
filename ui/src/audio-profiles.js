@@ -1,7 +1,4 @@
 // Golden audio profiles — Dusk-approved sound values, extracted from
-// makeSynth()/playRig() so they can be locked by test/audio-golden.test.mjs.
-// Change ANY value here only with Dusk's explicit sign-off, then update the
-// golden in that test (CI fails otherwise).
 
 export const SYNTH_PROFILES = {
   // CHRISTMAS/VALENTINE: bright short-decay tine sparkle

@@ -4,9 +4,6 @@ src/weights.rs
 src/weights_director.rs
 src/autopilot_selftest.rs
 ui/src/autopilot-weights.js
-ui/renderer/worm_renderer.js
-ui/renderer/worm_renderer.wasm
-ui/renderer/worm_renderer_bg.wasm
 ui/test/hash-parity.json
 ui/dist/
 ui/visual-out/

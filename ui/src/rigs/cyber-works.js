@@ -1,24 +1,4 @@
 // CYBER east worksite sequence rig (worm#179 / epic-I leaf 3, I3).
-//
-// The night crew's skybridge hoist, driven EXCLUSIVELY by the server-owned
-// landmark wire through the read-only H3 lane (game.landmarkView.pose()).
-// The pure state machine (src/works-sequence.js) maps confirmed poses to
-// bounded hoist beats; this rig only renders that state — it never decides
-// progress. SCENERY ONLY: no worm interaction in either direction (no
-// collision, sensor, path, scoring, hazard, terrain or progress input).
-//
-// Lifecycle:
-//   * Arena + CYBER + a confirmed pose present  -> animate; hide the static
-//     per-stage worksite meshes (cityWorks.meshes) so the sequence's own
-//     span/cable/hook are the ONLY ones on site (no second truss or hook).
-//   * No pose / theme retired / sandbox          -> static I1 look stays;
-//     sequence state is dropped and the static meshes are restored.
-//   * Animated parts live in their own group, separate from the static
-//     batches; the renderer binding is a thin construction + update call.
-//
-// Clock discipline: every timestamp is the renderer's injected `ts` — a
-// paused worm is never the project clock. Ambient motion is seeded (the
-// sequence module owns the hashes); no system RNG here either.
 import { createWorksSequence } from "../works-sequence.js";
 import { createWorksWeather } from "../works-weather.js";
 import { cityWorks } from "../decor/cyber.js";
@@ -71,19 +51,12 @@ export function createCyberWorksRig(THREE, ctx) {
   const matCrew = mat(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.8, metalness: 0.02, fog: false }));
 
   // ---- worm#181 (I4) weather-bay response materials -----------------------
-  // Tower-scoped surfaces only: guide lamps, storm stays, the durable repair
-  // brace, the rival's sign trial and the clearance arrival. Precipitation and
-  // ground residue stay with weatherfx (the atmosphere owner) — the rig adds
-  // no precipitation system here.
   const matLamp = mat(new THREE.MeshStandardMaterial({ color: WARM2, emissive: WARM2, emissiveIntensity: 2.2, roughness: 0.4, fog: false }));
   const matStay = mat(new THREE.MeshStandardMaterial({ color: WSTEEL2, roughness: 0.55, metalness: 0.18, fog: false }));
   const matBrace = mat(new THREE.MeshStandardMaterial({ color: WARM, emissive: WARM, emissiveIntensity: 0.75, roughness: 0.6, fog: false }));
   const matSign = mat(new THREE.MeshStandardMaterial({ color: PK, emissive: PK, emissiveIntensity: 1.3, roughness: 0.5, fog: false }));
   const matArrival = mat(new THREE.MeshStandardMaterial({ color: WSTEEL2, roughness: 0.8, metalness: 0.02, fog: false }));
   // Local front surfaces: translucent rain sheeting (an anchored film, NOT a
-  // particle system), the transient snow cap, the hot cover (opaque, emissive
-  // — visibly distinct from the quiet additive petal sweep) and the quiet
-  // sweep. All bounded static allocations; hidden on clear/retire.
   const matSheeting = mat(new THREE.MeshBasicMaterial({ color: CY, fog: false, transparent: true, opacity: 0.34, depthWrite: false }));
   const matSnow = mat(new THREE.MeshStandardMaterial({ color: "#e8eefc", roughness: 0.95, metalness: 0.0, fog: false, transparent: false }));
   const matHot = mat(new THREE.MeshStandardMaterial({ color: "#7c2d12", emissive: "#f97316", emissiveIntensity: 1.1, roughness: 0.6, fog: false, transparent: false }));
@@ -219,9 +192,6 @@ export function createCyberWorksRig(THREE, ctx) {
     P.deck.visible = false;
 
     // ---- worm#181 (I4) weather-bay responses (tower-scoped) ----------------
-    // Each surface rides the affected bay (the same bay the welding glint
-    // uses) and is hidden until the weather machine asks for it. No
-    // precipitation system here — sheeting/residue stay with weatherfx.
 
     // Guide lamps: warm markers that come on for the wet / low-visibility
     // fronts (RAIN, WETFOG). Four posts around the bay mouth.
@@ -262,9 +232,6 @@ export function createCyberWorksRig(THREE, ctx) {
     group.add(P.sign);
 
     // Rain sheeting: ONE translucent film anchored over the affected bay — a
-    // wet-shimmer surface, not a particle/precipitation system. Sits just off
-    // the bay face (outboard by ~0.3), never inside the column, so it is not
-    // buried. Hidden when the front clears.
     P.sheeting = addMesh(group, matSheeting, 1.05, 0.95, 1.05, 0, 0, 0);
     P.sheeting.name = "works-sheeting";
     P.sheeting.visible = false;
@@ -391,10 +358,6 @@ export function createCyberWorksRig(THREE, ctx) {
   }
 
   // ---- Bay surface anchors (worm#181 I4 local fronts) -----------------------
-  // Where a weather surface sits ON a bay. Deliberately offset ABOVE the
-  // current shaft top (or the span/girder) and slightly outboard, so a cover
-  // or film is never buried inside the column — every response stays visible
-  // at the same deterministic bay yaw (no random buried geometry).
   function baySurfacePos(bay, s, ART) {
     const hA = s.coreH.a, hB = s.coreH.b;
     const cA = ART.cores[0], cB = ART.cores[1];
@@ -528,13 +491,6 @@ export function createCyberWorksRig(THREE, ctx) {
   }
 
   // ---- applyWeather: worm#181 (I4) weather-bay responses ---------------------
-  // Renders the pure weather machine's sample onto the tower rig. Tower-scoped
-  // surfaces only (bay lighting, guide lamps, storm stays, the durable repair
-  // brace, the rival sign trial, the clearance arrival). Precipitation and
-  // ground residue stay with weatherfx — nothing here adds a precipitation
-  // system. Pure render: reads the sample, writes transforms. Runs AFTER
-  // applySample, so it must not fight the materials applySample owns (beacon
-  // cyan, hook pink, crown tip) — only matWarm (static bay accents) is dimmed.
   function applyWeather(w, s, ART) {
     const P = parts;
     if (!P) return;
@@ -555,9 +511,6 @@ export function createCyberWorksRig(THREE, ctx) {
     }
 
     // Cable + hook: the trolley follows the load; the retract blends back to
-    // the jib rest point. A gentle seeded sway once detached. On a storm
-    // shutdown the hook STOWS to the art rest coordinates (retains the span
-    // pose) instead of hanging mid-air over an exposed bay.
     const shutdown = w.shutdown;
     const kStow = Math.max(s.slack, shutdown);
     const cabX = s.span.x + (ART.hookRest.x - s.span.x) * kStow;
@@ -572,10 +525,6 @@ export function createCyberWorksRig(THREE, ctx) {
     matPk.emissiveIntensity = 0.7 + 1.3 * s.hookLight;
 
     // --- Bay lighting: dark on shutdown; returns only after the arrival ------
-    // Guarded so the ordinary lit look is untouched: a normal working site sits
-    // at bayLight 1, and only a storm shutdown or a pending clearance (light
-    // not yet returned) dims the static bay accents. matWarm is the one material
-    // applySample does NOT own, so dimming it cannot fight the rig's own pass.
     const lit = w.bayLight;
     matWarm.emissiveIntensity = lit < 0.999 ? 1.8 * (0.1 + 0.9 * lit) : 1.8;
 
@@ -635,10 +584,6 @@ export function createCyberWorksRig(THREE, ctx) {
     }
 
     // --- Clearance arrival: a bay-local role MARKER at the scar bay, NOT a
-    // walking person. SAFETY_LINE (HERO) = an anchored line post; KEEPER = a
-    // diagonal splice; BRACE_ONLY draws nothing (the server recorded no role,
-    // so the rig never invents a worker). Anchored to w.brace.bay (scar bay)
-    // above the current shaft top — never buried in the column.
     const arr = w.arrival;
     const hasRole = arr.fired && arr.kind !== "BRACE_ONLY";
     P.arrival.visible = hasRole;
@@ -658,9 +603,6 @@ export function createCyberWorksRig(THREE, ctx) {
     }
 
     // --- Local front surfaces (transient; never persist) --------------------
-    // Anchored to the affected bay, offset above the shaft top / span so they
-    // are never buried in the column. All bounded static allocations; hidden
-    // on clear/retire. No precipitation system: the sheeting is one film.
 
     // Rain sheeting: one translucent film on the bay face (RAIN/STORM/
     // HURRICANE/LAVARAIN). Fades out as the front clears.
@@ -736,9 +678,6 @@ export function createCyberWorksRig(THREE, ctx) {
     wasActive = true;
     seq.observe(pose, ts);
     // worm#181 (I4): the weather machine consumes the SAME frozen pose the
-    // sequence does, plus the ambient weather key. observeLocalWeather only
-    // records the key (sample() owns the easing clock), so a front change never
-    // double-integrates and local weather alone can never persist damage.
     weather.observePose(pose, ts);
     weather.observeLocalWeather(game.env && game.env.weather, ts);
     const s = seq.sample(ts);

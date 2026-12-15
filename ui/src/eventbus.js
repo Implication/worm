@@ -1,8 +1,4 @@
 // Typed pub/sub event bus for world reactions. Producers emit normalized
-// events; subscribers filter by source/severity. Future source adapter (not
-// built yet): a cluster webhook poller maps alerts to
-// {source:'cluster', severity:'info'|'warn'|'critical', payload} and calls
-// emit() — subscribers and the bounded log need no changes.
 
 /**
  * @typedef {'info' | 'warn' | 'critical'} Severity

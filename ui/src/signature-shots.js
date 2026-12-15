@@ -1,56 +1,4 @@
 // worm#124 (A5): signature shots for the authored worlds — CYBER, GARDEN,
-// VOLCANO. Make the camera notice what is special about each world, not just
-// circle the worm.
-//
-// Issue work items encoded here:
-//  1. "Expose bounded read-only candidates with stable ID, generation,
-//     coordinates, radius and expiry. Copy values, not mesh references. Only
-//     emit live, loaded targets. No full scene traversal per frame."
-//  2. "Compose CYBER train crossing with skyline depth, GARDEN pond drift
-//     toward a lantern or torii, VOLCANO harbor reveal toward the caldera.
-//     Verify actual anchors before choosing framing; never fabricate a target
-//     at origin."
-//  3. "Frame subject with lead room, horizon and foreground; suppress
-//     occluded or stale shots. Use generic fallback in other themes and
-//     outside authored areas."
-//
-// Contract notes:
-//  - PURE + DOM-free. collectSignatureCandidates() reads only the input bag
-//    the renderer assembles from live state (anchor pools, the shared CITY
-//    layout, the stream window, theme liveness). It never touches THREE,
-//    meshes or the scene graph; every record is a frozen value copy, so a
-//    rebuilt pool can never leave a stale mesh reference behind.
-//  - BOUNDED. At most one signature candidate per theme; anchor discovery is
-//    a bounded scan over the preallocated anchor pools (flat record arrays,
-//    a few hundred entries worst case), never a scene-graph traversal, and it
-//    only runs while an Observe session collects candidates.
-//  - LIVE + LOADED ONLY. A record is emitted only when the theme's decor is
-//    mounted (renderer-computed liveness gate), the anchors exist (pool n > 0)
-//    and — in the sandbox — both anchors sit inside the streamed window
-//    (±half around the window origin), i.e. they are loaded and visible.
-//    "Occluded" means exactly that here: an unloaded anchor is invisible, so
-//    the window gate IS the occlusion gate (no per-frame raycasts — cost).
-//  - STALE suppression. expiresAt = now + TTL bounds each record's validity
-//    horizon; generation stamps the renderer's authored-anchor generation so
-//    evidence can prove a record predates a rebuild. The collector revalidates
-//    every frame, so a stale record is simply never re-emitted; the planner's
-//    vanish/teleport handling reframes the camera off it (no cut).
-//  - NEVER FABRICATES. A missing theme, pool, anchor, evicted window or a
-//    degenerate reveal axis all yield [] — the renderer keeps its base
-//    candidates and the planner falls back to generic worm/wide framing. A
-//    signature target is only ever emitted at a real, verified anchor; the
-//    arena crossing additionally checks the CITY chords actually intersect.
-//
-// Framing composition (lead room / horizon / foreground) rides in `frame`,
-// the shot planner's additive CandidateInput hint:
-//  - Lead room is baked into the composed target position (a point offset
-//    along the axis of interest), so the planner frames the composition axis,
-//    not just the anchor point.
-//  - az/el/dist are preferred pose hints: az places the camera so the feature
-//    of interest reads with depth (skyline behind the crossing, gate at the
-//    end of the pond drift, caldera rising behind the harbor); el keeps the
-//    horizon in frame; dist scales with the anchor span so the whole
-//    composition stays inside the framing.
 
 import { CITY } from "./decor/cyber.js";
 
@@ -69,23 +17,6 @@ export const SIG_TTL_ARENA = 30;
 // ---- composition constants (verified against the authored layouts) ---------
 
 // CYBER — train crossing with skyline depth. Arena: CITY.trackA (x-run,
-// y 4.3, z -17.35) × CITY.trackB (z-run, y 3.5, x -19.2) cross at
-// (-19.2, 3.9, -17.35); both monorail trains ping-pong their chord straight
-// through it (citylife rig). Sandbox: streamed trains glide on the avenue grid
-// (k%3==1 x-running lines, k%3==2 z-running lines) at deck height ≈ 3.4 over
-// ground. Lead room: +4 along the x-running chord (the longer sweep) so a
-// crossing train has frame room to enter. Skyline depth: the camera sits
-// SOUTH-WEST of the crossing looking north-east — the tower cluster, board and
-// city core stack up behind it (camera = target + (sin az, ·, cos az)·d).
-// worm#203 sightline clearance: the crossing sits in the densest part of the
-// city (sandbox structures to 14.0 at 42% slot density; arena towers to 12),
-// so the old low framing (el 0.38 / dist 26) put the camera level with the
-// spire band — mid-field towers could block the sightline. el 0.5 (~28.6°)
-// at dist 30 steepens the descent past them (camera ≈ sin(0.5)·30 ≈ 14.4
-// above the deck) while the 12-unit backdrop tower still projects above the
-// crossing's horizon: skyline depth kept, occlusion cleared. The hint must
-// stay ≥ the CYBER planner floor (observe-framing.js elMin 0.45) or the
-// planner's own clamp would silently rewrite it.
 const CYBER_LEAD = 4;
 const CYBER_AZ = -3 * Math.PI / 4;
 const CYBER_EL = 0.5;           // ~28.6°: clears mid-field towers, skyline behind
@@ -94,10 +25,6 @@ const CYBER_RADIUS = 6;         // covers the crossing plus both approach chords
 const CYBER_TRAIN_Y = 3.4;      // sandbox streamed deck height (ground ≈ 0)
 
 // GARDEN — pond drift toward a lantern or torii. The composed target sits at
-// 55% of the pond→gate axis (lead room toward the gate); the camera stays on
-// the pond side so the water reads as foreground and the gate as the reveal
-// at the end of the drift. Low elevation keeps the horizon in frame; distance
-// scales with the axis span so pond and gate both stay inside the framing.
 const GARDEN_LEAD = 0.55;
 const GARDEN_EL = 0.4;
 const GARDEN_DIST_FACTOR = 1.6;
@@ -106,11 +33,6 @@ const GARDEN_DIST_MAX = 34;
 const GARDEN_Y_LIFT = 1.2;      // drift altitude above the water surface
 
 // VOLCANO — harbor reveal toward the caldera. The harbor (pier) is the framed
-// subject; the camera sits beyond it on the far side from the caldera so the
-// cone rises behind the harbor in the same line of sight. The planner's
-// elevation floor (CAM_EL_MIN ≈ 0.32 rad) rules out a near foreground pier at
-// these spans, so the harbor reads as the mid-ground subject with the caldera
-// as the background reveal — verified framing geometry, not fabricated.
 const VOLCANO_EL = 0.45;
 const VOLCANO_DIST_FACTOR = 0.7;
 const VOLCANO_DIST_MIN = 28;

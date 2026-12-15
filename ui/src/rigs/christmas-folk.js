@@ -1,17 +1,4 @@
 // issue #251 (M2) — gingerbread residents of the Alpine Christmas village.
-//
-// The folk were authored as static crowd props standing in ranks around the
-// market square. Dusk's intent for them is different: they are the
-// residents of the spot, so they should be going about it — coming out of
-// a front door, crossing to a stall, loitering at the pond, waiting at
-// the station. This rig replaces the baked copies with pooled instances
-// that walk the village graph `residentRoster()` hands over.
-//
-// Patterns followed (ui/src/rigs/garden.js, volcano.js):
-//   - every InstancedMesh is allocated once at construction
-//   - update() is allocation-free and driven by elapsed time
-//   - self-gating: count drops to 0 the moment the theme is not CHRISTMAS,
-//     so there is no cross-theme residue to clean up later
 import { residentRoster, residentGraph, PROPS } from "../decor/christmas.js";
 
 const WALK_SPEED = 1.15;        // units/sec — a stroll, not a march
@@ -75,11 +62,6 @@ export function createChristmasFolk(THREE, ctx) {
   const IDENTITY_Q = new THREE.Quaternion();
 
   // ---- Per-variant local box transforms ------------------------------
-  // A gingerbread figure is ~18 authored boxes. Legs are boxes 0 and 1
-  // (left at x<0, right at x>0) and are the only parts that animate
-  // independently; everything else rides rigid with the body. Local
-  // matrices stay in authored space — the per-resident scale is applied by
-  // the figure matrix, not baked in here.
   const variants = new Map();
   let maxBoxes = 0;
   const kinds = new Set(roster.walkers.map((w) => w.kind));
