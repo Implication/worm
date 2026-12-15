@@ -1,5 +1,5 @@
 // issue #251 (M2) — gingerbread residents of the Alpine Christmas village.
-import { residentRoster, residentGraph, PROPS } from "../decor/christmas.js";
+import { residentRoster, residentGraph, PROPS, platformTrespassSpots } from "../decor/christmas.js";
 
 const WALK_SPEED = 1.15;        // units/sec — a stroll, not a march
 const ARRIVE = 0.24;            // how close counts as "reached the node"
@@ -11,6 +11,40 @@ const TRIP_MAX_HOPS = 9;
 const SKATE_SPEED = 0.62;       // figure-8 angular rate
 const LEAN_GAIN = 0.055;        // how hard a skater lays into the curve
 const LEAN_MAX = 0.34;
+
+// ---- Snack lane (issue #289) -----------------------------------------
+// Once in a while a figure leaves the street and steps onto the worm's own
+// ground, lingers obliviously, and walks back out — unless the worm gets
+// there first. Tuned for "rare enough to be a treat": on a long display
+// run you see one or two of these, not a cull.
+//
+// Deliberately silent. The eat SFX is golden-locked by
+// test/audio-golden.test.mjs, so a crunch here is a change to the worm's
+// sound and needs Dusk's sign-off, not a drive-by.
+const TRESPASS_FIRST = 14;        // seconds after load before the first one strays
+const TRESPASS_EVERY = 42;        // seconds between attempts
+const TRESPASS_SPAN = 34;
+const TRESPASS_MAX_LIVE = 2;      // never more than two figures out there at once
+const DWELL_MIN = 2.5;            // seconds standing on the worm's ground
+const DWELL_SPAN = 4.0;
+const BITE_RADIUS = 0.75;         // head-to-figure, world units
+const SNACK_SAFE_RADIUS = 3.2;    // never send a figure into a worm already standing there
+const BAKE_MIN = 26;              // seconds before a replacement bakes back in
+const BAKE_SPAN = 20;
+const CRUMB_PER_SNACK = 12;
+const CRUMB_MAX = 48;             // shared-batch pool: two snacks' worth, no more
+const CRUMB_LIFE = 0.85;          // seconds
+const CRUMB_GRAVITY = 7.5;        // units/sec^2
+
+/** Squared distance from a point to a line segment, in the ground plane. */
+function pointSegDist2(px, pz, ax, az, bx, bz) {
+  const abx = bx - ax, abz = bz - az;
+  const len2 = abx * abx + abz * abz;
+  let t = len2 > 1e-9 ? ((px - ax) * abx + (pz - az) * abz) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  const dx = px - (ax + abx * t), dz = pz - (az + abz * t);
+  return dx * dx + dz * dz;
+}
 
 /** Deterministic PRNG so a given seed replays the same village life. */
 function mulberry32(seed) {
@@ -53,12 +87,23 @@ function angleDelta(from, to) {
 
 /**
  * @param {any} THREE
- * @param {{box: any, scene: any, game: any, tmpColor: any}} ctx
+ * @param {{box: any, scene: any, game: any, tmpColor: any,
+ *   cx?: number, cz?: number,
+ *   reducedMotion?: () => boolean,
+ *   onSnack?: ((f: any) => void) | null}} ctx
+ *   `cx`/`cz` are the renderer's grid->world centring offsets, so the snack
+ *   lane can read the worm's head in the same space the village is drawn in.
  */
 export function createChristmasFolk(THREE, ctx) {
-  const { box, scene, game, tmpColor } = ctx;
+  const {
+    box, scene, game, tmpColor,
+    cx = 10.5, cz = 7.5,
+    reducedMotion = () => false,
+    onSnack = null,
+  } = ctx;
   const roster = residentRoster();
   const graph = residentGraph();
+  const spots = platformTrespassSpots();
   const IDENTITY_Q = new THREE.Quaternion();
 
   // ---- Per-variant local box transforms ------------------------------
@@ -85,7 +130,9 @@ export function createChristmasFolk(THREE, ctx) {
 
   const WALKERS = roster.walkers.length;
   const SKATERS = roster.skaters.length;
-  const MAX = (WALKERS + SKATERS) * maxBoxes;
+  // Snacks scatter crumbs into the SAME instanced batch as the folk (issue
+  // #289): the lane adds instances, never a second draw call.
+  const MAX = (WALKERS + SKATERS) * maxBoxes + CRUMB_MAX;
 
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 0.85, metalness: 0.02, fog: false,
@@ -107,6 +154,33 @@ export function createChristmasFolk(THREE, ctx) {
   const pos = new THREE.Vector3();
   const scl = new THREE.Vector3();
   const legPos = new THREE.Vector3();
+  const qCrumb = new THREE.Quaternion();
+  const qCrumb2 = new THREE.Quaternion();
+  const crumbM = new THREE.Matrix4();
+  const crumbScl = new THREE.Vector3();
+  const AXIS_X = new THREE.Vector3(1, 0, 0);
+  const AXIS_Y = new THREE.Vector3(0, 1, 0);
+
+  // ---- Crumb pool (snack lane) ------------------------------------
+  // Fixed-size ring, reused: a dead crumb is life <= 0 and stops being
+  // written. Allocated once, so a snack never touches the heap.
+  const crumbs = [];
+  for (let i = 0; i < CRUMB_MAX; i++) {
+    crumbs.push({
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      rot: 0, spin: 0, size: 0.06, life: 0, max: 1, color: "#b5793f",
+    });
+  }
+  let crumbCursor = 0;
+  let liveCrumbs = 0;
+
+  // ---- Snack lane state --------------------------------------------
+  const snackRnd = mulberry32(0x289ac0de);
+  let nextTrespassAt = TRESPASS_FIRST;
+  let snacks = 0;
+  let prevHeadX = 0, prevHeadZ = 0, havePrevHead = false;
+  let lastTs = 0;
+  const headNow = { x: 0, z: 0 };
 
   const doorNodes = [];
   const hauntNodes = [];
@@ -191,7 +265,50 @@ export function createChristmasFolk(THREE, ctx) {
   for (const f of folk) { f.base = base; base += f.parts.length; }
 
   // ---- Stepping ------------------------------------------------------
+  /** Walk `f` toward a ground point. Returns true on arrival. */
+  function advanceToward(f, tx, tz, dt) {
+    const dx = tx - f.x, dz = tz - f.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= ARRIVE) { f.x = tx; f.z = tz; return true; }
+    const step = Math.min(d, WALK_SPEED * dt);
+    f.x += (dx / d) * step;
+    f.z += (dz / d) * step;
+    // Ease into the turn rather than snapping at every corner.
+    f.yaw += angleDelta(f.yaw, Math.atan2(dx, dz)) * Math.min(1, TURN_RATE * dt);
+    f.gait = (f.gait + dt * 2.15) % 1;
+    f.moving = true;
+    return false;
+  }
+
   function stepWalker(f, dt) {
+    // The snack lane owns its phases outright (issue #289).
+    if (f.phase === "toPlatform") {
+      if (advanceToward(f, f.spot.x, f.spot.z, dt)) {
+        f.phase = "onPlatform";
+        f.dwell = DWELL_MIN + f.rndPick() * DWELL_SPAN;
+        f.moving = false;
+      }
+      return;
+    }
+    if (f.phase === "onPlatform") {
+      f.moving = false;
+      f.dwell -= dt;
+      if (f.dwell <= 0) f.phase = "backOff";
+      return;
+    }
+    if (f.phase === "backOff") {
+      if (advanceToward(f, f.spot.fromX, f.spot.fromZ, dt)) {
+        f.node = f.spot.from;
+        f.last = f.spot.from;
+        f.path = [];
+        f.spot = null;
+        f.phase = "idle";
+        f.idle = idleFor(f.node);
+        f.moving = false;
+      }
+      return;
+    }
+    if (f.phase === "eaten") { f.moving = false; return; }
     if (f.phase === "idle") {
       f.moving = false;
       f.idle -= dt;
@@ -209,10 +326,8 @@ export function createChristmasFolk(THREE, ctx) {
     }
     const targetIdx = f.path[0];
     const t = graph.nodes[targetIdx];
-    const dx = t.x - f.x, dz = t.z - f.z;
-    const d = Math.hypot(dx, dz);
-    if (d <= ARRIVE) {
-      f.x = t.x; f.z = t.z; f.node = targetIdx;
+    if (advanceToward(f, t.x, t.z, dt)) {
+      f.node = targetIdx;
       f.last = f.path[f.path.length - 1];
       f.path.shift();
       if (!f.path.length) {
@@ -220,15 +335,7 @@ export function createChristmasFolk(THREE, ctx) {
         f.idle = idleFor(f.node);
         f.moving = false;
       }
-      return;
     }
-    const step = Math.min(d, WALK_SPEED * dt);
-    f.x += (dx / d) * step;
-    f.z += (dz / d) * step;
-    // Ease into the turn rather than snapping at every corner.
-    f.yaw += angleDelta(f.yaw, Math.atan2(dx, dz)) * Math.min(1, TURN_RATE * dt);
-    f.gait = (f.gait + dt * 2.15) % 1;
-    f.moving = true;
   }
 
   function stepSkater(f, dt) {
@@ -246,6 +353,170 @@ export function createChristmasFolk(THREE, ctx) {
     const az = -4 * Math.sin(f.u * 2) * f.rz;
     const lateral = (ax * (vz / sp) - az * (vx / sp)) * f.dir;
     f.lean = Math.max(-LEAN_MAX, Math.min(LEAN_MAX, lateral * LEAN_GAIN));
+  }
+
+  // ---- Snack lane (issue #289) -------------------------------------
+  /** The worm's head in village world space, or null when there is no worm. */
+  function wormHeadWorld() {
+    const h = game.worm && game.worm[0];
+    if (!h || typeof h.x !== "number" || typeof h.y !== "number") return null;
+    headNow.x = h.x - cx;
+    headNow.z = h.y - cz;
+    return headNow;
+  }
+
+  /** Figures currently out on the worm's ground. */
+  function liveTrespassers() {
+    let n = 0;
+    for (const f of folk) if (!f.eaten && f.spot) n++;
+    return n;
+  }
+
+  /**
+   * Send one idle figure out onto the playfield. Declined in Sandbox (the
+   * village is not drawn there) and whenever every spot is already claimed
+   * or the worm is already standing on it — a figure that vanishes the
+   * instant it arrives reads as a bug, not a gag. The timer re-arms either
+   * way so a declined attempt is not a stuck lane.
+   */
+  function scheduleTrespass(t, head) {
+    nextTrespassAt = t + TRESPASS_EVERY + snackRnd() * TRESPASS_SPAN;
+    if (game.sandbox || !spots.length) return;
+    if (liveTrespassers() >= TRESPASS_MAX_LIVE) return;
+    const idle = [];
+    for (let i = 0; i < WALKERS; i++) {
+      const f = folk[i];
+      if (!f.eaten && f.phase === "idle") idle.push(f);
+    }
+    if (!idle.length) return;
+    const f = idle[(snackRnd() * idle.length) | 0];
+    const claimed = new Set();
+    for (const g of folk) if (g !== f && g.spot) claimed.add(g.spot.x + ":" + g.spot.z);
+    const start = (snackRnd() * spots.length) | 0;
+    for (let k = 0; k < spots.length; k++) {
+      const s = spots[(start + k) % spots.length];
+      if (claimed.has(s.x + ":" + s.z)) continue;
+      if (head && Math.hypot(s.x - head.x, s.z - head.z) < SNACK_SAFE_RADIUS) continue;
+      f.spot = s;
+      f.phase = "toPlatform";
+      return;
+    }
+  }
+
+  /** The worm took the figure: crumbs in its own colours, then a bake timer. */
+  function eatFolk(f, t) {
+    f.eaten = true;
+    f.moving = false;
+    f.phase = "eaten";
+    f.spot = null;
+    f.bakeAt = t + BAKE_MIN + f.rndPick() * BAKE_SPAN;
+    snacks++;
+    spawnCrumbs(f);
+    if (onSnack) onSnack(f);
+  }
+
+  /** A replacement walks out of a village door; the crowd count is restored. */
+  function reviveFolk(f) {
+    const pool = doorNodes.length ? doorNodes : [0];
+    const at = pool[(f.rndPick() * pool.length) | 0];
+    const n = graph.nodes[at];
+    f.x = n.x; f.z = n.z;
+    f.node = at; f.last = at; f.path = [];
+    f.spot = null;
+    f.phase = "idle";
+    f.idle = idleFor(at);
+    f.eaten = false;
+    f.bakeAt = 0;
+  }
+
+  /** Scatter the snack across the crumb pool — instances, not a new batch. */
+  function spawnCrumbs(f) {
+    if (reducedMotion()) return;
+    const colors = f.parts.map((p) => p.color);
+    for (let k = 0; k < CRUMB_PER_SNACK; k++) {
+      const c = crumbs[crumbCursor];
+      crumbCursor = (crumbCursor + 1) % CRUMB_MAX;
+      // The ring can land on a crumb still in flight; the count has to
+      // follow the reuse or the pool drifts and never drains.
+      if (c.life > 0) liveCrumbs--;
+      const a = f.rndPick() * Math.PI * 2;
+      const sp = 0.8 + f.rndPick() * 1.7;
+      c.x = f.x + (f.rndPick() - 0.5) * 0.22;
+      c.y = 0.22 + f.rndPick() * 0.5;
+      c.z = f.z + (f.rndPick() - 0.5) * 0.22;
+      c.vx = Math.cos(a) * sp;
+      c.vz = Math.sin(a) * sp;
+      c.vy = 1.5 + f.rndPick() * 2.4;
+      c.rot = f.rndPick() * Math.PI * 2;
+      c.spin = (f.rndPick() - 0.5) * 11;
+      c.size = (0.045 + f.rndPick() * 0.07) * f.s;
+      c.max = CRUMB_LIFE * (0.7 + f.rndPick() * 0.6);
+      c.life = c.max;
+      c.color = colors[(f.rndPick() * colors.length) | 0] || "#b5793f";
+      liveCrumbs++;
+    }
+  }
+
+  function stepCrumbs(dt) {
+    if (!liveCrumbs) return;
+    let alive = 0;
+    for (const c of crumbs) {
+      if (c.life <= 0) continue;
+      c.life -= dt;
+      if (c.life <= 0) continue;
+      c.vy -= CRUMB_GRAVITY * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.z += c.vz * dt;
+      c.rot += c.spin * dt;
+      // A soft bounce on the snow so crumbs settle instead of sinking.
+      if (c.y < 0.03) { c.y = 0.03; c.vy = Math.abs(c.vy) * 0.28; c.vx *= 0.6; c.vz *= 0.6; }
+      alive++;
+    }
+    liveCrumbs = alive;
+  }
+
+  function writeCrumbs(startIdx) {
+    let i = startIdx;
+    if (!liveCrumbs) return i;
+    for (const c of crumbs) {
+      if (c.life <= 0) continue;
+      const fade = 0.35 + 0.65 * Math.max(0, c.life / c.max);
+      const s = c.size * fade;
+      pos.set(c.x, c.y, c.z);
+      crumbScl.set(s, s, s);
+      qCrumb.setFromAxisAngle(AXIS_Y, c.rot);
+      qCrumb2.setFromAxisAngle(AXIS_X, c.rot * 0.7);
+      qCrumb.multiply(qCrumb2);
+      crumbM.compose(pos, qCrumb, crumbScl);
+      mesh.setMatrixAt(i, crumbM);
+      mesh.setColorAt(i, tmpColor.set(c.color));
+      i++;
+    }
+    return i;
+  }
+
+  /**
+   * One tick of the lane: replacements back, bites resolved, next stray armed.
+   * `t` is SECONDS. The renderer hands wall-clock ms, so update() converts
+   * once here — every timer constant in this file is seconds.
+   */
+  function stepSnackLane(dt, t, head) {
+    for (const f of folk) {
+      if (f.eaten && t >= f.bakeAt) reviveFolk(f);
+    }
+    if (head) {
+      const r2 = BITE_RADIUS * BITE_RADIUS;
+      for (const f of folk) {
+        if (f.eaten || f.skating || !f.spot) continue;
+        // Segment, not point: at TURBO the head clears a figure between frames.
+        const d2 = havePrevHead
+          ? pointSegDist2(f.x, f.z, prevHeadX, prevHeadZ, head.x, head.z)
+          : (f.x - head.x) * (f.x - head.x) + (f.z - head.z) * (f.z - head.z);
+        if (d2 <= r2) eatFolk(f, t);
+      }
+    }
+    if (t >= nextTrespassAt) scheduleTrespass(t, head);
   }
 
   // ---- Writing -------------------------------------------------------
@@ -275,10 +546,20 @@ export function createChristmasFolk(THREE, ctx) {
   function update(dt, ts) {
     if (game.env.theme !== "CHRISTMAS") {
       if (mesh.count !== 0) mesh.count = 0;
+      for (const c of crumbs) c.life = 0;
+      liveCrumbs = 0;
+      havePrevHead = false;
       return;
     }
+    lastTs = ts;
+    const head = wormHeadWorld();
+    // The renderer's clock is wall-clock ms; every lane timer is seconds.
+    stepSnackLane(dt, ts / 1000, head);
     let i = 0;
     for (const f of folk) {
+      if (f.eaten) continue;   // taken; back when the bake timer lands
+      // Eaten figures free their slice, so the slot is re-recorded per frame.
+      f.base = i;
       if (f.skating) {
         stepSkater(f, dt);
         // A glide, not a bounce: a hair of vertical travel, timed to the stroke.
@@ -301,15 +582,21 @@ export function createChristmasFolk(THREE, ctx) {
         }
       }
     }
+    stepCrumbs(dt);
+    i = writeCrumbs(i);
     mesh.count = i;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (head) { prevHeadX = head.x; prevHeadZ = head.z; havePrevHead = true; }
+    else havePrevHead = false;
   }
 
   /** Compact live state for the headless harness (cf. __cloudDebug). */
   function debug() {
-    let moving = 0, idle = 0, skating = 0;
+    let moving = 0, idle = 0, skating = 0, trespassing = 0, eaten = 0;
     for (const f of folk) {
+      if (f.eaten) eaten++;
+      else if (f.spot) trespassing++;
       if (f.skating) skating++;
       else if (f.moving) moving++;
       else idle++;
@@ -322,6 +609,11 @@ export function createChristmasFolk(THREE, ctx) {
       moving,
       idle,
       skating,
+      trespassing,
+      eaten,
+      snacks,
+      crumbs: liveCrumbs,
+      nextTrespassIn: Math.max(0, Math.round(nextTrespassAt - lastTs / 1000)),
       positions: folk.map((f) => [Math.round(f.x * 100) / 100, Math.round(f.z * 100) / 100]),
     };
   }
@@ -331,6 +623,6 @@ export function createChristmasFolk(THREE, ctx) {
     debug,
     mats: [mat],
     mesh,
-    state: { folk, graph, walkers: WALKERS, skaters: SKATERS },
+    state: { folk, graph, spots, walkers: WALKERS, skaters: SKATERS },
   };
 }

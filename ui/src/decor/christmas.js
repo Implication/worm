@@ -1357,9 +1357,13 @@ function inWormPit(x, z) {
  * crossing a wall, the railway, the ice or the worm's arena? Sampled
  * rather than exact — a 0.2u step against a 0.22u walker is fine enough
  * to catch the narrow corridor bands without missing a thin obstacle.
+ *
+ * `allowPlatform` lifts the arena rule and nothing else. The snack lane
+ * (issue #289) needs a figure to walk ONTO the worm's ground while walls,
+ * rails and ice still bind exactly as they do for the village crowd.
  * @returns {boolean}
  */
-function segmentWalkable(x0, z0, x1, z1, footprints) {
+function segmentWalkable(x0, z0, x1, z1, footprints, allowPlatform = false) {
   const len = Math.hypot(x1 - x0, z1 - z0);
   const steps = Math.max(2, Math.ceil(len / 0.2));
   const probe = { x: 0, z: 0, hx: 0.22, hz: 0.22, deg: 0 };
@@ -1368,12 +1372,56 @@ function segmentWalkable(x0, z0, x1, z1, footprints) {
     probe.x = x0 + (x1 - x0) * t;
     probe.z = z0 + (z1 - z0) * t;
     if (corridorBlocked(probe.x, probe.z, 0.22) || waterBlocked(probe.x, probe.z)) return false;
-    if (inWormPit(probe.x, probe.z)) return false;
+    if (!allowPlatform && inWormPit(probe.x, probe.z)) return false;
     for (const fp of footprints) {
       if (obbOverlap(fp, probe)) return false;
     }
   }
   return true;
+}
+
+/** The worm's own ground: the playfield the village routing goes around. */
+export function wormPlatform() {
+  return { hx: PIT.x, hz: PIT.z, margin: PIT.margin };
+}
+
+/**
+ * Where a gingerbread figure may step onto the worm's platform (issue #289).
+ *
+ * Spots sit on an ellipse inset from the playfield rim, so the figure reads
+ * as standing on the worm's ground rather than on the path that borders it,
+ * and each carries the village node it was walked from. A spot is dropped
+ * unless a straight line from that node reaches it without crossing a wall,
+ * the railway or the pond ice — the platform itself is the only thing
+ * allowed. Memoised like the graph it is derived from.
+ * @returns {{x: number, z: number, from: number, fromX: number, fromZ: number}[]}
+ */
+export function platformTrespassSpots() {
+  if (trespassCache) return trespassCache;
+  const g = residentGraph();
+  const footprints = buildingFootprints();
+  const INSET = 1.7;        // clear of the rim so the trespass reads as deliberate
+  const SAMPLES = 16;
+  const MAX_REACH = 5.0;   // a figure will not sprint across the map to get out there
+  const spots = [];
+  for (let i = 0; i < SAMPLES; i++) {
+    // Golden-angle stride keeps the ring off the village's own axes.
+    const a = (i * 2.399963) % (Math.PI * 2);
+    const x = Math.cos(a) * (PIT.x - INSET);
+    const z = Math.sin(a) * (PIT.z - INSET);
+    if (corridorBlocked(x, z, 0.22) || waterBlocked(x, z)) continue;
+    let best = -1, bestD = Infinity;
+    for (let n = 0; n < g.nodes.length; n++) {
+      const d = Math.hypot(g.nodes[n].x - x, g.nodes[n].z - z);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    if (best < 0 || bestD > MAX_REACH) continue;
+    const from = g.nodes[best];
+    if (!segmentWalkable(from.x, from.z, x, z, footprints, true)) continue;
+    spots.push({ x, z, from: best, fromX: from.x, fromZ: from.z });
+  }
+  trespassCache = spots;
+  return spots;
 }
 
 const LANE_DEFS = [
@@ -1388,6 +1436,8 @@ const HAUNT_KINDS = ["stall", "pond", "station", "fir"];
 
 /** @type {{nodes: any[], adj: any[], corridors: number[][], unrouted: any[]} | null} */
 let networkCache = null;
+/** @type {{x: number, z: number, from: number, fromX: number, fromZ: number}[] | null} */
+let trespassCache = null;
 
 /**
  * The village as a walking graph: nodes are door thresholds, market-walk
