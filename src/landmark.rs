@@ -1,246 +1,10 @@
 //! Bounded landmark clock (worm#172, epic H leaf 1) — pure half.
-//!
-//! One durable construction project per `(theme, seed)`: a landmark that is
-//! always working on *something* finite — stable site, cycle, stage,
-//! within-stage work against target, a revision counter, bounded hold and
-//! repair, and one durable repair scar carried into the next cycle. This
-//! module is the whole v1 contract: pure `std` state + reducer, unit-tested
-//! on the host. H2 (worm#174) wired it into the world: the Living World
-//! state checkpoints it in the existing world JSON and serves it as the
-//! bounded `living.landmark` snapshot block; H3 (worm#175) reads it
-//! read-only. Downstream tasks use *these* names and rates, not another
-//! clock. Activation is the theme-policy seam [`landmark_profile_for`]:
-//! CYBER is the first activated profile and GARDEN the second (worm#184,
-//! epic J leaf 3); every other theme returns `None` (absent landmark)
-//! until its profile lands.
-//!
-//! # Units and valid ranges
-//!
-//! - All durations are integer **milliseconds**; all work is integer **work
-//!   units**. Base rate: 1 unit per `WORK_DEN` ms (integer only, no floats).
-//! - `version == LANDMARK_VERSION`, `cycle >= 1`, `stage < stages.len()`,
-//!   `0 <= stage_work <= stages[stage].target_work`; every stage target is a
-//!   positive multiple of `piece_work` (validated at `genesis`).
-//! - `pieces` and `revision` are monotonic — irreversible completed work.
-//!   Hold/repair phases are transient and never decrement them.
-//! - `hold_elapsed_ms <= hold_ms` (meaningful while `Phase::Holding`).
-//! - `RepairState.work <= repair_work` (`Some` exactly while `Repairing`).
-//! - Internal (not part of the downstream contract): `work_remainder`
-//!   `< WORK_DEN`, `anchor_ms` counts only processed elapsed (capped excess
-//!   is discarded), and the applied-front ring holds `<= FRONT_ID_RING` ids.
-//!
-//! # Reducer contract
-//!
-//! - [`advance`] takes **nonnegative server elapsed time** (the caller owns
-//!   the wall anchor; the reducer never reads a clock) and advances base
-//!   work once per call with an integer-remainder carry. The carry makes
-//!   work delivery associative: one large advance and many small advances
-//!   with identical total elapsed and identical front coverage deliver
-//!   identical state (segment proof in the [`advance`] docs).
-//! - Long gaps are capped at one cycle including its quiet hold
-//!   ([`LandmarkProfile::max_gap_ms`]); excess elapsed is discarded (bounded
-//!   world, like `world_sim`'s catch-up clamp) and the completed core is
-//!   preserved on renewal.
-//! - Weather fronts are **explicit simulated input only** — the reducer
-//!   never infers weather from time. A peak front (STORM/HURRICANE) arriving
-//!   while actively working triggers one bounded repair that ends in a
-//!   durable scar. Front ids already applied (bounded ring) never reapply,
-//!   so a repeated front id cannot duplicate damage and a long storm cannot
-//!   strand progress (repair is bounded; work resumes).
-//! - No RNG draws, no system time, no floats. Identical inputs produce
-//!   byte-identical state (serde round-trip stable).
-//!
-//! # Outcomes (worm#176, epic H leaf 4)
-//!
-//! The world wiring records **who changed the project and what they
-//! actually did** against real project transitions: one bounded
-//! [`Outcome`] per revision bump, carried in the tiny [`OUTCOME_RING`]-sized
-//! `recent_outcomes` ring ([`record_outcome`]). The reducer stays pure —
-//! outcomes never gate work, phases or the irreversible counters, and an
-//! absent or ineligible cast simply records nothing (ordinary progress).
-//! The ring is additive `serde(default)`: pre-#176 blocks parse empty and
-//! [`LANDMARK_VERSION`] stays 1.
-//!
-//! # CYBER pacing (v1 profile — targets from worm#172, measured in tests)
-//!
-//! | Cadence                        | Target      | CYBER v1            |
-//! |--------------------------------|-------------|---------------------|
-//! | Crew activity (visual only)    | every 10–20 s | 15 s beat         |
-//! | One durable piece              | every 2–4 min | every 3 min       |
-//! | Major change (revision bump)   | within 30 min | gaps ≤ 15 min     |
-//! | Quiet occupied hold            | long        | 15 min              |
-//!
-//! Early/mid/done vectors at base rate with no fronts (measured by
-//! `early_mid_done_vectors` below; elapsed is cumulative):
-//!
-//! | t (ms)     | phase    | cycle | stage   | stage_work | pieces | revision | last change      |
-//! |------------|----------|-------|---------|------------|--------|----------|------------------|
-//! | 90 000     | Working  | 1     | FOUNDATION | 360    | 0      | 0        | —                |
-//! | 180 000    | Working  | 1     | FOUNDATION | 720    | 1      | 0        | —                |
-//! | 360 000    | Working  | 1     | FRAME      | 0      | 2      | 1        | chg:1:1:stage    |
-//! | 900 000    | Working  | 1     | FITOUT     | 0      | 5      | 2        | chg:1:2:stage    |
-//! | 1 440 000  | Holding  | 1     | FITOUT     | 2160   | 8      | 3        | chg:1:3:stage    |
-//! | 1 800 000  | Holding  | 1     | FITOUT     | 2160   | 8      | 3        | (hold 6 min in)  |
-//! | 2 340 000  | Working  | 2     | FOUNDATION | 0      | 8      | 4        | chg:2:4:renewal  |
-//!
-//! A peak front instead of quiet air diverts elapsed into the bounded 90 s
-//! repair first; the scar id (`scar:<cycle>:<revision>`) and change id
-//! (`chg:<cycle>:<revision>:<kind>`) are deterministic from state, so ids
-//! are stable across checkpoint round-trips.
-//!
-//! # GARDEN pacing (worm#184, epic J leaf 3 — the second activated profile)
-//!
-//! The old cedar stays permanent; each cycle the project grows a *side
-//! bough* and lets the builders work into it. Biological readiness and
-//! installed craft are distinct stages, and a structure can never precede
-//! its branch — the stage order below is the contract (renewal restarts at
-//! BOUGH, so the branch always leads):
-//!
-//! | Stage       | Socket (home bay) | Class    | Target work |
-//! |-------------|-------------------|----------|-------------|
-//! | BOUGH       | SIDE_BOUGH        | growth   | 1440        |
-//! | CRADLE      | CRADLE_FORK       | craft    | 720         |
-//! | STAIR       | LASHED_STAIR      | craft    | 720         |
-//! | CROSSING    | PLANK_CROSSING    | craft    | 720         |
-//! | ROOF        | COPPER_ROOF       | craft    | 1440        |
-//! | DEDICATION  | LANTERN_SHRINE    | festival | 720         |
-//!
-//! Pacing matches the CYBER v1 envelope (piece 3 min, cycle 24 min, hold
-//! 15 min, repair 90 s, crew beat 15 s, max gap 39 min), re-cut to the
-//! garden's growth → joinery → festival order: 8 pieces per cycle. Renewal
-//! renews ONE named module per cycle — SIDE_WALK, then FESTIVAL_LANTERN_
-//! ROUTE, cycling (deterministic by cycle number) — never the whole tree:
-//! the completed canopy, the old cedar and the durable scar persist.
-//!
-//! ## Front policy (profile-owned — worm#184)
-//!
-//! Every weather consequence is decided by the activated profile, never by
-//! the weather alone ([`LandmarkProfile::stage_effect`] and friends). The
-//! GARDEN table (the garden roster in `ui/src/data.js` excludes HURRICANE,
-//! ASHFALL and LAVARAIN — those map to NEUTRAL project behavior here):
-//!
-//! | Front      | Effect over the GARDEN stages                                |
-//! |------------|--------------------------------------------------------------|
-//! | RAIN       | BOUGH 2× rate (encourages growth); CRADLE/STAIR/CROSSING/    |
-//! |            | ROOF half rate (slows joinery); DEDICATION neutral            |
-//! | WETFOG     | holds CROSSING (the high crossing): the window is consumed   |
-//! |            | with no work and no prep charge — bounded, never a gate       |
-//! | PETALS     | marks the dedication when ready: durable `dedication_marked` |
-//! |            | with work proceeding at base rate — a celebration, not a gate |
-//! | SNOW       | loads the supports: bounded brush-off prep step (LOAD)       |
-//! | SNOWSTORM  | peak: bounded repair, then the LOAD prep after it            |
-//! | STORM      | peak: closes one exposed span — bounded repair ending in the |
-//! |            | durable pale splice (scar: named bay + seam)                 |
-//! | HURRICANE  | NEUTRAL (unsupported in the garden roster: no strip, no      |
-//! |            | repair, no prep)                                             |
-//! | ASHFALL    | NEUTRAL (no shield, no clean)                                |
-//! | LAVARAIN   | NEUTRAL (no shield, no clean)                                |
-//!
-//! Clear weather permits the braced repair: a cleared peak front leaves
-//! the durable pale splice (`last_scar` bay + `seam`), and *no stage ever
-//! requires a particular weather to finish* — every effect is bounded and
-//! work resumes when the front clears.
-//!
-//! Client-only atmosphere: FOG, FIREFLIES, METEORS and CLEAR are GARDEN
-//! display weathers outside the server front pool — they never reach the
-//! reducer (`front_signal_of` maps only the nine pool weathers), and the
-//! landmark block drives no client weather visuals. Scenery only: nothing
-//! here feeds worm sensors, collision, path, scoring, hazard, terrain or
-//! progress in either direction.
-//!
-//! # VOLCANO pacing (worm#187, epic K leaf 2 — the third activated profile)
-//!
-//! The island lives in **four seasons**, one per stage, on the same
-//! measured envelope as CYBER/GARDEN (piece 3 min, season 6 min, cycle
-//! 24 min, hold 15 min, repair 90 s, crew beat 15 s, max gap 39 min). A
-//! cycle is one island year; the season *is* the stage name and the
-//! within-season work is the stage work against target — no separate
-//! season clock exists anywhere (the journal day and the global weather
-//! keep owning their own domains and never schedule geology):
-//!
-//! | Season (stage)    | Socket (home bay) | Target work |
-//! |-------------------|-------------------|-------------|
-//! | SPRING_RUNOFF     | SHORE_PATH        | 1440        |
-//! | SUMMER_PRESSURE   | SUMMIT_VENT       | 1440        |
-//! | AUTUMN_OVERFLOW   | OVERFLOW_FLANK    | 1440        |
-//! | WINTER_CRUST      | OVERFLOW_FLANK    | 1440        |
-//!
-//! Spring runoff washes the shore paths, summer pressure builds under
-//! the summit vent, autumn overflow sends the cycle's tongue down the
-//! overflow flank, and winter crusts it and recovers. The crust forms
-//! where the tongue overflowed (one home socket across the two seasons);
-//! the harbor is the socket the storm acts on and never a work stage
-//! (like CYBER's sheltered staging deck, a bay without a stage).
-//!
-//! ## Channels and the one cooled shelf (worm#187)
-//!
-//! The site's lava channels are the small deterministic renewal set —
-//! TONGUE_EAST, TONGUE_SOUTH, TONGUE_WEST — and the cycle's active
-//! channel is [`renewed_module`] (deterministic by cycle: cycles 1–2
-//! overflow EAST, cycle 3 SOUTH, cycle 4 WEST, cycling; the first two
-//! cycles sharing EAST is a re-overflow on the same flank, so the first
-//! renewal visibly extends the existing shelf). On each wrap the ending
-//! cycle's channel cools into ONE durable basalt shelf
-//! ([`LandmarkState::last_shelf`], latest wins): the island retains
-//! exactly one previous cooled shelf — bounded state, no hard reset
-//! (`pieces`/`revision`/scar carry on) and no infinite land growth. The
-//! previous shelf and the current channel reconstruct from the wire
-//! snapshot alone (`last_shelf.channel` + `renewed_module`), so K3
-//! (worm#189) never needs profile internals.
-//!
-//! ## Front policy (profile-owned — worm#187)
-//!
-//! | Front      | Effect over the VOLCANO stages                              |
-//! |------------|-------------------------------------------------------------|
-//! | RAIN       | AUTUMN_OVERFLOW: the exposed tongue is quenched into crust — |
-//! |            | bounded Hold (window consumed, work preserved, resumes when  |
-//! |            | the front clears); neutral in the other seasons              |
-//! | STORM      | peak (the only VOLCANO peak): bounded repair that names the  |
-//! |            | HARBOR — the storm closes it, the repair reopens it, and the |
-//! |            | durable scar names the harbor + seam. Never flips a season.  |
-//! | ASHFALL    | loads the paths: bounded LOAD prep step charged before work  |
-//! |            | resumes (any season); no shield                              |
-//! | LAVARAIN   | AUTUMN_OVERFLOW: sustains the active channel at 2× rate;     |
-//! |            | no shield, no clean (unlike CYBER)                           |
-//! | SNOW / SNOWSTORM / HURRICANE / PETALS / WETFOG | NEUTRAL — outside |
-//! |            | the volcano roster (the client `weatherSupport` exclusion is  |
-//! |            | honoured server-side: no repair, no strip, no prep)          |
-//!
-//! A quiet cycle with no front is the norm: the hold is calm, seasons
-//! progress on elapsed alone, and no stage ever requires a particular
-//! weather to finish. The RAIN/LAVARAIN consequences scope to
-//! AUTUMN_OVERFLOW — the season the tongue is exposed and flowing, and
-//! always past the worm#274 early band (pieces ≥ 4 there), so the
-//! calm-vs-front traces stay exact. EMBERFALL is display-only atmosphere
-//! (the client VOLCANO `weatherHint`): it is outside the nine-weather
-//! server front pool, so `front_signal_of` never maps it and the reducer
-//! never sees it. Scenery only: nothing here feeds worm sensors,
-//! collision, path, scoring, hazard, terrain or progress in either
-//! direction.
 use serde::{Deserialize, Serialize};
 
 /// Checkpoint schema version for the landmark block (H2 will persist this).
-/// Bump on any incompatible state-shape change.
-///
-/// v2 (worm#177, epic I leaf 2): the CYBER stage list is re-cut to the
-/// stable construction stages (FOUNDATION / CORES / BRIDGE_LIFT / GLAZING /
-/// CROWN_TEST + the OCCUPIED_HOLD hold), so a persisted `stage` index no
-/// longer means what it did in v1 (and a v1 `stage_work` can exceed the new
-/// stage target — an underflow hazard). Old blobs are therefore dropped by
-/// the existing version gate in `World::from_checkpoint` (non-destructive
-/// regenesis at the next observed tick), never migrated. The state shape is
-/// otherwise additive (`prep`, scar/repair `bay`+`seam`). worm#184 (J3)
-/// stays additive within v2: `dedication_marked` (serde-default) and the
-/// GARDEN profile; no persisted shape change.
 pub const LANDMARK_VERSION: u8 = 2;
 
 /// Base work rate denominator: 1 work unit per `WORK_DEN` ms at the base
-/// rate. worm#184 (J3) generalizes delivery to `num` units per
-/// `WORK_DEN * den` ms (the profile-owned stage effect): the integer carry
-/// threads both factors, and completion lands the carry within `num - 1`
-/// units of zero for the activated profiles' rate pairs, so segment
-/// delivery still lands exactly on stage targets (chunk-invariant, see
-/// [`advance`]).
 pub const WORK_DEN: u64 = 250;
 
 /// Bounded ring of recently applied front ids (identity dedupe). 8 covers
@@ -249,9 +13,6 @@ pub const WORK_DEN: u64 = 250;
 pub const FRONT_ID_RING: usize = 8;
 
 /// Bound on the recent-outcomes ring (worm#176): the tiny, O(1)-serialized
-/// history of who changed the project and what they actually did. Older
-/// outcomes are evicted as new ones land — the ring is a window, never an
-/// unbounded log (the feed keeps ordinary history; this never evicts it).
 pub const OUTCOME_RING: usize = 4;
 
 // ---------------------------------------------------------------------------
@@ -259,64 +20,20 @@ pub const OUTCOME_RING: usize = 4;
 // ---------------------------------------------------------------------------
 
 /// Rate denominator multiplier for a slowed stage: while a slowing front is
-/// observed over its target stage, work delivery uses `WORK_DEN * SLOW_DEN`
-/// (RAIN over GLAZING, WETFOG over BRIDGE_LIFT — worm#177 work item 2).
-/// SLOW_DEN = 2 is exactly half rate.
 pub const SLOW_DEN: u64 = 2;
 
 /// Bounded thaw/clear step (SNOW family) or clean step (ASHFALL/LAVARAIN):
-/// `PREP_WORK * WORK_DEN` ms of elapsed charged to the step before stage
-/// work resumes, queued once per front id and never stacked. 120 units =
-/// 30 s — a visible bounded delay, a fraction of the 90 s repair.
 pub const PREP_WORK: u64 = 120;
 
 /// One unfinished panel a HURRICANE front can strip for reinstallation:
-/// at most `PANEL_WORK` work units of *in-progress* stage work (the
-/// progress inside the current unfinished piece), so completed pieces —
-/// the "completed floors" — are never un-completed. 360 units = half a
-/// piece = 90 s of base work to reinstall.
 pub const PANEL_WORK: u64 = 360;
 
-// ---------------------------------------------------------------------------
 // worm#274 sparse-material acceleration — an explicit early-cadence band
-// ---------------------------------------------------------------------------
-//
-// Owner feedback (worm#274): a fresh site shows no movement for minutes, so
-// the build story never reads as *happening*. The short-term fix is a
-// sparse-material band: while a site has installed fewer than
-// [`EARLY_BAND_PIECES`] durable pieces, work is delivered at
-// [`EARLY_RATE_NUM`] units per `WORK_DEN * den` ms (the front's `den` still
-// threads), so the first visible pieces land inside a ~30–60 s observation
-// window instead of every 3 min. With `piece_work = 720` and `WORK_DEN = 250`,
-// one piece takes `720 * 250 / 4 = 45 000 ms` (45 s) inside the band.
-//
-// The band is deliberately narrow and bounded:
-// - It is keyed on the *durable-piece count* (`pieces`), which is monotonic,
-//   so it only ever applies to a genuinely sparse (fresh) site — a renewal
-//   keeps the completed pieces and never re-enters the band.
-// - It never overlaps the front-slowed CYBER stages: RAIN over GLAZING and
-//   WETFOG over BRIDGE_LIFT both start at piece 4+, past the band, so the
-//   early build is never buried by the rain baseline (the worm#177 weather
-//   story still applies once the site is no longer sparse).
-// - Delivery stays integer and associative: the band caps each delivery at
-//   the exact ms that lands the `EARLY_BAND_PIECES`-th piece, so the split
-//   point is a pure function of state and chunk-invariance is preserved (see
-//   [`advance`] and `one_large_vs_many_small_advances_agree`).
-// - No persisted shape change: the band is derived from `pieces`, so
-//   `LANDMARK_VERSION` stays 2 and old blobs replay unchanged.
 
 /// While `pieces < EARLY_BAND_PIECES` the site is *sparse* and work is
-/// delivered at [`EARLY_RATE_NUM`]× the stage rate (worm#274). 3 durable
-/// pieces of early momentum before the cadence settles to the profile's
-/// base rate.
 pub const EARLY_BAND_PIECES: u64 = 3;
 
 /// Work units delivered per `WORK_DEN * den` ms while the site is sparse
-/// (worm#274). 4 = the first pieces land every 45 s (a ~30–60 s window)
-/// instead of every 3 min. The front's `den` multiplier still threads
-/// (num = stage_num × EARLY_RATE_NUM, den unchanged), and `den >= 1` keeps
-/// `WORK_DEN * den >= EARLY_RATE_NUM` for every profile rate pair, so a
-/// band-capped delivery lands the boundary piece exactly.
 pub const EARLY_RATE_NUM: u64 = 4;
 
 // ---------------------------------------------------------------------------
@@ -324,10 +41,6 @@ pub const EARLY_RATE_NUM: u64 = 4;
 // ---------------------------------------------------------------------------
 
 /// Weather kinds mirrored from the world sim's `FRONT_WEATHER` pool so the
-/// wiring can hand fronts over without translation. Wire form is the
-/// SCREAMING case used by `world_sim`/`world_journal`. (worm#174: the pool
-/// has nine entries — SNOWSTORM joined at wiring time as an additive,
-/// serde-stable variant; no pre-#174 blob can contain it.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum FrontWeather {
@@ -344,17 +57,11 @@ pub enum FrontWeather {
 
 impl FrontWeather {
     /// Peak weather chips structures in `world_sim` (`is_peak_weather`:
-    /// STORM/HURRICANE/SNOWSTORM); peak fronts open the one bounded repair
-    /// that ends in a durable scar (v1 behaviour, worm#177 keeps it and
-    /// adds the affected-bay/brace publication).
     pub fn is_peak(self) -> bool {
         matches!(self, FrontWeather::Storm | FrontWeather::Hurricane | FrontWeather::Snowstorm)
     }
 
     /// worm#177 work item 2 — the bounded prep step a front queues (once per
-    /// front id, never stacked): the SNOW family adds a thaw/clear step,
-    /// ASHFALL/LAVARAIN add a clean step after shielding exposed work.
-    /// Everything else queues no prep.
     pub fn prep_kind(self) -> Option<PrepKind> {
         match self {
             FrontWeather::Snow | FrontWeather::Snowstorm => Some(PrepKind::Thaw),
@@ -364,20 +71,11 @@ impl FrontWeather {
     }
 
     /// worm#177 work item 2 — ASHFALL/LAVARAIN shield exposed work: while
-    /// one of these fronts is observed over a window, stage work (and any
-    /// queued prep) is held for that window. Bounded: the hold lasts only
-    /// while the front is observed (production fronts are 11–25 s; a single
-    /// advance is capped at `max_gap_ms`).
     pub fn is_shield(self) -> bool {
         matches!(self, FrontWeather::Ashfall | FrontWeather::Lavarain)
     }
 
     /// worm#177 work item 2 — the continuous rate modifier: the work
-    /// denominator multiplier while this front is observed over
-    /// `stage_name`. 1 = base rate. This is the CYBER table (worm#184:
-    /// reached through [`LandmarkProfile::stage_effect`], which owns each
-    /// profile's consequences): RAIN slows GLAZING, WETFOG puts BRIDGE_LIFT
-    /// lifting on a guide line (both exactly half rate).
     pub fn rate_den_over(self, stage_name: &str) -> u64 {
         match (self, stage_name) {
             (FrontWeather::Rain, "GLAZING") => SLOW_DEN,
@@ -401,11 +99,6 @@ impl FrontWeather {
 }
 
 /// The bounded prep step a front queues before stage work resumes
-/// (worm#177: routine weather overhead — never stacked, no revision bump,
-/// no scar). Serde UPPERCASE on the wire. worm#184 (J3): the kind is
-/// profile-owned — CYBER keeps THAW/CLEAN; GARDEN adds LOAD (snow loads
-/// the supports). Additive: no pre-#184 block can carry LOAD (GARDEN had
-/// no landmark before this profile), so the validator stays strict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum PrepKind {
@@ -419,20 +112,11 @@ pub enum PrepKind {
 }
 
 /// worm#184 (J3): what a front does to work over ONE stage for the
-/// activated profile. The weather's consequence is profile-owned: the
-/// same front means different things in different themes, and a front
-/// outside a theme's roster maps to the neutral `Rate { num: 1, den: 1 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageEffect {
     /// Work delivery at `num` units per `WORK_DEN * den` ms (`num >= 1`,
-    /// `den >= 1`; num > 1 encourages, den > 1 slows). The integer carry
-    /// threads both factors, so delivery stays associative (see
-    /// [`advance`]).
     Rate { num: u64, den: u64 },
     /// The stage's work is held for the observed window: the window is
-    /// consumed with no stage work and no prep charge. Bounded by the
-    /// window cap and never a completion gate — work resumes when the
-    /// front clears (worm#184: WETFOG holds the GARDEN high crossing).
     Hold,
     /// Marks the stage's dedication when ready (worm#184: PETALS over the
     /// GARDEN lantern dedication): the durable `dedication_marked`
@@ -469,10 +153,6 @@ pub struct StageSpec {
 pub struct LandmarkProfile {
     pub name: &'static str,
     /// Early → mid → done stages of one cycle. The bounded occupied hold
-    /// (`hold_ms`, `Phase::Holding`) is the cycle's final *named* stage —
-    /// worm#177 publishes it as `OCCUPIED_HOLD` (index `stages.len()`)
-    /// rather than a work stage, because the hold is time-bounded, not
-    /// work-bounded.
     pub stages: &'static [StageSpec],
     /// Work units per durable piece (one piece = one visible installation).
     pub piece_work: u64,
@@ -534,13 +214,6 @@ impl LandmarkProfile {
     }
 
     // -- worm#184 (J3): profile-owned front policy --------------------------
-    //
-    // Every weather consequence is decided by the activated profile, never
-    // by the weather alone. CYBER delegates 1:1 to the worm#177 table (its
-    // snapshots are therefore unchanged); GARDEN gets the worm#184 table
-    // (HURRICANE/ASHFALL/LAVARAIN — outside the garden roster — map to
-    // NEUTRAL). A profile without a dedicated policy fails safe to NEUTRAL
-    // rather than inheriting another theme's consequences.
 
     /// Whether this profile treats a front as peak (the bounded repair
     /// trigger). CYBER: STORM/HURRICANE/SNOWSTORM (worm#177). GARDEN:
@@ -550,9 +223,6 @@ impl LandmarkProfile {
             "GARDEN" => matches!(w, FrontWeather::Storm | FrontWeather::Snowstorm),
             "CYBER" => w.is_peak(),
             // worm#187 (K2): STORM is the only VOLCANO peak — the storm
-            // closes the harbor and the bounded repair reopens it.
-            // HURRICANE/SNOWSTORM are outside the volcano roster
-            // (neutral, honouring the client `weatherSupport` exclusion).
             "VOLCANO" => w == FrontWeather::Storm,
             _ => false,
         }
@@ -577,9 +247,6 @@ impl LandmarkProfile {
     }
 
     /// The bounded prep step a front queues for this profile (once per
-    /// front id, never stacked). CYBER: SNOW family → Thaw, ASHFALL/
-    /// LAVARAIN → Clean (worm#177). GARDEN: SNOW family → Load (snow loads
-    /// the supports); everything else none.
     pub fn prep_for(&self, w: FrontWeather) -> Option<PrepKind> {
         match self.name {
             "GARDEN" => match w {
@@ -599,11 +266,6 @@ impl LandmarkProfile {
     }
 
     /// What a front does to work over `stage_name` for this profile.
-    /// CYBER: the worm#177 rate table (RAIN slows GLAZING, WETFOG puts
-    /// BRIDGE_LIFT on a guide line — both exactly half rate). GARDEN: the
-    /// worm#184 table (RAIN encourages BOUGH 2× and slows the joinery
-    /// stages; WETFOG holds CROSSING; PETALS marks a ready DEDICATION).
-    /// Unknown stage names and unsupported fronts are neutral.
     pub fn stage_effect(&self, w: FrontWeather, stage_name: &str) -> StageEffect {
         match self.name {
             "GARDEN" => match (w, stage_name) {
@@ -621,14 +283,6 @@ impl LandmarkProfile {
                 den: w.rate_den_over(stage_name),
             },
             // worm#187 (K2): RAIN quenches the exposed autumn tongue into
-            // crust (bounded Hold — the window is consumed with the work
-            // preserved; it resumes when the front clears); LAVARAIN
-            // sustains the active channel at 2× rate (no shield, no
-            // clean). Both scope to AUTUMN_OVERFLOW — the season the
-            // tongue is exposed and flowing, and always past the worm#274
-            // early band (pieces ≥ 4 there), so the calm-vs-front traces
-            // stay exact. Everything else (including the roster-excluded
-            // SNOW/SNOWSTORM/HURRICANE/PETALS/WETFOG) is neutral.
             "VOLCANO" => match (w, stage_name) {
                 (FrontWeather::Rain, "AUTUMN_OVERFLOW") => StageEffect::Hold,
                 (FrontWeather::Lavarain, "AUTUMN_OVERFLOW") => StageEffect::Rate { num: 2, den: 1 },
@@ -639,10 +293,6 @@ impl LandmarkProfile {
     }
 
     /// worm#187 (K2): the named bay a peak front's bounded repair works
-    /// in. Default (CYBER/GARDEN — `None`): the stage's home bay, so
-    /// their snapshots are unchanged by construction. VOLCANO: the STORM
-    /// closes the harbor, so the repair names HARBOR and the durable
-    /// scar records the closure ("delays harbor reopening").
     pub fn peak_repair_bay(&self, w: FrontWeather) -> Option<&'static str> {
         match self.name {
             "VOLCANO" if w == FrontWeather::Storm => Some("HARBOR"),
@@ -651,26 +301,12 @@ impl LandmarkProfile {
     }
 
     /// worm#187 (K2): whether the site retains ONE previous cooled shelf
-    /// on each cycle wrap (the ending cycle's channel cools into a
-    /// durable basalt shelf — [`LandmarkState::last_shelf`]). VOLCANO
-    /// only: the island's land story is bounded — one cooled shelf
-    /// retained, no hard reset, no infinite land growth.
     pub fn retains_shelf(&self) -> bool {
         self.name == "VOLCANO"
     }
 }
 
 /// CYBER v1 stage pacing (worm#172 targets, re-cut by worm#177 to the
-/// stable construction stages — same measured cadence):
-///
-/// - piece = 720 units = 3 min (2–4 min band),
-/// - FOUNDATION 2 / CORES 2 / BRIDGE_LIFT 1 / GLAZING 2 / CROWN_TEST 1
-///   pieces → cycle = 8 pieces = 24 min (major change within the
-///   half-hour target),
-/// - hold = 15 min (long occupied hold — the sixth named stage),
-/// - repair = 360 units = 90 s (bounded),
-/// - crew beat = 15 s (10–20 s band, visual only),
-/// - max gap = 24 min + 15 min = 39 min (one cycle incl. hold).
 pub const fn cyber_profile() -> LandmarkProfile {
     LandmarkProfile {
         name: "CYBER",
@@ -701,9 +337,6 @@ pub const fn cyber_profile() -> LandmarkProfile {
         repair_work: 360,
         crew_activity_ms: 15_000,
         // Fixed skyline envelope (worm#177): the worksite's named bays,
-        // mirroring the I1 east-worksite components (two offset cores, the
-        // hoisted span across the gap, the crown, the glazed faces, the
-        // staging deck). Never renamed or extended across cycles.
         bays: &[
             "WORK_DECK",
             "CORE_WEST",
@@ -725,17 +358,6 @@ pub const fn cyber_profile() -> LandmarkProfile {
 }
 
 /// GARDEN v1 stage pacing (worm#184, epic J leaf 3). The old cedar stays
-/// permanent; each cycle grows a *side bough* and lets the builders work
-/// into it. Same measured envelope as CYBER v1 (piece 3 min, cycle 24 min,
-/// hold 15 min, repair 90 s, crew beat 15 s, max gap 39 min), re-cut to the
-/// garden's biological-readiness → installed-craft → festival order:
-///
-/// - BOUGH 2 / CRADLE 1 / STAIR 1 / CROSSING 1 / ROOF 2 / DEDICATION 1
-///   pieces → cycle = 8 pieces = 24 min,
-/// - a structure can never precede its branch (BOUGH is stage 0 and the
-///   stage order is the contract; renewal restarts at BOUGH),
-/// - renewal renews ONE named module (SIDE_WALK, then FESTIVAL_LANTERN_
-///   ROUTE, cycling) — never the whole tree; the completed canopy persists.
 pub const fn garden_profile() -> LandmarkProfile {
     LandmarkProfile {
         name: "GARDEN",
@@ -770,11 +392,6 @@ pub const fn garden_profile() -> LandmarkProfile {
         repair_work: 360,
         crew_activity_ms: 15_000,
         // The site's stable named sockets (worm#184): one per stage — the
-        // garden's fixed composition. The old cedar itself is permanent
-        // scenery, never a work socket. CRADLE_FORK (lashed into a living
-        // fork under the canopy) and LANTERN_SHRINE (tucked into the fork)
-        // are sheltered; the rest are open to weather. Never renamed or
-        // extended across cycles.
         bays: &[
             "SIDE_BOUGH",
             "CRADLE_FORK",
@@ -784,9 +401,6 @@ pub const fn garden_profile() -> LandmarkProfile {
             "LANTERN_SHRINE",
         ],
         // One home socket per stage (parallel to `stages`): the bough
-        // extends first, the cradle lashes into the fork, the stair climbs
-        // to it, the crossing spans the gully, the roof covers the shrine,
-        // the lanterns are dedicated.
         stage_bays: &[
             "SIDE_BOUGH",
             "CRADLE_FORK",
@@ -805,22 +419,6 @@ pub const fn garden_profile() -> LandmarkProfile {
 }
 
 /// VOLCANO v1 stage pacing (worm#187, epic K leaf 2). The island lives
-/// in four seasons — one per stage, on the same measured envelope as
-/// CYBER/GARDEN (piece 3 min, season 6 min, cycle 24 min = 8 pieces,
-/// hold 15 min, repair 90 s, crew beat 15 s, max gap 39 min):
-///
-/// - SPRING_RUNOFF washes the shore paths, SUMMER_PRESSURE builds under
-///   the summit vent, AUTUMN_OVERFLOW sends the cycle's tongue down the
-///   overflow flank, WINTER_CRUST crusts it and recovers — 2 pieces per
-///   season, so every season boundary is a major change on a predictable
-///   6-minute work cadence (within the 30-minute target), and the season
-///   clock progresses on elapsed alone — a quiet cycle with no front is
-///   the norm and nothing ever requires a front to finish.
-/// - The channels are the small deterministic renewal set (TONGUE_EAST,
-///   TONGUE_SOUTH, TONGUE_WEST — wire `renewed_module`, deterministic by
-///   cycle); on wrap the ending cycle's channel cools into ONE durable
-///   basalt shelf (`last_shelf`) — bounded, no hard reset, no infinite
-///   land growth.
 pub const fn volcano_profile() -> LandmarkProfile {
     LandmarkProfile {
         name: "VOLCANO",
@@ -847,19 +445,8 @@ pub const fn volcano_profile() -> LandmarkProfile {
         repair_work: 360,
         crew_activity_ms: 15_000,
         // The island's fixed sockets (worm#187): the summit vent (the
-        // source), the shore paths (runoff/ash), the overflow flank (the
-        // fixed rill the cycle's tongue overflows down — the tongue
-        // itself rotates through `renewal_modules`) and the harbor (the
-        // socket the storm closes). Never renamed or extended across
-        // cycles. The whole island is open to weather — there is no
-        // sheltered staging bay (unlike CYBER's WORK_DECK / GARDEN's
-        // fork + shrine).
         bays: &["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"],
         // One home socket per stage (parallel to `stages`): runoff washes
-        // the shore paths, pressure builds at the vent, the tongue
-        // overflows down the flank, and the crust forms where it
-        // overflowed. The harbor has no work stage — the storm acts on
-        // it ([`LandmarkProfile::peak_repair_bay`]).
         stage_bays: &[
             "SHORE_PATH",
             "SUMMIT_VENT",
@@ -869,24 +456,11 @@ pub const fn volcano_profile() -> LandmarkProfile {
         // Everything is open to weather on the island.
         exposed_bays: &["SUMMIT_VENT", "SHORE_PATH", "OVERFLOW_FLANK", "HARBOR"],
         // The small deterministic channel set — the cycle's active tongue
-        // (wire `renewed_module`, deterministic by cycle: 1–2 EAST, 3
-        // SOUTH, 4 WEST, cycling). On wrap the ending cycle's channel
-        // cools into the one durable shelf.
         renewal_modules: &["TONGUE_EAST", "TONGUE_SOUTH", "TONGUE_WEST"],
     }
 }
 
 /// Theme-policy seam (worm#174, epic H rollout): which themes have an
-/// activated landmark profile. CYBER is the first leaf, GARDEN the
-/// second (worm#184, epic J leaf 3 — slow branch growth separated from
-/// the builders' work) and VOLCANO the third (worm#187, epic K leaf 2 —
-/// four seasons independent of short weather fronts); the other profiles
-/// (… — e.g. MATRIX/ARCTIC/DUSK) slot in here as their leaves land —
-/// everything else returns `None`, which the world wiring renders as an
-/// absent (`null`) `living.landmark`. The profile name must stay in sync
-/// with the theme name: `World::from_checkpoint` validates a loaded
-/// block against this seam and drops a mismatch (non-destructive
-/// regenesis next tick).
 pub fn landmark_profile_for(theme: &str) -> Option<LandmarkProfile> {
     match theme {
         "CYBER" => Some(cyber_profile()),
@@ -901,13 +475,6 @@ pub fn landmark_profile_for(theme: &str) -> Option<LandmarkProfile> {
 }
 
 /// Front translation seam (worm#174): the world sim's wire weather string
-/// → [`FrontWeather`], with the front instance's stable id. The world's
-/// front pool (`FRONT_WEATHER`) is exactly mirrored here (9/9), so no
-/// production front is dropped; an unmappable string yields `None` (no
-/// signal — fail-safe; the closed pool means this never fires in
-/// production). `id` is the front instance identity (the world hands over
-/// the front's director-clock `starts_at`, unique because only one front
-/// runs at a time) — repeated ids never reapply damage (FRONT_ID_RING).
 pub fn front_signal_of(weather: &str, id: u64) -> Option<FrontSignal> {
     let w = match weather {
         "RAIN" => FrontWeather::Rain,
@@ -943,11 +510,6 @@ pub fn site_id(theme: &str, seed: i32) -> String {
 }
 
 /// worm#177 work item 1 — the module renewed in place when a cycle renews:
-/// one wing or roof module per cycle, deterministic from the cycle number
-/// (`cycle 1` is the initial build; the first renewal is cycle 2). The
-/// fixed skyline envelope persists (completed core + scar carried), so a
-/// renewal renews one module rather than re-grounding the site. Falls back
-/// to the first module for a defensive read on an empty list.
 pub fn renewed_module(profile: &LandmarkProfile, cycle: u64) -> &'static str {
     if profile.renewal_modules.is_empty() {
         return "";
@@ -960,21 +522,11 @@ pub fn renewed_module(profile: &LandmarkProfile, cycle: u64) -> &'static str {
 }
 
 /// worm#177 — the deterministic repair seam id for a completed repair.
-/// `seam:<cycle>:<revision>` is checkpoint-stable like the scar id, so a
-/// cleared storm leaves *a specific brace at a specific seam* — never a
-/// random new floor.
 pub fn repair_seam_id(cycle: u64, revision: u64) -> String {
     format!("seam:{}:{}", cycle, revision)
 }
 
 /// worm#177: HURRICANE strips one unfinished panel for reinstallation.
-/// Regresses at most `PANEL_WORK` units of *in-progress* stage work — the
-/// progress inside the current unfinished piece — so completed pieces (the
-/// "completed floors") are never un-completed and the monotonic `pieces`
-/// counter stays consistent (the strip never crosses a piece boundary
-/// downward). The stripped units are reinstalled as work resumes (bounded
-/// redelivery, not lost progress). A no-op when the current piece has no
-/// progress yet (nothing unfinished to strip).
 fn strip_unfinished_panel(s: &mut LandmarkState, profile: &LandmarkProfile) {
     let piece = profile.piece_work;
     if piece == 0 {
@@ -1003,10 +555,6 @@ pub enum Phase {
 }
 
 /// The one durable repair scar carried into later cycles (latest wins;
-/// `revision` makes the id unique and stable). worm#177: the scar is the
-/// durable **brace** a cleared front leaves — it names the affected bay and
-/// the repair seam, so a later visit (I4) recognises the same brace after
-/// reload instead of seeing a random new floor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scar {
     /// `scar:<cycle>:<revision>` — deterministic, checkpoint-stable.
@@ -1026,13 +574,6 @@ pub struct Scar {
 }
 
 /// worm#187 (K2) VOLCANO: the one durable **cooled shelf** retained on
-/// cycle wrap — the ending cycle's channel (tongue), now basalt. Latest
-/// wins and exactly one is retained: the island's land story is bounded
-/// (no infinite land growth), the shelf is never hard-reset (the
-/// completed core, scar and counters carry on), and the id is
-/// deterministic + checkpoint-stable like the scar's. Additive
-/// `serde(default)` on the state: pre-#187 blocks parse `None` and
-/// CYBER/GARDEN never set it, so [`LANDMARK_VERSION`] stays 2.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shelf {
     /// `shelf:<cycle>:<revision>` — deterministic, checkpoint-stable
@@ -1099,10 +640,6 @@ pub enum OutcomeAction {
 }
 
 /// One bounded assignment/outcome recorded against a project transition
-/// (worm#176): who changed the project (actual server resident identity —
-/// client cast names are never assumed to match) and what they did (the
-/// theme-facing action key + a site-local detail). Recorded by the world
-/// wiring at a real transition; never fabricated for elapsed catch-up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
     /// `out:<cycle>:<revision>` — deterministic, checkpoint-stable, unique
@@ -1145,10 +682,6 @@ pub struct RepairState {
 }
 
 /// worm#177: a bounded prep step (thaw/clear for the SNOW family, clean for
-/// ASHFALL/LAVARAIN) queued once per front id and charged as elapsed before
-/// stage work resumes. `ms_done <= PREP_WORK * WORK_DEN`; the step never
-/// stacks (a second prep front while one is pending does not restart it) and
-/// is routine overhead — it bumps no revision and leaves no scar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrepState {
     /// Elapsed ms charged to this step so far (`<= prep target ms`).
@@ -1158,9 +691,6 @@ pub struct PrepState {
 }
 
 /// One landmark project's full state. Serialize-stable and O(1)-sized: no
-/// unbounded collections (only the fixed front-id ring and the bounded
-/// outcomes ring), so the serialized form stays bounded across arbitrarily
-/// many cycles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LandmarkState {
     pub version: u8,
@@ -1183,36 +713,19 @@ pub struct LandmarkState {
     /// Bounded repair progress (`Some` exactly while `Repairing`).
     pub repair: Option<RepairState>,
     /// worm#177: bounded prep step in flight (`Some` while a thaw/clean
-    /// step is charging; `None` when no step is pending). Rides the same
-    /// checkpoint as the rest of the state, so a reload during a prep step
-    /// resumes it exactly (no restart, no double charge).
     #[serde(default)]
     pub prep: Option<PrepState>,
     /// The one durable scar (latest; retained across renewals).
     pub last_scar: Option<Scar>,
     /// worm#184 (J3) GARDEN: the festival marked this site's lantern
-    /// dedication — a PETALS front observed while the dedication was under
-    /// work. Durable like the scar: renewal never clears it, and the
-    /// dedication completes without any weather (the mark is a celebration,
-    /// never a gate). Additive serde-default: pre-#184 blocks parse false
-    /// and CYBER never sets it.
     #[serde(default)]
     pub dedication_marked: bool,
     /// worm#187 (K2) VOLCANO: the one previous cooled shelf retained on
-    /// cycle wrap — the ending cycle's channel (tongue), now basalt.
-    /// Latest wins, exactly one retained: bounded state, no hard reset,
-    /// no infinite land growth. Additive serde-default: pre-#187 blocks
-    /// parse `None` and CYBER/GARDEN never set it. K3 (worm#189) reads
-    /// it with the wire `renewed_module` (the current channel) to
-    /// reconstruct the island's land story from the snapshot alone.
     #[serde(default)]
     pub last_shelf: Option<Shelf>,
     /// The last major change (None only before the first event).
     pub last_change: Option<Change>,
     /// Tiny bounded recent-outcomes ring (worm#176): the latest
-    /// ≤ [`OUTCOME_RING`] assignment/outcomes recorded against project
-    /// transitions, oldest first. Additive `serde(default)` — pre-#176
-    /// blocks parse with an empty ring, so [`LANDMARK_VERSION`] stays 1.
     #[serde(default)]
     pub recent_outcomes: Vec<Outcome>,
 
@@ -1288,22 +801,6 @@ pub fn genesis(profile: &LandmarkProfile, theme: &str, seed: i32) -> LandmarkSta
 // ---------------------------------------------------------------------------
 
 /// Advance one landmark project by `elapsed_ms` of nonnegative server
-/// elapsed time, applying at most one known simulated front overlap.
-///
-/// Work delivery is chunk-invariant: each segment converts `take + carry`
-/// ms into `work = (take + carry) / WORK_DEN` units and threads the integer
-/// remainder forward. For two segments this gives
-/// `floor((t1 + c0) / D) + floor((t2 + (t1 + c0) mod D) / D) =
-/// floor(((t1 + t2) + c0) / D)` — so any chunking of the same total elapsed
-/// (below the cap) delivers identical work, and with identical front
-/// coverage the full state is identical. Phase boundaries consume elapsed
-/// exactly (no tick interval is ever charged twice) and never touch the
-/// irreversible counters.
-///
-/// Elapsed beyond `profile.max_gap_ms()` is discarded (one cycle incl. hold
-/// per advance — the "night away" bound). Elapsed 0 is a strict no-op
-/// (same-timestamp replays cannot duplicate work); backwards wall time is
-/// the caller's problem and shows up here as 0, then recovers normally.
 pub fn advance(
     state: &LandmarkState,
     profile: &LandmarkProfile,
@@ -1329,27 +826,6 @@ pub fn advance(
     s.anchor_ms = s.anchor_ms.saturating_add(gap);
 
     // worm#177 front effects — explicit simulated overlap only, idempotent
-    // per front id, applied before base work for this window.
-    //
-    // `was_working` gates every effect so the quiet occupied hold is never
-    // interrupted and an in-flight repair does not stack. The affected bay
-    // is the bay under construction when the front hit (read before any
-    // phase change), and is published on the repair/scar so a cleared front
-    // leaves a *specific brace at a specific seam*, not a random new floor.
-    //
-    // - HURRICANE strips one unfinished panel (capped; completed pieces are
-    //   never un-completed) before the peak repair diverts the window.
-    // - A prep step (SNOW thaw / ASHFALL-LAVARAIN clean; GARDEN: snow LOAD)
-    //   is queued once and never stacked; it charges as elapsed before
-    //   stage work resumes.
-    // - A shield front (ASHFALL/LAVARAIN) shields exposed work for the whole
-    //   window (per-window, id-independent); the queued clean step charges
-    //   only once the shield clears ("shield exposed work then clean").
-    //
-    // worm#184 (J3): every consequence above is profile-owned — the
-    // activated profile decides what each front does (GARDEN maps
-    // HURRICANE/ASHFALL/LAVARAIN to neutral; see
-    // [`LandmarkProfile::stage_effect`] and friends).
     let was_working = s.phase == Phase::Working;
     let shielded = front.map_or(false, |f| profile.shields_front(f.weather));
     if let Some(f) = front {
@@ -1359,9 +835,6 @@ pub fn advance(
                     strip_unfinished_panel(&mut s, profile);
                 }
                 // The prep kind is profile-owned (CYBER: THAW/CLEAN;
-                // GARDEN: LOAD — snow loads the supports). The state
-                // carries the weather; the wire derives the kind from the
-                // activated profile.
                 if s.prep.is_none() && profile.prep_for(f.weather).is_some() {
                     s.prep = Some(PrepState {
                         ms_done: 0,
@@ -1369,13 +842,6 @@ pub fn advance(
                     });
                 }
                 // Peak fronts damage active work; the quiet hold is not
-                // interrupted and an in-flight repair does not stack. The
-                // repair names the affected bay (the crane parks on it).
-                // worm#187 (K2): the repair bay is profile-owned —
-                // VOLCANO's storm repairs the harbor (the storm closes
-                // it, the repair reopens it, the scar names HARBOR);
-                // CYBER/GARDEN keep the stage's home bay (their snapshots
-                // are unchanged by construction).
                 if profile.peak_front(f.weather) {
                     s.phase = Phase::Repairing;
                     let bay = profile
@@ -1403,21 +869,10 @@ pub fn advance(
         match s.phase {
             Phase::Working => {
                 // worm#177: a shield front (profile-gated — CYBER
-                // ASHFALL/LAVARAIN; GARDEN maps both to neutral) shields
-                // exposed work — the whole window is consumed with no stage
-                // work and no prep charge (bounded by the window cap).
-                // Exposed work resumes, and any queued prep charges, once
-                // it clears.
                 if shielded {
                     break;
                 }
                 // worm#184 (J3): the stage-keyed effect is profile-owned.
-                // HOLD (GARDEN: WETFOG over the high crossing) consumes the
-                // window with no work and no prep charge — bounded, never
-                // a completion gate. MARK (GARDEN: PETALS over a ready
-                // dedication) sets the durable celebration mark; work
-                // proceeds at the base rate alongside it (a celebration,
-                // never a gate).
                 let stage_name = profile.stages[s.stage].name;
                 let effect = front
                     .map(|f| profile.stage_effect(f.weather, stage_name))
@@ -1449,31 +904,12 @@ pub fn advance(
                     }
                 }
                 // Stage work at the profile's rate for the current stage:
-                // `num` units per `WORK_DEN * den` ms with the integer carry
-                // threading both factors (worm#177: RAIN slows GLAZING,
-                // WETFOG puts BRIDGE_LIFT on a guide line; worm#184: RAIN
-                // encourages the GARDEN bough 2× and slows its joinery).
-                // num = 1 reproduces the worm#177 formula exactly (CYBER
-                // snapshots unchanged). The remainder stays bounded
-                // (< WORK_DEN * SLOW_DEN) across rate changes.
                 let StageEffect::Rate { num, den } = rate else {
                     unreachable!("Hold broke above; MarkDedication normalized above")
                 };
                 let num_stage = num.max(1);
                 let d = WORK_DEN.saturating_mul(den.max(1));
                 // worm#274: sparse-material acceleration — while the site is
-                // sparse (fewer than EARLY_BAND_PIECES durable pieces) deliver
-                // work at EARLY_RATE_NUM units per WORK_DEN ms so the first
-                // visible pieces land inside a ~30-60 s observation window.
-                // The band accelerates the UNMODIFIED baseline rate only: it
-                // applies when the stage effect is the plain Rate{1,1} — i.e.
-                // no front, or a front that maps to neutral for this stage
-                // (so "neutral == calm" stays exactly true). It NEVER scales a
-                // rate-modifying front: that front owns the rate, and scaling a
-                // slowdown's num would corrupt it (RAIN over joinery is
-                // num:1 den:2 — at the band's 4× that would be a 2× *speedup*,
-                // inverting the weather effect). A promoting front (num>1) is
-                // already faster than base and needs no band.
                 let early = s.pieces < EARLY_BAND_PIECES && num == 1 && den == 1;
                 let num = if early {
                     num_stage.saturating_mul(EARLY_RATE_NUM)
@@ -1488,13 +924,6 @@ pub fn advance(
                 let mut take = need_ms.min(ms);
                 if early {
                     // Cap the delivery so the band ends exactly at the
-                    // EARLY_BAND_PIECES-th piece: deliver the units up to that
-                    // boundary, then resume at base rate. `u_band` is a pure
-                    // function of state (completed stage targets are multiples
-                    // of piece_work, so total mod piece_work == stage_work mod
-                    // piece_work), which keeps delivery associative across
-                    // chunk sizes — the split point never depends on how the
-                    // window was sliced.
                     let u_band = (EARLY_BAND_PIECES - s.pieces) * profile.piece_work
                         - (s.stage_work % profile.piece_work);
                     let need_band =
@@ -1542,11 +971,6 @@ pub fn advance(
                         (r.weather, r.bay.clone())
                     };
                     // Repair complete: the durable scar — the brace a cleared
-                    // front leaves — plus a major change. The scar names the
-                    // affected bay and the deterministic repair seam, so a
-                    // later visit recognises the same brace after reload.
-                    // In-flight stage work is untouched (separation of
-                    // transient repair from irreversible completed work).
                     s.bump(ChangeKind::Repair);
                     s.last_scar = Some(Scar {
                         id: format!("scar:{}:{}", s.cycle, s.revision),
@@ -1562,19 +986,12 @@ pub fn advance(
             }
             Phase::Holding => {
                 // worm#177: the occupied hold is calm — weather does not
-                // interrupt it (the was_working gate above), so a hold always
-                // runs to completion ("calm weather clears holds"). Renewal
-                // preserves the completed core (pieces, revision, scar).
                 let need = profile.hold_ms - s.hold_elapsed_ms;
                 let take = need.min(ms);
                 s.hold_elapsed_ms += take;
                 ms -= take;
                 if s.hold_elapsed_ms >= profile.hold_ms {
                     // worm#187 (K2): on wrap the ending cycle's channel
-                    // cools into ONE durable basalt shelf (VOLCANO; the
-                    // island retains exactly one previous cooled shelf —
-                    // bounded, no hard reset, no infinite land growth).
-                    // CYBER/GARDEN never set it (retains_shelf is false).
                     let cooled_cycle = s.cycle;
                     s.cycle += 1;
                     s.stage = 0;
@@ -1598,16 +1015,6 @@ pub fn advance(
 }
 
 /// worm#274 force seam: the elapsed ms from the current state until the next
-/// *durable change* (a revision bump) — the exact landing point [`advance`]
-/// would reach, computed without delivering work. It mirrors the reducer's
-/// delivery arithmetic (base rate, no front), so advancing by exactly this
-/// amount lands the next change and stops there — never overshooting into the
-/// following stage. Returns the ms until: a stage completion (Working), the
-/// repair completion + scar (Repairing), or the renewal (Holding).
-///
-/// Assumes no active front (the force seam requires this): Hold/Shield effects
-/// consume the window with no work, so a landing under a front is not a fixed
-/// ms. Pure — no clock, no RNG; the caller owns the advance.
 pub fn ms_to_next_change(state: &LandmarkState, profile: &LandmarkProfile) -> u64 {
     debug_assert_eq!(
         state.profile, profile.name,
@@ -1642,9 +1049,6 @@ pub fn ms_to_next_change(state: &LandmarkState, profile: &LandmarkProfile) -> u6
                 need_ms
             } else {
                 // Band boundary first: deliver u_band at the early rate (landing
-                // the EARLY_BAND_PIECES-th piece exactly), then the remainder at
-                // the base rate. Piece boundaries in between never bump the
-                // revision, so the next durable change is the stage completion.
                 let carry_after =
                     (ms_band.saturating_mul(num).saturating_add(state.work_remainder)) % d;
                 let rem_after = remaining - u_band;
@@ -1684,12 +1088,6 @@ impl LandmarkState {
 }
 
 /// Record one bounded assignment/outcome against the project (worm#176):
-/// append to the recent-outcomes ring, evicting the oldest beyond
-/// [`OUTCOME_RING`]. Pure — no RNG, no clock, no wall time; the caller owns
-/// the outcome's identity (the transition's stable `change_id` makes ids
-/// deterministic and checkpoint-stable). The ring never touches work,
-/// phases or the irreversible counters: outcomes are a record of who did
-/// what, never a gate on progress.
 pub fn record_outcome(state: &LandmarkState, outcome: Outcome) -> LandmarkState {
     let mut s = state.clone();
     s.recent_outcomes.push(outcome);
@@ -1799,9 +1197,6 @@ mod tests {
     #[test]
     fn early_mid_done_vectors() {
         // worm#274: the sparse-material early-cadence band (pieces < 3 at 4×
-        // rate) lands the first three pieces every 45 s; the cadence then
-        // settles to the profile's base rate (one piece per 3 min). Vectors
-        // are cumulative elapsed (ms).
         let mut s = genesis();
         // 45 s — the FIRST visible piece lands inside the ~30–60 s window
         // (worm#274 acceptance): one FOUNDATION piece at the band rate.
@@ -1868,10 +1263,6 @@ mod tests {
         );
 
         // Sub-cap round number spanning stage boundaries into the quiet hold.
-        // worm#274: the banded first cycle completes at 1_035_000 ms and the
-        // renewal lands at 1_935_000 ms, so 1_900_000 sits inside the hold
-        // (and stays < the 2_340_000 cap) — the same "just short of renewal"
-        // window the base cadence occupied at 2_300_000.
         let total = 1_900_000u64;
         let big = adv(&genesis(), total);
         let mut small = genesis();
@@ -1907,10 +1298,6 @@ mod tests {
             "front coverage must not break chunk invariance"
         );
         // The front triggered exactly one bounded repair (rev 1), then the
-        // storm's plain-rate mapping let worm#274's sparse band accelerate the
-        // early stages — Foundation, Cores and Bridge-lift completed (rev 2-4)
-        // — with no duplicate damage. The band is baseline-rate-gated; a Storm
-        // maps to the plain Rate{1,1} for these stages, so it applies here.
         assert_eq!(big.revision, 4);
         assert_eq!(big.last_scar.as_ref().unwrap().id, "scar:1:1");
     }
@@ -1967,9 +1354,6 @@ mod tests {
             "excess beyond the cap is discarded"
         );
         // worm#274: the cap is sized for the *base* cycle (2_340_000 ms), but
-        // the banded first cycle renews at 1_935_000 ms, so one capped advance
-        // from genesis = one banded cycle + hold + a 405_000 ms overshoot into
-        // cycle 2 (FOUNDATION done, 180 into CORES). Still bounded, no stranding.
         assert_eq!(
             (one.phase, one.cycle, one.stage, one.pieces, one.revision),
             (Phase::Working, 2, 1, 10, 7)
@@ -2070,10 +1454,6 @@ mod tests {
     #[test]
     fn long_storm_is_bounded_and_does_strand_nothing() {
         // One advance with an absurd elapsed + a long-lived storm front.
-        // worm#274: the storm maps to the plain rate for these stages, so the
-        // sparse band accelerates cycle 1 (17.25 min instead of 24). With the
-        // 90 s repair first, the capped 39-min window now also fits the hold
-        // and the renewal — bounded, and never strands.
         let s = advf(&genesis(), u64::MAX / 2, peak(9));
         assert_eq!(s.revision, 7); // repair + 5 stages + renewal
         assert_eq!(s.pieces, 9);
@@ -2174,9 +1554,6 @@ mod tests {
             s = adv(&s, cap);
         }
         // worm#274: the banded first cycle renews at 1_935_000 ms, so the
-        // 2_340_000 cap now carries 405_000 ms past it — the final state sits
-        // 405_000 ms into cycle 51 (FOUNDATION done: +2 pieces, +1 revision).
-        // The bound itself (O(1) state, no growth with cycle count) is unchanged.
         assert_eq!((s.cycle, s.pieces, s.revision), (51, 402, 301));
         let blob = json(&s);
         assert!(
@@ -2343,12 +1720,6 @@ mod tests {
     }
 
     /// Advance a calm genesis to the start of `stage` (stage_work 0). Used to
-    /// place a front over a specific construction stage. worm#274: the early
-    /// cadence band changes the *timing* of the early stages, so the helper
-    /// walks stage by stage with [`ms_to_next_change`] (band-aware, lands
-    /// exactly on each stage boundary) instead of one base-rate jump — the
-    /// landing state (stage, stage_work 0, cumulative pieces, revision) is
-    /// unchanged; only the elapsed time to get there differs.
     fn to_stage(stage: usize) -> LandmarkState {
         let p = profile();
         let mut s = genesis();
@@ -2451,10 +1822,6 @@ mod tests {
     #[test]
     fn hurricane_strips_one_unfinished_panel_capped() {
         // HURRICANE strips at most PANEL_WORK of *in-progress* work; completed
-        // pieces are never un-completed and the monotonic counter is intact.
-        // worm#274: the setups advance at the sparse-band rate (4× base), so
-        // the ms that deliver N units are `N * WORK_DEN / EARLY_RATE_NUM`.
-        // Case 1: in-progress work below the cap → all of it stripped.
         let s = adv(&genesis(), 1000 * WORK_DEN / EARLY_RATE_NUM); // 1000 units: 1 piece + 280 in progress
         assert_eq!((s.stage_work, s.pieces), (1000, 1));
         let s2 = advf(&s, 1_000, fr(1, FrontWeather::Hurricane));
@@ -2673,10 +2040,6 @@ mod tests {
                 _ => unreachable!(),
             }
             // After the front clears, work resumes — no permanent stall, and
-            // stage work never regresses below the during-front value.
-            // worm#274: the resumed (calm) window is band-accelerated and can
-            // carry an early stage past a piece boundary (stage_work resets but
-            // pieces advance), so progress is pieces-advanced OR work-advanced.
             let after = adv(&s, win);
             assert!(
                 after.pieces > s.pieces || after.stage_work >= s.stage_work,
@@ -2724,9 +2087,6 @@ mod tests {
     }
 
     /// Advance a calm GARDEN genesis to the start of `stage` (stage_work 0).
-    /// worm#274: band-aware stage-by-stage walk via [`ms_to_next_change`]
-    /// (same rationale as the CYBER `to_stage` helper — the landing state is
-    /// unchanged, only the elapsed time to get there differs).
     fn to_gstage(stage: usize) -> LandmarkState {
         let p = gprofile();
         let mut s = ggenesis();
@@ -2796,10 +2156,6 @@ mod tests {
     #[test]
     fn garden_early_mid_done_vectors() {
         // worm#274: the sparse-material early-cadence band (pieces < 3 at 4×
-        // rate) lands the first three pieces every 45 s; the cadence then
-        // settles to the base rate. Measured timeline (calm), cumulative ms:
-        // BOUGH (2 pieces, band) → CRADLE (1 piece, band boundary) → STAIR →
-        // CROSSING → ROOF (2) → DEDICATION = 8 pieces, cycle 17.25 min.
         let mut s = ggenesis();
         // 45 s — the FIRST visible piece (the bough's first installation)
         // lands inside the ~30–60 s window (worm#274 acceptance).
@@ -2872,11 +2228,6 @@ mod tests {
         assert_eq!(at_stage_start(4), 5, "crossing (support) before the roof");
         assert_eq!(at_stage_start(5), 7, "roof before the dedication");
         // Renewal restarts at BOUGH (the branch leads again) and never
-        // rolls the trunk back: pieces are monotonic across renewals.
-        // worm#274: cycle 1 runs in the sparse band and is 405_000 ms shorter
-        // than the base cycle (banded BOUGH+CRADLE), so a max_gap advance from
-        // genesis would overshoot into cycle 2. Consume the banded cycle
-        // explicitly; base-rate cycles then align one max_gap == one cycle.
         let mut s = ggenesis();
         let mut prev_pieces = 0;
         for advance in [p.max_gap_ms() - 405_000, p.max_gap_ms(), p.max_gap_ms()] {
@@ -2891,13 +2242,6 @@ mod tests {
     #[test]
     fn garden_rain_encourages_growth_and_slows_joinery() {
         // RAIN over BOUGH: growth encouraged at 2× the base rate.
-        // worm#274: the sparse band accelerates the *calm* baseline (a plain
-        // Rate{1,1} stage effect), but a promoting front owns its own rate —
-        // the band never scales it. So during the sparse phase a calm BOUGH
-        // window (4× banded = 960) outpaces a RAIN window (2× base = 480);
-        // RAIN's promotion is measured against the 240-unit base rate, not
-        // the banded calm. Past the band (pieces >= 3) the calm baseline is
-        // un-banded and RAIN's 2× is strictly faster again.
         let calm_bough = advg(&ggenesis(), 60_000);
         let rain_bough = advgf(&ggenesis(), 60_000, fr(1, FrontWeather::Rain));
         assert_eq!(calm_bough.stage_work, 960, "calm BOUGH is band-accelerated");
@@ -2907,9 +2251,6 @@ mod tests {
             "a rate modifier is not a major change"
         );
         // RAIN over the joinery stages: slowed to half rate. Stages 2-4 sit
-        // past the sparse band (pieces >= 3), so calm and RAIN are both
-        // band-free here. CRADLE (stage 1) is in the band — its calm baseline
-        // is accelerated — so its slowdown is covered by the front table.
         for stage in [2, 3, 4] {
             let name = gprofile().stages[stage].name;
             let calm = advg(&to_gstage(stage), 60_000);
@@ -3098,9 +2439,6 @@ mod tests {
     #[test]
     fn garden_unsupported_fronts_map_to_neutral() {
         // HURRICANE/ASHFALL/LAVARAIN are outside the garden roster
-        // (ui/src/data.js weatherSupport): neutral project behavior —
-        // no strip, no shield, no clean, no repair, no prep. Equal-duration
-        // traces match the calm control exactly.
         for weather in [
             FrontWeather::Hurricane,
             FrontWeather::Ashfall,
@@ -3139,16 +2477,6 @@ mod tests {
     #[test]
     fn garden_front_table_covers_every_server_front() {
         // The acceptance table: all nine server FRONT_WEATHER entries,
-        // each at the stage its effect keys on, against the calm control.
-        // Unsupported (neutral) rows must equal calm exactly; supported
-        // rows must show their bounded effect; every row resumes work once
-        // the front clears (no stage ever requires a front to finish).
-        // (weather, stage, expected stage_work after a 60 s window)
-        // worm#274: a neutral (Rate{1,1}) front over an early stage is
-        // band-accelerated exactly like the calm control, so the neutral rows
-        // at BOUGH (pieces 0) carry the banded 960 — "neutral == calm" still
-        // holds, both are banded. Rows at pieces >= 3, or rate-modifying
-        // fronts (Rain), are band-free and keep their base-rate values.
         let table: &[(FrontWeather, usize, u64)] = &[
             (FrontWeather::Rain, 0, 480),      // growth encouraged 2× (band-free)
             (FrontWeather::Rain, 1, 120),      // joinery slowed half (band-free)
@@ -3171,9 +2499,6 @@ mod tests {
                 gprofile().stages[*stage].name
             );
             // The front clears: work resumes (never gated). worm#274: the
-            // resumed (calm) window is band-accelerated and can carry an early
-            // stage past a piece boundary — which resets stage_work but
-            // advances pieces — so progress is pieces-advanced OR work-advanced.
             let resumed = advg(&s, 60_000);
             assert!(
                 resumed.pieces > s.pieces || resumed.stage_work >= s.stage_work,
@@ -3198,12 +2523,6 @@ mod tests {
     #[test]
     fn garden_wet_dry_equal_duration_traces() {
         // Equal-duration wet/dry traces: the wet trace merely redistributes
-        // progress (growth faster, joinery slower) and lands exactly at the
-        // cycle-1 hold start; no stage requires a front. worm#274: the sparse
-        // band accelerates the *calm* baseline, so the DRY trace is no longer
-        // duration-equal to WET — it completes cycle 1 early and renews.
-        // DRY: a calm full cycle. Band-accelerated cycle 1 (~17 min of work)
-        // + hold renews, so by 36 min the calm trace is already into cycle 2.
         let dry = advg(&advg(&ggenesis(), 1_440_000), 720_000);
         assert_eq!(
             (dry.phase, dry.cycle, dry.pieces, dry.revision),
@@ -3259,9 +2578,6 @@ mod tests {
         let mut s = advgf(&ggenesis(), 90_000, fr(1, FrontWeather::Storm));
         let scar_id = s.last_scar.as_ref().unwrap().id.clone();
         // Three full cycles. worm#274: cycle 1 runs in the sparse band and is
-        // 405_000 ms shorter than the base cycle, so consume it explicitly;
-        // base-rate cycles then align one max_gap == one cycle. The storm
-        // repair already bumped revision once: 1 + 3×7 = 22.
         for advance in [p.max_gap_ms() - 405_000, p.max_gap_ms(), p.max_gap_ms()] {
             s = advg(&s, advance);
         }
@@ -3395,10 +2711,6 @@ mod tests {
     }
 
     /// worm#184 acceptance: save/reload at a damaged crossing — the state
-    /// round-trips exactly (the durable scar, the additive dedication mark
-    /// and every counter survive), and post-reload work continues identically
-    /// to a world that never reloaded (no front re-application, no lost
-    /// carry).
     #[test]
     fn garden_save_reload_at_a_damaged_crossing() {
         let mut s = to_gstage(3);
@@ -3587,10 +2899,6 @@ mod tests {
     #[test]
     fn volcano_early_mid_done_vectors() {
         // The measured timeline, computed before implementation (all calm,
-        // worm#274 band included): pieces 1–3 land at 45 s each inside the
-        // sparse band; the cadence settles to base at piece 3; every season
-        // boundary is a major change on a predictable work cadence; the
-        // wrap cools cycle 1's channel into the first shelf.
         let p = vprofile();
         let mut s = vgenesis();
 
@@ -3682,10 +2990,6 @@ mod tests {
     #[test]
     fn volcano_equal_time_rain_quenches_lavarain_sustains_storm_repairs() {
         // Injected equal-time comparison at AUTUMN_OVERFLOW (the season the
-        // tongue is exposed and flowing, always past the worm#274 band):
-        // RAIN quenches it into crust (bounded Hold), LAVARAIN sustains the
-        // channel at 2×, STORM closes the harbor (bounded repair). A brief
-        // storm cannot flip the season.
         let base = to_vstage(2);
         assert_eq!(base.stage, 2);
         assert_eq!(vprofile().stages[base.stage].name, "AUTUMN_OVERFLOW");
@@ -3762,10 +3066,6 @@ mod tests {
     #[test]
     fn volcano_unsupported_fronts_are_neutral_and_emberfall_never_arrives() {
         // The client `weatherSupport` exclusion is honoured server-side:
-        // SNOW/SNOWSTORM/HURRICANE/PETALS/WETFOG are neutral (no repair, no
-        // strip, no prep) — they never become new presets. RAIN/LAVARAIN are
-        // neutral outside AUTUMN_OVERFLOW. EMBERFALL is display-only and
-        // never maps to a front signal.
         let mid = advv(&to_vstage(1), 45_000); // SUMMER_PRESSURE, past the band
         let calm = advv(&mid, 100_000);
         let calm_progress = vprogress(&calm);
@@ -3845,9 +3145,6 @@ mod tests {
     #[test]
     fn volcano_chunk_invariance_with_identical_front_coverage() {
         // Large-vs-small agreement across a full cycle INCLUDING the wrap
-        // and the shelf, with identical front coverage (calm, LAVARAIN and
-        // STORM) — delivery stays associative and the shelf is a pure
-        // function of state.
         let chunks = [60_000u64, 7, 123_451, 500_000, 1_251_542];
         let total: u64 = chunks.iter().sum();
         assert_eq!(total, 1_935_000, "a full calm cycle incl. the wrap");
@@ -3919,10 +3216,6 @@ mod tests {
     #[test]
     fn volcano_shelf_bounded_latest_wins_and_reconstructs_from_snapshot() {
         // Six wraps: exactly ONE previous cooled shelf retained (latest
-        // wins), the channel rotation is deterministic, the state stays
-        // bounded (no infinite land growth), and the wire-visible pair
-        // (last_shelf.channel + renewed_module of the current cycle)
-        // reconstructs the island's land story from the snapshot alone.
         let p = vprofile();
         let mut s = vgenesis();
         let expected: [&str; 6] = [

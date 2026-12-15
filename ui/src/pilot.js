@@ -1,15 +1,4 @@
 // Neural pilot: generated 12->16->3 autopilot net (client half of the worm#64
-// single-source-of-truth pipeline) + embedded WASM director + CSP fallback.
-//
-// worm#64: the pilot ALWAYS runs `runPilotStep`'s JS net over the weights in
-// `./autopilot-weights.js` — the same trained tensors `src/weights.rs` ships
-// server-side (one `train/build_autopilot_brain.py --train` run generates
-// both; ui/test/autopilot.test.mjs asserts value parity + selftest parity).
-// The embedded WASM (wasm-binary.js) keeps serving the legacy environment
-// director's `_start` path only; its stale 8-dim `step_worm` export is dead.
-// The arithmetic below is f32-faithful (Math.fround per op, matching
-// src/brains.rs::step's f32 accumulation order) so client and server produce
-// bit-identical actions for identical inputs.
 import { WASM_BYTES } from './wasm-binary.js';
 import { AUTO_W1, AUTO_B1, AUTO_W2, AUTO_B2, AUTO_INPUT, AUTO_HIDDEN } from './autopilot-weights.js';
 import { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS } from './data.js';
@@ -35,9 +24,6 @@ function softmax(arr) {
 }
 
 // Parse all 8 float32 weight tensors from WASM_BYTES Data Section (only if CSP blocks WebAssembly.compile).
-// worm#64 note: segs[0..3] (the legacy 8-dim pilot tensors) are parsed for
-// parity/debug and for train/harvest_corpus.mjs's legacy benchmark policy —
-// the live pilot no longer consumes them (it runs the generated net above).
 function extractWeights(bytes) {
   let pos = 8;
   const uleb = () => { let r = 0, sh = 0; while (true) { const b = bytes[pos++]; r |= (b & 0x7f) << sh; if (!(b & 0x80)) return r; sh += 7; } };
@@ -75,9 +61,6 @@ async function initWasm() {
     });
   } catch (e) {
     // Legacy environment director (_start WASM path blocked) — runWasiDirector
-    // falls back to its JS mirror on the extracted Data Section weights.
-    // worm#64: the autopilot is unaffected either way (it runs the generated
-    // JS net unconditionally, WASM or not).
     wasmBlocked = true;
     fallbackW = extractWeights(WASM_BYTES);
     const pill = document.getElementById("engine-pill");
@@ -87,13 +70,6 @@ async function initWasm() {
 }
 
 // Real-time Neural Pilot call (every game tick!).
-// worm#64: 12->16->3 over the generated autopilot weights (AW*/AB* above),
-// f32-faithful: every multiply/add rounds to f32 in the same accumulation
-// order as src/brains.rs::step, and inputs are f32-rounded first, so client
-// and server derive bit-identical actions from identical sensor vectors.
-// The embedded WASM's stale 8-dim `step_worm` export is no longer called —
-// the legacy tensors it ran (extractWeights segs[0..3]) survive only for
-// train/harvest_corpus.mjs's before/after benchmark policy.
 function runPilotStep(sensors) {
   const h = new Float32Array(AUTO_HIDDEN);
   for (let j = 0; j < AUTO_HIDDEN; j++) {
@@ -118,9 +94,6 @@ function runPilotStep(sensors) {
 }
 
 // Classic 8->12->3 snake brain (original embedded WASM weights): commits to
-// clean straight runs without the 12-dim v2 brain's diagonal zigzagging.
-// Consumes the shared 12-dim sensor vector by projecting lethal danger [0..2]
-// + food heading [6..9] + turbo flag into the classic 8-input layout.
 let classicW = null;
 function runClassicPilotStep(sensors12, isTurbo = false) {
   if (!classicW) {

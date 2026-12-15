@@ -1,31 +1,4 @@
 // Multi-worm ecosystem (issue #67). Pure population simulation for sandbox
-// mode: one NPC worm per species coexists with the player worm in the same
-// world, sharing the same deterministic terrain and the same fruit field.
-//
-// Design notes:
-//   - Movement cadence: each worm carries a fractional accumulator (acc +=
-//     species.speedMul per tick; each whole unit = one cell step), so the
-//     Greedy Sprinter (1.35) visibly outruns the Cautious (0.6) on the same
-//     tick clock without any per-worm timers.
-//   - Decision policy: species.policy weights score the 3 legal directions
-//     (no reversal) — food pull 1/(1+manhattan-dist) to the species' target,
-//     matter avoidance for blocked/adjacent-blocked cells, a glitch-hunt bonus
-//     (Apex only: blocked cells ARE phase-through matter in sandbox terrain),
-//     a hard containment preference inside BAND of the focus, and a seeded
-//     wander jitter. Strict `>` comparison over directions 0..3 keeps ties
-//     deterministic.
-//   - Containment: worms roam a Chebyshev BAND around the player's head
-//     (the roaming focus). Past it they re-home to a fresh ring position —
-//     relocation, not death, so the population stays observable.
-//   - Mortality: self-collision only (the same rule the player worm follows
-//     in sandbox — phase-zone cells are passable). Death respawns the worm
-//     at START_LEN on the next tick; eaten/deaths counters feed the #9
-//     telemetry bridge (per-species apples/sec).
-//   - Determinism: everything runs off the eco's own seeded RNG; no
-//     Date/Math.random. Same seed + same ctx timeline ⇒ identical histories.
-//   - NPC worms phase through each other (spectral population): only
-//     self-collision kills. Documented tradeoff — avoids O(n²) collision and
-//     keeps the player's run uninterrupted.
 
 import { DIRS } from "./data.js";
 import { SPECIES_BY_ID, SPECIES_IDS } from "./species.js";

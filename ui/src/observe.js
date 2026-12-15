@@ -1,34 +1,4 @@
 // Observe session (worm#122) — DOM-free lifecycle around the worm#121
-// deterministic shot planner.
-//
-// The planner (ui/src/shot-planner.js) owns sequencing: seeded wide hold →
-// slow lateral arc → follow with quiet holds, bounded speeds, takeover
-// adoption and bounded reframes. This module owns the SESSION only: entering
-// and exiting the cinematic, keeping one fresh seeded planner per watch (the
-// same seed replays the identical shot list — determinism is per session),
-// and a bounded event trace ({ kind, t }) for probes and the e2e harness.
-// Pure like its neighbours: no DOM, no timers, no clock reads — callers
-// inject time.
-//
-// The session never touches simulation state. The renderer collects
-// candidates (worm head + local wide anchors) from live render state every
-// frame and feeds the caller's current camera pose back as the planner's
-// input pose, so:
-//   * user drag/wheel/touch yield immediately — a deviating input pose is
-//     adopted verbatim for one cooldown beat and the schedule resumes from
-//     the adopted pose (never a snap-back, never fighting the player);
-//   * a vanished or teleported candidate (rebuilt streamed tiles, world
-//     change) triggers the planner's bounded reframe, never a cut; a death
-//     respawn — which can land inside the teleport threshold — requests an
-//     explicit reframe to the worm, so reacquisition eases instead of cutting;
-//   * reduced motion freezes to static framing (the planner's own contract).
-//
-// Session events: "enter"/"exit" bracket every watch; "death" and "hop" are
-// recorded when the renderer reports them. A death also requests a bounded
-// reframe to the worm, so reacquisition eases even when the respawn lands
-// inside the teleport threshold. A streamed-tile rebuild needs no event:
-// candidates are re-collected every frame, so a rebuilt tile field can never
-// leave a stale target behind.
 
 import { createShotPlanner } from "./shot-planner.js";
 

@@ -80,9 +80,6 @@ export function build(ctx) {
   };
 
   // 0. TWILIGHT OCEAN — banded slabs stretching to the fog line. Tops sit
-  //    just under the board tile bottoms (-0.5) and above the horizon plane
-  //    (-0.52); the outer band nearly matches the theme bg so the edge
-  //    dissolves into fog.
   db(0, -0.565, 0, 120, 0.06, 96, PAL.teal);            // coastal slate-teal shelf
   db(0, -0.572, 0, 250, 0.06, 210, PAL.sea);            // deep twilight ocean
   db(0, -0.578, 0, 430, 0.06, 390, "#0a141c");          // far band, melts into fog/bg
@@ -343,13 +340,6 @@ export function build(ctx) {
   fernCluster(17.3, 3.1, 0.62, 38, 3); fernCluster(-21.9, 10.2, 0.25, 39, 3);
 
   // 4. THE MAIN VOLCANO PEAK (NW) — four seasonal stills (worm#185 / K1).
-  //    The pose registry (ui/src/volcano-seasons.js) is injected into ctx by
-  //    decor/index.js — decor modules stay import-free, exactly like
-  //    ctx.volcanoAnchors. The review seam picks the still: ctx.volcanoSeason
-  //    override, then ?volcanoSeason=<NAME>, then the product default. One
-  //    peak reshaped in place at PKX/PKZ: rim notch faces the harbor, one
-  //    switchback channel runs to the new curved shore, one fossil flow stays
-  //    visible through every pose. Stills only — no season controller ships.
   const seasons = ctx.volcanoSeasons;
   if (!seasons) throw new Error("decor/volcano: ctx.volcanoSeasons is required (decor/index.js injects it)");
   const PKX = -25, PKZ = -19;

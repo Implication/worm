@@ -9,8 +9,7 @@ WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2`
 ## Repository layout
 
 - `src/` — Rust Spin HTTP component (`worm-lab-spin`): HTTP routes, embedded static assets, autopilot & director MLPs, headless KV-persisted world sim. See [`src/AGENTS.md`](src/AGENTS.md).
-- `ui/` — Product browser client: ES modules (`ui/src/`), esbuild + `tsc` (`ui/package.json`), HTML entrypoints (`index.html`, `legacy.html`, `rust.html`), committed Rust renderer artifacts (`ui/renderer/`), Node tests (`ui/test/`). See [`ui/AGENTS.md`](ui/AGENTS.md).
-- `renderer/` — Standalone Rust/wgpu browser renderer (`wasm32-unknown-unknown`, WebGPU + WebGL2 fallback), served at `/rust`. See [`renderer/AGENTS.md`](renderer/AGENTS.md).
+- `ui/` — Product browser client: ES modules (`ui/src/`), esbuild + `tsc` (`ui/package.json`), HTML entrypoint (`index.html`), Node tests (`ui/test/`). See [`ui/AGENTS.md`](ui/AGENTS.md).
 - `train/` — Deterministic Python/Node training scripts that regenerate committed NN weights and baselines. See [`train/AGENTS.md`](train/AGENTS.md).
 - `deploy/` — Kustomize manifests synced by Argo CD (`local-platform-worm-lab`) and links to companion platform repos (`local-platform-control`, `local-platform-docs`). See [`deploy/AGENTS.md`](deploy/AGENTS.md).
 - Root config: `spin.toml`, `Dockerfile` (`FROM scratch`), `Cargo.toml`, `renovate.json`, `.rgignore`.
@@ -29,24 +28,25 @@ cargo t <filter>                              # filtered native Rust tests
 npm --prefix ui run check                     # tsc --noEmit + esbuild + all UI tests
 cargo t                                       # native Linux x86_64 tests (.cargo/config.toml defaults to WASI)
 cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
-cargo rt                                      # renderer/ tests (when touching renderer/)
 ```
 
 > **Minimal-shell PATH tip:** On dev hosts where non-login shells have a stripped `PATH`, `node`/`npm`/`spin` typically live in `~/.local/bin` and `cargo` in `~/.cargo/bin`.
 
-## Agent context & token hygiene
+## Agent context & vibe-coding guardrails
 
-- **Do not read large monoliths end-to-end:** `ui/src/renderer.js` (~6.1k L), `src/world_sim.rs` (~5.5k L), `src/landmark.rs` (~4.0k L), `ui/src/decor/christmas.js` (~2.8k L), `ui/src/rigs/weatherfx.js` (~2.1k L), `ui/src/main.js`, `ui/src/game.js`, and `ui/src/decor/cyber.js` are large. Search or outline first, then read targeted line ranges (`<=200` lines).
-- **Skip generated & archive blobs:** `.rgignore` excludes generated weights/bindings (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/renderer/worm_renderer.*`, `ui/test/hash-parity.json`) and `docs/handoff-archive.md` from default search. Do not read them unless specifically verifying generation.
+- **Keep files modular (<600–800 lines):** Never keep growing monoliths (`ui/src/renderer.js`, `src/world_sim.rs`, `src/landmark.rs`, `ui/src/decor/christmas.js`, `ui/src/rigs/weatherfx.js`). Put new features, authored coordinate tables, or theme variants in focused submodules. When editing an existing monolith, search/outline first and read targeted line ranges (`<=200` lines).
+- **Comments: concise "why", never PR essays:** Keep JSDoc types (`@param`/`@returns`/`@typedef`) for `tsc --noEmit`, plus short 1–2 line comments for non-obvious invariants. Do **not** write multi-paragraph issue narratives, PR histories, or ASCII banners in source comments — that belongs in git commits and GitHub PRs.
+- **Reuse harnesses; don't clone one-off scripts:** Do not add a new 500-line Playwright script per feature PR. Extend `ui/scripts/visual-smoke.mjs` or existing core lanes (`smoke:visual`, `perf:baseline`, `ambient:e2e`, `world:e2e`, `fronts:e2e`), and keep one-off PR verification scripts out of the repo.
+- **Skip generated & archive blobs:** `.rgignore` excludes generated weights (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/test/hash-parity.json`) and `docs/handoff-archive.md` from default search. Do not read them unless verifying generation.
 - **Avoid verbose full-suite loops:** Use targeted test commands during iteration and run full `npm --prefix ui run check` / `cargo t` once before pushing.
 
 ## Cross-cutting invariants
 
-- **Compile-time asset embedding:** `src/lib.rs` embeds `ui/index.html`, `ui/dist/bundle.js`, `ui/legacy.html`, `ui/rust.html`, and `ui/renderer/worm_renderer.{js,wasm}` into the `.wasm` binary.
-- **Generated files (do not hand-edit):** `src/weights.rs`, `ui/src/autopilot-weights.js`, `src/autopilot_selftest.rs` (`train/build_autopilot_brain.py`); `src/weights_director.rs` (`train/build_worm_brains.py`); `train/baselines.md`; `ui/renderer/worm_renderer.{js,wasm}` (`wasm-bindgen` + `wasm-opt`); `deploy/deployment.yaml` image digest (`build.yaml`).
+- **Compile-time asset embedding:** `src/lib.rs` embeds `ui/index.html` and `ui/dist/bundle.js` into the `.wasm` binary.
+- **Generated files (do not hand-edit):** `src/weights.rs`, `ui/src/autopilot-weights.js`, `src/autopilot_selftest.rs` (`train/build_autopilot_brain.py`); `src/weights_director.rs` (`train/build_worm_brains.py`); `train/baselines.md`; `deploy/deployment.yaml` image digest (`build.yaml`).
 - **Autopilot contract:** 12-dim sensor vector (v2) → 16 ReLU → 3 actions; server (`src/brains.rs::step`) and client (`ui/src/pilot.js::runPilotStep`) share bit-identical weights and f32 math.
 - **Terrain parity:** `ui/src/sandbox.js` and `src/world_sim.rs` must produce identical terrain hashes (`ui/test/hash-parity.json`).
-- **Director axis contract:** The 9 director heads in `src/lib.rs` (`HEADS`) and `src/brains.rs` (`ENV_SLICES`) stay in lockstep with `train/build_worm_brains.py` and `renderer/src/{game,cues}.rs`.
+- **Director axis contract:** The 9 director heads in `src/lib.rs` (`HEADS`) and `src/brains.rs` (`ENV_SLICES`) stay in lockstep with `train/build_worm_brains.py`.
 
 ## Contribution rules
 

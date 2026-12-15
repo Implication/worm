@@ -1,45 +1,4 @@
 // Ambient HUD (worm#123) — Observe-only idle chrome hiding + touch wake.
-//
-// Issue work items:
-//  1. "Hide nonessential chrome after a short configurable idle period only
-//     in Observe. Save actual dock/tab visibility and restore it on exit."
-//     The nonessential chrome is the top bar and the side dock; hiding them
-//     lets the canvas reclaim the full viewport so Observe reads as a
-//     display. The controller is pure (no DOM, no timers, no clock reads —
-//     callers inject time, same contract as observe.js / shot-planner.js):
-//     it owns the off → visible → hidden state machine, the idle deadline,
-//     the block deferral (focused dialogs / errors keep the chrome up) and
-//     the wake transition. The DOM layer owns the single poll timer, the
-//     capture-phase wake listeners and the click swallow.
-//  2. "First tap reveals controls without steering ... Keyboard focus and
-//     Escape work without a mouse. Drag still cancels camera automation."
-//     Pointer/key/wheel activity wakes the chrome and restarts the idle
-//     window — except hover moves while hidden, which are dropped so the
-//     reveal stays tap-driven (a mouse click's leading move must not wake the
-//     chrome and leave the follow-on pointerdown landing on a button). The
-//     wake tap's pointerdown is deliberately NOT stopped: the
-//     canvas still sees it, so a stationary tap produces no camera motion
-//     (steering comes from pointermove deltas) and a drag continuing from
-//     the same gesture still orbits — the A2/A3 takeover contract is
-//     untouched. What IS consumed is the synthesized click: the first click
-//     within a short window after the wake tap is swallowed so it can never
-//     "follow a background button" (the chrome it just revealed must not
-//     receive the tap that revealed it). Keyboard events pass through
-//     untouched — Tab wakes and then focuses visible chrome; Escape keeps
-//     its existing Observe-exit route through the spectator controller.
-//  3. "Respect prefers-reduced-motion ... No forced fullscreen, audio
-//     autoplay, wake lock or global idle timer outside Observe."
-//     The hide/show toggle is instant (display:none — there is no CSS
-//     transition to respect), the camera-side reduced-motion contract
-//     already reads the media query live per frame (renderer.js), and the
-//     only timer this module owns is armed while Observe is active and
-//     cleared on exit — one handle, never duplicated across sessions.
-//
-// The controller never touches the dock/tab state itself: the app captures
-// { dockCollapsed, selectedTab } each time the chrome hides (captureChrome —
-// the ACTUAL state the viewer left it in) and restores it on exit
-// (restoreChrome), so the ambient cycle is state-neutral for everything the
-// viewer configured before entering.
 
 /** Ambient chrome states. */
 export const AMBIENT_STATE = Object.freeze({
@@ -264,9 +223,6 @@ export function mountAmbientHud(opts) {
     idleMs: resolveIdleMs(opts.idleMs),
     isBlocked: opts.isBlocked || defaultBlocked,
     // Capture the ACTUAL dock/tab state at the moment the chrome hides —
-    // that is what the viewer left it in (a wake-and-tab-switch mid-observe
-    // is preserved; with no interaction it equals the entry state). Exit
-    // restores the latest capture, so the ambient cycle is state-neutral.
     onHide: () => {
       captured = opts.captureChrome ? opts.captureChrome() : null;
       applyHidden(true);
@@ -355,17 +311,9 @@ export function mountAmbientHud(opts) {
     const now = performance.now();
     if (st === AMBIENT_STATE.HIDDEN) {
       // Reveal is tap-driven ("first tap reveals controls"). A hover move
-      // must NOT reveal: a mouse click's leading move would wake the chrome
-      // and the follow-on pointerdown would land on the now-visible button
-      // — following a background button. While hidden the countdown is
-      // irrelevant anyway (update() short-circuits), so hover moves are
-      // dropped; only deliberate gestures reveal (pointerdown / wheel / key).
       if (e.type === "pointermove") return;
       if (e.type === "pointerdown") {
         // First tap reveals the chrome. The pointerdown itself is NOT stopped
-        // (drag-continuation keeps orbiting — camera takeover unchanged); only
-        // the synthesized click is swallowed below, so the reveal tap can never
-        // follow a background button.
         swallow = { until: now + AMBIENT_SWALLOW_DOWN_MS, pid: /** @type {PointerEvent} */ (e).pointerId };
       }
     } else if (e.type === "pointerdown" && swallow) {

@@ -1,37 +1,4 @@
 // CYBER Sandbox landmark-site rig (worm#182 / epic-I leaf 5, I5).
-//
-// "Find the same tower again after a Sandbox roam." This is the SANDBOX sibling
-// of rigs/cyber-works.js: the SAME animated worksite sequence, rendered at ONE
-// reproducible world-space anchor in the streamed window instead of the fixed
-// Arena board origin. It is a deliberate, parity-locked mirror — separate
-// ownership (its own group / materials / sequence / weather machines), never
-// sharing state with the Arena rig:
-//   * Arena  (cyber-works.js): reads `cityWorks.art` (built by decor/cyber.js),
-//     gated `!game.sandbox`, hides the static per-stage meshes while animating.
-//   * Sandbox (this file): reads the mirrored `SITE_ART` contract (landmark-site.js)
-//     because Sandbox never builds the Arena decor, gated `game.sandbox`, owns
-//     its own construction crane (Arena's crane is static art that stays visible
-//     during the sequence and is never built in Sandbox), and binds to the
-//     loaded window.
-//
-// Lifecycle (work item 2 — separate Arena and stream ownership):
-//   * Sandbox + CYBER + matching arch + a confirmed pose + the anchor inside the
-//     loaded window  -> animate at the anchor; return at the CURRENT revision
-//     with no installation replay (the sequence snaps on first observe).
-//   * Anchor leaves the window / theme retired / mode switched  -> explicit
-//     hide(): the group is hidden and ALL sequence + weather state is dropped,
-//     so nothing references an evicted object and a return rebuilds fresh.
-//   * Generation change (seed / arch / window re-origin)  -> the anchor moves;
-//     the sequence + weather machines are reset so the new site snaps, never
-//     replays the old one's beats.
-//
-// SCENERY ONLY: no worm interaction in either direction (no collision, sensor,
-// path, scoring, hazard, terrain or progress input). The world owns progress;
-// this rig only renders the confirmed landmark state at the anchor.
-//
-// Clock discipline: every timestamp is the renderer's injected `ts`; ambient
-// motion is seeded (the sequence / weather modules own the hashes) — no system
-// RNG here either.
 import { createWorksSequence } from "../works-sequence.js";
 import { createWorksWeather } from "../works-weather.js";
 import { SITE_ART, SITE_CRANE, SITE_CENTROID, isCyberSiteArch } from "../landmark-site.js";
@@ -289,11 +256,6 @@ export function createCyberSiteRig(THREE, ctx) {
     P.arrivalSplice.visible = false;
 
     // ---- Construction crane (static art the site owns) ---------------------
-    // Arena's crane is static decor that is NOT in `cityWorks.meshes` (it stays
-    // visible while the sequence animates the span) and is never built in
-    // Sandbox — so this rig builds its own copy. Always part of the group
-    // (visible whenever the group is); the sequence's cable/hook hang from its
-    // jib (cableTopY), giving "exactly one cable / one hook on site".
     for (const part of SITE_CRANE) {
       const m = part.mat === "darker" ? matDarker : matSteel;
       const mesh = addMesh(group, m, part.sx, part.sy, part.sz, part.x, part.y, part.z);
@@ -304,9 +266,6 @@ export function createCyberSiteRig(THREE, ctx) {
   }
 
   // ---- Window binding: place the art centroid on the world anchor ----------
-  // Scene coords are absolute (cell x -> scene x - cx, cell y -> scene z - cz),
-  // so a fixed world anchor maps to a fixed group position. The site never
-  // follows the camera or the worm.
   function positionAt(anchor) {
     group.position.set(anchor.x - cx - SITE_CENTROID.x, anchor.gy, anchor.y - cz - SITE_CENTROID.z);
   }
@@ -604,11 +563,6 @@ export function createCyberSiteRig(THREE, ctx) {
   }
 
   // ---- Cutaway fade (existing policy: tall structure see-through) ----------
-  // Opaque structural/cover materials fade when the cutaway policy asks (worm
-  // under/overlapping the site, or the camera-to-worm ray crosses it). Emissive
-  // accents (bay light, beacon, hook, crown tip, glint, lamps, sign) and the
-  // additive sweeps stay lit — only the solid structure fades. matPane (small
-  // windows) is left alone; the shafts/crane/crew carry the fade.
   function structuralMats() {
     return [matSteel, matSteel2, matDarker, matCrew, matStay, matBrace, matArrival, matSnow, matHot];
   }

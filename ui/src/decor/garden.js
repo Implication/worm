@@ -1,18 +1,4 @@
 // Zen-garden arena decor (worm#55) — dense, high-detail voxel Japanese estate
-// compound (yashiki) with 4-sided perimeter walls, 4 clear security/entrance
-// gates (N/S/E/W), two-story main residence + east/west wings, 5-tier pagoda,
-// sweeping koi pond with detailed voxel flora, and lush multi-voxel sakura,
-// kaede maple, niwaki pine, bamboo, and undergrowth.
-//
-// Populates ctx.gardenAnchors so rigs/garden.js animates swimming koi,
-// circular rain ripples, hopping frogs, darting dragonflies, soaring birds,
-// strolling estate visitors, swaying bamboo, lantern flames, snow caps,
-// sakura petals, and twilight fireflies completely independently of the worm.
-//
-// worm#183 (J1): the Great Cedar is separate pure-module scenery art
-// (decor/garden-cedar.js) drawn as two instanced batches; it never touches
-// the anchor pools the kit rigs read, and J2 (worm#186) builds the shrine
-// into its exported `gardenCedar` seam.
 import { buildGreatCedar } from "./garden-cedar.js";
 // worm#186 (J2): the timber works (stair, crossing, veranda, sanctuary) fit
 // into the cedar's real living forks via the gardenCedar bearing seam above.
@@ -532,8 +518,5 @@ export function build(ctx) {
   buildGreatCedar(ctx);
 
   // worm#186 (J2): the timber works fitted into the cedar's real forks —
-  // five material batches (timber/stone/copper/fiber/glow), no anchor-pool
-  // writes, no db() meshes. ctx.worksPose is a review-only seam; the product
-  // always renders the shipping pose (3, occupied shrine).
   buildGardenWorks(ctx);
 }

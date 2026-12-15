@@ -1,48 +1,4 @@
 // Copyright 2026 Implication. SPDX-License-Identifier: Apache-2.0
-//
-// works-weather.js — worm#181 (I4): stage a storm shutdown, rival diversion
-// and lasting repair on ONE named work bay of the CYBER landmark.
-//
-// This is a PURE response module in the same discipline as works-sequence.js:
-//   * no DOM, no THREE, no imports, no system clock, no RNG. Every timestamp
-//     is injected (observePose/observeLocalWeather/sample take `atMs`); every
-//     "random-looking" value is a deterministic hash of a wire string, so a
-//     given server state always renders the same scene — and the same scene
-//     after a reload.
-//   * it consumes ONLY the confirmed landmark pose the server already
-//     publishes on the v2 landmark wire (the worm#177/#176 fields: affected
-//     bay, repair, prep, last_scar seam, bays vocabulary, renewed module and
-//     the bounded outcome ring) plus a LOCAL weather key for the short-lived
-//     atmosphere surfaces. It never infers weather from time and never drives
-//     progress.
-//
-// THE TWO-LAYER CONTRACT (worm#181 work item 3):
-//   1. SHORT-LIVED, LOCALLY RESOLVED weather surfaces — rain sheeting, guide
-//      lamps, a transient snow cap, a transient hot cover, a quiet petal
-//      sweep. These come from the LOCAL weather key, ease in/out as the key
-//      changes and NEVER persist: a local weather change alone cannot damage
-//      the site, because damage is only ever the server's repair state.
-//   2. PERSISTENT server work state — the storm shutdown (phase REPAIRING),
-//      the stays on confirmed damage, the bounded prep (THAW clearance /
-//      CLEAN sweep), the role arrival that precedes the light returning, the
-//      rival's misrouted sign trial, and the durable repair seam (brace).
-//      These come from the pose and survive a reload because they are derived
-//      only from the server's own state — a past front's physical aftermath
-//      (the brace on its seam) is shown without forcing a live storm.
-//
-// CADENCE (parity: works-sequence.js / rigs/cyber-works.js): the rig calls
-// observePose(pose, ts) EVERY frame with game.landmarkView.pose() — the raw
-// frozen pose, a fresh reference whenever the poll changes it. observePose
-// registers facts, computes targets and fires one-shot events; identical
-// references are cheap no-ops. sample(atMs) owns the easing clock: it eases
-// every surface toward its target by the dt since the last sample, so the
-// test harness (and a paused frame) converge by calling sample alone.
-// observeLocalWeather only records the key (and anchors the quiet-sweep
-// clock) — it never eases, so there is no double integration.
-//
-// SCENERY ONLY. Nothing here feeds worm sensors, collision, path, scoring,
-// hazard, terrain or progress — in either direction. The world owns progress;
-// this module only shows it on the bay.
 
 /**
  * The scoped response each WEATHER_REGISTRY entry maps to (worm#181 work
@@ -263,9 +219,6 @@ export function createWorksWeather(opts = {}) {
     const pool = candidates.length > 0 ? candidates : bays.filter((b) => b !== deliveryBay);
     if (pool.length === 0) return null;
     // Seeded, deterministic per world: the world seed salts the outcome-id
-    // hash, so a given diversion always misroutes the same bay (never RNG).
-    // `>>> 0` is REQUIRED: `^` yields a signed int32, and a negative value
-    // would make `% pool.length` negative → pool[negative] === undefined.
     return pool[((hashStr(outcomeId) ^ mix64(seed)) >>> 0) % pool.length];
   }
 
@@ -413,9 +366,6 @@ export function createWorksWeather(opts = {}) {
         lastAtMs = t;
         shutdown = shutdownTarget;
         // Snap to the SAME target sample() eases toward, so a re-hydrating
-        // observer never sees a load-in ease: a fresh/working site is lit, a
-        // shutting-down site is dark, and a mid-clearance arrival (light not
-        // yet returned) stays dark. Parity: the bayLightTarget formula below.
         bayLight = shutdownTarget > 0 ? 0 : (arrival.fired && !arrival.complete ? 0 : 1);
         sheeting = localHas("sheeting") ? 1 : 0;
         lamps = localHas("lamps") ? 1 : 0;

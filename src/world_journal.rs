@@ -1,26 +1,4 @@
 //! The NPC World Journal / Devlog (worm#112) — pure half.
-//!
-//! Once per world day, one Named NPC Resident writes a short, weird,
-//! in-character journal entry synthesized from the real structured world:
-//! recent World Mutation Ledger events, resident states, district aggregates
-//! and the active weather front. This module holds everything that must stay
-//! deterministic and host-testable:
-//!
-//!   * [`build_prompt`] — the compact inference prompt fed to the local
-//!     endpoint (the async fetch half lives in `lib.rs::world_route`, the
-//!     only place that may touch WASI HTTP);
-//!   * [`template_entry`] — the deterministic fallback when the upstream is
-//!     offline or disabled (an acceptance contract, never an error path);
-//!   * [`is_due`] / [`author_index`] — the once-per-world-day cache gate and
-//!     the rotating authorship;
-//!   * [`JournalState`] / [`JournalEntry`] — the cached ring that rides the
-//!     world checkpoint (= Spin KV).
-//!
-//! World day = the UTC day index `wall_ms / WORLD_DAY_MS` — a stable,
-//! instance-independent cache key (the client's display-only "Day N" in
-//! world-feed.js is chronicle-epoch-relative and never touches this).
-//!
-//! Pure `std` + serde only: no WASI imports, unit-tested on the host.
 use serde::{Deserialize, Serialize};
 
 /// One world day in milliseconds — mirrors `WORLD_DAY_MS` in
@@ -74,9 +52,6 @@ pub struct JournalEntry {
 }
 
 /// Journal cache state — rides the world checkpoint (Spin KV). Additive
-/// `serde(default)` field: pre-#112 v2 checkpoints parse with a default
-/// journal, so no CHECKPOINT_VERSION bump is needed (and old binaries ignore
-/// the field — LivingWorld has no deny_unknown_fields).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct JournalState {
     /// Day index of the newest entry (0 = never written).
@@ -146,9 +121,6 @@ pub fn author_index(day: u64, cast_len: usize) -> usize {
 }
 
 /// Is a new journal entry due? Gates, in order:
-///   1. the world must have material to summarize (at least one ledger entry),
-///   2. at most once per world day (`day > last_day`),
-///   3. the configurable real-time cooldown has elapsed since the last entry.
 pub fn is_due(
     state: &JournalState,
     day: u64,

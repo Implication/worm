@@ -4,7 +4,7 @@
 
 ## File map
 
-- `src/lib.rs` — Spin HTTP router (`#[http_service]`), compile-time static asset embeds (`ui/index.html`, `ui/dist/bundle.js`, `ui/legacy.html`, `ui/rust.html`, `ui/renderer/*`), `/api/*` and `/llm-status` handlers, `HEADS` contract, and in-memory world cache (`WORLDS`).
+- `src/lib.rs` — Spin HTTP router (`#[http_service]`), compile-time static asset embeds (`ui/index.html`, `ui/dist/bundle.js`), `/api/*` and `/llm-status` handlers, `HEADS` contract, and in-memory world cache (`WORLDS`).
 - `src/brains.rs` — Pure-Rust inference for both MLPs:
   - Autopilot (`step`): 12-dim v2 sensor vector → 16 ReLU → 3 actions (bit-identical to `ui/src/pilot.js`).
   - Director (`featurize_env` + `director_logits`): 128-dim L2-normalized FNV-1a word bag → 32 ReLU → 68 logits sliced into 9 heads (`ENV_SLICES`).
@@ -15,7 +15,7 @@
 
 ## HTTP surface & Spin capabilities
 
-- Static UI routes: `GET /`, `GET /bundle.js`, `GET /legacy`, `GET /rust`, `GET /renderer/worm_renderer.{js,wasm}`, `GET /healthz`.
+- Static UI routes: `GET /`, `GET /bundle.js`, `GET /healthz`.
 - API routes: `POST /api/step`, `POST /api/director`, `GET /api/meta`, `GET /api/selftest`, `GET /api/world/:theme`, `GET /api/world/:theme/stream`, `GET /llm-status` (server-side proxy for local inference Prometheus metrics).
 - Outbound hosts and KV stores are declared in [`../spin.toml`](../spin.toml) (`allowed_outbound_hosts`, `key_value_stores = ["default"]`). Any new outbound upstream must be allowlisted in `spin.toml`.
 
@@ -24,7 +24,7 @@
 - `ui/dist/bundle.js` must exist before `cargo check` / `cargo build` because `src/lib.rs` uses `include_str!("../ui/dist/bundle.js")`. Run `npm --prefix ui run build` (or `check`) first.
 - `world_sim::hash_cell` / `cell_at` must stay bit-identical to `ui/src/sandbox.js` (`ui/test/hash-parity.json`).
 - Bump `CHECKPOINT_VERSION` in `src/world_sim.rs` if making an incompatible change to persisted world JSON so old KV checkpoints reset cleanly instead of failing to parse.
-- Changes to `HEADS` / `ENV_SLICES` require coordinated updates in `train/build_worm_brains.py` and `renderer/src/game.rs`.
+- Changes to `HEADS` / `ENV_SLICES` require coordinated updates in `train/build_worm_brains.py`.
 
 ## Commands
 

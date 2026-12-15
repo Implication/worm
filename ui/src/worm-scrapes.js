@@ -1,38 +1,4 @@
 // Worm-to-structure contact lane (worm#204): the main worm's occasional
-// physical interaction with the buildings it moves through. The sandbox is
-// 100% phase-through (terrain solidity feeds sensors only, never collision —
-// sim.js isLethal), so the worm already travels THROUGH structure footprints
-// without a scratch. This lane makes that transit occasionally READ: while
-// the head cell sits inside a live structure's footprint, a seeded draw chips
-// the slot with a bounded ledger DAMAGE (amount 1) — the same mutation
-// vocabulary the death lane (#106) and the weather lane (#107/#202) already
-// use, so persistence, capacity, resolution and the renderer's damaged-state
-// dimming come for free.
-//
-// DETERMINISM CONTRACT (same shape as world-ledger.js / weather-coats.js):
-// no Math.random, no Date.now. The per-tick draw is 32-bit integer hash math
-// over (seed, tick), so the same seed + the same step sequence produces a
-// byte-identical mutation log, and the ledger fold stays a pure function of
-// (seed, themeSpec, ledger).
-//
-// SAFETY CONTRACTS (why this can never hurt the game):
-//   * DAMAGE never changes terrain solidity — world-ledger.js floors a chip
-//     at 1 tier / 60% height and only COLLAPSE clears a structure, and this
-//     lane never emits COLLAPSE. Sensors, collision, food placement and
-//     replay therefore read exactly the same world with or without chips
-//     (pinned in ui/test/worm-scrapes.test.mjs).
-//   * COOLDOWN: one chip per slot per SCRAPE_COOLDOWN ticks — the worm cannot
-//     flatten the map by loitering in a district.
-//   * An already-damaged slot waits for the REPAIR lane (World Director #108)
-//     before it can be chipped again: one chip per repair cycle, so damage
-//     stays occasional and visibly healable.
-//   * Authored downtown cores (architecture.js placements) stay immune — the
-//     fold never touches them and this lane does not even write for them.
-//   * The lane only acts on a tick where the head actually MOVED
-//     (ctx.moved) — a held/boxed worm never grinds a building down.
-//
-// FAIL-SOFT: a missing or broken ledger degrades to a no-op, never a throw
-// into the game loop (same contract as weather-coats.js).
 
 import { hashCell } from "./chronicle.js";
 import { defaultArchitecture, placedAt } from "./architecture.js";

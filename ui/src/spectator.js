@@ -1,27 +1,4 @@
 // Spectator free-roam + cross-world hopping (worm#68) + Observe (worm#122).
-//
-// The issue's second work item: "Freely hop between evolving worlds (CYBER,
-// GARDEN, VOLCANO, HALLOWEEN) in spectator Free Cam without interrupting the
-// living simulation." The living simulation keeps ticking the whole time — a
-// hop only swaps the world's presentation (theme), which applyWorld already
-// applies live, so the worm never pauses to change worlds.
-//
-// Since worm#122 the spectator's camera mode is Observe: one entry/exit in
-// this control group runs the seeded cinematic shot sequence (wide hold →
-// lateral arc → follow) through the renderer's camera-ownership machine —
-// not a second Free Cam. The camera action itself is wired by the app
-// (onToggle → voxel3D.setObserve), so this module stays pure: the controller
-// only owns the active flag, the world roster and the hops. External state
-// changes (Escape, Free Cam taking over, 2D fallback) reconcile through
-// setActive(), which never fires hooks — the viewer's own toggle stays the
-// only path that reports.
-//
-// The controller (createSpectator) is pure — no DOM — so ui/test/spectator.
-// test.mjs exercises it against a fake game. mountSpectatorUI is the DOM
-// layer: it builds the world-hopper buttons from the roster, keeps their
-// active state in sync with the live theme, reconciles the Observe flag with
-// the renderer, and gates the toggle with clear feedback where Observe is
-// unsupported (2D fallback).
 
 /** The four evolving worlds the spectator can hop between (issue-named). */
 export const SPECTATOR_WORLDS = ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"];

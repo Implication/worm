@@ -1,29 +1,4 @@
 // Camera ownership transitions (worm#120) — DOM-free state machine.
-//
-// Every frame exactly one owner writes the camera pose:
-//
-//   follow — automatic framing on the worm head (the default).
-//   focus  — a timed Living World Feed focus owns the target until its TTL
-//            expires or user input cancels it; automatic framing is suspended.
-//   free   — Free Cam / spectator: the user owns the pose; no automatic writes.
-//   observe — the worm#122 cinematic Observe session: a seeded shot planner
-//            commands the pose through the renderer's single pose application
-//            (the session itself is DOM-free and lives in observe.js). User
-//            drag/wheel/touch still yield immediately — the planner adopts a
-//            deviating input pose verbatim (takeover), so Observe never
-//            fights the player.
-//
-// User drag/zoom/reset wins immediately over a live focus. A theme hop drops
-// any live focus so a stale target is never restored after the hop. Free Cam
-// and Observe are mutually exclusive camera states: turning one on retires
-// the other, while a live feed focus outranks both until it expires or is
-// cancelled — afterwards the retired-by-focus owner resumes. Every transition
-// records { owner, prevOwner, reason, t } so probes (and the #121 shot
-// planner) can see who handed off to whom and why.
-//
-// Pure module: no DOM, no timers, no clock reads — callers inject `now` (the
-// renderer passes its high-resolution frame timestamp; tests pass synthetic
-// time), which keeps replay deterministic.
 
 /** The four camera owners; exactly one owns any frame. */
 export const CAMERA_OWNER = Object.freeze({

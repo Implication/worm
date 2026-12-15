@@ -105,11 +105,6 @@ import { createStoryFollow } from './story-follow.js';
       const fillLight = new THREE.DirectionalLight(0xec4899, 0.3);
       fillLight.position.set(-9, 7, -10);
       // Wet-weather carry fill (Dusk review: "emphasize the non-magenta
-      // parts"): a low cool light from the SOUTH — the side away from the
-      // CYBER torii/magenta district — so the wet sheen+haze treatment has
-      // something to reflect across the whole arena, not just the neon side.
-      // Intensity/tint are weather-driven (RESIDUE_SHEEN.fillI/fill below)
-      // and flash-synced in the render loop; 0 whenever no residue treatment.
       const wetFill = new THREE.DirectionalLight(0x9fc9e8, 0);
       wetFill.position.set(7, 9, 15);
       scene.add(ambient, sun, fillLight, wetFill, sun.target, wetFill.target);
@@ -210,14 +205,6 @@ import { createStoryFollow } from './story-follow.js';
       scene.add(rocks);
 
       // ---- Sandbox: streaming chunked terrain (per-theme SANDBOX_SKINS) ----
-      // The arena ground/walls/rocks are a fixed board. The sandbox world is
-      // infinite, so a CAMERA-CENTERED window of voxel tiles streams with the
-      // view (issue #57): Free Cam panning streams terrain under the camera
-      // and the world no longer drifts with the worm. Chunk payloads come
-      // from sandbox.js (pure hashes, bounded in/out cache); this block only
-      // instances what the stream holds. Issue #63: every theme runs this
-      // world with its own skin, and the optional groundY strata hook lifts
-      // tiles/blocks/props to per-cell ground heights (flat themes: 0).
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
       const SAND_TAPER = 7;                 // outer cells whose tiles/blocks dissolve into the horizon (issue #57)
       const SAND_BLOCK_MAX = 1536;          // worm#83: structure tiers push the block census past the legacy 6%-terrain budget
@@ -283,10 +270,6 @@ import { createStoryFollow } from './story-follow.js';
       sandPlumes.visible = false;
       sandPlumes.count = 0;
       // Street life (worm#86): parked cars + pedestrians on district avenue/
-      // plaza cells — static per rebuild (deterministic, seed-stable), unlit so
-      // they read against the night ground like the neon above them. Pass 7
-      // densifies the street layer: car light strips, curb lamps, lane dashes
-      // and a per-frame ground-traffic pool sharing the same material.
       const SAND_CAR_MAX = 640;
       const SAND_PERSON_MAX = 384;
       const SAND_CARLIGHT_MAX = 512;
@@ -350,10 +333,6 @@ import { createStoryFollow } from './story-follow.js';
       sandCables.count = 0;
       const TRAIN_COL = 0xa8b4d8;
       // worm#55 Zen GARDEN pools: koi-pond water slabs (strata BAND.WATER
-      // cells) + the static garden kit (torii / ishidoro lanterns / trees /
-      // taiko bridges) drawn from the spec structure slots. The animated
-      // layer (koi, ripples, bamboo sway, flames, snow caps, petals,
-      // fireflies) lives in rigs/garden.js — these pools are rebuild-static.
       const SAND_WATER_MAX = 1536;
       const SAND_GARDEN_MAX = 8192;
       const SAND_GARDEN_GLOW_MAX = 1024;
@@ -393,9 +372,6 @@ import { createStoryFollow } from './story-follow.js';
       const sandRakedGrooveC = new THREE.Color("#a89f8b");                     // karesansui rake groove (worm#55)
       const sandBandBuf = new Uint8Array(SAND_N);   // per-cell strata band (BAND.*), rebuild-local
       // worm#55: garden anchor state — collected per rebuild, read per frame
-      // by rigs/garden.js (koi homes, lantern flames, sway groves, snow caps,
-      // firefly hosts). Preallocated slot arrays keep rebuilds allocation-
-      // free; `.n` is the live count. World coords (cx/cz already subtracted).
       function gardenSlots(n, extra) {
         // Object.assign keeps the `.n` live-count property in the inferred
         // type (checkJs flags custom props on bare arrays).
@@ -418,9 +394,6 @@ import { createStoryFollow } from './story-follow.js';
       const arenaGardenAnchors = makeGardenAnchors();
       const volcanoAnchors = makeVolcanoAnchors(), arenaVolcanoAnchors = makeVolcanoAnchors();
       // issue #250: christmas village anchors — pond ice, the train track bed,
-      // chalet chimneys, lantern flames and stall awnings. Same contract as the
-      // garden anchors: preallocated slot arrays, `.n` is the live count, so a
-      // decor rebuild allocates nothing. M2 (rig) and M3 (sandbox kit) read these.
       function xmasSlots(n, extra) {
         return Object.assign(
           Array.from({ length: n }, () => ({ x: 0, z: 0, gy: 0, ...(extra || {}) })),
@@ -455,9 +428,6 @@ import { createStoryFollow } from './story-follow.js';
       const structDrawn = new Set();           // structure keys drawn in the last rebuild (dedup, worm#83)
       let appliedSandbox = false;
       // ---- worm#61 district state (pooled; zero per-frame allocation) -------
-      // Tower records for the cutaway pass: the streamed window's solid cells
-      // become multi-height district towers; tall ones overlapping the worm
-      // rewrite into the holographic mesh (writeTowerKits).
       const towerSlots = [];
       for (let i = 0; i < SAND_TOWER_MAX; i++) {
         towerSlots.push({ x: 0, y: 0, h: 0, w: 0, yaw: 0, h2: 0, r: 0, g: 0, b: 0, taper: 1, strips: 0, tall: false, gy: 0 });
@@ -467,10 +437,6 @@ import { createStoryFollow } from './story-follow.js';
       const cutMark = new Uint8Array(SAND_TOWER_MAX);
       const prevCutMark = new Uint8Array(SAND_TOWER_MAX);
       // ---- worm#83: generated-structure kit (worm#61 cutaway parity) --------
-      // Spec structures are collected per rebuild into pooled slots, indexed
-      // by footprint cell, and written through the SAME tower pools — so a
-      // generated tower overlapping the worm ghosts into the holographic
-      // cutaway mesh exactly like a district tower.
       const structSlots = [];
       for (let i = 0; i < SAND_STRUCT_MAX; i++) {
         structSlots.push({ key: "", ax: 0, ay: 0, fw: 1, fh: 1, height: 0, tiers: 1, facade: "", beacon: false, isLandmark: false, damaged: false, taper: 1, gy: 0, cut: 0, tall: false });
@@ -560,13 +526,6 @@ import { createStoryFollow } from './story-follow.js';
       let districtIn = null;
 
       // Live mood-morph tint for the streamed floor (issue #62). The sand
-      // tiles bake the theme palette at rebuild time, so a held mood would
-      // never wash the city. A per-channel multiplicative tint reproduces
-      // the palette lerp in linear space: with m = mood grid and t = theme
-      // grid, tile * (1 + (m/t - 1) * k) === lerp(t, m, k) per channel —
-      // the same blend the arena floor gets from the live `pal`. Resets to
-      // identity when the mood releases; a zero theme channel stays
-      // untouched (a multiplier cannot lift black).
       const sandMoodA = new THREE.Color(), sandMoodB = new THREE.Color();
       let sandTintOn = false;
       function updateSandMoodTint(k, moodGrid, themeGrid) {
@@ -591,12 +550,6 @@ import { createStoryFollow } from './story-follow.js';
       function ensureSandStream() {
         const obs = game.env.obstacles || null;
         // Radius 5 chunks covers the worst-case 72-cell window (±SAND_HALF
-        // cells from the focus chunk needs chunks fcx-5..fcx+5). Chronicle-
-        // aware (worm#66): chunk payloads carry the overlay layer and the
-        // cache invalidates when the chronicle rev bumps. The world function
-        // is (seed, obstacles, arch): flipping MAZE/CLEAR rebuilds the stream
-        // (and the district state), and swapping the resolved architecture
-        // spec (worm#83) rebuilds the cache from scratch.
         if (!sandStream || sandSeed !== game.seed || sandObs !== obs || sandArch !== game.arch) {
           sandStream = createChunkStream(game.seed, 5, game.chron, obs, game.arch, game.ledger);
           sandSeed = game.seed;
@@ -608,18 +561,10 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Re-instance the whole window when the camera focus crosses a cell
-      // boundary. Colors key off ABSOLUTE cell hashes, so the district
-      // pattern is stable in world space — the window slides, the world
-      // doesn't.
       function rebuildSandWindow(hx, hy) {
         ensureSandStream();
         const x0 = hx - SAND_HALF, y0 = hy - SAND_HALF;
         // The ground/skin template is per-theme data (SANDBOX_SKINS in
-        // data.js): every theme ships its own entry (issue #63), plain
-        // fallback for unknown themes. Skins change looks only — collision
-        // comes from sandbox.js no matter the skin. `strata` is the optional
-        // groundY elevation hook (issue #63 work item 3): per-cell ground
-        // height; themes without a profile read 0 (flat, inert).
         const skin = sandboxSkin(game.env.theme);
         const strata = skin.groundY || null;
         const cpal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
@@ -628,9 +573,6 @@ import { createStoryFollow } from './story-follow.js';
         const districts = !volcanoKitOn && districtActive(obs);   // worm#61: district layer on?
         const cyberCity = hasCyberCityLife();    // CYBER-only Tokyo city life (zero theme bleed)
         // worm#55: the zen-garden kit mounts ONLY when the resolved
-        // architecture carries the garden layer (same isolation contract as
-        // cityLife — zero theme bleed). Strata bands + water slabs key off
-        // the theme's groundY profile, so non-GARDEN themes stay flat/inert.
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
         // worm#55: rig anchor state resets with every rebuild (the cell loop
@@ -679,10 +621,6 @@ import { createStoryFollow } from './story-follow.js';
         for (let y = y0; y < y0 + SAND_WIN; y++) {
           for (let x = x0; x < x0 + SAND_WIN; x++) {
             // Issue #57: dissolve the window border. Chebyshev distance from
-            // the window edge, smoothstepped over the outer SAND_TAPER cells:
-            // tiles shrink, darken, and melt into the horizon-plane colour so
-            // the streamed ground reads as terrain fading into fog — never as
-            // a rectangular slab edge (scene fog alone is too weak out there).
             const edge = Math.min(x - x0, x0 + SAND_WIN - 1 - x, y - y0, y0 + SAND_WIN - 1 - y);
             let taper = 1;
             if (edge < SAND_TAPER) { const t = edge / SAND_TAPER; taper = t * t * (3 - 2 * t); }
@@ -791,10 +729,6 @@ import { createStoryFollow } from './story-follow.js';
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
-        // Per-world architecture (worm#83): when the resolved spec defines
-        // structures/landmarks, structure cells are drawn from their blueprint
-        // profile instead of base terrain — deduped per structure key, and
-        // chronicle overlays never carve them (documented POC boundary).
         const hasArch = hasArchitecture(game.arch);
         structDrawn.clear();
         structCount = 0; landmarkCount = 0;
@@ -803,14 +737,6 @@ import { createStoryFollow } from './story-follow.js';
         let bi = 0, pi = 0, ti = 0, cari = 0, cli = 0, lmpi = 0, mki = 0;
         sandOvCount = 0;
         // Collect one generated structure into the kit pool (worm#83): the
-        // writer pass (writeTowerKits) turns the slot into tiered setback
-        // boxes + an optional neon beacon through the SHARED tower pools, so
-        // the cutaway pass ghosts a generated tower exactly like a district
-        // tower when the worm phases through. Facade colors are THEME SKIN
-        // data (palette + landmark flag), not spec content: the spec decides
-        // WHAT exists and HOW BIG, the theme decides how it's painted (same
-        // split as #77's skins). Closes over the rebuild scope (window
-        // origin, strata); called once per structure key per rebuild.
         function collectStructure(st) {
           if (structSlotCount >= SAND_STRUCT_MAX) return;
           const s = structSlots[structSlotCount];
@@ -874,13 +800,6 @@ import { createStoryFollow } from './story-follow.js';
               // anchor to the cell's ground height (flat themes: gy = 0).
               const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
               // ---- Per-world architecture (worm#83): the resolved spec owns
-              // this cell — a generated structure (tower tier or landmark).
-              // Drawn from the blueprint profile; base terrain AND chronicle
-              // overlays are suppressed (structures are permanent — documented
-              // POC boundary). Sensors see the same solidity via cellAt — and
-              // via the SAME archStructureAt query (spec structures yield on
-              // district streets — except the open zen garden, worm#55; authored
-              // placements are immune).
               if (hasArch) {
                 const st = archStructureAt(game.seed, x, y, obs, game.arch, game.ledger);
                 if (st) {
@@ -892,10 +811,6 @@ import { createStoryFollow } from './story-follow.js';
                 }
               }
               // ---- World Scribe (worm#66 × worm#106): a chronicle overlay
-              // cell owns this ground. The destructive piles (ruins, obelisks,
-              // billboards, reclamations, beacons) were retired in worm#106 —
-              // boulevards are the only code left in the chunk payload, so a
-              // high-score trail reads as lit neon path over open ground.
               const ov = ch.overlay ? ch.overlay[i] : 0;
               if (ov) {
                 sandOvCount++;
@@ -943,16 +858,8 @@ import { createStoryFollow } from './story-follow.js';
               const shrink = 0.3 + 0.7 * taper;
               if (ch.solid[i]) {
                 // District towers only in spec-less worlds (worm#83): with an
-                // active architecture spec the generated towers own the
-                // skyline, and the remaining solid cells are the sparse
-                // filler between them — drawn as legacy base blocks, never
-                // as competing district towers.
                 if (districts && !hasArch) {
                   // worm#61: solid cells ARE the district — multi-height
-                  // towers (rooftop snow caps + facade window strips ride
-                  // dedicated pools; the cutaway pass rewrites kits per frame).
-                  // worm#63: the tower rides the cell's groundY like every
-                  // other sandbox prop (flat themes: gy = 0, unchanged).
                   if (ti >= SAND_TOWER_MAX) continue;
                   const prof = towerAt(game.seed, x, y);
                   const tw = towerSlots[ti];
@@ -986,9 +893,6 @@ import { createStoryFollow } from './story-follow.js';
                 const hh = ch.propH[i] / 255;
                 if (gardenKitOn) {
                   // worm#55 garden ground vocabulary: kind 1 = lantern post
-                  // (stone shaft + amber flame head), kind 2 = saiseki
-                  // stepping stone, kind 3 = moss mound. Same collision
-                  // footprint as the generic props — presentation only.
                   const ghs = hashCell(game.seed, x, y);
                   if (kind === 1 && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                     const ph = (0.5 + hh * 0.4) * shrink;
@@ -1089,15 +993,6 @@ import { createStoryFollow } from './story-follow.js';
                 }
               }
               // ---- worm#61: chunk district architecture ----------------------
-              // Billboards, monorail decks + pylons, street steam vents and
-              // lit-snow pockets — all generated inside the streamed window,
-              // all edge-tapered like the terrain they stand on. Volumetric
-              // pieces (billboard, pylon) registered the cell in cellBlocked
-              // (structureAt), so phasing always glitches them.
-              // worm#55: the open zen garden carries NONE of this urban street
-              // furniture (structureAt already returns ST.NONE for the garden,
-              // which keeps cellBlocked honest; this gate also covers the
-              // monorail deck, which is drawn straight from monorailDeckAt).
               if (districts && !ch.solid[i] && !gardenKitOn) {
                 const st = structureAt(game.seed, x, y, game.chron, obs, game.arch, game.ledger);
                 if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
@@ -1151,10 +1046,6 @@ import { createStoryFollow } from './story-follow.js';
                   }
                 } else if (st === ST.SNOW_POCKET && skin.glowProps && skin.snowPocket !== false && pi < SAND_GLOW_MAX) {
                   // lit-snow pocket: a drift catching the district light.
-                  // The slab is sunk THROUGH the tile top rather than rested on
-                  // it: at centre 0.025 / thickness 0.05 its underside was
-                  // coplanar with the ground surface, which shimmered at
-                  // grazing angles under the glow material's polygonOffset.
                   dummy.position.set(x - cx, 0.0 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(0.72 * shrink, 0.14, 0.72 * shrink);
@@ -1190,10 +1081,6 @@ import { createStoryFollow } from './story-follow.js';
                   bi++;
                 }
                 // CYBER-only Tokyo/Shibuya street life (strictly gated on
-                // arch.cityLife — zero bleed into GARDEN, ARCTIC, MATRIX, etc.):
-                // parked cars, animated sidewalk/store/subway pedestrians,
-                // subway stairwell entrances, Neon Torii Gates, neighborhood-
-                // tinted curb lamps, and lane dashes.
                 if (cyberCity) {
                   const distr = districtOf(game.seed, x, y, obs);
                   const avStep = avenueStep(obs);
@@ -1462,9 +1349,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Fast allocation-free segment-vs-AABB intersection test (slab method)
-      // for camera-to-worm occlusion cutaway. Returns true if the segment from
-      // camera (ox,oy,oz) to target (ox+dx,oy+dy,oz+dz) intersects the box
-      // strictly between the camera and the worm (t in [0.04, 0.96]).
       function rayHitsBox(ox, oy, oz, dx, dy, dz, minX, minY, minZ, maxX, maxY, maxZ) {
         let tmin = 0.04, tmax = 0.96;
         if (Math.abs(dx) < 1e-6) {
@@ -1517,9 +1401,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // ---- worm#61: tall-structure cutaway ----------------------------------
-      // Tall chunk towers overlapping the worm (any segment, Chebyshev <= 1)
-      // OR blocking the camera-to-worm line of sight rewrite into the
-      // semi-transparent holographic mesh so the worm stays clearly visible.
       function computeTowerCutMarks() {
         cutMark.fill(0, 0, towerCount);
         if (!cutawayEnabled || !game.sandbox || !game.worm.length || towerCount === 0) return;
@@ -1594,10 +1475,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // ---- worm#182 (I5): CYBER landmark site — anchor + cutaway state -------
-      // ONE reproducible world anchor per generation (theme + seed + resolved
-      // arch object). The arch object is replaced on any theme/style-override
-      // change, so its identity is the generation key; the scan is deterministic
-      // and bounded (landmark-site.js). Cached — never re-scanned per frame.
       let siteAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
       function siteAnchorFor() {
         const seed = game.seed | 0;
@@ -1611,9 +1488,6 @@ import { createStoryFollow } from './story-follow.js';
         return siteAnchorCache.site;
       }
       // Cutaway request, mirroring the worm#61 tall-structure policy: the site
-      // fades when a worm segment overlaps its footprint (Chebyshev <= 1 pad)
-      // OR the camera-to-worm sightline crosses its bounds. Scenery only — the
-      // fade never feeds collision/sensor/path state back to the world.
       function siteCutawayFor(anch) {
         if (!cutawayEnabled || !game.sandbox || !game.worm.length) return false;
         const hw = SITE_FOOTPRINT.hw, hh = SITE_FOOTPRINT.hh;
@@ -1628,9 +1502,6 @@ import { createStoryFollow } from './story-follow.js';
           wx - hw, anch.gy, wz - hh, wx + hw, anch.gy + SITE_HEIGHT, wz + hh);
       }
       // Per-frame site state (zero allocation): the anchor is window-gated
-      // through the same streamed-window check the story lane uses — never
-      // frame unloaded chunks. The rig re-gates (sandbox + theme + arch +
-      // pose) itself and owns hide/reset/dispose.
       const siteState = { anchor: null, cut: false };
       function siteFrameState() {
         siteState.anchor = null; siteState.cut = false;
@@ -1643,12 +1514,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // ---- worm#193 (J6): GARDEN cedar site — anchor + cutaway state ---------
-      // ONE reproducible world anchor per generation (theme + seed + resolved
-      // arch), same caching discipline as the CYBER landmark site. The site is
-      // the SANDBOX sibling of the Arena cedar + lantern-walk assembly: the
-      // frozen J1/J2/J4/J5 contracts at the anchor, staged by the confirmed
-      // pose (garden-site.js). Scenery only: the cut request is computed here;
-      // the rig never reads the worm.
       let gardenSiteAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
       function gardenSiteAnchorFor() {
         const seed = game.seed | 0;
@@ -1662,9 +1527,6 @@ import { createStoryFollow } from './story-follow.js';
         return gardenSiteAnchorCache.site;
       }
       // Cutaway request, mirroring the worm#61 tall-structure policy: the site
-      // fades when a worm segment overlaps its footprint (Chebyshev <= 1 pad)
-      // OR the camera-to-worm sightline crosses its bounds. Scenery only — the
-      // fade never feeds collision/sensor/path state back to the world.
       function gardenSiteCutawayFor(anch) {
         if (!cutawayEnabled || !game.sandbox || !game.worm.length) return false;
         const hw = GARDEN_SITE_FOOTPRINT.hw, hh = GARDEN_SITE_FOOTPRINT.hh;
@@ -1679,9 +1541,6 @@ import { createStoryFollow } from './story-follow.js';
           wx - hw, anch.gy, wz - hh, wx + hw, anch.gy + GARDEN_SITE_HEIGHT, wz + hh);
       }
       // Per-frame site state (zero allocation): the anchor is window-gated
-      // through the same streamed-window check the story lane uses — never
-      // frame unloaded chunks. The rig re-gates (sandbox + theme + arch +
-      // pose) itself and owns hide/reset/dispose.
       const gardenSiteState = { anchor: null, cut: false };
       function gardenSiteFrameState() {
         gardenSiteState.anchor = null; gardenSiteState.cut = false;
@@ -1694,12 +1553,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // ---- worm#264 (P1 massing study): CYBER arcology — anchor + cutaway ----
-      // ONE reproducible world anchor per generation (theme + seed + resolved
-      // arch), same caching discipline as the landmark site. The ARENA mode is
-      // the fixed ARC_ARENA backdrop (no anchor, no scan). The stage is a
-      // presentation choice for the stills (test seam; product default
-      // near-complete) — never server state. Scenery only: the cut request is
-      // computed here; the rig never reads the worm.
       let arcologyAnchorCache = { theme: "", seed: NaN, arch: null, site: null };
       function arcologyAnchorFor() {
         const seed = game.seed | 0;
@@ -1751,10 +1604,6 @@ import { createStoryFollow } from './story-follow.js';
         return arcologyState;
       }
       // Screen-bounds evidence (worm#264 acceptance): project the massing world
-      // AABB through the ACTUAL camera -> normalized screen bounds + viewport
-      // share + crop flags, plus a same-distance ordinary-roofline reference
-      // and the worm head's screen position. Evidence-harness only (never per
-      // frame); the numbers come from the real projection, not a guess.
       function arcologyProject(wx, wy, wz) {
         const v = new THREE.Vector3(wx, wy, wz).project(camera);
         return { x: (v.x + 1) / 2, y: (1 - v.y) / 2, z: v.z, inFront: v.z > -1 && v.z < 1 };
@@ -1782,9 +1631,6 @@ import { createStoryFollow } from './story-follow.js';
               } else allInFront = false;
             }
         // Same-distance ordinary-roofline reference: the tallest ordinary CYBER
-        // structure class tops out ~11.5 units; project it at the massing's
-        // plan position so the height ratio is an honest apples-to-apples
-        // screen comparison (not a world-unit claim).
         const refWorld = mode === "arena"
           ? { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 }
           : { x: anchor.x - cx, z: anchor.y - cz };
@@ -1889,9 +1735,6 @@ import { createStoryFollow } from './story-follow.js';
           }
         }
         // worm#83: generated spec structures — tiered setback kits through the
-        // SAME pools (body → opaque/cutaway tower meshes, beacon → the glow
-        // strip mesh), so the cutaway pass swaps a whole structure between
-        // them per frame exactly like a district tower kit.
         const cyberCity = hasCyberCityLife();
         // worm#55: garden kit facades belong to writeGardenKit (torii /
         // lanterns / bamboo / trees are not buildings — the tier writer
@@ -1905,9 +1748,6 @@ import { createStoryFollow } from './story-follow.js';
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
           const lit = 0.45 + 0.55 * s.taper;
           // worm#106: ledger-damaged structures read dimmer — the body tiers
-          // multiply down and the beacon light drops (below). The GARDEN kit
-          // (hand-built voxel art: torii/lanterns/bamboo) stays pristine by
-          // design; ledger damage there still reshapes terrain solidity.
           const dmg = s.damaged ? 0.62 : 1;
           const zone = cyberCity ? cyberNeighborhood(game.seed, s.ax, s.ay) : null;
           const isYellow = zone === "yellow";
@@ -1965,9 +1805,6 @@ import { createStoryFollow } from './story-follow.js';
               bi++;
             }
             // worm#55: pagoda eaves — a dark tile overhang per tier plus a
-            // vermillion trim rim. The rim rides the UNLIT glow pool and is
-            // WIDER than the eave above it, so the red edge is never occluded
-            // and reads against the dark night garden (the tiered temple look).
             if (s.facade === "pagoda" && !isCut) {
               const tW = Math.max(0.1, s.fw * setback * (0.62 + 0.38 * s.taper));
               const tD = Math.max(0.1, s.fh * setback * (0.62 + 0.38 * s.taper));
@@ -1996,9 +1833,6 @@ import { createStoryFollow } from './story-follow.js';
             topY += h;
           }
           // Weather + World Mutation Ledger rooftop blanket on generated Sandbox
-          // towers: reads BOTH WEATHER_REGISTRY snowCover and the ledger's
-          // persistent COAT (water/snow/petals/ash/scorch), so sustained weather
-          // visibly coats roofs and CLEAR visibly recedes them.
           const slotCoat = !isCut && game.ledger ? game.ledger.coatAt(game.seed, game.arch, s.ax, s.ay) : null;
           const coatDepth = slotCoat ? slotCoat.depth : 0;
           const effectiveCover = Math.max(capCover, coatDepth);
@@ -2139,9 +1973,6 @@ import { createStoryFollow } from './story-follow.js';
             }
           }
           // CYBER-only Tokyo skyline details (strictly gated on cyberCity so
-          // MATRIX / ARCADE / other themes stay clean): antenna masts,
-          // Shinjuku vertical blade signs, rooftop holo-signs, and street-
-          // level storefront awnings.
           if (cyberCity && !isCut && !s.isLandmark && s.height >= 8 &&
               bi < SAND_TOWER_MAX && si < SAND_STRIP_MAX) {
             const aSeed = (s.ax * 313 + s.ay * 57) | 0;
@@ -2294,13 +2125,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // worm#55: the static Zen-garden kit — torii gates, ishidoro stone
-      // lanterns, maple/sakura/bonsai, taiko-bashi bridges — drawn from the
-      // same struct slot list writeTowerKits skips (GARDEN_KIT_FACADES).
-      // Bamboo is NOT drawn here: rigs/garden.js draws swaying stalks per
-      // frame. Lantern flame positions and cap heights are stored on rig
-      // anchors; pagodas are collected as anchors too (their tiers/eaves/
-      // beacon are already drawn by writeTowerKits). Rebuild-only, never
-      // per-frame: all weather response lives in the rig.
       function writeGardenKit() {
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
@@ -2649,10 +2473,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Monorail trains (CYBER-only, true world-space): multi-part Tokyo
-      // monorail consists (dark steel body, bright window band, cyan/pink
-      // skirt stripe, front headlight) gliding along elevated deck lines.
-      // Wrapped in true world space: lo + (((glide - lo) % span) + span) % span
-      // is 100% invariant to camera/worm movement, stops, or deaths.
       function updateSandTrains(ts) {
         sandTrains.count = 0;
         if (!hasCyberCityLife()) return;
@@ -2885,12 +2705,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Living CYBER pedestrians (CYBER-only, true world-space, zero-alloc):
-      // 1. Sidewalk roamers + store-goers (walk avenue shoulders, duck into
-      //    adjacent storefronts and re-emerge).
-      // 2. Rooftop patrols on low-rise/mid-rise buildings (hidden cleanly if
-      //    their building is currently in cutaway).
-      // 3. Subway stairwell commuters (walk to the metro kiosk, descend
-      //    underground below street level, and ascend back out).
       function updateSandPeople(ts) {
         sandPeople.count = 0;
         if (!hasCyberCityLife()) return;
@@ -2990,17 +2804,10 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Per-frame sand floor color path (issue #62): cached base tile colors
-      // (written by rebuildSandWindow) + reactive trail energy (CYBER-gated,
-      // arena parity: lerp toward cyberTrail at te*0.55) + weather residue
-      // tints (theme-agnostic, like the arena decals). Allocation-free: one
-      // reused scratch color, plain typed-array reads.
       function shadeSandFloor() {
         const x0 = sandOX - SAND_HALF, y0 = sandOY - SAND_HALF;
         const cyber = game.env.theme === "CYBER";
         // worm#55: garden ground pass — moss terraces read green and raked
-        // sand grooves the open meadow in parallel rows (karesansui read).
-        // Bands were recorded per cell in the rebuild ground pass; residue
-        // tints still layer on top (rain darkens everything below it).
         const garden = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
         for (let y = y0; y < y0 + SAND_WIN; y++) {
@@ -3041,9 +2848,6 @@ import { createStoryFollow } from './story-follow.js';
       function updateSandbox() {
         ensureSandStream();
         // Issue #57: the window streams around the CAMERA focus, not the worm
-        // head — Free Cam panning streams terrain under the camera and the
-        // world stops drifting with the snake. In follow mode cam.target
-        // trails the head, so normal play looks the same as before.
         const fx = Math.round(cam.target.x + cx);
         const fz = Math.round(cam.target.z + cz);
         sandStream.ensure(fx, fz);
@@ -3099,18 +2903,12 @@ import { createStoryFollow } from './story-follow.js';
           weatherWX = 0; weatherWZ = 0;
         }
         // District sky deck: skyline backdrop furniture — hidden in sandbox.
-        // Re-homed to the camera focus, its dark fog-immune slabs (r 68-104)
-        // ring the streamed-terrain edge as a dark band at the world's
-        // boundary.
         skyClouds.group.visible = !on;
         // Rain volume/count are sandbox-aware — recompute on toggle.
         applyWeatherLook();
       }
 
       // Worm: instanced body segments + separate head mesh (eyes are children,
-      // so the head yaws as one piece). BODY_MAX covers any reachable score.
-      // Themes can opt into `wormStyle: "smooth"` (GARDEN) for sculpted rounded
-      // geometry while CYBER and legacy themes keep the iconic voxel-block worm.
       const BODY_MAX = 512;
       const smoothHeadGeo = new THREE.SphereGeometry(0.52, 24, 18);
       const smoothBodyGeo = new THREE.SphereGeometry(0.50, 18, 14);
@@ -3129,9 +2927,6 @@ import { createStoryFollow } from './story-follow.js';
       scene.add(emberSeams);
 
       // Ecosystem NPC pool (worm#67): one instanced mesh shared by the whole
-      // sandbox population — species color rides instanceColor, so five
-      // species cost one draw call. No shadows/glide: background life, not
-      // the player's worm. 160 = 5 worms × max length 18 + headroom.
       const NPC_MAX = 160;
       const matNpc = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.08 });
       const npcBody = new THREE.InstancedMesh(box, matNpc, NPC_MAX);
@@ -3155,21 +2950,6 @@ import { createStoryFollow } from './story-follow.js';
       scene.add(headSpot, headSpot.target);
 
       // ---- Phase-through effect (sandbox): pooled hologram ghosts ----------
-      // Segments standing on phase-zone cells (solid district blocks +
-      // cell-occupying props) render a themed phase state instead of the
-      // worm colliding. All treatment comes from SANDBOX_SKINS[theme].phase
-      // (data.js) — every theme ships one (issue #63): "glitch" = CYBER
-      // glitch-hologram (additive core + wireframe shell + voxel-shard
-      // scatter, 60ms digital-stutter flicker), "fade" = simple
-      // translucency, plus the issue #63 custom treatments "dissolve"
-      // (MATRIX digital-code rain), "ember" (VOLCANO molten-ember rise),
-      // "rustle" (GARDEN leaf-rustle / grass-part), "wisp" (HALLOWEEN
-      // spectral wisps) and "shatter" (ARCTIC frost-shatter burst).
-      // Pooled (PHASE_MAX ghosts x PHASE_SHARDS shards), animated from
-      // integer hashes of (time quantum, segment): zero per-frame
-      // allocations, no Math.random on this path. Ghosts ride the segment's
-      // ground height (issue #63 groundY hook; 0 for flat themes). Movement
-      // itself never blocks — see game.js stepGame.
       const PHASE_MAX = 8, PHASE_SHARDS = 3;
       const phasePool = [];
       const phaseIdx = [];                   // segment indices in phase-zone cells (pooled)
@@ -3232,10 +3012,6 @@ import { createStoryFollow } from './story-follow.js';
         phaseCells.length = 0;
         if (!game.sandbox) return;
         // District-aware (worm#61) + architecture-aware (worm#83): the ghosts
-        // ride the same world reads the renderer draws — with the Obstacles
-        // preset, volumetric district structures (billboards, monorail pylons)
-        // join the phase zone, and with an active spec the generated towers
-        // join it too (same world function as the chunk stream).
         phasingSegments(game.seed, game.worm, phaseIdx, game.chron, game.env.obstacles, game.arch);
         for (let k = 0; k < phaseIdx.length; k++) {
           const i = phaseIdx[k];
@@ -3308,9 +3084,6 @@ import { createStoryFollow } from './story-follow.js';
             sc *= 1 - rise * 0.18;
           }
           // "shatter" (ARCTIC) rides the glitchy stutter base (flickerHz > 0):
-          // hard crystalline flicker + the radial shard burst below.
-          // Ghost Y rides the segment's ground height (issue #63 hook; sp.y
-          // is 0 for flat themes — identical to the old absolute heights).
           const ghostY = (i === 0 ? 0.475 : 0.42) + sp.y + rise * 0.3;
           e.core.visible = true;
           e.core.position.set(sp.x + jx + swayX, ghostY, sp.z + jz + swayZ);
@@ -3482,9 +3255,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Tornado-fruit interaction (pooled). A twister near a fruit shakes it
-      // in place; in sandbox a twister close enough catches the fruit,
-      // spirals it up the funnel and drops it at a fresh spot near the worm.
-      // Arena twisters stay outside the board, so only the shake fires there.
       const FRUIT_SHAKE_R = 3.5, FRUIT_CARRY_R = 2.2, FRUIT_CARRY_MAX = 12;
       const carryState = Array.from({ length: FRUIT_CARRY_MAX }, () => ({
         on: false, food: null, tw: null, t: 0, dur: 0, ang: 0, R: 0,
@@ -3557,12 +3327,6 @@ import { createStoryFollow } from './story-follow.js';
       let moteMode = "drift";
 
       // Weather presentation layer: the multi-layer voxel particle rig lives
-      // in src/rigs/weatherfx.js (worm#60 — Layer A dense precipitation,
-      // Layer B drifting sheets/squalls, Layer C burst/event voxels; all
-      // pooled typed arrays, allocation-free per frame). The renderer keeps
-      // the fog scaling / storm flash / edge vignette state. Driven by
-      // WEATHER_REGISTRY via game.env.weather (client-side only; the WASI
-      // director contract is unchanged).
       let flashChance = 0, weatherFlash = 0, nextFlashAt = 0, lightMul = 1, fillMul = 1, wetFillI = 0;
       // Snow kick-up tracker (worm#60 Layer C): last head position sampled
       // for churn bursts; NaN = not seeded yet / weather not snowing.
@@ -3570,12 +3334,6 @@ import { createStoryFollow } from './story-follow.js';
       // EERIE emergency strobe: rare deep-crimson wash timer (brokenCity only).
       let strobeOn = false, strobeEnv = 0, nextStrobeAt = 0;
       // Vegas lit-snow pockets (SNOW/SNOWSTORM, CYBER): localized hotspots at
-      // landmark spots — an upward cool-white light cone plus dense bright
-      // artificial snow falling inside it onto the street below. Glowing
-      // winter pockets inside the dark neon city, never general sky
-      // brightening. Fully preallocated (3 cone meshes sharing one geometry +
-      // one instanced flake pool), gated by the registry `pockets` flag and
-      // hidden the instant the weather leaves it.
       const POCKET_SPOTS = [[5.5, -20.2], [0, -10.9], [-11, -16.2]]; // avenue at the torii, portal cross street, tallest-tower base (east side, clear footprint)
       const POCKET_PER = 54;
       const POCKET_H = 5.2;   // cone height
@@ -3625,13 +3383,6 @@ import { createStoryFollow } from './story-follow.js';
       const vignetteEl = document.getElementById("weather-vignette");
 
       // Surface response per residue kind: the WETFOG wet-haze treatment
-      // ("S+" per Dusk) extended to anything that leaves residue — one table
-      // keyed by the weather's residue field, not per-weather hardcoding.
-      // rough/metal = wet-stone response; horizon/decor soften the whole
-      // scene's reflectivity; emissive tints the world toward the residue
-      // color (lava rain glows orange through its haze). `sheen: true` in
-      // the registry forces the full wet treatment. Weathers without a table
-      // entry (clear, scorch, ember) keep the dry matte response.
       const RESIDUE_SHEEN = {
         wet:    { rough: 0.30, metal: 0.35, horizon: 0.45, hMetal: 0.25, decor: 0.35, fill: "#9fc9e8", fillI: 0.34 },
         lava:   { rough: 0.38, metal: 0.28, horizon: 0.50, hMetal: 0.20, decor: 0.42, emissive: "#ff6a2a", eIntensity: 0.15, fill: "#ff8a4c", fillI: 0.26 },
@@ -3672,26 +3423,12 @@ import { createStoryFollow } from './story-follow.js';
           vignetteEl.classList.toggle("dread", !!w.brokenCity);
         }
         // FOG (dark): dim the light rig so the heavy murk reads oppressive;
-        // the creature-glow beacon keeps the board playable regardless.
-        // SNOW/SNOWSTORM (bright): lift the town's light rig so the snow
-        // gleams icy-white against the dark city — the sky itself stays
-        // locked pitch-black (Dusk: "Vegas at night" dark winter).
-        // Registry lightMul (EERIE 0.26) crushes ambient/sun into deep
-        // chiaroscuro; weathers without it keep the dark/bright defaults.
-        // fillMul sags the district fill only when lightMul is explicit, so
-        // every other weather keeps the exact applyMoodColors baseline.
         lightMul = w.lightMul != null ? w.lightMul : (w.dark ? 0.5 : (w.bright ? 1.35 : 1));
         fillMul = w.lightMul != null ? w.lightMul : 1;
         strobeOn = !!w.brokenCity;
         strobeEnv = 0;
         nextStrobeAt = 0;
         // Surface treatment (sheen): data-driven per residue kind from
-        // RESIDUE_SHEEN above — rain/storm/hurricane get the full wet-haze
-        // response, lava rain the same treatment tinted toward lava orange,
-        // snow a softer version, ash/petals a light dusting response.
-        // Re-applied on every weather change and right after each buildDecor.
-        // Blizzard weather gets the stronger snow profile (whole-town white
-        // lift) instead of the gentle single-flake snow response.
         const sd = w.sheen ? RESIDUE_SHEEN.wet
           : w.blizzard ? RESIDUE_SHEEN.blizzard
           : w.sheenKey ? RESIDUE_SHEEN[w.sheenKey]
@@ -3744,9 +3481,6 @@ import { createStoryFollow } from './story-follow.js';
         // registry tint blend rides on top of the current theme/mood colors.
         if (curAtm) applySceneColors(livePal, curAtm);
         // worm#55: the garden ground re-shades on weather change (rake rows /
-        // moss terraces read the residue flags) and the koi pond takes the
-        // wet sheen immediately — the rig eases emissive/roughness per frame
-        // on top of this baseline.
         if (game.env.theme === "GARDEN") {
           if (game.sandbox) shadeSandFloor();
           matWater.roughness = sd ? 0.08 : 0.18;
@@ -3766,9 +3500,6 @@ import { createStoryFollow } from './story-follow.js';
       // worm/food emissives follow the morph instead of fighting it.
       let livePal = THEME_PALETTES.CYBER;
       // Base emissive intensities, set by updateCreatureGlow on theme/weather
-      // changes. The render loop lifts them with camera distance (zoomed-out
-      // readability) — stored as absolutes so the per-frame lift never
-      // accumulates across frames.
       const glowBase = { head: 0.1, body: 0.05, apple: 0.55, lite: 0.35, light: 0 };
 
       // Dark-scene glow: eerie fog / night themes lift emissive on the worm and
@@ -3785,9 +3516,6 @@ import { createStoryFollow } from './story-follow.js';
         const wetSheen = w.residue === "wet" || w.residue === "lava";
         const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
         // Animatronic horror pass (brokenCity): tarnished bruised shell,
-        // hollow dark sockets with pinpoint glow pupils, sickly muted
-        // emissives. Everything below recomputes from the palette/registry
-        // each call, so leaving EERIE restores the exact baselines.
         wormEerie = !!w.brokenCity;
         matSclera.color.set(wormEerie ? "#070907" : "#f8fafc");
         matPupil.color.set(wormEerie ? "#dce8c8" : "#0f172a");
@@ -3812,9 +3540,6 @@ import { createStoryFollow } from './story-follow.js';
         glowBase.body = (creatureGlow ? 0.85 : (w.blizzard ? 0.3 : 0.05)) * glowLift;
         matBody.emissiveIntensity = glowBase.body;
         // Dream-event fruit morph (worm#67): glowMul scales fruit emissives —
-        // Solar Flare ripens bright, Neon Blackout gutters the field. Weather
-        // and mood changes both re-run this function, so a sweep picks the
-        // multiplier up on apply and drops it on resolve.
         const fruitGlowMul = (game.dream && game.dream.fruit && game.dream.fruit.glowMul) || 1;
         glowBase.apple = (creatureGlow ? 1.7 : (fruitHaze ? 1.35 : 0.55)) * fruitGlowMul;
         matApple.emissiveIntensity = glowBase.apple;
@@ -3855,9 +3580,6 @@ import { createStoryFollow } from './story-follow.js';
       function updatePockets(dt, ts) {
         const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
         // Pocket cones are city-landmark lighting: hide them with the district
-        // once the sandbox worm roams past the origin board (same 40-unit
-        // rule the decor rig and city life use) so they never float over the
-        // streamed void.
         const nearOrigin = !game.sandbox || !game.worm.length ||
           Math.hypot(game.worm[0].x - cx, game.worm[0].y - cz) < 40;
         const on = !!w.pockets && game.env.theme === "CYBER" && nearOrigin;
@@ -3899,41 +3621,14 @@ import { createStoryFollow } from './story-follow.js';
       const camShake = createCameraShake();
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
       // User orbit elevation band (rad). One source of truth: the pointer
-      // handler clamps into it and the Observe shot planner is constructed
-      // bounded by it, so no commanded pose — manual or cinematic — can dip
-      // below the sightline floor (sandbox terrain tops out at ~0.3 units,
-      // and at el >= 0.32 the camera sits >= sin(0.32)*distMin ~ 2.8 units
-      // above its target).
       const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
       // Camera ownership (worm#120): one owner per frame, tracked by the
-      // DOM-free transition machine in camera-owner.js. Owners: head-follow
-      // (automatic framing), a timed Living World Feed focus (worm#109 — the
-      // view pans to the clicked event cell and suspends automatic framing
-      // until the TTL expires or input cancels it), Free Cam (the user owns
-      // the pose while the worm plays on), and Observe (worm#122 — the seeded
-      // cinematic shot sequence owns the pose through the same single pose
-      // application). User drag/zoom/reset wins immediately; a theme hop drops
-      // any live focus so a stale target is never restored. Every transition
-      // records { owner, prevOwner, reason } for the read-only probes.
       const camOwner = createCameraOwner();
       let lastCamTheme = game.env.theme;
       const focusActive = () => camOwner.focusActive(performance.now());
 
       // Observe session (worm#122): one fresh seeded shot-planner session per
-      // watch (ui/src/observe.js + ui/src/shot-planner.js). The planner's
-      // elevation is bounded to the user orbit band at construction — a
-      // commanded pose can never leave it, so the camera pose read back as
-      // takeover feedback always matches the commanded pose exactly (a
-      // post-hoc clamp would desynchronise the two and fake a takeover).
-      // worm#203: the opts resolve per watch (observe.js enter()) — the
-      // active theme's Observe framing profile (ui/src/observe-framing.js)
-      // merges over the shared elevation band, so CYBER gets its
-      // sightline-clearance bounds (elMin 0.45, defaultEl 48°, wideDist 38)
-      // while every other theme spreads `null` and keeps the shared framing
-      // byte-identically. A theme hop mid-session keeps the watch-time
-      // profile: the planner is built once per watch, and re-parameterising
-      // it mid-flight would cut the schedule.
       const observeSession = createObserveSession(() => ({
         elMin: CAM_EL_MIN,
         elMax: CAM_EL_MAX,
@@ -3943,16 +3638,6 @@ import { createStoryFollow } from './story-follow.js';
         ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
       // Event-motivated follow (worm#125, A6): a bounded, expiring,
-      // deduplicated story queue in front of the shot planner. Live events
-      // (resident milestones, weather fronts) are PUSHED in from the game.js
-      // seams — nothing here polls and no timer is spawned. A granted story
-      // becomes a `storyEpisode`: its subject joins the candidate pool only
-      // while the episode is live, and the planner's `motivation` input lets
-      // that subject take the NEXT selection event — the in-flight shot is
-      // never interrupted, and with nothing live the quiet wides keep the
-      // schedule untouched. World identity (seed|theme|sandbox) fences every
-      // grant; liveness (cast membership, streamed window, front activity)
-      // is re-checked per frame from live render state.
       const storyFollow = createStoryFollow();
       /**
        * @typedef {Object} StoryEpisode
@@ -4013,18 +3698,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Observe candidates (worm#122): the worm head plus one LOCAL wide
-      // anchor, re-collected from live render state every frame — the
-      // cinematic reads the simulation, never writes it, and a rebuilt
-      // streamed window can never leave a stale target behind. The sandbox
-      // anchor is head-relative, so it sits inside the streamed window
-      // (±SAND_HALF around the camera focus) by construction: wide shots
-      // never frame unloaded chunks. The arena anchor is the board centre,
-      // always loaded.
-      // worm#124: anchor-identity generation — bumped whenever the anchor pools
-      // are rebuilt (streamed-window rebuild, sandbox visibility toggle, arena
-      // decor rebuild/theme change), so signature candidates are stamped with
-      // the identity of the decor they describe. The collector suppresses
-      // stale-generation and expired records.
       let sigGeneration = 0;
       let lastSigCandidates = Object.freeze([]);
       function signatureCandidates() {
@@ -4157,21 +3830,11 @@ import { createStoryFollow } from './story-follow.js';
       });
 
       // Single final pose application (worm#120): follow/focus lerps, the pan
-      // queue, orbit and zoom all mutate `cam` state during the frame, and
-      // this is the only place camera position/lookAt are written — one pose
-      // per frame, including death shake and the narrow-viewport perspective
-      // widening.
       function applyCameraPose(dt, widen = true, shakeScale = 1) {
         // worm#199: subtle damped recoil instead of per-frame white noise.
-        // Reduced motion is a hard gate, re-read every frame so an OS toggle
-        // mid-shake lands immediately; the caller damps further (shakeScale)
-        // while Observe's shot planner owns the framing.
         camShake.setReducedMotion(!!(reducedMql && reducedMql.matches));
         const sh = camShake.update(dt, shakeScale);
         // worm#122: the Observe shot planner already widens distance for narrow
-        // viewports and caps it at finalDistMax, so the renderer must not widen
-        // a second time or portrait frames land roughly twice as far as intended.
-        // Every other owner keeps the renderer's widen.
         const dist = cam.dist * (widen ? Math.max(1, 1.45 / Math.max(0.4, camera.aspect)) : 1);
         camera.position.set(
           cam.target.x + Math.sin(cam.az) * Math.cos(cam.el) * dist + sh.x,
@@ -4210,11 +3873,6 @@ import { createStoryFollow } from './story-follow.js';
         return out;
       }
       // Weather tint blending on top of the theme's base scene colors: the
-      // registry's fogColor/lightTint/fillTint fields lerp the fog + clear
-      // color, ambient/sun and the fill light (SNOW/SNOWSTORM's cool-white
-      // blizzard profile). Blend 0 (or no fields) = pure theme, so every
-      // other weather and the CLEAR springback stay byte-identical. Tint
-      // colors are parsed once into the cache — the hot path only copies.
       const tintCache = new Map();
       const wTint = new THREE.Color(), wFillTint = new THREE.Color();
       function tintOf(hex) {
@@ -4255,10 +3913,6 @@ import { createStoryFollow } from './story-follow.js';
         if (tune.fillColor) fillLight.color.set(tune.fillColor);
       }
       // Re-apply the one-shot look targets from a (possibly blended) pair.
-      // Fog density stays weather-owned (baseFog * fogMul) so rain/snow
-      // scaling never fights the morph; mood owns color only. Light
-      // intensities for ambient/sun are re-derived per frame from curAtm by
-      // the storm-flash block, so blending curAtm covers them.
       function applyMoodColors(pal, atm) {
         applySceneColors(pal, atm);
         fillLight.intensity = tune.fillI != null ? tune.fillI : atm.fillI;
@@ -4276,9 +3930,6 @@ import { createStoryFollow } from './story-follow.js';
       let fps = 60;
 
       // ---- Themed voxel background decor ------------------------------------
-      // Chunky scenery ringed around the board so each theme reads as a place.
-      // Materials are fog-immune (same trick as the glow halos) so decor stays
-      // readable in dim scenes like EERIE.
       const decorGroup = new THREE.Group();
       scene.add(decorGroup);
       const decorMats = [];
@@ -4297,10 +3948,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // Registry-driven distance fog on decor materials (decorFog flag):
-      // EERIE toggles m.fog on every decor material so the skyline dissolves
-      // into the murk; switching away restores fog:false exactly.
-      // The per-material check keeps it idempotent across decor rebuilds
-      // (fresh materials always start fog:false from dmat()).
       let decorFogOn = false;
       function applyDecorFog(on) {
         decorFogOn = on;
@@ -4319,10 +3966,6 @@ import { createStoryFollow } from './story-follow.js';
       }
 
       // ---- Live tuner surface (worm#60: ?tune=1 / Shift+G) ------------------
-      // Overrides ride on top of the registry/theme baseline (null = follow
-      // it). The tuner (src/tuner.js) writes through applyTune and reads
-      // getTune; every look function re-applies the overrides so theme /
-      // weather / mood changes never drop a tuned value.
       const tune = {
         fogColor: null, fogDensity: null, decorFog: null,
         ambColor: null, ambI: null, sunColor: null, sunI: null,
@@ -4405,29 +4048,12 @@ import { createStoryFollow } from './story-follow.js';
       const cyberWorksRig = createCyberWorksRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // worm#182 (I5): CYBER landmark SITE in Sandbox — the same worksite
-      // sequence the Arena rig above runs, rendered at ONE reproducible world
-      // anchor in the streamed window instead of the fixed board origin.
-      // Separate ownership (own group/materials/sequence/weather machines);
-      // self-gating (sandbox + theme + arch + pose + window). The renderer
-      // supplies the cached anchor + cutaway request; the rig never reads the
-      // worm except through that cut request.
       const cyberSiteRig = createCyberSiteRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       // worm#193 (J6): the GARDEN cedar site — the SANDBOX sibling of the Arena
-      // cedar + lantern-walk assembly (rigs/garden-works.js), rendered at ONE
-      // reproducible world anchor in the streamed window instead of the fixed
-      // board origin. Separate ownership (own group/materials/sequence/storm
-      // machines); self-gating (sandbox + theme + arch + pose + window). The
-      // renderer supplies the cached anchor + cutaway request; the rig never
-      // reads the worm except through that cut request.
       const gardenSiteRig = createGardenSiteRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       // worm#264 (P1 massing study): the CYBER arcology massing landmark — a
-      // monumental stepped-spire blockout at a fixed ARENA backdrop placement
-      // and ONE reproducible SANDBOX world anchor. Separate ownership (own
-      // group/materials/instanced bays); self-gating (theme + arch + mode +
-      // sandbox anchor + window). The renderer supplies the cached anchor +
-      // cutaway request + stage; the rig never reads the worm.
       const arcologyRig = createArcologyRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
@@ -4446,9 +4072,6 @@ import { createStoryFollow } from './story-follow.js';
       const skyClouds = createSkyClouds(THREE, { box, dummy, scene, game, camera });
       const hurricane = createHurricaneStorm(THREE, { box, dummy, scene, game, tmpColor, camera });
       // Weather particle physics: landing splashes + ground residue decals
-      // (src/rigs/weatherfx.js). Pooled/capped; driven by registry fields.
-      // worm#218: voxel debris rig — declared before weatherFx so the meteor
-      // landing seam can call back into it (assigned right below).
       let debrisRig = null;
       const weatherFx = createWeatherFx(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune, trail: sandTrail,
         onMeteorImpact: (wx, wz) => { if (debrisRig) debrisRig.meteorImpact(wx, wz); },
@@ -4462,39 +4085,21 @@ import { createStoryFollow } from './story-follow.js';
           if (game.env.theme === "VOLCANO" && camShake) camShake.trigger(0.05);
         } });
       // worm#218: real-time voxel debris & impact physics (src/rigs/
-      // voxel-debris.js + src/debris-physics.js). Sandbox-only damage lane:
-      // destructive weather launches pooled chunk bodies, they collide with
-      // live structures and write bounded DAMAGE/COLLAPSE mutations to the
-      // ledger; inert under prefers-reduced-motion and never loaded in 2D.
       debrisRig = createVoxelDebrisRig(THREE, { box, dummy, scene, game, tmpColor, cx, cz, cam, tune,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
         spark: (x, y, z, hex, n, power) => weatherFx.sparkBurst(x, y, z, hex, n, power) });
       // worm#219: couple the visible CYBER tornado funnels (incl. the baby
-      // tornadoes) to the debris physics — the funnels themselves become
-      // the vortex force sources and rip roof chunks off live structures
-      // inside their reach; the impact lane writes the ledger damage.
       debrisRig.attachTornadoField(() => (hurricane.active ? hurricane.twisters : null));
       // Zen-garden living layer (worm#55): koi, rain ripples, bamboo sway,
-      // lantern flames, snow caps, sakura petals, fireflies + pond glow.
-      // Gated on theme + arch layer like cityLife (zero bleed); focus follows
-      // cam.target (issue #57). Reads the per-rebuild garden anchor state.
       const volcanoRig = createVolcanoRig(THREE, {
         box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam,
         anchors: volcanoAnchors, arenaAnchors: arenaVolcanoAnchors,
       });
       const gardenRig = createGardenRig(THREE, { box, dummy, scene, game, tmpColor, cam, tune, anchors: gardenAnchors, arenaAnchors: arenaGardenAnchors, matWater });
       // worm#188 (J4): GARDEN lantern-walk sequence — a bough grows in tapered
-      // sections and a keeper carries one warm light up the finished walk to
-      // the shrine. Driven ONLY by the confirmed landmark pose through the
-      // read-only lane; self-gating (theme + arena + pose); thin binding that
-      // mirrors the CYBER works rig (worm#179).
       const gardenWorksRig = createGardenWorksRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
-      // mood color grading + horror FX hooks, built on three core classes only
-      // (no addons — three is CDN-loaded, no import map). Falls back to a
-      // direct renderer.render under software GL / missing WebGL2 / ?postfx=0
-      // (CI-safe) or on any runtime pipeline failure.
       const postfx = createPostFx(THREE, renderer, {});
       const dbsVec = new THREE.Vector2();   // drawing-buffer size for RT resize
       window.__cloudDebug = () => skyClouds.debug();
@@ -4621,9 +4226,6 @@ import { createStoryFollow } from './story-follow.js';
         // the bloom threshold picks them up as emissive voxels.
         weatherFx.sparkBurst(wx, 0.4, wz, colorHex, Math.max(3, n >> 1), power);
         // Big bursts (eat / death) kick off a floor ripple; sparks don't.
-        // Arena: board-indexed ripple list. Sandbox (issue #62): the
-        // world-coordinate trail field — same square wavefronts on the torus,
-        // CYBER-gated like the arena's reactive floor.
         if (power >= 0.9) {
           if (game.sandbox) {
             if (game.env.theme === "CYBER") sandTrail.ripple(gx, gy, performance.now());
@@ -4807,11 +4409,6 @@ import { createStoryFollow } from './story-follow.js';
         }
         if (game.env.weather !== appliedWeather) applyWeatherLook();
         // Sandbox mode: flip arena<->sandbox visibility on toggle, stream the
-        // chunk window around the CAMERA focus (issue #57), and re-home the
-        // world anchors (sun + shadow camera, horizon, weather volume, sky
-        // deck) to the camera too — in follow mode the focus trails the head
-        // so play looks unchanged; Free Cam pans keep light/shadow/weather
-        // aligned with the streamed view instead of dragging along the worm.
         const sandOn = !!game.sandbox;
         const isCyber = game.env.theme === "CYBER";
         if (sandOn !== appliedSandbox) { appliedSandbox = sandOn; applySandboxMode(sandOn); }
@@ -4824,10 +4421,6 @@ import { createStoryFollow } from './story-follow.js';
           horizon.position.z = cam.target.z;
           skyClouds.group.position.set(cam.target.x, 0, cam.target.z);
           // worm#61: the static arena decorGroup NEVER mounts in Sandbox —
-          // no r=40 pop-out, no out-of-bounds overhang. All district
-          // architecture streams per chunk inside the sand window (towers,
-          // decks, vents, pockets), and the tall-structure cutaway + steam
-          // plume pools animate over it every frame.
           decorGroup.visible = false;
           updateTowerCutaway(ts);
           updateSandPlumes(ts);
@@ -4837,20 +4430,12 @@ import { createStoryFollow } from './story-follow.js';
 
           const hCell = game.worm[0];
           // Reactive floor (issue #62): deposit under the head (arena parity:
-          // unconditional 1, CYBER-gated), advance ripples + decay, and
-          // re-shade the window only while the field is alive — plus one
-          // trailing pass that clears the last tint. Residue deposits ride in
-          // from the weather rig's landings (onLand -> trail.depositResidue).
           if (isCyber && game.worm.length) sandTrail.deposit(game.worm[0].x, game.worm[0].y);
           const trailActive = sandTrail.update(ts, dt);
           if (trailActive || sandShadePrev) shadeSandFloor();
           sandShadePrev = trailActive;
 
           // District-boundary chime (issue #62): crossing the spawn district's
-          // 40-cell radius in either direction. Hysteresis deadband: once
-          // inside, stay inside until dist > 41; once outside, only re-enter
-          // below 39 — a worm idling on the line never machine-guns the cue.
-          // The first frame only seeds state (no chirp on toggle).
           if (hCell) {
             const dist = Math.hypot(hCell.x - cx, hCell.y - cz);
             const inside = districtIn === null ? dist < 40 : (districtIn ? dist < 41 : dist < 39);
@@ -4862,9 +4447,6 @@ import { createStoryFollow } from './story-follow.js';
         const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
         let pal = themePal;
         // Mood morph: animate the blend toward the held severity palette (or
-        // back to the theme), then repaint the one-shot look targets. The
-        // per-frame instance colors below (floor/body/rocks) read `pal`, and
-        // curAtm feeds the storm-flash intensity block.
         if (moodK > 0.0005 || moodTargetK > 0) {
           moodK += (moodTargetK - moodK) * (1 - Math.exp(-dt * 2.4));
           if (moodTargetK === 0 && moodK < 0.002) moodK = 0;
@@ -4880,18 +4462,12 @@ import { createStoryFollow } from './story-follow.js';
             applyMoodColors(themePal, themeAtm);
           }
           // Live mood wash on the streamed floor (issue #62): the sand tiles
-          // bake the theme palette at rebuild time, so the mood rides here as
-          // a multiplicative material tint instead (see updateSandMoodTint).
-          // moodK === 0 on the release frame drives the reset-to-identity path.
           if (sandOn || sandTintOn) updateSandMoodTint(sandOn ? moodK * tune.moodFloor : 0, sandOn && moodK > 0 && m ? m.palette.grid : null, themePal.grid);
           livePal = pal;
           updateCreatureGlow();
         }
 
         // Occupancy for per-block ambient occlusion: occupants darken their own
-        // tile plus the four neighbors (Minecraft-style smooth contact shading).
-        // Arena-only: the sandbox ground window shades itself at rebuild time.
-        // (`isCyber` is hoisted to the top of render() — issue #62.)
         if (!sandOn) {
           occ.fill(0);
           const mark = (x, y, v) => {
@@ -4966,10 +4542,6 @@ import { createStoryFollow } from './story-follow.js';
         const n = game.worm.length;
         const glide = 1 - Math.exp(-dt * 16);
         // Issue #63 groundY hook: in sandbox, themes with a strata profile
-        // lift the worm (and the fruit below) to each cell's ground height.
-        // Flat themes read null => every height stays 0 (inert by
-        // construction). segPos[i].y carries the ride height so the phase
-        // ghosts and spine follow for free.
         const strata = game.sandbox ? (sandboxSkin(game.env.theme).groundY || null) : null;
         const volcanic = game.env.theme === "VOLCANO";
         if (volcanic) {
@@ -5101,9 +4673,6 @@ import { createStoryFollow } from './story-follow.js';
         updatePhaseGhosts(ts);
 
         // Ecosystem NPC worms (worm#67, sandbox only): the population shares
-        // one instanced pool; species color per instance, heads lifted +
-        // brightened so the world reads as creatures, not debris. Direct
-        // placement (no glide) — they step at tick cadence in the background.
         let npcCount = 0;
         if (game.sandbox && game.eco) {
           for (const w of game.eco.worms) {
@@ -5128,10 +4697,6 @@ import { createStoryFollow } from './story-follow.js';
           }
         }
         // Named NPC Residents (worm#110, sandbox only): the named cast rides
-        // the SAME instanced pool — one taller, archetype-colored figure per
-        // resident (a standing beacon, not a worm), state-tinted: sheltering
-        // residents crouch and dim, investigating/visiting ones brighten, and
-        // the universal ANOMALY shimmers — never quite at rest.
         if (game.sandbox && game.residents && game.residents.residents) {
           for (const r of game.residents.residents) {
             if (npcCount >= NPC_MAX) break;
@@ -5223,10 +4788,6 @@ import { createStoryFollow } from './story-follow.js';
         if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
 
         // Distance readability: zoomed out, the additive halos swallow the
-        // fruit cores and the worm dims into the board. Shrink the halos and
-        // lift worm + fruit emissive with camera distance so both stay
-        // readable at zoom-out range (EERIE-style glow themes start brighter
-        // already — this only adds on top).
         const far = Math.max(0, Math.min(1, (cam.dist - 26) / 26));
         matHead.emissiveIntensity = glowBase.head + far * 0.5;
         matBody.emissiveIntensity = glowBase.body + far * 0.28;
@@ -5360,9 +4921,6 @@ import { createStoryFollow } from './story-follow.js';
         arcologyRig.update(dt, ts, arcologyFrameState());   // worm#264: arcology massing (self-gating)
 
         // Storm lightning: brief global intensity spike on a random timer,
-        // synced with a voxel bolt strike (weatherfx.fireBolt) so the
-        // scene-wide light-up and the jagged emissive column fire together;
-        // the bolt's impact point gets its own ground glow flash.
         if (flashChance && ts > nextFlashAt) {
           weatherFlash = 1;
           nextFlashAt = ts + 2200 + Math.random() * 4800;
@@ -5386,9 +4944,6 @@ import { createStoryFollow } from './story-follow.js';
           // (non-magenta) side along with the rest of the scene.
           wetFill.intensity = wetFillI * effLightMul * (1 + 1.6 * f);
           // Rare deep-crimson emergency wash (brokenCity): irregular timer,
-          // fast exponential decay — a short strobe pulse, never rhythmic.
-          // Dynamic whole-city atmospheric lighting for AURORA, FIREFLIES,
-          // EMBERFALL, and METEORS. Zeroes & springs back cleanly on weather exit.
           const aw = effectiveWeather(game.env.theme, game.env.weather);
           const tSec = ts * 0.001;
           const fx = game.sandbox ? cam.target.x : 0;
@@ -5489,10 +5044,6 @@ import { createStoryFollow } from './story-follow.js';
             matSand.emissiveIntensity = eFlick * 0.92;
           } else if (aw.meteorLoom) {
             // Steady sky-light from the distant background rock: the theme's
-            // meteorStyle palette drives it (worm#220) — CYBER neon
-            // holographic, GARDEN jade/emerald, everything else molten
-            // orange-red. loomEmisBlend 0 means a flat ground emissive
-            // (molten), >0 a shimmer-blended pair (neon/jade).
             const ms = meteorStyle(game.env.theme);
             const shimmer = 0.5 + 0.5 * Math.sin(tSec * 1.6);
             auroraL.position.set(fx - 26, 18, fz - 32);
@@ -5538,19 +5089,8 @@ import { createStoryFollow } from './story-follow.js';
         hurricane.update(dt, ts, weatherFlash);
 
         // Camera (worm#120/#122): the ownership machine decides who writes the
-        // target this frame — a live feed focus (worm#109), worm head-follow,
-        // the seeded Observe session (worm#122), or nobody (Free Cam detaches
-        // the camera from the worm while it plays). frame() also expires a
-        // dead focus, so a stale target is never restored. The follow target
-        // stays clamped near the board so edge cells never pan the view into
-        // empty space.
         const camOwnerNow = camOwner.frame(performance.now());
         // worm#122 reconciliation: Free Cam taking over ends the Observe
-        // session even when the toggle came from outside the renderer's own
-        // path (the ownership machine's mutual exclusion keeps the flags
-        // honest; the session follows). A live feed focus does NOT end the
-        // session — the cinematic stays armed and resumes when the focus
-        // expires or is cancelled.
         if (observeSession.active && camOwnerNow === CAMERA_OWNER.FREE) {
           observeSession.exit(performance.now());
           // worm#122: display-space cam.dist must not leak into Free Cam.
@@ -5586,20 +5126,6 @@ import { createStoryFollow } from './story-follow.js';
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 3.2));
         } else if (camOwnerNow === CAMERA_OWNER.OBSERVE) {
           // Observe (worm#122): the seeded shot planner commands this frame's
-          // pose through the same single pose application. Shots are
-          // continuous by construction (bounded speeds, eased moves, takeover
-          // adoption, bounded reframes), so az/el/dist/target are written
-          // verbatim — no lerp between command and camera, which keeps the
-          // planner's takeover feedback exact. The session is pure; candidates
-          // come from live render state and the simulation is never touched.
-          //
-          // worm#125 (A6): event-motivated follow rides on top. An invalid
-          // episode (world change, deadline, lost liveness, reduced motion)
-          // refunds an un-applied grant and clears; a pending story is
-          // granted only while motion is full and its subject is live, and
-          // only then does its subject join the candidate pool and the
-          // planner's motivation input. Invalidation mid-episode falls
-          // through the planner's bounded reframe/fallback — never a cut.
           const storyNow = performance.now();
           const storyWk = storyWorldKey();
           const storyMotion = !(reducedMql && reducedMql.matches);
@@ -5676,11 +5202,6 @@ import { createStoryFollow } from './story-follow.js';
           panDX = 0; panDY = 0;
         }
         // One final pose application per frame (worm#120): shake decay,
-        // perspective widening, position and lookAt all live in there.
-        // worm#122: Observe owns aspect widening (the planner widens and caps
-        // distance), so the renderer widen is skipped while it steers.
-        // worm#199: Observe also gets half-scale shake so a death never
-        // destabilizes cinematic framing (reduced motion zeroes it entirely).
         applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE,
           camOwnerNow === CAMERA_OWNER.OBSERVE ? 0.5 : 1);
 
@@ -5753,12 +5274,6 @@ import { createStoryFollow } from './story-follow.js';
           return camOwner.free;
         },
         // Observe (worm#122): enter/exit the seeded cinematic shot session.
-        // Entering clears Free Cam and any transient feed focus (one camera
-        // state at a time); leaving reattaches head-follow. Returns the
-        // resulting state. The session never touches simulation state — the
-        // planner commands camera poses from per-frame candidates collected
-        // out of live render state, and user input adopts verbatim through
-        // the planner's takeover contract.
         setObserve(on) {
           const want = !!on;
           if (want === observeSession.active) return observeSession.active;
@@ -5772,12 +5287,6 @@ import { createStoryFollow } from './story-follow.js';
             observeSession.enter(now);
             camOwner.setObserve(true, now);
             // worm#122: the planner's pose contract is display space (its
-            // shots are viewport-widened and capped at finalDistMax) while
-            // every other owner keeps cam.dist as logical. Convert once at
-            // entry so the first feedback frame round-trips — a logical feed
-            // clamps through the widen and reads as a takeover on narrow
-            // viewports. applyCameraPose skips its widen under Observe, so
-            // the rendered framing is unchanged by this conversion.
             cam.dist *= Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
           } else {
             camOwner.setObserve(false, now);
@@ -5813,10 +5322,6 @@ import { createStoryFollow } from './story-follow.js';
           });
         },
         // worm#124: read-only signature-shot probe — the last collected bounded
-        // candidates (frozen value copies: id/generation/theme/kind/coords/
-        // radius/expiresAt/frame) plus the anchor generation they were stamped
-        // with. Reflects the most recent Observe collection; `[]` when no
-        // signature candidate is live (generic fallback territory).
         signatureDebug() {
           return Object.freeze({
             active: observeSession.snapshot().active,
@@ -5825,12 +5330,6 @@ import { createStoryFollow } from './story-follow.js';
           });
         },
         // worm#125 (A6): push seam — game.js offers live resident milestones
-        // and weather fronts here (push-only: no polling, no new timers, and
-        // nothing is ever created or moved to get footage). The renderer
-        // stamps the current world identity; story-follow validates the event
-        // (kind, located anchor, fresh timestamp, dedup) and queues it.
-        // Returns true when the event was queued. Null-safe before renderer
-        // init or outside 3D mode.
         storyEvent(evt) {
           const ev = evt && typeof evt === "object" ? evt : {};
           const wk = storyWorldKey();
@@ -5858,28 +5357,16 @@ import { createStoryFollow } from './story-follow.js';
           });
         },
         // worm#120: synchronous theme-hop hook. applyWorld() calls this the
-        // moment the theme changes so a live feed focus drops immediately —
-        // not deferred to the next render frame, and never missed by a
-        // same-frame round-trip hop. The render() loop keeps an identical
-        // game.env.theme check as a fallback for changes that bypass
-        // applyWorld.
         onThemeHop() {
           lastCamTheme = game.env.theme;
           camOwner.themeHop(performance.now());
           // worm#122: trace the world change for the observe probe.
           observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
           // worm#125 (A6): the world's identity changed — stories from the
-          // old world (queue, dedup memory, live episode) clear synchronously,
-          // not a frame later. The per-frame worldKey check is the backstop
-          // for changes that bypass this hook.
           storyFollow.clear(performance.now(), "theme-hop");
           storyEpisode = null;
         },
         // Living World Feed (worm#109): click-to-focus camera jump — pans the
-        // view to a world cell for ~`ms` milliseconds, then head-follow
-        // resumes. User pointer/wheel input cancels the focus early. Returns
-        // false for non-finite coordinates. Grid coords convert via (x - cx, y - cz)
-        // to match segPos[0] and streamed tile world coordinates.
         focusCell(x, y, ms = 6000) {
           const fx = +x, fz = +y;
           if (!Number.isFinite(fx) || !Number.isFinite(fz)) return false;
@@ -5888,9 +5375,6 @@ import { createStoryFollow } from './story-follow.js';
         },
         get feedFocusActive() { return focusActive(); },
         // worm#120 read-only probes: the single owner of this frame, a frozen
-        // pose snapshot, and the full ownership state (prevOwner,
-        // lastEvent.reason, focus slot, version). Reads never mutate camera
-        // or pilot state.
         get cameraOwner() { return camOwner.owner; },
         get cameraPose() {
           return Object.freeze({
@@ -5903,11 +5387,6 @@ import { createStoryFollow } from './story-follow.js';
         get cameraOwnerState() { return camOwner.snapshot(); },
         get camDist() { return cam.dist; },
         // worm#264 (P1 massing study): test-only camera pose seam — writes the
-        // free-look pose (az/el/dist) with the SAME clamps as user input, so a
-        // headless driver can frame the massing at normal gameplay zoom and at
-        // its extremes deterministically (the shot planner writes these fields
-        // the same way). Returns the applied pose. Product behavior unchanged
-        // when unused.
         setCamPose(pose) {
           const p = pose || {};
           if (Number.isFinite(p.az)) cam.az = p.az;
@@ -5970,9 +5449,6 @@ import { createStoryFollow } from './story-follow.js';
         // (same shape as the CYBER landmark-site probe above).
         gardenSiteDebug: () => gardenSiteRig.debug(),
         // worm#264 arcology massing probes: rig lifecycle census + honest
-        // screen-bounds metrics projected through the ACTUAL camera (bounds,
-        // viewport share, crop flags, same-distance roofline ratio, worm
-        // screen position). Evidence-harness surface; never called per frame.
         arcologyDebug: () => arcologyRig.debug(),
         arcologyScreen: () => arcologyScreenMetrics(),
         // The deterministic anchor for the current generation (theme/seed/arch)
@@ -6025,10 +5501,6 @@ import { createStoryFollow } from './story-follow.js';
         }),
         setMood(id) {
           // Dream-event sweeps (worm#67) ride the same blend machinery as
-          // reactive moods: DREAM_MOODS entries have the palette/atmosphere
-          // shape and are validated here too. Issue #200: a dream blend is
-          // capped at DREAM_MOOD_INTENSITY — the subtler presentation IS the
-          // intended style; reactive moods keep the full k=1 blend.
           if (id !== null && !MOODS[id] && !DREAM_MOODS[id]) return false;
           moodId = id;
           moodTargetK = id ? (DREAM_MOODS[id] && !MOODS[id] ? DREAM_MOOD_INTENSITY : 1) : 0;

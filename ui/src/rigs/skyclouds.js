@@ -1,19 +1,7 @@
 // Sky cloud rig: dense decks of drifting voxel clouds with cybernetic detail
-// (panel jitter, beacon masts), a weather drama system (wind, swirl, dark
-// cast), voxel lightning for flash weathers, and a cyberpunk data-rain layer
-// for CYBER/MATRIX. Each theme tints the decks from its own palette; the
-// weather registry drives color, density, drift speed and storm drama.
-// Clouds orbit outside r>=26 so they never intersect the camera shell (~r 17).
 import { THEME_PALETTES, WEATHER_REGISTRY } from '../data.js';
 
 // deck: n clouds, y/r bands, angular speed (rad/s), opacity, palette tint mix,
-// darkness. The decks ride OUT (r >= 68 after the hurricane swirl swing) and
-// low (y 4-13.5): the tallest structure anywhere in the district — ring3 haze
-// blocks included — tops out near r 58, so a bank out here hugs the horizon
-// without a single slab intersecting the skyline. The old r 34-62 band wove
-// straight through the ring2/ring3 towers and the landmark bases. The whole
-// rig is CYBER-gated (group.visible) and honors the HUD clouds toggle; other
-// themes run cloud-free for now.
 const DECKS = [
   { n: 14, y: [4.0, 7.0], r: [68, 80], spd: 0.014, op: 0.95, mix: 0.45, dark: 1.50 },
   { n: 16, y: [6.5, 10.0], r: [76, 92], spd: 0.010, op: 0.88, mix: 0.32, dark: 1.40 },

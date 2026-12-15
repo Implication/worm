@@ -1,28 +1,4 @@
 // worm#203: per-theme Observe framing profiles — pure data + lookup, no DOM,
-// no THREE, no clock. The Observe shot planner (ui/src/shot-planner.js) frames
-// every theme with the same bounds (the renderer's user orbit band plus the
-// planner's shared defaults). CYBER is the exception: its districts are dense
-// vertical cityscapes — sandbox structures reach 8.2 (tier), 11.5 (needle) and
-// 14.0 (data-spire) at 42% slot density (ui/src/architecture.js), and the
-// arena skyline reaches 12 (decor/cyber.js tower ring) plus the ~13.6 L1
-// megatower — so the shared floor (el 0.32 rad) lets wide and arc framing sink
-// into the street-canyon band where tower faces occlude the subject, and the
-// old crossing shot (el 0.38 / dist 26) sat level with the spire band.
-//
-// The profile is DATA ONLY: it overrides planner bounds the renderer already
-// passes (elevation band) and the planner's own shared defaults (defaultEl,
-// wideDist). Every value stays inside the planner's reachable range and the
-// renderer's user orbit band, so motion stays bounded and smooth, takeover
-// feedback stays exact (the planner clamps adopted poses into its own bounds,
-// the same way it already caps out-of-range distances) and reduced motion
-// keeps its static-framing contract. Themes without a profile get null — the
-// session then runs the shared framing byte-identically (pinned by
-// ui/test/observe-framing.test.mjs).
-//
-// Resolution point: ui/src/observe.js resolves opts at each enter(), so a
-// watch is framed by the theme it started in; a mid-session theme hop keeps
-// the watch-time profile (the planner is built once per watch and
-// re-parameterising mid-flight would cut the schedule).
 
 /**
  * CYBER Observe framing profile (worm#203). All values are planner-space:

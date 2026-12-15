@@ -1,37 +1,4 @@
 // Named NPC Residents (worm#110): a small cast of persistent, NAMED central
-// NPCs that coexist alongside the generic ecosystem.js worms and live out
-// visible routines in the sandbox world. Pure module — no DOM, no three.js,
-// no event bus — so the cast and the state machine are unit-testable
-// (ui/test/residents.test.mjs) and deterministic per (world seed, theme).
-//
-// ARCHETYPE CONTRACT (theme-agnostic):
-//   HERO     — walks the districts, answers newly constructed buildings,
-//              heads home when the sky turns.
-//   VILLAIN  — nosy and restless: investigates the widest radius of anything
-//              new, but still shelters when the weather does.
-//   KEEPER   — the caretaker: the broadest landmark pilgrim, slow to be
-//              distracted by construction.
-//   ANOMALY  — the universal easter-egg class: EXISTS IN EVERY WORLD even
-//              when gloriously out of place. It never shelters (storms are
-//              its favourite weather) and seeks landmarks further than any
-//              other resident. Theme casts may skin it, never remove it.
-//
-// THEME CASTS ARE DATA: THEME_CASTS overrides archetype names/colors/species/
-// flavor per theme; any theme without an entry falls back to the archetype
-// defaults, so every theme works out of the box (AC: universal ANOMALY +
-// data-driven casts).
-//
-// DETERMINISM: the cast is a pure function of (seed, themeId) via a local
-// mulberry32 (same pattern as ecosystem.js), and the routine state machine
-// advances on integer ticks only — no wall clock, no Math.random. Residents
-// REACT to the live world (weather, ledger mutations, landmarks) through the
-// step context, so their behavior is a function of (cast, tick, world state).
-//
-// MILESTONES → LIVING WORLD FEED (#109): stepResidents returns feed-ready
-// milestone records; game.js appends them to the chronicle as
-// RESIDENT_MILESTONE events (log/lore only — NO footprint, consistent with
-// worm#106/#109: residents never reshape terrain, they witness it). The x,y
-// anchor makes feed entries clickable camera focuses for free.
 
 import { resolveThemeWeather } from "./data.js";
 import { slotPlan, defaultArchitecture } from "./architecture.js";

@@ -1,26 +1,4 @@
 // Tornado → debris-physics coupling (worm#219): the pure, testable seam
-// that wires the CYBER hurricane rig's active tornado funnels (including
-// the baby tornadoes in rigs/hurricane.js) into the L1 vortex force field
-// (debris-physics.js). Before this, the HURRICANE vortex sat on the camera
-// target and the visible funnels only wobbled decor; now the FUNNELS are
-// the force sources: each nearby twister registers a vortex at its own
-// axis, and a rip pass tears roof chunks off live structures inside the
-// funnel's reach so they get whirled upward and flung into neighbouring
-// buildings — where the existing impact lane writes real-time ledger
-// DAMAGE/COLLAPSE.
-//
-// DETERMINISM CONTRACT: no Math.random, no wall clock. The rip selection
-// rides hashCell (chronicle.js) for positional variety + the injected
-// splitmix64 stream for jitter; cooldowns key off the caller-supplied sim
-// tick. Two runs over the same seed + source sequence are identical.
-//
-// BOUNDS:
-//   * RIP_RADIUS_MAX caps a funnel's rip reach regardless of visuals,
-//   * RIP_MAX_PER_SOURCE caps chunks torn per funnel per rip window,
-//   * RIP_INTERVAL_S spaces the rip windows (scan cost amortised),
-//   * per-cell cooldown (ripCooldownTicks sim ticks) stops one roof being
-//     machine-gunned while a funnel parks over it,
-//   * the cooldown tracker is LRU-bounded (RIP_TRACK_CAP).
 
 import { createRng } from "./rng.js";
 import { hashCell } from "./chronicle.js";

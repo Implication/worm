@@ -1,32 +1,4 @@
 // Voxel debris & impact physics (worm#218): the pure, testable core of the
-// shared destructive-weather layer. Destructive weather used to read as
-// passive ledger ticks + "fake smoke" (weatherfx Layer C debris bits that
-// only bounce on the floor); this module adds the real thing underneath:
-// bounded, pooled rigid-body voxel chunks that weather rigs launch through
-// the air, collide with live structures, and tear pieces off as they fly.
-//
-// DETERMINISM CONTRACT (same shape as world-ledger.js / weather-coats.js):
-// no Math.random, no Date.now, no wall clock anywhere in the simulation
-// paths. Every stochastic draw rides the injected splitmix64 stream
-// (rng.js createRng), reset() restores the stream to its seed state, and
-// digest() fingerprints the full live state so two runs over the same seed
-// + field + step sequence are provably identical. step(dt) is a pure
-// function of (pool state, fields, dt, world adapter).
-//
-// BOUNDS (frame-budget contract — the pool never grows):
-//   * DEBRIS_MAX hard pool cap; spawn recycles the oldest slot when full,
-//   * FIELD_MAX concurrent force fields (vortex / gust / downdraft),
-//   * EVENTS_MAX collision events per step (preallocated, reused objects),
-//   * dt clamped to (0, 0.05] so a stalled tab cannot tunnel chunks,
-//   * per-chunk impact cooldown (IMPACT_CHUNK_COOLDOWN) stops one chunk
-//     machine-gunning the same wall across frames,
-//   * the impact lane caps ledger writes per frame (IMPACT_MAX_WRITES) and
-//     bounds its slot tracker (IMPACT_TRACK_CAP, LRU eviction).
-//
-// Zero-allocation hot path: all chunk/field/event state lives in preallocated
-// typed arrays and reused objects; world sampling writes into a caller-owned
-// out param (no per-chunk objects). The 3D binding (rigs/voxel-debris.js)
-// owns meshes, colors and weather coupling; the arena/2D paths never load it.
 
 import { createRng } from "./rng.js";
 import { defaultArchitecture, placedAt } from "./architecture.js";

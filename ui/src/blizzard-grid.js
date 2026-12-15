@@ -1,30 +1,4 @@
 // CYBER blizzard power-grid failure (worm#219): the pure, testable core of
-// the progressive electrical blackout that freezing weather drives through
-// CYBER's grid during SNOWSTORM. The EERIE broken-city pass (rigs/
-// citylife.js) kills the grid instantly at a fixed dead ratio; the blizzard
-// instead rides a STORM SEVERITY curve: cold builds over BG_RAMP_S seconds,
-// circuits drop out progressively as severity crosses each circuit's
-// dropout threshold (brownout flicker → hard cut at the cold peak), and
-// when the storm clears the grid recovers on a staggered restore ramp over
-// BG_RECOVER_S seconds back to the exact baseline.
-//
-// DETERMINISM CONTRACT (same shape as debris-physics.js / weather-coats.js):
-// no Math.random, no Date.now, no wall clock. Every draw rides the injected
-// splitmix64 stream (rng.js createRng); reset() rewinds to the seed state;
-// digest() fingerprints the full live state so two runs over the same seed
-// + step sequence are provably identical. step(dt) is a pure function of
-// (grid state, dt).
-//
-// CIRCUIT MODEL: a circuit is any independently-switchable electrical
-// surface — a window instance, a neon-sign material, a hazard strobe, a
-// streetlamp material. The binding (citylife.js) maps its surfaces onto
-// circuit indices; this module only knows counts. Each circuit carries a
-// seeded dropout threshold dropAt ∈ [BG_DROP_MIN, BG_DROP_MAX] so the
-// failure front sweeps the city instead of dying all at once.
-//
-// Zero-allocation hot path: circuits live in preallocated typed arrays
-// (BG_MAX_CIRCUITS hard cap); gain() is a pure read; step() mutates in
-// place and never allocates.
 
 import { createRng } from "./rng.js";
 
@@ -84,9 +58,6 @@ export function createBlizzardGrid(opts = {}) {
   let recoverFrom = 0;
 
   // Size the circuit space. New circuits get their seeded dropout threshold
-  // on first sight; shrinking just lowers the read window (stale slots are
-  // never read, and a later re-grow re-rolls — the stream never rewinds
-  // mid-life, so replays stay identical).
   function ensureCircuits(count) {
     const c = clampNum(count, 0, BG_MAX_CIRCUITS) | 0;
     if (c <= n) return n;

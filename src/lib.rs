@@ -1,9 +1,4 @@
 //! Worm Lab brains as a Spin HTTP component.
-//! The two trained MLPs (autopilot + environment director) behind a JSON API,
-//! plus the Rust/wgpu voxel renderer page, a batch compare endpoint, a
-//! self-test, request stats, a rolling prompt board, and headless living
-//! worlds (worm#65: lazy-tick simulation persisted to the Spin key-value
-//! store, served at /api/world/:theme).
 use http_body_util::{BodyExt, Full};
 use spin_sdk::http::{IntoResponse, Request, Response, StatusCode};
 use spin_sdk::http_service;
@@ -15,9 +10,6 @@ use std::time::Duration;
 mod autopilot_selftest;
 mod brains;
 /// Bounded landmark clock (worm#172): pure state + reducer for the epic H
-/// living-landmark projects. Wired into the world checkpoint and the
-/// `living.landmark` snapshot block by worm#174 (H2); H3 (worm#175)
-/// hydrates it read-only in the client.
 pub mod landmark;
 mod weights;
 mod weights_director;
@@ -32,30 +24,11 @@ use world_sim::World;
 type WasipResponse = spin_sdk::wasip3::http::types::Response;
 
 const UI: &str = include_str!("../ui/index.html");
-/// Rust voxel renderer (issue #3): the wasm-bindgen glue + module generated
-/// from the `renderer/` crate. Committed like the other build artifacts
-/// (`weights.rs`, the legacy page's embedded brain wasm) so CI and `spin up`
-/// need no extra build steps. Rebuild instructions: README, "How the Rust
-/// renderer works".
-const RENDERER_GLUE: &str = include_str!("../ui/renderer/worm_renderer.js");
-const RENDERER_WASM: &[u8] = include_bytes!("../ui/renderer/worm_renderer_bg.wasm");
-/// The original 2D client — legacy v1, kept for side-by-side comparison at `/legacy`.
-const LEGACY_UI: &str = include_str!("../ui/legacy.html");
-/// Legacy v2 exhibit host page — Rust/wgpu renderer with its sky, cloud-genera
-/// and aura FX passes, kept for side-by-side comparison at /rust like /legacy
-/// (v1); the product client is ui/index.html.
-const RUST_UI: &str = include_str!("../ui/rust.html");
 /// Bundled ES-module client (esbuild; see ui/package.json). Embedded at
 /// compile time so the scratch image needs no static file layer. Rebuild
 /// with `npm --prefix ui run build` before `cargo build`.
 const UI_BUNDLE: &str = include_str!("../ui/dist/bundle.js");
 /// Upstreams for /llm-status: Prometheus metrics from Dusk's two local
-/// inference engines. The browser can't poll them directly (no CORS headers,
-/// and the game page is https so an http:// endpoint would be mixed-content
-/// blocked), so the component fetches them server-side — allowed via
-/// allowed_outbound_hosts in spin.toml — and reduces them to the gauges the
-/// client's LLM-reactive mode needs. ?engine=halogen|vllm|all picks which
-/// model drives the worm; "all" (the default) sums in-flight workers.
 const HALOGEN_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8731/metrics";
 const VLLM_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8100/metrics";
 /// worm#112 NPC World Journal upstream: the local inference endpoint already
@@ -67,9 +40,6 @@ const JOURNAL_LLM_URL: &str = "http://framework.alligator-darter.ts.net:8731/v1/
 const JOURNAL_LLM_MODEL: &str = "halogen-qwen3.8-flash-next";
 
 /// In-flight journal generations keyed "{theme}/{seed}" — a call-level bound
-/// on duplicate LLM work when two snapshot polls for the same world race the
-/// same day. The state-level guard is World::push_journal_entry's day
-/// re-check; this only avoids burning a second inference call.
 static JOURNAL_INFLIGHT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
 
@@ -96,9 +66,6 @@ const HEADS: [(&str, &[&str]); 9] = [
     ("time", &["DAWN", "DAY", "GOLDEN", "TWILIGHT", "NIGHT", "MIDNIGHT", "BLUE"]),
 ];
 /// Curated prompts + expected head indices, straight from the build script.
-/// v1 prompts label the original 5 axes (prefix-compared); v3 prompts are
-/// nine-axis compounds that lock the cosmetic axes into the selftest
-/// (full-length compared). Index order = HEADS order in this file.
 const CURATED: [(&str, &[usize]); 16] = [
     ("cyberpunk neon turbo with a feast of apples and wrap walls", &[2, 0, 1, 0, 1]),
     ("slow peaceful garden with rock obstacles and single apple", &[0, 2, 0, 1, 0]),
@@ -140,10 +107,6 @@ mod stats {
 static PROMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// In-memory headless worlds (worm#65), keyed "{theme}/{seed}". The registry
-/// is a cache in front of the authoritative KV checkpoint: worlds are advanced
-/// lazily on request and checkpointed after any advance. Registered worlds
-/// are never evicted; once the registry is full, further worlds are served
-/// transiently (KV load → advance → checkpoint → respond) — see world_route.
 const MAX_WORLDS: usize = 16;
 static WORLDS: std::sync::LazyLock<Mutex<HashMap<String, World>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -154,9 +117,6 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     // Headless worlds (worm#65): /api/world/:theme[/stream] — prefix-routed
-    // before the exact-match table below. worm#274: POST /api/world/:theme/force
-    // is the controlled debug/harness seam (force a weather front, or the
-    // landmark's next visible event).
     if let Some(rest) = path.strip_prefix("/api/world/") {
         match method.as_str() {
             "GET" => return world_route(rest, req.uri().query()).await,
@@ -180,24 +140,6 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             stats::bump(&stats::HTML);
             html(API_PAGE)
         }
-        ("GET", "/legacy") | ("GET", "/legacy.html") => {
-            stats::bump(&stats::HTML);
-            html(LEGACY_UI)
-        }
-        ("GET", "/rust") | ("GET", "/rust.html") => {
-            stats::bump(&stats::HTML);
-            html(RUST_UI)
-        }
-        // Rust voxel renderer assets (issue #3). The glue fetches the wasm
-        // module relative to its own URL, so both live under /renderer/.
-        ("GET", "/renderer/worm_renderer.js") => {
-            stats::bump(&stats::OTHER);
-            resp(200, "text/javascript; charset=utf-8", RENDERER_GLUE.to_string())
-        }
-        ("GET", "/renderer/worm_renderer_bg.wasm") => {
-            stats::bump(&stats::OTHER);
-            bin(200, "application/wasm", RENDERER_WASM)
-        }
         ("GET", "/api/meta") => {
             stats::bump(&stats::META);
             json(200, serde_json::json!({
@@ -213,10 +155,6 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                     "GET /healthz     liveness",
                     "GET /llm-status  inference activity proxy — ?engine=halogen|vllm|all (default all)",
                     "GET /api         this page",
-                    "GET /legacy      legacy v1 — the original 2D client",
-                    "GET /rust        legacy v2 — Rust/wgpu voxel renderer (sky, cloud genera, aura FX)",
-                    "GET /renderer/worm_renderer.js      wasm-bindgen glue for the Rust renderer",
-                    "GET /renderer/worm_renderer_bg.wasm the Rust renderer wasm module",
                     "GET /api/meta    model card",
                     "POST /api/step   {sensors:[12]} -> {action,label,probs} (12-dim v2 contract; 8-dim v1 callers dropped per #64)",
                     "POST /api/director {text} -> {speed,theme,walls,obstacles,food,atmosphere,scene,clouds,time}",
@@ -294,11 +232,6 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 details.push(serde_json::json!({"text": text, "want": want, "got": got, "ok": ok}));
             }
             // worm#64 autopilot battery: 12-dim v2 invariant probes. Expected
-            // actions are the trained net's argmax (train/build_autopilot_brain.py
-            // invariant probes). This is also the parity check that / and
-            // /api/step run the same weights (the client half is
-            // ui/src/pilot.js::runPilotStep over ui/src/autopilot-weights.js,
-            // emitted from the same training run).
             let mut sensors_ok = 0usize;
             let mut sensors_total = 0usize;
             let mut sdetails = Vec::new();
@@ -364,9 +297,6 @@ code{color:#22d3ee}a{color:#4ade80}h1{color:#22d3ee}</style>
 "#;
 
 /// First numeric value on a `name value` metrics line. The name must be
-/// followed by a space or `{` so e.g. "requests_processing" never matches a
-/// longer "requests_processing_total". None of the gauges we read carry
-/// labels, so the value is simply the first whitespace-separated token.
 fn metric_value(text: &str, name: &str) -> Option<f64> {
     for line in text.lines() {
         let Some(rest) = line.strip_prefix(name) else { continue };
@@ -379,9 +309,6 @@ fn metric_value(text: &str, name: &str) -> Option<f64> {
 }
 
 /// Sum of every series whose metric name matches exactly, labels included.
-/// vLLM exports per-model gauges like
-/// `vllm:num_requests_running{model_name="..."}`; the value is the LAST
-/// whitespace-separated token (Prometheus layout: name labels value).
 fn metric_sum(text: &str, name: &str) -> f64 {
     let mut total = 0.0;
     for line in text.lines() {
@@ -500,10 +427,6 @@ async fn save_world(key: &str, checkpoint: &str) -> anyhow::Result<()> {
 }
 
 /// Surface a failed checkpoint save on the served body (worm#174 honest
-/// persistence): the response's `persistence.kv` degrades to the error
-/// instead of claiming durability the KV store did not grant. The body was
-/// already built under the registry lock; patching the owned `Value` after
-/// the lock is released keeps the await-free lock discipline intact.
 fn mark_kv_save_failed(body: &mut serde_json::Value, err: &anyhow::Error) {
     if let Some(obj) = body.as_object_mut() {
         obj.insert(
@@ -514,10 +437,6 @@ fn mark_kv_save_failed(body: &mut serde_json::Value, err: &anyhow::Error) {
 }
 
 /// worm#112: generate one NPC World Journal entry — the local inference
-/// endpoint when it answers, the deterministic template otherwise (the
-/// fallback is an acceptance contract for an offline upstream, never an
-/// error path). Prompt assembly + template logic live in world_journal.rs;
-/// this is the async fetch half.
 async fn generate_journal_entry(
     facts: &world_journal::JournalFacts,
     day: u64,
@@ -555,10 +474,6 @@ async fn generate_journal_entry(
 }
 
 /// One chat-completions call: `Some(assistant content)` on HTTP 200 with a
-/// parseable `choices[0].message.content`; `None` on any failure (offline,
-/// non-200, malformed body — the caller falls back to the template).
-/// Content-Type is required by the endpoint (verified: 400 without it),
-/// which spin_sdk::http::post cannot set — hence the explicit builder.
 async fn journal_llm_completion(payload: &str) -> Option<String> {
     let request = http::Request::post(JOURNAL_LLM_URL)
         .header(http::header::CONTENT_TYPE, "application/json")
@@ -574,19 +489,6 @@ async fn journal_llm_completion(payload: &str) -> Option<String> {
 }
 
 /// GET /api/world/:theme — live snapshot of a headless world.
-/// GET /api/world/:theme/stream — spectator feed (?since=<tick>&wait_ms=0..3000).
-///
-/// Both advance the world lazily on request (zero idle CPU), checkpoint to
-/// the KV default store after any advance, and recover from that checkpoint
-/// after a restart. Unknown themes / bad params are 400s. KV failures degrade
-/// the world to in-memory-only and are reported via `persistence.kv`.
-///
-/// Concurrency model: wasip2 tasks share one instance, so the registry Mutex
-/// is only ever held for synchronous work (never across an await — a blocked
-/// lock on this single-threaded executor would deadlock the instance).
-/// Registered worlds are never evicted; once the registry is full, further
-/// worlds are served transiently (KV load → advance → checkpoint → respond),
-/// which keeps the cached path free of mid-request eviction races.
 async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipResponse> {
     stats::bump(&stats::WORLD);
     let (theme, stream) = match rest.strip_suffix("/stream") {
@@ -636,11 +538,6 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
 
     if !cached {
         // Transient path: first touch (or registry full). KV is the source
-        // of truth; process without holding any lock across awaits. A
-        // reload catches the world up on wall-clock downtime (clamped);
-        // sub-threshold downtime re-anchors silently — under instance
-        // churn every request looks like a "restart", and the world must
-        // keep advancing regardless.
         let wall_now = wall_now_ms();
         let mut recovered_ticks = 0u64;
         let mut world = match load_world(&key).await {
@@ -681,9 +578,6 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
             world.snapshot(advanced, &persistence)
         };
         // Checkpoint fresh and advanced worlds alike (also persists the
-        // "recovered" event of a reloaded world). A failed save is surfaced
-        // honestly (worm#174): the served body's persistence.kv degrades to
-        // the error instead of claiming durability.
         if let Ok(cp) = world.to_checkpoint() {
             if let Err(e) = save_world(&key, &cp).await {
                 mark_kv_save_failed(&mut body, &e);
@@ -740,9 +634,6 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
     }
 
     // worm#112 NPC World Journal: snapshot route only, at most once per
-    // world day (or on explicit `?journal=1`). The bounded inference call
-    // runs outside every lock; the entry is pushed under the snapshot lock
-    // below so this response already carries its feed row.
     let mut journal_entry: Option<world_journal::JournalEntry> = None;
     if let Some((day, facts)) = plan {
         if journal_slot_claim(&key) {
@@ -752,9 +643,6 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
     }
 
     // Push any new journal entry + build + serialize the checkpoint in one
-    // tight, await-free lock scope. The wall anchor is refreshed here so the
-    // next request — possibly on a different instance — measures downtime
-    // correctly.
     let (mut body, checkpoint) = {
         let mut reg = WORLDS.lock().unwrap();
         let w = reg.get_mut(&key).expect("registered worlds are never evicted");
@@ -779,11 +667,6 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
             w.snapshot(advanced_total, &persistence)
         };
         // worm#174: landmark-only changes checkpoint explicitly. Taken
-        // unconditionally — a short-circuiting read would stick the flag
-        // across requests. (With the tick-driven elapsed design every
-        // landmark change also comes with ticks, so this is belt-and-braces
-        // keeping the condition honest; a lost flag self-heals because the
-        // landmark replays forward from the last persisted state.)
         let landmark_changed = std::mem::take(&mut w.landmark_dirty);
         let checkpoint = if advanced_total > 0 || journal_pushed || landmark_changed {
             Some(w.to_checkpoint()?)
@@ -804,12 +687,6 @@ async fn world_route(rest: &str, query: Option<&str>) -> anyhow::Result<WasipRes
 }
 
 /// worm#274: POST /api/world/:theme/force — the controlled debug/harness
-/// seam. Body: `{"front": "<WEATHER>"}` opens that weather front right now
-/// (bypassing the calm window), or `{"event": "next"}` advances the landmark
-/// clock to its next visible change. Both mutate the authoritative world and
-/// checkpoint it; the response is a fresh snapshot carrying a `forced` marker,
-/// so the renderer only ever shows confirmed server facts — progress is never
-/// faked client-side. See issue #274.
 async fn world_force_route(
     theme: &str,
     query: Option<&str>,
@@ -852,9 +729,6 @@ async fn world_force_route(
     let mut persistence = "ok".to_string();
 
     // Registered path (the common case: the world was served recently). Advance
-    // (lazy catch-up) + apply the force + build the snapshot + serialize the
-    // checkpoint in one tight, await-free lock scope; the KV save runs after
-    // the lock is released.
     let mut forced: Option<String> = None;
     let (mut body, checkpoint, registered) = {
         let mut reg = WORLDS.lock().unwrap();
@@ -940,10 +814,6 @@ fn apply_force(w: &mut World, front: Option<&str>, next_event: bool) -> Result<S
 }
 
 /// Same-origin proxy for inference activity: {ok, engine, workers, deferred,
-/// kv_waiting, busy_for, engine_up, sources}. engine=halogen|vllm|all.
-/// Unreachable upstreams degrade to {ok:false} for that source — the client
-/// keeps its current behavior rather than punishing the game for a telemetry
-/// failure.
 async fn llm_status(engine: &str) -> anyhow::Result<WasipResponse> {
     let halogen_text = if engine != "vllm" { fetch_metrics(HALOGEN_METRICS_URL).await.ok() } else { None };
     let vllm_text = if engine != "halogen" { fetch_metrics(VLLM_METRICS_URL).await.ok() } else { None };
@@ -1029,19 +899,6 @@ fn html(body: &str) -> anyhow::Result<WasipResponse> { resp(200, "text/html; cha
 
 fn json(status: u16, value: serde_json::Value) -> anyhow::Result<WasipResponse> {
     resp(status, "application/json", serde_json::to_string(&value).unwrap())
-}
-
-/// Single-chunk binary response (the renderer wasm module). `&'static [u8]`
-/// (from `include_bytes!`) satisfies `http_body_util::Full`'s `Buf` bound —
-/// no extra deps and no base64 wire bloat.
-fn bin(status: u16, ctype: &str, bytes: &'static [u8]) -> anyhow::Result<WasipResponse> {
-    Ok(Response::builder()
-        .status(status)
-        .header("content-type", ctype)
-        .header("access-control-allow-origin", "*")
-        .body(Full::new(bytes))
-        .unwrap()
-        .into_response()?)
 }
 
 // silence unused warnings for helpers kept for parity with the template shape

@@ -1,33 +1,4 @@
 // Deterministic world simulation (worm#68).
-//
-// This module is the SINGLE SOURCE OF TRUTH for how a worm world advances one
-// tick. The live game (game.js) drives it, and the Timeline Scrubber replays it
-// from the chronicle's recorded headings — so the world you scrub to is, by
-// construction, the world that actually ran. There is no second copy of the
-// movement/collision/food logic to drift out of sync.
-//
-// Why a separate pure module:
-//   * Determinism: every random draw (food placement, fruit shape, sandbox
-//     re-homing) comes from the seeded splitmix64 `rng.js` stream, never
-//     Math.random(). Same seed + same headings => byte-identical Tick N.
-//   * Testability: no DOM, no WASM, no three.js. `node --test` exercises the
-//     exact step function the browser runs (ui/test/sim.test.mjs).
-//   * Parity with the Rust client: the arena/sandbox collision + wrap rules
-//     mirror renderer/src/game.rs step() (and the JS arena the Rust client
-//     reimplements), so a chronicle replayed here matches the Rust tick log.
-//
-// The world state is a plain object shaped like the live `game` object's world
-// fields (worm/foods/rocks/score/dirIdx/gameOver/tick/rng), so game.js can pass
-// its own state straight in and keep reading the same fields it always has.
-//
-// Chronicle awareness (World Scribe / worm#66): the world config carries a live
-// reference to the chronicle (`config.chron`). Sensors (isDanger) read it so the
-// AI sees chronicle-decorated cells as solid, exactly like game.js. Food
-// placement deliberately stays on BASE terrain, so a replay reproduces the run
-// faithfully even as the persistent chronicle keeps growing underneath it.
-// Ledger awareness (World Mutation Ledger / worm#106): the config also carries
-// `config.ledger` — sensors, phasing and food placement see ledger-built
-// structures as terrain, exactly like the renderer streams them.
 
 import { COLS, ROWS, DIRS, FOOD_COUNT, ENDLESS_MAX_LENGTH } from "./data.js";
 import { cellSolid, cellBlocked } from "./sandbox.js";
@@ -64,10 +35,6 @@ function sandboxFoodSpot(state, config, head) {
     const x = head.x + Math.round(Math.cos(ang) * r);
     const y = head.y + Math.round(Math.sin(ang) * r);
     // Full world read (worm#61/#66/#83/#106): never under a block/pylon/slab —
-    // district structures, ledger-built/mutated towers and generated spec
-    // towers all count as terrain (same read the renderer draws and sensors
-    // avoid). Chronicle overlays no longer stamp terrain (worm#106 retired the
-    // destructive voxel piles); only boulevards remain, and they clear.
     if (cellBlocked(config.seed, x, y, config.chron, config.obstacles, config.arch, config.ledger)) continue;
     if (isOccupied(state, x, y)) continue;
     return { x, y };
@@ -146,14 +113,6 @@ export function hitsBody(state, x, y) {
 export function isDanger(state, config, pos) {
   if (config.sandbox) {
     // Chronicle-aware (World Scribe / worm#66): sensors see chronicle-decorated
-    // cells as solid, matching game.js isDanger. Food placement stays on base
-    // terrain, so a replay is unaffected by chronicle drift.
-    // District-aware (worm#61): sensors read the same world the renderer
-    // streams (Obstacles preset included) — no phantom walls over carved
-    // avenues, no blind spots where district towers stand.
-    // Architecture-aware (worm#83): generated spec structures are terrain
-    // too — sensors see exactly what the renderer streams. Ledger-aware
-    // (worm#106): ledger-built/mutated structures are terrain like any block.
     if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles, config.arch, config.ledger)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
@@ -163,11 +122,6 @@ export function isDanger(state, config, pos) {
 }
 
 // ---- Collision / escape domains (worm#58, wired through worm#68) -----------
-// LETHAL — kills on contact and is the ONLY thing movement + the stuck-guard
-// escape probe report. Sandbox: self-body only (terrain is phase-through).
-// Arena: bounds walls, rocks, self-body. This is the single source shared by
-// stepWorld's movement check and the escape steering, so a replay's collision
-// is exactly the collision the live run applied.
 export function isLethal(state, config, pos) {
   if (!config.sandbox) {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
@@ -189,11 +143,6 @@ export function nearestFood(state, head) {
 }
 
 // Lethal-only probe for the stuck guard (worm#45, phase-aware since worm#58):
-// is the cell `steps` ahead of `head` in direction `dIdx` LETHAL (bounds/rocks/
-// body)? Reuses nextPos so WRAP/SOLID coordinate rules stay in one place.
-// Phaseable matter is deliberately NOT reported: movement phases through it, so
-// escape headings stay free to punch straight through phase-zone blocks toward
-// the fruit.
 export function blockedAhead(state, config, head, dIdx, steps) {
   let p = head;
   for (let i = 0; i < steps; i++) p = nextPos(state, config, p, dIdx);
@@ -201,11 +150,6 @@ export function blockedAhead(state, config, head, dIdx, steps) {
 }
 
 // Bounded self-body flood-fill (worm#58): how much NON-LETHAL space is reachable
-// from the cell ahead of `head` in direction `dIdx`? BFS over lethal-free cells
-// (phaseable terrain included — the worm moves through it), capped at FLOOD_CAP
-// so the score stays cheap during escapes. A heading that coils into the worm's
-// own body reaches far less area; the guard uses the score only to break
-// fruit-alignment ties.
 export function openArea(state, config, head, dIdx) {
   const start = nextPos(state, config, head, dIdx);
   if (isLethal(state, config, start)) return 0;
@@ -294,9 +238,6 @@ export function stepWorld(state, config, dir) {
 
   const next = nextPos(state, config, state.worm[0], dir);
   // Movement collision is the LETHAL domain (worm#58): sandbox terrain is
-  // phase-THROUGH (only self-collision kills); the arena adds bounds + rocks.
-  // isLethal is the single source — the stuck guard's escape probe reads it too,
-  // so a replay's collision is exactly the collision the live run applied.
   const died = isLethal(state, config, next);
 
   if (died) {
@@ -316,10 +257,6 @@ export function stepWorld(state, config, dir) {
     state.score += 10;
     syncFoodCount(state, config);
     // Length cap (worm#99): endless runs (any mode) hold growth at
-    // ENDLESS_MAX_LENGTH — the fruit still scored above, but the tail pops
-    // anyway (no growth). LLM-mode overgrowth is capped in game.js's moveHead
-    // (the llmDrive path bypasses this function); this gate covers the endless
-    // sim/replay path, so a scrubbed endless run stays capped too.
     if (config.endless && state.worm.length > ENDLESS_MAX_LENGTH) state.worm.pop();
     return { moved: true, ate: true, atePos: { x: next.x, y: next.y }, died: false, respawned: false };
   }

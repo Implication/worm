@@ -1,31 +1,4 @@
 // Species / personality registry (issue #67 — bridges #8 and #9).
-//
-// Presets are DATA, not code forks: each species is a named behavior warp
-// over the shared 12-dim sensor contract (worm#64 v2): danger dims 0-2
-// (lethal only), phase dims 3-5, food dims 6-9, drought dim 10, coil dim
-// 11. The v1 speed slot (dim 7, a near-constant turbo flag) is gone —
-// species speed lives in speedMul. Redesign of the closed PR #11 approach
-// on the current pilot foundation — #8 stays open for the full preset/
-// race-mode lane; this registry is its ecosystem half.
-//
-// Two warp surfaces, both pure and deterministic:
-//   warpSensors(species, sensors) — per-group sensor gains fed to the pilot
-//     (gains floored at 0.05 so a dim can never flip sign or fully mute;
-//     values stay >= 0 so nothing inverts).
-//   shapeAction(species, probs)   — bounded per-action logit bias applied to
-//     the pilot's softmax output (p_k * exp(bias_k), renormalized, argmax).
-//     With a zero bias this is byte-identical to the raw argmax, so a
-//     neutral species never changes existing behavior.
-//
-// NPC worms additionally carry `policy` weights (food/safe/glitch/wander +
-// target mode) consumed by ecosystem.js — the same registry drives both the
-// player-visible warp and the sandbox population, so a species behaves the
-// same wherever it lives. `brainVariant` tags the behavior source for the
-// #9 A/B telemetry bridge: "pilot-v1" = the embedded wasm MLP (player worm),
-// "policy-v1" = the species heuristic policy (NPC worms). Per-species
-// apples/sec falls out of ecosystem.js telemetry.
-//
-// Pure module: no DOM, no three.js — unit-testable under `node --test`.
 
 /**
  * @typedef {Object} SpeciesPolicy
@@ -113,11 +86,6 @@ const SPECIES_IDS = Object.keys(SPECIES_REGISTRY);
 const SPECIES_BY_ID = SPECIES_REGISTRY;
 
 // Sensor-vector group layout (shared 12-dim contract, worm#64 v2 — see
-// game.js::computeSensors): 0-2 danger S/L/R (lethal only), 3-5 phase S/L/R
-// (phaseable terrain), 6-9 food (fwd/left/right/behind), 10 drought, 11
-// coil. The v1 speed slot is gone (species speed = speedMul). Phase,
-// drought and coil deliberately carry no warp group: they are the pilot's
-// self-state channels, not personality surfaces.
 const DANGER_DIMS = [0, 1, 2];
 const FOOD_DIMS = [6, 7, 8, 9];
 const GAIN_FLOOR = 0.05;

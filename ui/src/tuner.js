@@ -1,13 +1,4 @@
 // Live dev tuner (worm#60): lil-gui gated behind ?tune=1 or Shift+G.
-// Dev-only surface — zero production footprint unless the flag/keypress
-// pulls the CDN module. lil-gui is loaded exactly like three.js (pinned
-// CDN with a jsdelivr→unpkg fallback chain; no npm dependency, no import
-// map). Visual sliders write through the renderer's applyTune/getTune
-// surface (src/renderer.js), which layers the override on top of the
-// registry/theme baseline — so tuning survives weather/theme/mood changes
-// and "Copy Preset JSON" emits the live values for feeding back into
-// data.js / postfx.js profiles. The Audio folder is the exception: it drives
-// the sfx per-source volume mixer (passed in as opts.audio) instead.
 import { showToast } from './toast.js';
 
 const GUI_SOURCES = [
@@ -84,9 +75,6 @@ export function initTuner(getVoxel3D, opts) {
   }
 
   // Audio-mix counterpart to copyPreset: emits the live per-source + master
-  // trims so dialed-in numbers can be handed back verbatim. The mixer lives on
-  // sfx (passed in as opts.audio) — deliberately NOT imported here, so this
-  // module stays free of the audio/game import graph for the node tests.
   function copyAudioMix() {
     const audio = o.audio;
     if (!audio || !audio.getSourceVolumes) return "";
@@ -178,9 +166,6 @@ export function initTuner(getVoxel3D, opts) {
     fFloor.add(s, "cues").name("ambientCues").onChange((x) => v.applyTune({ cues: x }));
 
     // Audio mixer (accessibility + dev tuning): master + per-source trims.
-    // These write straight to the sfx mixer (opts.audio), NOT the renderer's
-    // applyTune — sound level is independent of the visual tune surface. The
-    // folder is skipped when no mixer was passed in (e.g. bare initTuner).
     const audio = o.audio;
     if (audio && audio.getSourceVolumes && audio.setSourceVolume) {
       const mix = audio.getSourceVolumes();
