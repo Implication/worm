@@ -1,6 +1,8 @@
 import { effectiveWeather } from "../data.js";
 import { VOLCANO_TONGUE_PATH, tonguePathPoint, TONGUE_EAST, TONGUE_WEST, TONGUE_SOUTH } from "../volcano-seasons.js";
 import { createTongueStory } from "../volcano-tongue.js";
+import { createVolcanoHarbor } from "../volcano-harbor.js";
+import { createVolcanoHarborDraw } from "./volcano-harbor.js";
 
 const TAU = Math.PI * 2,
   gold = 0xfbbf24,
@@ -48,6 +50,9 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   const lamps = pool("volcanoLights", light, 1600),
     mist = pool("volcanoSteam", vapour, 1500);
   const rings = pool("volcanoSurf", water, 640, ring);
+  // K4 (worm#191): the harbor crew + weather-response layer (lookout, coast
+  // beacons, old pier, safe edge, skiff, inland lights, steam, hot sheen).
+  const harborBlocks = pool("volcanoHarbor", matte, 384);
   let active = null,
     gen = -1,
     ashCover = 0,
@@ -74,6 +79,10 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   let story = null;
   let flowState = null;
   const flowTmp = {};
+  // K4 (worm#191): the harbor crew + weather machine (arena-only, pose-driven)
+  // and its per-frame sample. null until a confirmed pose lands.
+  let harbor = null;
+  let harborState = null;
   function put(m, x, y, z, w, h, d, c, yaw = 0, roll = 0, gain = 1, pitch = 0) {
     if (m.count >= m.instanceMatrix.count) return;
     dummy.position.set(x, y, z);
@@ -83,6 +92,9 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     m.setMatrixAt(m.count, dummy.matrix);
     m.setColorAt(m.count++, tmpColor.setHex(c).multiplyScalar(gain));
   }
+  // K4: the harbor draw layer — a pure function of the sample + frame context,
+  // writing only finite transforms into the harbor/lamp/steam pools.
+  const harborDraw = createVolcanoHarborDraw({ put, pools: { blocks: harborBlocks, lights: lamps, mist } });
   function hideAll() {
     for (let i = 0; i < pools.length; i++) {
       pools[i].visible = false;
@@ -96,6 +108,10 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     // next confirmed pose, never mid-animation.
     story = null;
     flowState = null;
+    // K4: same for the harbor machine — a re-entry re-snaps from the next
+    // confirmed pose, never mid-animation.
+    harbor = null;
+    harborState = null;
   }
   function houses(a) {
     // Derive from immutable coordinates, never from last frame's displaced matrix.
@@ -533,12 +549,19 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     // K3: the confirmed pose stream drives the tongue story (arena only —
     // the landmark lane never exists in sandbox). No pose, no story.
     flowState = null;
+    harborState = null;
     if (!game.sandbox && game.landmarkView && typeof game.landmarkView.pose === "function") {
       const pose = game.landmarkView.pose();
       if (pose) {
         if (!story) story = createTongueStory({ seed: game.seed | 0, reducedMotion: reducedMotion || (() => false) });
         story.observe(pose, ts);
         flowState = story.sample(ts);
+        // K4 (worm#191): harbor crews + local weather response — same pose gate
+        // (arena only). The machine owns progress; the draw layer only shows it.
+        if (!harbor) harbor = createVolcanoHarbor({ seed: game.seed | 0, reducedMotion: reducedMotion || (() => false) });
+        harbor.observePose(pose, ts);
+        harbor.observeLocalWeather(id, ts);
+        harborState = harbor.sample(ts);
       }
     }
     if (!eruption) watchTime += dt;
@@ -552,6 +575,8 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     sea(a);
     residents(a);
     flow(flowState);
+    // K4: the harbor layer draws only with a confirmed pose (harborState).
+    if (harborState) harborDraw.draw({ t, wind, storm, wet, ashCover, eruption, fall, haze }, harborState, a);
     for (let i = 0; i < pools.length; i++) {
       const m = pools[i];
       m.visible = m.count > 0;
@@ -595,6 +620,9 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       // K3 flow probes (evidence): story state + whether the flow layer drew.
       flow: story ? story.debug() : null,
       flowLive: !!flowState,
+      // K4 harbor probes (evidence): machine state + whether the harbor layer drew.
+      harbor: harbor ? harbor.debug() : null,
+      harborLive: !!harborState,
     }),
   };
 }

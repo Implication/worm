@@ -217,6 +217,26 @@ function buildRim(season) {
   return { hexes, halfWidth };
 }
 
+// K4 (worm#191): the rim lookout's seat. Rim hex 1 (az ~1.298 — the coast-facing
+// rim hex opposite the harbor notch) carries the harbor lookout platform, so the
+// seat rides that hex: summer lowers hex 1 into the split horn and the seat rides
+// it down with it (parity with buildRim, so the lookout never floats). stairBase
+// is the tier-4 lip below the seat — the foot of the lookout stair. Pure
+// geometry: no clocks, no RNG, no season progression.
+export function volcanoRimSeat(season) {
+  const ang = (1 / 7) * TAU + 0.4;
+  const sy = season === "SUMMER_PRESSURE" ? 0.62 : 1.15;
+  const stair = lip(4, ang);
+  return {
+    x: r2(CRATER.x + Math.cos(ang) * 2.3),
+    y: r2(7.3 + sy),
+    z: r2(CRATER.z + Math.sin(ang) * 2.3),
+    ang: r2(ang),
+    sy: r2(sy),
+    stairBase: pt(stair.x, stair.y, stair.z),
+  };
+}
+
 function buildChannel(season) {
   const stones = [];
   const magma = [];

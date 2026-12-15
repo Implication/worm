@@ -742,7 +742,7 @@ export function build(ctx) {
   add("paths", 24.5, 0.47, 10.6, 2.0, 0, 0, "pier", 0xffffff, 0, phaseOf(24.5, 10.6)); // pier promenade
   route("paths", 18.6, 0.27, 16.0, 2.6, 0);     // village beach path
   route("paths", -21.6, 0.27, 13.0, 2.4, 2.0);  // cove path
-  route("paths", -19.6, 0.22, -13.0, 2.6, 1.6); // caldera overlook (volcano shelf)
+  route("paths", -15.4, 0.22, -13.2, 0.9, 0.7); // caldera overlook (cool shelf strip, clear of the hot shore-run)
   route("paths", 18.0, 0.64, 2.4, 0, 3.0);      // fumarole terrace path
   route("paths", 13.4, 0.64, -15.4, 2.0, 0);    // bathhouse path
   route("paths", 4.6, 0.64, 13.4, 1.8, 0);      // south spring path
