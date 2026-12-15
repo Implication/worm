@@ -31,8 +31,9 @@
 ## Commands
 
 ```bash
-npm --prefix ui run check       # typecheck + esbuild bundle + node tests (mirrors CI)
-npm --prefix ui run typecheck   # tsc --noEmit
-npm --prefix ui run build       # esbuild -> ui/dist/bundle.js
-npm --prefix ui test            # node --test test/*.test.mjs
+node --test ui/test/<file>.test.mjs  # targeted single-file test (fast iteration)
+npm --prefix ui run check            # typecheck + esbuild bundle + all node tests (mirrors CI)
+npm --prefix ui run typecheck        # tsc --noEmit
+npm --prefix ui run build            # esbuild -> ui/dist/bundle.js
+npm --prefix ui test                 # node --test test/*.test.mjs
 ```
