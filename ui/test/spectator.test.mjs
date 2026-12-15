@@ -12,8 +12,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSpectator, SPECTATOR_WORLDS } from "../src/spectator.js";
 
-test("the spectator roster is exactly the four issue-named worlds", () => {
-  assert.deepEqual(SPECTATOR_WORLDS, ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"]);
+test("the spectator roster is exactly the issue-named worlds", () => {
+  assert.deepEqual(SPECTATOR_WORLDS, ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS"]);
 });
 
 test("toggle reports Observe enter/exit through onToggle and never touches the camera itself", () => {
@@ -71,9 +71,11 @@ test("hopNext cycles the roster in order and wraps both directions", () => {
   assert.equal(s.hopNext(), "GARDEN");
   assert.equal(s.hopNext(), "VOLCANO");
   assert.equal(s.hopNext(), "HALLOWEEN");
+  assert.equal(s.hopNext(), "CHRISTMAS");
   assert.equal(s.hopNext(), "CYBER", "wraps forward to the first world");
-  assert.equal(s.hopNext(-1), "HALLOWEEN", "wraps backward from the first world");
-  assert.deepEqual(hops, ["GARDEN", "VOLCANO", "HALLOWEEN", "CYBER", "HALLOWEEN"]);
+  assert.equal(s.hopNext(-1), "CHRISTMAS", "wraps backward from the first world");
+  assert.deepEqual(hops,
+    ["GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS", "CYBER", "CHRISTMAS"]);
 });
 
 test("hopNext from a non-roster theme starts the cycle at the first world", () => {
@@ -90,5 +92,5 @@ test("current() tracks the live theme (hop is a live presentation swap)", () => 
   assert.equal(s.current(), "CYBER");
   s.hop("VOLCANO");
   assert.equal(s.current(), "VOLCANO");
-  assert.deepEqual(s.worlds(), ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN"]);
+  assert.deepEqual(s.worlds(), ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS"]);
 });
