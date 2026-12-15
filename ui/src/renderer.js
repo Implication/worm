@@ -843,6 +843,7 @@ import { createStoryFollow } from './story-follow.js';
             } else if (st.id === "timber-station" && christmasAnchors.station.n < christmasAnchors.station.length) {
               const sa = christmasAnchors.station[christmasAnchors.station.n++];
               sa.x = bx; sa.z = bz; sa.gy = s.gy;
+              sa.kind = "station";   // the signature-shot reveal filters on this
               sa.deckY = s.gy; sa.canopyY = s.gy + st.height * 0.8;
               sa.signX = bx; sa.signY = s.gy + st.height; sa.signZ = bz;
               sa.berthX = bx; sa.berthZ = bz + 1.5; sa.facing = 0;

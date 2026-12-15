@@ -1117,6 +1117,9 @@ window.__voxelDebug = () => ({
   // candidates (id/generation/kind/coords/radius/expiry/frame) + anchor
   // generation. Null-safe when the renderer is not ready.
   signature: voxel3D && voxel3D.signatureDebug ? voxel3D.signatureDebug() : null,
+  // issue #252: read-only christmas streamed-anchor pool probe (live counts
+  // vs fixed capacity per pool) — proves the village populates while roaming.
+  xmas: voxel3D && voxel3D.xmasDebug ? voxel3D.xmasDebug() : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
