@@ -415,6 +415,32 @@ import { createStoryFollow } from './story-follow.js';
         };
       }
       const arenaChristmasAnchors = makeChristmasAnchors();
+      // issue #254: arctic outpost anchors consumed by N2/N3 rigs.
+      function arcticSlots(n, extra) {
+        return Object.assign(
+          Array.from({ length: n }, () => ({ id: "", x: 0, y: 0, z: 0, ...(extra || {}) })),
+          { n: 0 });
+      }
+      function makeArcticAnchors() {
+        return {
+          gen: 0,
+          cableUpper: arcticSlots(1),                                     // ridge terminal eye
+          cableLower: arcticSlots(1),                                     // village lift-station eye
+          pylons: arcticSlots(8, { baseY: 0, h: 0 }),                     // cable pylon waypoints
+          dome: arcticSlots(1, { pivotY: 0, radius: 0 }),                 // observatory dome pivot
+          floes: arcticSlots(24, { r: 0 }),                               // fjord sea-ice floes
+          cabins: arcticSlots(16, { w: 0, d: 0, facing: 0, cableY: 0 }),  // gondolas on the wires
+          chimneys: arcticSlots(16, { topY: 0 }),                         // hut stove pipes (smoke)
+          beacon: arcticSlots(1, { tipY: 0, phase: 0 }),                  // radio-mast red beacon
+          wildlife: arcticSlots(24, { kind: "" }),                        // penguin shelf spots
+        };
+      }
+      const arenaArcticAnchors = makeArcticAnchors();
+      function resetArcticAnchors(a) {
+        const pools = /** @type {Record<string, any>} */ (a);
+        for (const k in pools) if (pools[k] && pools[k].n !== undefined) pools[k].n = 0;
+        a.gen++;
+      }
       const volcanoKit = createVolcanoKit(THREE, { box, dummy, scene, cx, cz, anchors: volcanoAnchors });
       function hasIslandKit() {
         return game.env.theme === "VOLCANO" && game.arch?.volcano?.style === "archipelago";
@@ -4148,11 +4174,12 @@ import { createStoryFollow } from './story-follow.js';
         arenaGardenAnchors.lanterns.n = 0; arenaGardenAnchors.torii.n = 0;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
         for (const list of Object.values(arenaChristmasAnchors)) list.n = 0;
+        resetArcticAnchors(arenaArcticAnchors);
         // worm#124: the arena anchor pools were just reset — stamp the new
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, arcticAnchors: arenaArcticAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
       }
 
       function applyWorldLook() {

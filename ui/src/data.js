@@ -91,12 +91,28 @@ const THEME_REGISTRY = {
     },
   },
   ARCTIC: {
-    palette: { bg: "#eaf4fb", grid: "#d3e6f5", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#7dd3fc" },
-    atmosphere: { fog: 0.011, sun: "#f0f9ff", sunI: 1.30, amb: "#c4d9e8", ambI: 0.85, fill: "#38bdf8", fillI: 0.22, motes: "snow" },
+    // #254 N1: sunlit morning (peach-gold key, glacier-teal shadows, crisp snow).
+    palette: { bg: "#bae6fd", grid: "#dbeaf6", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#0284c7" },
+    atmosphere: { fog: 0.011, sun: "#fde68a", sunI: 1.28, amb: "#c4d9e8", ambI: 0.85, fill: "#0284c7", fillI: 0.26, motes: "snow" },
     chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
     fruits: ["gem", "berry"],
     audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
     weatherHint: "SNOW",
+    // Daylight-friendly roster only (no EERIE/LAVARAIN night-murk weathers).
+    weatherSupport: ["CLEAR", "SNOW", "SNOWSTORM", "FOG", "AURORA", "METEORS"],
+    // Overrides keep the default sunlit morning warm/cyan, then slide the
+    // whole diorama into polar night for AURORA/METEORS.
+    weatherOverrides: {
+      CLEAR:     { fogColor: "#bae6fd", colorBlend: 0.20, lightTint: "#fde68a", lightBlend: 0.42, fillTint: "#38bdf8", fillBlend: 0.28, lightMul: 1.10 },
+      SNOW:      { fogColor: "#c9e2f4", colorBlend: 0.34, lightTint: "#fef3c7", lightBlend: 0.40, fillTint: "#7dd3fc", fillBlend: 0.34, lightMul: 1.06 },
+      SNOWSTORM: { fogColor: "#d7e8f5", colorBlend: 0.56, lightTint: "#f8fafc", lightBlend: 0.60, fillTint: "#bae6fd", fillBlend: 0.52, lightMul: 1.0 },
+      FOG:       { fogColor: "#c4d8e8", colorBlend: 0.66, lightTint: "#e8f1f8", lightBlend: 0.42, fillTint: "#7dd3fc", fillBlend: 0.30, lightMul: 0.80, decorFog: true },
+      // Blue-hour: sky+fog sink to #0d1b2a, mint key + violet fill act as aurora
+      // light. auroraLight off so the generic emerald/magenta split-light pass
+      // can't overwrite the polar-blue sky tint.
+      AURORA:    { fogColor: "#0d1b2a", colorBlend: 0.92, lightTint: "#a7f3d0", lightBlend: 0.50, fillTint: "#c4b5fd", fillBlend: 0.70, lightMul: 0.44, rainColor: "#a7f3d0", decorFog: true, auroraLight: false },
+      METEORS:   { fogColor: "#0e1a2b", colorBlend: 0.90, lightTint: "#7dd3fc", lightBlend: 0.42, fillTint: "#c4b5fd", fillBlend: 0.52, lightMul: 0.50, rainColor: "#a5f3fc", decorFog: true, dark: true },
+    },
   },
   DESERT: {
     palette: { bg: "#f2e3c2", grid: "#e3cfa3", head: "#0d9488", body: "#0f766e", food: "#ef4444", rock: "#92400e", border: "#b45309" },
