@@ -22,6 +22,8 @@ import {
   VOLCANO_SHORELINE_OLD,
   FOSSIL_SCAR,
   volcanoPeakPose,
+  VOLCANO_TONGUE_PATH,
+  tonguePathPoint,
 } from "../src/volcano-seasons.js";
 
 const PK = { x: -25, z: -19 };                 // peak center (unchanged DNA)
@@ -506,6 +508,67 @@ test("per-pose anchor counts stay far inside the pool capacities", () => {
       assert.ok(pose[pool].length <= hard * 0.95);
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// worm#189 (K3) — the live tongue must reach the sea uncut and unburied: the
+// wall projection keeps it out of the tier prisms, and the band is sampled
+// fine enough that the 0.8-wide blocks never open a crack along the run.
+// ---------------------------------------------------------------------------
+test("the tongue flow is unburied, continuous and descends summit-to-sea (worm#189)", () => {
+  const L = VOLCANO_TONGUE_PATH.length;
+  const hexes = volcanoPeakPose("AUTUMN_OVERFLOW").hexes;
+  const COS30 = Math.cos(Math.PI / 6);
+  // Hex boundary radius at angle phi — the same oracle buildTonguePath projects
+  // against, so this test fails if the projection or the tier DNA drifts.
+  const hexBoundary = (R, yaw, phi) => {
+    const seg = Math.PI / 3;
+    let d = (((phi - yaw) % seg) + seg) % seg;
+    if (d > seg / 2) d -= seg;
+    return (R * COS30) / Math.cos(d);
+  };
+  // Worst radial margin over every hex at height P.y: r - boundary. Negative =
+  // inside the prism (buried). Wall-corner interpolation may graze; real burial
+  // (an un-projected path) reads deeply negative.
+  const worstMargin = (P) => {
+    let worst = Infinity;
+    for (const h of hexes) {
+      const u = (P.y - h.y) / h.sy;
+      if (u < 0 || u > 1) continue;
+      const R = (0.62 - 0.12 * u) * h.sx;
+      const dx = P.x - h.x, dz = P.z - h.z;
+      const m = Math.hypot(dx, dz) - hexBoundary(R, h.yaw, Math.atan2(dz, dx));
+      if (m < worst) worst = m;
+    }
+    return worst;
+  };
+
+  // Sample exactly the way rigs/volcano.js tongueBand does (step 0.12).
+  const step = 0.12;
+  const n = Math.max(1, Math.ceil(L / step));
+  const p = { x: 0, y: 0, z: 0 };
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    tonguePathPoint(Math.min(1, (i * step) / L), p, 0);
+    pts.push({ x: p.x, y: p.y, z: p.z });
+  }
+
+  // 1. Unburied: no rendered point sinks into a cone prism past a corner graze.
+  let worst = Infinity;
+  for (const q of pts) worst = Math.min(worst, worstMargin(q));
+  assert.ok(worst >= -0.1, `tongue buried in cone: worst radial margin ${worst.toFixed(3)} (want >= -0.1)`);
+
+  // 2. Continuous: consecutive band centres stay inside the 0.8 block width so
+  //    the ribbon never cracks — lift-cascade lips read as steps, not gaps.
+  let maxGap = 0;
+  for (let i = 1; i < pts.length; i++) {
+    maxGap = Math.max(maxGap, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y, pts[i].z - pts[i - 1].z));
+  }
+  assert.ok(maxGap < 0.8, `band crack: max centre gap ${maxGap.toFixed(3)} >= block width 0.8`);
+
+  // 3. Reaches the sea: starts high on the cone, ends down at the shore waters.
+  assert.ok(pts[0].y > 5, `head should start high on the cone, got y=${pts[0].y.toFixed(2)}`);
+  assert.ok(pts[pts.length - 1].y < 1, `tail should reach the sea, got y=${pts[pts.length - 1].y.toFixed(2)}`);
 });
 
 // ---------------------------------------------------------------------------

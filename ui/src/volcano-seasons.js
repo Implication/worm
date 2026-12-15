@@ -161,6 +161,77 @@ const TONGUE_WAYPOINTS = (() => {
   return wp;
 })();
 
+// worm#189 (K3) — cone wall projection, inlined because this module is a leaf
+// (no imports). K1's channel lays its lip waypoints at 0.8*r from the tier
+// axis; on the lower cone that ring sits inside the tier-above prism's
+// footprint, so a flow band centered on the authored path renders buried in
+// the cone body — invisible from every angle (the solid prism is in front of
+// it; not occlusion). These push a buried point radially out onto its
+// enclosing prism's visible wall. K1 geometry is untouched; only the live
+// flow's rendered position moves. The shift is baked per-point in
+// buildTonguePath and interpolated by tonguePathPoint. Pure geometry.
+
+/** Hex boundary radius at angle phi for a circumradius-R hex yawed by `yaw`. */
+function hexBoundary(R, yaw, phi) {
+  const seg = Math.PI / 3;
+  let d = (((phi - yaw) % seg) + seg) % seg;
+  if (d > seg / 2) d -= seg;
+  return (R * Math.cos(Math.PI / 6)) / Math.cos(d);
+}
+
+/**
+ * A solid hex prism as buildTiers emits it (hexRec shape): base-anchored,
+ * tapered, yawed. Only the geometry fields are read here.
+ * @typedef {Object} Prism
+ * @property {number} x @property {number} y @property {number} z
+ * @property {number} sx @property {number} sy @property {number} sz
+ * @property {number} yaw @property {string} [tag]
+ */
+
+/** Circumradius of a base-anchored prism at height y, or null outside [y, y+sy]. */
+function prismRadiusAt(h, y) {
+  const u = (y - h.y) / h.sy;
+  return u < 0 || u > 1 ? null : (0.62 - 0.12 * u) * h.sx;
+}
+
+/**
+ * Outward XZ shift carrying P onto the enclosing prism's wall (+eps), or
+ * {x:0,z:0} when already clear. Lowest tier first: at any height the lowest
+ * containing prism is the widest, so one push clears every prism at that
+ * height; the short loop guards the offset-axis/yaw edge cases. eps seats the
+ * 0.8-wide band half-proud of the facet — the same read the traverse beds give.
+ * @param {{x:number,y:number,z:number}} P @param {readonly Prism[]} tiers @param {number} [eps]
+ * @returns {{x:number,z:number}}
+ */
+function wallShift(P, tiers, eps = 0.12) {
+  let x = P.x,
+    z = P.z;
+  for (let iter = 0; iter < 4; iter++) {
+    let host = null,
+      hostR = 0;
+    for (const h of tiers) {
+      const R = prismRadiusAt(h, P.y);
+      if (R === null) continue;
+      const dx = x - h.x,
+        dz = z - h.z,
+        r = Math.hypot(dx, dz);
+      if (r <= 1e-9 || r <= hexBoundary(R, h.yaw, Math.atan2(dz, dx))) {
+        host = h;
+        hostR = R;
+        break;
+      }
+    }
+    if (!host) break;
+    const dx = x - host.x,
+      dz = z - host.z,
+      phi = Math.atan2(dz, dx);
+    const rr = hexBoundary(hostR, host.yaw, phi) + eps;
+    x = host.x + Math.cos(phi) * rr;
+    z = host.z + Math.sin(phi) * rr;
+  }
+  return { x: x - P.x, z: z - P.z };
+}
+
 function buildTonguePath(waypoints, step) {
   const segLen = [];
   let total = 0;
@@ -240,6 +311,19 @@ function buildTonguePath(waypoints, step) {
     // 0.08 protrusion the traverse beds give), so drops read as cascades.
     p.lift = top > p.y ? r2(top - p.y) : 0;
   }
+  // K3 wall projection: K1's 0.8r lip ring sits inside the tier-above prism on
+  // the lower cone, so a band centered on the authored path renders buried in
+  // the cone body (invisible — the solid prism is in front of it, not occlusion).
+  // Shift buried points outward onto the enclosing prism's visible wall, checked
+  // at the rendered height (raw y + lift). K1 geometry is untouched; only the
+  // live flow's rendered position moves. Stored per-point so raw x/z stay put
+  // (the K1 anchor match holds) and interpolated by tonguePathPoint.
+  const tiers = buildTiers("AUTUMN_OVERFLOW");
+  for (const p of points) {
+    const s = wallShift({ x: p.x, y: p.y + p.lift, z: p.z }, tiers);
+    p.shiftX = s.x;
+    p.shiftZ = s.z;
+  }
   return Object.freeze({ length: total, step, points: deepFreeze(points) });
 }
 export const VOLCANO_TONGUE_PATH = buildTonguePath(TONGUE_WAYPOINTS, TONGUE_STEP);
@@ -265,12 +349,18 @@ export function tonguePathPoint(f, out, lateral = 0) {
   // Re-normalize: interpolating two unit normals across a bend shortens the
   // chord, and the lateral offset must stay a true perpendicular distance.
   const l = Math.hypot(nx, nz) || 1;
-  out.x = a.x + (b.x - a.x) * k + (nx / l) * lateral;
+  // K3 wall projection: interpolate the per-point outward shift so buried
+  // sections render on the visible cone wall (shiftX/shiftZ are 0 where the
+  // authored point already clears every prism). Y is untouched — the flow
+  // still descends; the shift is purely radial-out.
+  const sx = (a.shiftX || 0) + ((b.shiftX || 0) - (a.shiftX || 0)) * k;
+  const sz = (a.shiftZ || 0) + ((b.shiftZ || 0) - (a.shiftZ || 0)) * k;
+  out.x = a.x + (b.x - a.x) * k + (nx / l) * lateral + sx;
   // y carries the per-point lift (see buildTonguePath): interpolated like the
   // position so the band rides the covering surface instead of sinking into
   // tier risers. Lateral offsets never change y — the flow still descends.
   out.y = a.y + (b.y - a.y) * k + (a.lift || 0) + ((b.lift || 0) - (a.lift || 0)) * k;
-  out.z = a.z + (b.z - a.z) * k + (nz / l) * lateral;
+  out.z = a.z + (b.z - a.z) * k + (nz / l) * lateral + sz;
   return out;
 }
 

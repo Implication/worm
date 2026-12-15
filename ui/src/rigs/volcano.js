@@ -262,9 +262,13 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   // whole mountain, and nothing reads the camera.
   function tongueBand(offset, upToF, heat, dark) {
     const L = VOLCANO_TONGUE_PATH.length;
-    // Step 0.3 under 0.8-wide blocks: 2.7× overlap keeps the ribbon continuous
-    // (a dashed line reads as a faint crack at harbor-wide range, not a flow).
-    const step = 0.3;
+    // Step 0.12 under 0.8-wide blocks: caps the 3D centre-to-centre gap below
+    // the block width everywhere, so the ribbon never cracks. The lift cascade
+    // drops the band ~1.5 at each riser lip; at 0.3 those lips put centres
+    // 1.0-1.3 apart (horizontal holes) — a faint crack at harbor-wide range,
+    // not a flow. 0.12 holds the max gap at ~0.68: lips read as stepped
+    // cascades, the smooth run stays continuous.
+    const step = 0.12;
     const n = max(1, ceil((upToF * L) / step));
     for (let i = 0; i <= n; i++) {
       const f = min(upToF, (i * step) / L);
