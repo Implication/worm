@@ -690,6 +690,23 @@ pub struct PrepState {
     pub weather: FrontWeather,
 }
 
+/// worm#293: the completion instant of a rolled (non-final) stage — the
+/// stage name and the cycle it completed in. The stage roll advances into
+/// the next stage inside the SAME `advance` call, so the completion instant
+/// itself never appears in a snapshot; this additive record lets clients
+/// observe "stage X completed during cycle N" after the fact. Final-stage
+/// completions are NOT recorded here: the final stage parks at target
+/// (`Phase::Holding`) and its completion is directly observable — and a
+/// single large gap can complete the final stage in the same call, which
+/// would otherwise clobber the signal this field exists for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageComplete {
+    /// Completed stage name (wire/display form; parity: `StageSpec::name`).
+    pub stage: String,
+    /// Cycle the completion landed in (1-based; stamped at record time).
+    pub cycle: u64,
+}
+
 /// One landmark project's full state. Serialize-stable and O(1)-sized: no
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LandmarkState {
@@ -728,6 +745,11 @@ pub struct LandmarkState {
     /// Tiny bounded recent-outcomes ring (worm#176): the latest
     #[serde(default)]
     pub recent_outcomes: Vec<Outcome>,
+    /// worm#293: the most recent rolled (non-final) stage completion —
+    /// additive serde-default so pre-fix v2 blobs parse as None; the wire
+    /// version stays 2 (no checkpoint bump).
+    #[serde(default)]
+    pub last_stage_complete: Option<StageComplete>,
 
     // -- internal: elapsed anchor, work remainder, applied-front identity --
     /// Total ms actually processed (capped excess discarded). Drives the
@@ -790,6 +812,7 @@ pub fn genesis(profile: &LandmarkProfile, theme: &str, seed: i32) -> LandmarkSta
         last_shelf: None,
         last_change: None,
         recent_outcomes: Vec::new(),
+        last_stage_complete: None,
         anchor_ms: 0,
         work_remainder: 0,
         applied_fronts: Vec::new(),
@@ -941,6 +964,13 @@ pub fn advance(
                 if s.stage_work >= target {
                     s.bump(ChangeKind::Stage);
                     if s.stage + 1 < profile.stages.len() {
+                        // worm#293: record the rolled stage's completion
+                        // instant before the roll hides it (name + cycle
+                        // only — pure; no RNG, no wall clock).
+                        s.last_stage_complete = Some(StageComplete {
+                            stage: profile.stages[s.stage].name.to_string(),
+                            cycle: s.cycle,
+                        });
                         s.stage += 1;
                         s.stage_work = 0;
                     } else {

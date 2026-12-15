@@ -82,6 +82,7 @@ const LANDMARK_OUTCOME_RING_MAX = 4;
  * @property {boolean} dedication_marked worm#184 (J3): the durable festival mark on a ready GARDEN lantern dedication (PETALS observed while the dedication was under work); false on CYBER and on pre-#184 blocks (additive)
  * @property {{id: string, channel: string, cycle: number, revision: number}|null} last_shelf worm#187 (K2): the one previous cooled shelf retained on a VOLCANO cycle wrap — the ending cycle's channel (tongue), now basalt; null on CYBER/GARDEN, before the first wrap and on pre-#187 blocks (additive). With `renewed_module` (the current channel) it reconstructs the island's land story from the snapshot alone (K3/worm#189)
  * @property {LandmarkOutcome[]} recent_outcomes bounded outcome ring (oldest first; normalized to [] when the wire omits it — pre-#176 blocks)
+ * @property {{stage: string, cycle: number}|null} last_stage_complete worm#293: the most recent rolled (non-final) stage completion — the stage name + the cycle it completed in (null before the first roll and on pre-#293 blocks — additive serde-default parity). Exposes the completion instant the same-call stage roll hides (the K3 contact beat reads it)
  * @property {number} crew_beat derived visual beat (never gates work)
  */
 
@@ -273,6 +274,18 @@ export function validateLandmarkBlock(block, theme, seed) {
       });
     }
   }
+  // worm#293: the rolled-stage completion signal — optional + additive
+  // (absent on pre-#293 blocks ⇒ null, exactly like the Rust
+  // #[serde(default)]); present ⇒ strictly typed.
+  /** @type {{stage: string, cycle: number}|null} */
+  let stageComplete = null;
+  if (block.last_stage_complete != null) {
+    const sc = block.last_stage_complete;
+    if (!sc || typeof sc !== "object" || Array.isArray(sc)) return null;
+    if (typeof sc.stage !== "string" || !sc.stage) return null;
+    if (!isUint(sc.cycle) || sc.cycle < 1) return null;
+    stageComplete = { stage: sc.stage, cycle: sc.cycle };
+  }
   return {
     version: block.version,
     profile: block.profile,
@@ -293,6 +306,7 @@ export function validateLandmarkBlock(block, theme, seed) {
     dedication_marked: block.dedication_marked === true,
     last_shelf: shelf,
     recent_outcomes: outcomes,
+    last_stage_complete: stageComplete,
     crew_beat: block.crew_beat,
   };
 }
@@ -322,6 +336,9 @@ export function freezeLandmarkPose(pose) {
     // worm#187 (K2): the previous cooled shelf (additive) — deep-copied so
     // the frozen pose is read-only at EVERY level, like the rest of the shape.
     last_shelf: pose.last_shelf ? { ...pose.last_shelf } : null,
+    // worm#293 (additive): the rolled-stage completion signal — deep-copied
+    // so the frozen pose is read-only at EVERY level, like the rest.
+    last_stage_complete: pose.last_stage_complete ? { ...pose.last_stage_complete } : null,
     recent_outcomes: (pose.recent_outcomes || []).map((o) => ({ ...o })),
   };
   if (copy.stage) Object.freeze(copy.stage);
@@ -333,6 +350,7 @@ export function freezeLandmarkPose(pose) {
   Object.freeze(copy.affected);
   Object.freeze(copy.bays);
   if (copy.last_shelf) Object.freeze(copy.last_shelf);
+  if (copy.last_stage_complete) Object.freeze(copy.last_stage_complete);
   copy.recent_outcomes.forEach((/** @type {any} */ o) => Object.freeze(o));
   Object.freeze(copy.recent_outcomes);
   return Object.freeze(copy);

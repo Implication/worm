@@ -820,6 +820,60 @@ fn landmark_checkpoints_roundtrip_and_is_deterministic() {
     assert_eq!(snap["living"]["landmark"], wire);
 }
 
+/// worm#293: the wire carries the rolled-stage completion signal — null
+/// before the first roll, an object after; a pre-#293 v2 blob (the key
+/// removed) parses as None. Additive serde-default: LANDMARK_VERSION and
+/// CHECKPOINT_VERSION stay put (no bump).
+#[test]
+fn landmark_wire_carries_stage_complete_signal_and_pre_293_blobs_parse() {
+    // Null before the first roll (young world: genesis, no stage done).
+    let mut young = World::new("CYBER", 7, 0, 0);
+    for t in 1..=20u64 {
+        young.advance_to(t * TICK_MS);
+    }
+    assert!(young.landmark_wire()["last_stage_complete"].is_null());
+
+    // After the first non-final roll the wire carries the signal. Calm
+    // reducer drive (same fixture style as place_one_unit_before_boundary):
+    // FOUNDATION completes at the measured 90 s boundary.
+    let mut w = World::new("CYBER", 1337, 0, 1_000);
+    let profile = landmark::landmark_profile_for("CYBER").expect("CYBER profile");
+    let s = landmark::advance(
+        &landmark::genesis(&profile, "CYBER", w.seed),
+        &profile,
+        90_000,
+        None,
+    );
+    assert_eq!(s.stage, 1, "fixture: FOUNDATION rolled");
+    w.living.landmark = Some(s);
+    let wire = w.landmark_wire();
+    assert_eq!(
+        wire["last_stage_complete"],
+        serde_json::json!({ "stage": "FOUNDATION", "cycle": 1 })
+    );
+    // The snapshot exposes the same block under living.landmark.
+    let snap = w.snapshot(0, "ok");
+    assert_eq!(snap["living"]["landmark"], wire);
+
+    // Pre-#293 blob: the key removed parses with None; version stays 2.
+    let mut blob: serde_json::Value =
+        serde_json::from_str(&w.to_checkpoint().unwrap()).unwrap();
+    let lm = blob["living"]["landmark"].as_object_mut().unwrap();
+    assert!(
+        lm.contains_key("last_stage_complete"),
+        "the fixture blob must carry the new key"
+    );
+    lm.remove("last_stage_complete");
+    let parsed = World::from_checkpoint(&blob.to_string()).expect("pre-#293 v2 blob parses");
+    let plm = parsed.living.landmark.as_ref().expect("landmark survives");
+    assert_eq!(plm.version, landmark::LANDMARK_VERSION);
+    assert!(plm.last_stage_complete.is_none());
+    // Everything else survives the missing field.
+    let mut kept = plm.clone();
+    kept.last_stage_complete = w.living.landmark.as_ref().unwrap().last_stage_complete.clone();
+    assert_eq!(kept, *w.living.landmark.as_ref().unwrap());
+}
+
 /// Warm vs cold: a world reloaded from a checkpoint and recovered through
 #[test]
 fn warm_and_cold_recovery_charge_landmark_identically() {

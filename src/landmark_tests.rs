@@ -51,6 +51,10 @@ fn genesis_matches_documented_contract() {
     assert_eq!(s.work_remainder, 0);
     assert!(s.applied_fronts.is_empty());
     assert!(s.recent_outcomes.is_empty(), "worm#176: ring starts empty");
+    assert!(
+        s.last_stage_complete.is_none(),
+        "worm#293: rolled-stage signal starts empty"
+    );
     // Profile-derived pacing math (documented in the PR):
     // piece 3 min, cycle 24 min, hold 15 min, cap 39 min, beat 15 s.
     let p = profile();
@@ -1845,6 +1849,150 @@ fn volcano_early_mid_done_vectors() {
     assert_eq!(shelf.channel, "TONGUE_EAST", "cycle 1 overflowed EAST");
     assert_eq!(shelf.cycle, 1);
     assert_eq!(shelf.revision, 5);
+}
+
+/// worm#293: the rolled-stage completion signal exposes the completion
+/// instant the same-call stage roll hides. On the measured volcano
+/// timeline the AUTUMN_OVERFLOW completion (675 s) is observable AFTER
+/// the roll: the stage already reads WINTER_CRUST @ 0, while the signal
+/// carries {AUTUMN_OVERFLOW, cycle 1} — the K3 contact beat's fire input.
+#[test]
+fn volcano_rolled_stage_completion_is_observable_via_signal() {
+    let p = vprofile();
+    let mut s = vgenesis();
+    assert!(s.last_stage_complete.is_none(), "nothing completed at genesis");
+
+    // 90 s: SPRING_RUNOFF done → the signal records it at the roll.
+    s = advv(&s, 90_000);
+    assert_eq!(s.stage, 1);
+    assert_eq!(
+        s.last_stage_complete,
+        Some(StageComplete {
+            stage: "SPRING_RUNOFF".to_string(),
+            cycle: 1
+        })
+    );
+
+    // 315 s: SUMMER_PRESSURE done → the signal advances.
+    s = advv(&s, 225_000);
+    assert_eq!(s.stage, 2);
+    assert_eq!(
+        s.last_stage_complete,
+        Some(StageComplete {
+            stage: "SUMMER_PRESSURE".to_string(),
+            cycle: 1
+        })
+    );
+
+    // 675 s: AUTUMN_OVERFLOW done → the roll hides the instant (the stage
+    // reads WINTER_CRUST @ 0), but the signal exposes the completion.
+    s = advv(&s, 360_000);
+    assert_eq!((s.stage, s.stage_work), (3, 0), "rolled to WINTER_CRUST @ 0");
+    assert_eq!(
+        s.last_stage_complete,
+        Some(StageComplete {
+            stage: "AUTUMN_OVERFLOW".to_string(),
+            cycle: 1
+        }),
+        "the K3 contact beat's fire input is observable after the roll"
+    );
+
+    // 1035 s: the FINAL stage parks at target (Holding) — its completion is
+    // directly observable there, so the signal is NOT clobbered by it.
+    s = advv(&s, 360_000);
+    assert_eq!(s.phase, Phase::Holding);
+    assert_eq!(s.stage_work, p.stages[3].target_work);
+    assert_eq!(
+        s.last_stage_complete,
+        Some(StageComplete {
+            stage: "AUTUMN_OVERFLOW".to_string(),
+            cycle: 1
+        }),
+        "final-stage completion never overwrites the rolled-stage signal"
+    );
+
+    // Renewal: cycle 2 starts; the stamp keeps cycle 1, so a client gating
+    // on `signal.cycle == current cycle` never re-fires after the wrap.
+    s = advv(&s, p.hold_ms);
+    assert_eq!((s.phase, s.cycle, s.stage), (Phase::Working, 2, 0));
+    assert_eq!(
+        s.last_stage_complete,
+        Some(StageComplete {
+            stage: "AUTUMN_OVERFLOW".to_string(),
+            cycle: 1
+        }),
+        "stale-cycle stamp: never re-fires in the new cycle"
+    );
+}
+
+/// worm#293: CYBER and GARDEN share the same roll — their non-final
+/// completions record the signal too. Pacing is untouched: each theme
+/// lands on its own measured first boundary (ms_to_next_change).
+#[test]
+fn non_final_rolls_record_the_signal_on_every_theme() {
+    // CYBER: FOUNDATION completes first.
+    let p = profile();
+    let mut s = genesis();
+    s = adv(&s, super::ms_to_next_change(&s, &p));
+    assert_eq!(s.stage, 1);
+    assert_eq!(
+        s.last_stage_complete,
+        Some(StageComplete {
+            stage: "FOUNDATION".to_string(),
+            cycle: 1
+        })
+    );
+    // GARDEN: BOUGH completes first.
+    let g = gprofile();
+    let mut gs = ggenesis();
+    gs = advg(&gs, super::ms_to_next_change(&gs, &g));
+    assert_eq!(gs.stage, 1);
+    assert_eq!(
+        gs.last_stage_complete,
+        Some(StageComplete {
+            stage: "BOUGH".to_string(),
+            cycle: 1
+        })
+    );
+    // VOLCANO: SPRING_RUNOFF completes first.
+    let v = vprofile();
+    let mut vs = vgenesis();
+    vs = advv(&vs, super::ms_to_next_change(&vs, &v));
+    assert_eq!(vs.stage, 1);
+    assert_eq!(
+        vs.last_stage_complete,
+        Some(StageComplete {
+            stage: "SPRING_RUNOFF".to_string(),
+            cycle: 1
+        })
+    );
+}
+
+/// worm#293: the signal is additive serde-default — a pre-#293 v2 blob
+/// (key removed) parses as None and LANDMARK_VERSION stays 2; the field
+/// itself round-trips byte-identically.
+#[test]
+fn stage_complete_signal_roundtrips_and_pre_293_blobs_parse_empty() {
+    let mut s = genesis();
+    s = adv(&s, 90_000); // FOUNDATION done → the signal is set
+    assert!(s.last_stage_complete.is_some());
+    // Full round-trip stability (byte-identical, signal included).
+    let text = json(&s);
+    let back: LandmarkState = serde_json::from_str(&text).unwrap();
+    assert_eq!(json(&back), text);
+    assert_eq!(back, s);
+
+    // A pre-#293 block (no last_stage_complete key) parses as None —
+    // additive serde(default), so LANDMARK_VERSION stays 2.
+    let mut blob: serde_json::Value = serde_json::from_str(&text).unwrap();
+    blob.as_object_mut().unwrap().remove("last_stage_complete");
+    let old: LandmarkState = serde_json::from_value(blob).unwrap();
+    assert_eq!(old.version, LANDMARK_VERSION);
+    assert!(old.last_stage_complete.is_none());
+    // Everything else survives the missing field.
+    let mut kept = old;
+    kept.last_stage_complete = back.last_stage_complete.clone();
+    assert_eq!(json(&kept), text);
 }
 
 #[test]

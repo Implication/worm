@@ -171,7 +171,17 @@ export function createTongueStory(opts = {}) {
       stageFrac = target > 0 ? Math.min(1, work / target) : 0;
 
       let contact = false;
-      if (season === "AUTUMN_OVERFLOW" && stageFrac >= 1 && !contactFired) {
+      // worm#293: the server rolls a completed non-final stage into the next
+      // one inside the same advance call, so AUTUMN_OVERFLOW @ target never
+      // appears in a snapshot. The additive last_stage_complete signal
+      // exposes the same completion instant (stage name + cycle); the
+      // trigger's intent — autumn reaches the shelf once per cycle — is
+      // unchanged. A stale-cycle stamp (previous cycle) never re-fires.
+      const lc = pose.last_stage_complete;
+      const autumnRolled =
+        lc != null && typeof lc === "object" &&
+        lc.stage === "AUTUMN_OVERFLOW" && +lc.cycle === cycle;
+      if (((season === "AUTUMN_OVERFLOW" && stageFrac >= 1) || autumnRolled) && !contactFired) {
         contactFired = true;
         contactStart = t;
         if (!needSnap && !reduced()) {
