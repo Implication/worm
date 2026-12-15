@@ -348,7 +348,9 @@ export function build(ctx) {
   for (const h of pose.hexes) hexes.push([h.x, h.y, h.z, h.sx, h.sy, h.sz, h.color, h.yaw]);
   for (const s of pose.stones) db(s.x, s.y, s.z, s.sx, s.sy, s.sz, s.color);
   for (const f of pose.foams) foams.push([f.x, f.y, f.z, f.sx, f.sy, f.sz, f.color, 0]);
-  for (const m of pose.magma) add("magma", m.x, m.y, m.z, m.sx, m.sy, m.sz, "", N(m.color), 0, phaseOf(m.x, m.z));
+  // K3 (worm#189): carry the authored magma tag (crater/head/tongue/delta/
+  // breakout) into the anchor kind — the rig's single-owner handoff key.
+  for (const m of pose.magma) add("magma", m.x, m.y, m.z, m.sx, m.sy, m.sz, m.tag || "", N(m.color), 0, phaseOf(m.x, m.z));
   for (const v of pose.vents) addVent(v.x, v.y, v.z, v.sx, v.sy, v.sz, v.kind);
   for (const l of pose.lanterns) addLantern(l.x, l.y, l.z, l.sx, l.sy, l.sx, l.kind);
   for (const w of pose.waters) addWater(w.x, w.y, w.z, w.sx, w.sz, w.kind);
