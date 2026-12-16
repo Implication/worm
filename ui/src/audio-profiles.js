@@ -11,6 +11,22 @@ export const SYNTH_PROFILES = {
   square: { class: "Synth", params: { oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 } },
   // GARDEN: warm lofi koto/kalimba pluck — soft woody attack, gentle bloom
   lofiKoto: { class: "FMSynth", params: { harmonicity: 2.0, modulationIndex: 1.6, oscillator: { type: "sine" }, modulation: { type: "triangle" }, envelope: { attack: 0.012, decay: 0.42, sustain: 0.06, release: 0.85 }, modulationEnvelope: { attack: 0.008, decay: 0.18, sustain: 0, release: 0.25 }, volume: -13 } },
+  // CHRISTMAS: tape-dusted Rhodes/celesta hearth voice (issue #253). Sine
+  // carrier keeps it round; the modulation index is high only for the first
+  // ~0.4s so the bell bloom is transient and the note settles onto its
+  // fundamental instead of ringing. `filter` is the mellow high-frequency
+  // rolloff that keeps the bloom from ever getting piercing.
+  lofiHearth: {
+    class: "FMSynth",
+    params: {
+      harmonicity: 1.4, modulationIndex: 2.2,
+      oscillator: { type: "sine" }, modulation: { type: "sine" },
+      envelope: { attack: 0.018, decay: 0.95, sustain: 0.1, release: 1.35 },
+      modulationEnvelope: { attack: 0.006, decay: 0.42, sustain: 0, release: 0.5 },
+      volume: -13,
+    },
+    filter: { type: "lowpass", frequency: 2400, Q: 0.5 },
+  },
   // STPATRICK / legacy: marimba/harp plucks
   pluck: { class: "PluckSynth", params: { attackNoise: 0.2, dampening: 2000, release: 1.2, volume: -11 } },
   // VOLCANO: short mallet attack, narrow pitch bend and a soft resonant tail.

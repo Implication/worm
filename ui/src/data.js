@@ -134,7 +134,7 @@ const THEME_REGISTRY = {
     atmosphere: { fog: 0.014, sun: "#ffeed2", sunI: 1.10, amb: "#1d2f24", ambI: 0.68, fill: "#22c55e", fillI: 0.25, motes: "snow" },
     chrome: { bg: "#0d1511", panel: "rgba(17,27,22,0.72)", inset: "rgba(7,13,10,0.55)", border: "rgba(34,197,94,0.18)", text: "#dcebe2", dim: "#7fa38c", strong: "#f6fffa", accent: "#22c55e", accent2: "#fbbf24", onAccent: "#04140a", overlay: "rgba(7,13,10,0.74)" },
     fruits: ["gift", "candyCane", "star"],
-    audio: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
+    audio: { synth: "lofiHearth", scale: [0, 2, 4, 7, 9], base: "A3", fx: { rev: 0.52, del: 0.16 }, death: "bellDown" },
     weatherHint: "SNOW",
     // issue #250: the village is a winter night, so the roster is the cold
     weatherSupport: ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA"],
