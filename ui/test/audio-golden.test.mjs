@@ -1,7 +1,9 @@
 // Golden lock on the approved sound: every theme's audio profile, every synth
 // voice, and the eat cadence. CI fails if any value drifts. Update these
 // goldens ONLY with Dusk's explicit sign-off (PR #40 = the CYBER eat
-// signature tuning conversation: legato, not staccato; rev 0.16).
+// signature tuning conversation: legato, not staccato; rev 0.16. Issue
+// #253 = the CHRISTMAS hearth voice: lofiHearth at A3, signed off after a
+// browser audition that moved it down a minor third from C4).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { THEME_REGISTRY } from "../src/data.js";
@@ -15,7 +17,7 @@ const THEME_AUDIO_GOLDEN = {
   ARCTIC: { synth: "lofiFrost", scale: [0, 3, 5, 7, 10], base: "D4", fx: { rev: 0.56, del: 0.16 }, death: "bellDown" },
   DESERT: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.35, del: 0.2 }, death: "warmDown" },
   DUSK: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.35, del: 0.25 }, death: "warmDown" },
-  CHRISTMAS: { synth: "musicbox", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.45, del: 0.1 }, death: "bellDown" },
+  CHRISTMAS: { synth: "lofiHearth", scale: [0, 2, 4, 7, 9], base: "A3", fx: { rev: 0.52, del: 0.16 }, death: "bellDown" },
   HALLOWEEN: { synth: "eerie", scale: [0, 3, 5, 7, 10], base: "A3", fx: { rev: 0.55, del: 0.3 }, death: "warmDown" },
   THANKSGIVING: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.25, del: 0.1 }, death: "warmDown" },
   LUNAR: { synth: "gong", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.5, del: 0.2 }, death: "rumble" },
@@ -33,6 +35,7 @@ const SYNTH_GOLDEN = {
   gong: { class: "FMSynth", params: { harmonicity: 2.7, modulationIndex: 16, envelope: { attack: 0.004, decay: 1.1, sustain: 0, release: 1.2 }, volume: -15 } },
   square: { class: "Synth", params: { oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 } },
   lofiKoto: { class: "FMSynth", params: { harmonicity: 2.0, modulationIndex: 1.6, oscillator: { type: "sine" }, modulation: { type: "triangle" }, envelope: { attack: 0.012, decay: 0.42, sustain: 0.06, release: 0.85 }, modulationEnvelope: { attack: 0.008, decay: 0.18, sustain: 0, release: 0.25 }, volume: -13 } },
+  lofiHearth: { class: "FMSynth", params: { harmonicity: 1.4, modulationIndex: 2.2, oscillator: { type: "sine" }, modulation: { type: "sine" }, envelope: { attack: 0.018, decay: 0.95, sustain: 0.1, release: 1.35 }, modulationEnvelope: { attack: 0.006, decay: 0.42, sustain: 0, release: 0.5 }, volume: -13 }, filter: { type: "lowpass", frequency: 2400, Q: 0.5 } },
   pluck: { class: "PluckSynth", params: { attackNoise: 0.2, dampening: 2000, release: 1.2, volume: -11 } },
   membrane: { class: "MembraneSynth", params: { pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.002, decay: 0.34, sustain: 0.01, release: 0.35 }, volume: -10 } },
   tideDrum: { class: "MembraneSynth", params: { pitchDecay: 0.018, octaves: 0.65, envelope: { attack: 0.009, decay: 0.42, sustain: 0.01, release: 0.46 }, volume: -15 } },
@@ -68,6 +71,13 @@ test("synth voices match the golden", () => {
       SYNTH_PROFILES[kind].params,
       golden.params,
       `${kind} voice params drifted — sound changes need Dusk sign-off; update the golden in this test`,
+    );
+    // A voice's rolloff is part of its sound, so it is locked alongside the
+    // params. Voices without a declared filter match on undefined both sides.
+    assert.deepEqual(
+      SYNTH_PROFILES[kind].filter,
+      golden.filter,
+      `${kind} voice rolloff drifted — sound changes need Dusk sign-off; update the golden in this test`,
     );
   }
 });
