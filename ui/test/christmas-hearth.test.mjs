@@ -8,10 +8,10 @@ import { AMBIENT_BEDS, ambientBedConfig, ambientTarget } from "../src/audio-ambi
 
 const src = readFileSync(new URL("../src/audio.js", import.meta.url), "utf8");
 
-test("CHRISTMAS wires lofiHearth in a warm C4 register with gentle fx", () => {
+test("CHRISTMAS wires lofiHearth in a warm A3 register with gentle fx", () => {
   const a = THEME_REGISTRY.CHRISTMAS.audio;
   assert.equal(a.synth, "lofiHearth");
-  assert.equal(a.base, "C4", "an octave below the legacy C5 musicbox — warmth, not tinkle");
+  assert.equal(a.base, "A3", "a minor third below the C4 first cut — Dusk's audition call");
   assert.deepEqual(a.scale, [0, 2, 4, 7, 9], "major pentatonic keeps it festive");
   assert.equal(a.death, "bellDown", "the Christmas bell death identity is unchanged");
   assert.ok(a.fx.rev >= 0.5, "gentle reverb tail");
