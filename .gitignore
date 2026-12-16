@@ -6,3 +6,6 @@ train/corpus/
 perf-out/
 # worm#123: ambient-HUD e2e harness output (captures + manifest) — never commit.
 ambient-out/
+# Repomix generated context packs — never commit.
+repomix-output.*
+
