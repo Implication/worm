@@ -86,6 +86,15 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { decodePNG, pngStats, pngDiff } from "./visual-png.mjs";
+import {
+  BROWSER_ARGS,
+  CONSOLE_ALLOWLIST,
+  SetupError,
+  UsageError,
+  gitCommit,
+  preflightSpin as preflight,
+  resolveBrowser,
+} from "../e2e/lib/spin-harness.mjs";
 import { summarizeFrameMs, checkFrameBudget } from "./perf-stats.mjs";
 import {
   buildSegmentSchedule,
@@ -224,23 +233,7 @@ const PIXEL_INTERVAL_MS = 15000;     // canvas probe cadence — a SwiftShader f
 const TELEMETRY_INTERVAL_MS = 1000;  // in-page sampler cadence
 const CLIP_WINDOW_MS = 60_000;       // first/last minute clips per theme visit
 
-// Console-error allowlist (identical rationale to B1/B2).
-const CONSOLE_ALLOWLIST = [
-  /net::ERR_FAILED/,          // harness aborts /api/world/** (isolation)
-  /net::ERR_NETWORK_CHANGED/, // known host-level CDN flap; product recovers
-  /favicon\.ico/,             // Spin 404s it; index.html declares none
-];
-
-const BROWSER_ARGS = [
-  "--no-sandbox",
-  "--disable-dev-shm-usage",
-  "--enable-unsafe-swiftshader", // software WebGL (SwiftShader) in headless
-  "--use-gl=angle",
-  "--use-angle=swiftshader",
-  "--hide-scrollbars",
-  "--force-color-profile=srgb",
-  "--mute-audio",
-];
+// Shared CONSOLE_ALLOWLIST and BROWSER_ARGS imported from ../e2e/lib/spin-harness.mjs.
 
 const EMULATION_NOTE =
   "Emulated vs hardware: WebGL runs on SwiftShader software raster (no GPU truth here); " +
@@ -282,9 +275,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-class UsageError extends Error {}
-class SetupError extends Error {}
-
 function printUsage() {
   console.log(`usage: node scripts/observe-soak.mjs [options]
   --base-url <url>          loopback Spin base URL (default http://127.0.0.1:3000)
@@ -297,87 +287,7 @@ function printUsage() {
   --skip-gl-loss            skip the WebGL-loss lane`);
 }
 
-// ---- Browser resolution (same chain as B1/B2) ---------------------------------
-function resolveBrowser() {
-  const fromEnv = process.env.WORM_UI_BROWSER;
-  if (fromEnv) {
-    if (!existsSync(fromEnv)) throw new SetupError(`WORM_UI_BROWSER points at a missing file: ${fromEnv}`);
-    return { path: fromEnv, source: "WORM_UI_BROWSER" };
-  }
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const installHint = "install one with: npx playwright-core install chromium-headless-shell (or `chromium`)";
-  if (existsSync(cache)) {
-    // Prefer the newest installed chromium_headless_shell build in the ms-playwright cache.
-    const dirs = [];
-    for (const entry of readdirSafe(cache)) {
-      const m = /^(chromium_headless_shell|chromium)-(\d+)$/.exec(entry);
-      if (m) dirs.push({ entry, kind: m[1], rev: Number(m[2]) });
-    }
-    dirs.sort((a, b) => (a.kind === b.kind ? b.rev - a.rev : a.kind === "chromium_headless_shell" ? -1 : 1));
-    for (const d of dirs) {
-      const sub = d.kind === "chromium_headless_shell"
-        ? join(cache, d.entry, "chrome-headless-shell-linux64", "chrome-headless-shell")
-        : join(cache, d.entry, "chrome-linux64", "chrome");
-      if (existsSync(sub)) return { path: sub, source: `ms-playwright cache (${d.entry})` };
-    }
-  }
-  for (const sys of ["/usr/bin/chromium-browser", "/usr/bin/chromium", "/snap/bin/chromium"]) {
-    if (existsSync(sys)) return { path: sys, source: "system chromium" };
-  }
-  throw new SetupError(`no Chromium found. ${installHint}`);
-}
-
-function readdirSafe(p) {
-  try { return readdirSync(p); } catch { return []; }
-}
-
-// ---- Preflight: Spin reachable + served bundle == built bundle (B1/B2) --------
-async function preflight(baseUrl) {
-  let health;
-  try {
-    const res = await fetch(baseUrl + "/healthz", { signal: AbortSignal.timeout(10_000) });
-    health = { status: res.status, body: await res.text() };
-  } catch (e) {
-    throw new SetupError(
-      `Spin not reachable at ${baseUrl} (${e.message}).\n` +
-      `Build and serve first:\n` +
-      `  npm --prefix ui ci && npm --prefix ui run build\n` +
-      `  cargo build --target wasm32-wasip2 --release\n` +
-      `  spin up --listen 127.0.0.1:3000 &`
-    );
-  }
-  if (health.status !== 200) {
-    throw new SetupError(`Spin /healthz returned ${health.status}: ${health.body.slice(0, 200)}`);
-  }
-  const localPath = join(UI_DIR, "dist", "bundle.js");
-  if (!existsSync(localPath)) {
-    throw new SetupError(`ui/dist/bundle.js missing — run: npm --prefix ui run build`);
-  }
-  const local = createHash("sha256").update(readFileSync(localPath)).digest("hex");
-  let served;
-  try {
-    const res = await fetch(baseUrl + "/dist/bundle.js", { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    served = createHash("sha256").update(Buffer.from(await res.arrayBuffer())).digest("hex");
-  } catch (e) {
-    throw new SetupError(`could not fetch served /dist/bundle.js from ${baseUrl}: ${e.message}`);
-  }
-  if (served !== local) {
-    throw new SetupError(
-      `served bundle (${served.slice(0, 16)}…) ≠ built ui/dist/bundle.js (${local.slice(0, 16)}…). ` +
-      `The wasm embeds the bundle at compile time — rebuild and restart Spin.`
-    );
-  }
-  return { localSha256: local, servedSha256: served, health };
-}
-
-function gitCommit() {
-  try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: UI_DIR, encoding: "utf8" }).trim();
-  } catch {
-    return null;
-  }
-}
+// Browser resolution, Spin preflight, and gitCommit live in ../e2e/lib/spin-harness.mjs.
 
 // ---- In-page test-only adapters (product code untouched) -----------------------
 // Seeded Math.random (B1/B2 stream) + the rAF recorder extended for the soak:

@@ -8,3 +8,6 @@ perf-out/
 preview-evidence/
 # worm#156: continuous Observe soak output (manifests, telemetry, pixel samples, clips) — never commit.
 soak-out/
+ambient-out/
+playwright-report/
+test-results/
