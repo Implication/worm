@@ -230,14 +230,16 @@ test("issue #252: sandbox train draws nothing when station pool is empty", async
   assert.strictEqual(train.state.src, "off");
 });
 
-test("issue #252: sandbox train tracks live station anchor, not TRACK_X", async () => {
+test("sandbox train is cancelled even with a live station (#306)", async () => {
   const { createChristmasTrain } = await import("../src/rigs/christmas-train.js");
   const game = {
     env: { theme: "CHRISTMAS" },
     sandbox: true,
   };
   const anchors = makeChristmasAnchors();
-  // Live station at a non-authored position.
+  // A live station at a non-authored position: previously the train followed
+  // this, which put the run axis on camera-relative coords so the consist
+  // never sat still in world space and clipped through terrain and the worm.
   anchors.station.n = 1;
   anchors.station[0] = {
     x: 50, z: 30, berthX: 50, berthZ: 30, gy: 0,
@@ -249,14 +251,8 @@ test("issue #252: sandbox train tracks live station anchor, not TRACK_X", async 
     reducedMotion: () => false,
   });
   train.update(0.016, 5000); // ts in ms
-  assert.ok(train.trainMesh.count > 0, "live station => train draws instances");
-  assert.strictEqual(train.state.src, "sandbox");
-  // The track x should be the station's berthX, not the authored TRACK_X (16.6).
-  assert.strictEqual(train.state.trackX, 50, "train tracks live station berthX");
-  // The bbox x should be near the station, not at TRACK_X.
-  const dbg = train.debug();
-  const bboxCenterX = (dbg.bbox.x[0] + dbg.bbox.x[1]) / 2;
-  assert.ok(Math.abs(bboxCenterX - 50) < 20, `train bbox centered near station, got ${bboxCenterX}`);
+  assert.strictEqual(train.trainMesh.count, 0, "sandbox draws nothing with a live station");
+  assert.strictEqual(train.state.src, "off");
 });
 
 test("issue #252: arena mode still produces authored layout (regression guard)", async () => {

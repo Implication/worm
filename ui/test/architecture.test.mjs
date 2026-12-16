@@ -489,24 +489,31 @@ test("cyberNeighborhood keeps mainly cyan/magenta with purple & yellow accent po
   assert.ok(purple > 5 && yellow > 5, `expected both purple (${purple}) and yellow (${yellow}) accent pockets`);
 });
 
-test("surgical chronicle invalidation only re-decodes affected chunks and reports touchedInRect", () => {
+test("chronicle appends never dirty chunks — terrain no longer depends on play history (#306)", () => {
   const chron = createChronicle({ storage: null, seedEvents: [] });
   const stream = createChunkStream(1337, 2, chron, "CLEAR", CYBER);
   stream.ensure(0, 0);
   const loadedBefore = stream.stats().loaded;
   const genBefore = stream.stats().generated;
-  // worm#106: HIGH_SCORE boulevards are the only kind that still stamps
-  // terrain (the destructive overlays are retired), so invalidation is
-  // verified through boulevard trails.
-  // Append an off-screen milestone far away at (200, 200): should not touch [-16..16]
+  const origin = stream.chunksInRect(-4, -4, 8, 8).find((c) => c.cx === 0 && c.cy === 0);
+  const solidOrigin = Array.from(origin.solid);
+
+  // worm#106 retired the destructive overlays; #306 retired the last stamper
+  // (HIGH_SCORE boulevards). Nothing an event carries can change a chunk any
+  // more, so no append may dirty anything — on-screen or off.
   chron.append(makeEvent("HIGH_SCORE", 200, 200, { trail: [{ x: 200, y: 200 }, { x: 201, y: 200 }] }));
-  assert.equal(stream.touchedInRect(-16, -16, 32, 32), false, "off-screen milestone must not dirty visible rect");
-  assert.equal(stream.stats().redecoded, 0, "off-screen milestone must not evict loaded chunks");
-  // Append an on-screen milestone at (10, 10): only its chunk should re-decode
+  assert.equal(stream.touchedInRect(-16, -16, 32, 32), false, "off-screen append dirties nothing");
+  assert.equal(stream.stats().redecoded, 0, "off-screen append must not evict loaded chunks");
+
   chron.append(makeEvent("HIGH_SCORE", 10, 10, { trail: [{ x: 10, y: 10 }, { x: 11, y: 10 }] }));
-  assert.equal(stream.touchedInRect(-16, -16, 32, 32), true, "on-screen milestone must dirty visible rect");
-  assert.ok(stream.stats().redecoded >= 1 && stream.stats().redecoded < loadedBefore,
-    `expected surgical invalidation (< ${loadedBefore}), got ${stream.stats().redecoded}`);
+  assert.equal(stream.touchedInRect(-16, -16, 32, 32), false,
+    "on-screen append dirties nothing — no terrain stamper remains");
+  assert.equal(stream.stats().redecoded, 0, "on-screen append must not re-decode");
+
   stream.ensure(0, 0);
-  assert.ok(stream.stats().generated - genBefore < loadedBefore, "only affected chunks should regenerate");
+  const after = stream.chunksInRect(-4, -4, 8, 8).find((c) => c.cx === 0 && c.cy === 0);
+  assert.deepEqual(Array.from(after.solid), solidOrigin, "chunk bytes unchanged by play history");
+  assert.ok(after.overlay.every((v) => v === 0), "overlay layer stays empty");
+  assert.equal(stream.stats().generated, genBefore, "no chunk regenerates from an append");
+  assert.equal(stream.stats().loaded, loadedBefore, "loaded set is stable");
 });
