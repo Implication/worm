@@ -4314,6 +4314,11 @@ import { createStoryFollow } from './story-follow.js';
         for (const m of decorMats) {
           if (m.fog !== on) { m.fog = on; m.needsUpdate = true; }
         }
+        // Sandbox glow layers (windows, neon strips, steam) follow the same
+        // weather flag so fog leaves only the glowing worm readable.
+        for (const m of [matSandGlow, matWindow, matPlume]) {
+          if (m.fog !== on) { m.fog = on; m.needsUpdate = true; }
+        }
       }
 
       // db(x, baseY, z, sx, sy, sz, color, emissive?, emissiveIntensity?)

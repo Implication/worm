@@ -208,3 +208,13 @@ test("ARCTIC renderer kit replaces city chrome and handles every authored facade
   // The ground-tier ARCTIC palette must not fall through to the dark WATER dim.
   assert.match(src, /else if \(arcticKitOn\) \{[\s\S]{0,180}band === BAND\.WATER/);
 });
+
+test("fog weather hides sandbox glow layers (windows, neon strips, steam)", () => {
+  const src = readFileSync(new URL("../src/renderer.js", import.meta.url), "utf8");
+  const m = src.match(/function applyDecorFog\(on\) \{([\s\S]*?)\n      \}/);
+  assert.ok(m, "applyDecorFog must exist");
+  for (const mat of ["matSandGlow", "matWindow", "matPlume"]) {
+    assert.ok(m[1].includes(mat), `${mat} must follow decorFog`);
+  }
+  assert.match(m[1], /m\.fog = on/);
+});

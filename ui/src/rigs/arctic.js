@@ -43,10 +43,10 @@ export function createArcticRig(THREE, ctx) {
   const sandboxMode = () => game.sandbox === true;
 
   const matStd = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.82, metalness: 0.04, fog: false,
+    color: 0xffffff, roughness: 0.82, metalness: 0.04,
   });
   const matGlow = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, toneMapped: false,
+    color: 0xffffff, toneMapped: false,
   });
   const matAurora = new THREE.MeshBasicMaterial({
     color: 0xffffff, fog: false, toneMapped: false, transparent: true,
@@ -491,24 +491,8 @@ export function createArcticRig(THREE, ctx) {
       drawRaw(true, b.x, (b.tipY || (b.y + 0.8)) - 0.26, b.z, hs, hs, hs, col);
       lastPulse = pulse;
     }
-    const up = anchors && anchors.cableUpper && anchors.cableUpper.n > 0 ? anchors.cableUpper[0] : null;
-    const lo = anchors && anchors.cableLower && anchors.cableLower.n > 0 ? anchors.cableLower[0] : null;
-    if (up && lo) {
-      const dx = lo.x - up.x, dy = lo.y - up.y, dz = lo.z - up.z;
-      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      const yaw = Math.atan2(dx, dz);
-      const pitch = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz));
-      col.set(P.STEEL_L).multiplyScalar(0.7);
-      drawRaw(false, (up.x + lo.x) / 2, (up.y + lo.y) / 2 - 0.2, (up.z + lo.z) / 2, 0.055, 0.055, len, col, yaw, -pitch);
-      col.set(P.STEEL_L).multiplyScalar(0.55);
-      drawRaw(false, (up.x + lo.x) / 2 + 0.2, (up.y + lo.y) / 2 - 0.24, (up.z + lo.z) / 2, 0.045, 0.045, len, col, yaw, -pitch);
-    }
-    if (cableA && cableB) {
-      sampleGondola(cableA, t, 0, gA);
-      sampleGondola(cableB, t, 0.5, gB);
-      drawGondola(gA, 0);
-      drawGondola(gB, 1);
-    }
+    // The streamed aerial lift is arena-only: sandbox windows rebuild as the
+    // player roams, so a re-paired cable made the cabins pop between stations.
   }
 
   function update(dt, ts) {

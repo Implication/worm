@@ -470,6 +470,7 @@ test("sandbox mode consumes live streamed anchors and never borrows arena fallba
   assert.equal(d.active, true);
   assert.ok(d.stdInstances > 0, "streamed outpost renders");
   assert.ok(d.glowInstances > 0);
+  assert.equal(d.gondolaA.x, 0, "sandbox omits the streamed aerial lift");
   // Evict every streamed pool: still active, but zero instances — aria
   // fallbacks (dome/beacon/cable at origin) must not leak into Sandbox.
   for (const k of ["cableUpper", "cableLower", "dome", "chimneys", "beacon", "floes"]) sa[k].n = 0;
@@ -482,6 +483,22 @@ test("sandbox mode consumes live streamed anchors and never borrows arena fallba
   game.env.theme = "CYBER";
   rig.update(0.1, 5000);
   assert.equal(rig.debug().active, false);
+});
+
+test("sandbox mode excludes the streamed aerial lift even with cable anchors", () => {
+  const sa = makeAnchors();
+  for (const k of ["pylons", "dome", "floes", "cabins", "chimneys", "beacon", "wildlife"]) sa[k].n = 0;
+  sa.cableLower[0] = { id: "lift-station", kind: "station", x: -30, y: 2.4, z: 20 };
+  sa.cableLower.n = 1;
+  sa.cableUpper[0] = { id: "observatory-dome", kind: "dome", x: 10, y: 6.4, z: 20 };
+  sa.cableUpper.n = 1;
+  const { rig } = makeRig({ sandbox: true, sandboxAnchors: sa });
+  step(rig, 20);
+  const d = rig.debug();
+  assert.equal(d.stdInstances, 0, "no cable spans or cabin bodies");
+  assert.equal(d.glowInstances, 0, "no cabin windows or beacons");
+  assert.equal(d.gondolaA.x, 0);
+  assert.equal(d.gondolaB.x, 0);
 });
 
 // ---- Theme exit / re-entry / pause / visibility resume ---------------------
