@@ -96,8 +96,8 @@ const THEME_REGISTRY = {
     palette: { bg: "#bae6fd", grid: "#dbeaf6", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#0284c7" },
     atmosphere: { fog: 0.009, sun: "#fff7e8", sunI: 1.42, amb: "#bcd8ec", ambI: 0.9, fill: "#38bdf8", fillI: 0.34, motes: "snow" },
     chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
-    fruits: ["gem", "berry"],
-    audio: { synth: "bell", scale: [0, 2, 4, 7, 9], base: "C5", fx: { rev: 0.5, del: 0.15 }, death: "bellDown" },
+    fruits: ["iceCrystal"],
+    audio: { synth: "lofiFrost", scale: [0, 3, 5, 7, 10], base: "D4", fx: { rev: 0.56, del: 0.16 }, death: "bellDown" },
     weatherHint: "SNOW",
     // Daylight-friendly roster only (no EERIE/LAVARAIN night-murk weathers).
     weatherSupport: ["CLEAR", "SNOW", "SNOWSTORM", "FOG", "AURORA", "METEORS"],
@@ -352,6 +352,15 @@ const FRUIT_SHAPES = {
   cherry: [[0.30, 0.30, 0.30, -0.16, 0.24, 0.06, "food"], [0.28, 0.28, 0.28, 0.16, 0.26, -0.06, "lite"], [0.05, 0.26, 0.05, -0.10, 0.50, 0.02, "stem"], [0.05, 0.26, 0.05, 0.12, 0.52, -0.02, "stem"]],
   star:   [[0.26, 0.26, 0.26, 0, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, -0.21, 0.34, 0, "gold"], [0.15, 0.15, 0.15, 0, 0.34, 0.21, "gold"], [0.15, 0.15, 0.15, 0, 0.34, -0.21, "gold"]],
   gem:    [[0.34, 0.46, 0.34, 0, 0.30, 0, "food"], [0.22, 0.20, 0.22, 0, 0.60, 0, "lite"]],
+  // ARCTIC: a cluster of stepped ice shards instead of CYBER's gem / datacore.
+  iceCrystal: [
+    [0.22, 0.46, 0.22, 0, 0.29, 0, "food"],
+    [0.13, 0.18, 0.13, 0, 0.61, 0, "lite"],
+    [0.16, 0.32, 0.16, -0.20, 0.21, 0.04, "lite"],
+    [0.09, 0.13, 0.09, -0.20, 0.43, 0.04, "food"],
+    [0.14, 0.26, 0.14, 0.19, 0.18, -0.06, "food"],
+    [0.08, 0.11, 0.08, 0.19, 0.36, -0.06, "lite"],
+  ],
   // Cyber Data Core: gunmetal corner brackets around a glowing core with
   // three orbiting micro-voxels (the fruit spin carries the orbit).
   datacore: [
