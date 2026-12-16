@@ -226,7 +226,7 @@ test("art contract is frozen and names every prop in the composition", () => {
     "giftGold", "giftGreen", "giftRed", "gingerGold", "gingerGreen", "gingerHolly",
     "gingerRed", "gingerSanta", "houseTall", "lantern", "locomotive", "mountain",
     "pathTile", "portal", "reindeer", "skateGreen", "skateRed", "sleeper", "snowflake", "snowman",
-    "stall", "station", "tender", "workshop",
+    "stall", "station", "stringLights", "tender", "workshop",
   ]);
   assert.equal(XMAS_ART.ground, 0, "village sits on the playfield surface");
   assert.equal(XMAS_ART.pond.x, -4.6);

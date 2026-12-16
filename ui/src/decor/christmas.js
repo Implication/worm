@@ -201,6 +201,14 @@ Object.assign(PROPS, {
   // Low snow drift, used to soften foundations and bank the pond.
   drift: [B(0, G, 0, 2.4, 0.22, 1.6, SNOW)],
 
+  // String lights: a short run of warm glowing bulbs for festooning chalets,
+  // market row, and the square. Authored as a single bulb; place multiple in a
+  // line for a garland. Warm colors only per village lighting contract.
+  stringLights: [
+    B(0, G + 1.8, 0, 0.14, 0.14, 0.14, AMBER, "g"),
+    B(0, G + 1.6, 0, 0.04, 0.3, 0.04, TIMBER_D),  // hanging wire stub
+  ],
+
   // Candy cane: striped pole with hook, festive edging and stall decoration.
   candyCane: [
     B(0, G, 0, 0.28, 1.8, 0.28, CRIMSON),
@@ -662,6 +670,25 @@ const PLAN = [
   ["candyCane", -6.8, -8.4, 0, 1],
   ["candyCane", 6.8, -8.4, 0, 1],
   ["candyCane", 10.2, -8.4, 0, 1],
+
+  // Christmas lights: garlands along the market row (north edge of square, outside playfield)
+  ["stringLights", -6.8, -8.2, 0, 0.8],
+  ["stringLights", -5.6, -8.2, 0, 0.8],
+  ["stringLights", -4.4, -8.2, 0, 0.8],
+  ["stringLights", -3.2, -8.2, 0, 0.8],
+  ["stringLights", -2.0, -8.2, 0, 0.8],
+  ["stringLights", -0.8, -8.2, 0, 0.8],
+  ["stringLights", 0.4, -8.2, 0, 0.8],
+  ["stringLights", 1.6, -8.2, 0, 0.8],
+  ["stringLights", 2.8, -8.2, 0, 0.8],
+  ["stringLights", 4.0, -8.2, 0, 0.8],
+  ["stringLights", 5.2, -8.2, 0, 0.8],
+
+  // Lights crossing the square (north of playfield, z > 7.5)
+  ["stringLights", -1.0, 8.5, 0, 0.9],
+  ["stringLights", 0.2, 8.5, 0, 0.9],
+  ["stringLights", 1.4, 8.5, 0, 0.9],
+  ["stringLights", 2.6, 8.5, 0, 0.9],
 
   // reindeer: village wildlife scattered in the valley (avoiding train corridor and door aprons)
   ["reindeer", -20.4, 6.2, 45, 1],
