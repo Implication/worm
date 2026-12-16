@@ -164,3 +164,51 @@ test("no folk outside CHRISTMAS theme", () => {
   const d = rig.debug();
   assert.equal(d.instances, 0, "folk rendered in non-Christmas theme");
 });
+
+// ---- Migrated from christmas-snack.test.mjs --------------------------
+// The snack LANE is gone, but these invariants are still true and were the
+// only guard against the eat check being accidentally global.
+
+test("no worm means nobody is eaten", () => {
+  const { rig } = makeRig("CHRISTMAS", []);
+  run(rig, 60 * 240);
+  assert.equal(rig.debug().snacks, 0, "figures were eaten with no worm in the world");
+});
+
+test("a worm parked far from the crowd eats nobody", () => {
+  const { rig, game } = makeRig("CHRISTMAS");
+  // Sit well outside every folk's bite radius rather than picking a magic point.
+  let far = 0;
+  for (const f of rig.state.folk) {
+    far = Math.max(far, Math.hypot(f.x + CX, f.z + CZ));
+  }
+  game.worm = [{ x: far + 40, y: far + 40 }];
+  run(rig, 60 * 240);
+  const d = rig.debug();
+  assert.equal(d.snacks, 0, `a worm 40u outside the crowd ate ${d.snacks} figures`);
+});
+
+test("reduced motion still eats, but scatters no crumbs", () => {
+  const snacks = [];
+  const { rig, game } = makeRig("CHRISTMAS", [], {
+    reducedMotion: () => true,
+    onSnack: (f) => snacks.push(f),
+  });
+  const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
+  game.worm = [{ x: f.x + CX, y: f.z + CZ }];
+  rig.update(DT, 1000);
+  // At 3x density a bite lands on more than one clustered folk, so assert the
+  // eat happened rather than an exact count.
+  assert.ok(snacks.length >= 1, "reduced motion must still allow the eat");
+  assert.equal(rig.debug().crumbs, 0, "reduced motion still scattered crumbs");
+});
+
+test("a snack costs instances, not draw calls", () => {
+  const { rig, game, scene } = makeRig("CHRISTMAS");
+  const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
+  game.worm = [{ x: f.x + CX, y: f.z + CZ }];
+  rig.update(DT, 1000);
+  assert.equal(scene.children.length, 1, "the eat mounted a second mesh");
+  assert.ok(rig.debug().crumbs > 0, "no crumbs to budget");
+  assert.ok(rig.debug().instances <= rig.mesh.count + 48, "instance batch overflowed");
+});

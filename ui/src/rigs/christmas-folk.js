@@ -1,6 +1,9 @@
 // issue #251 (M2) — gingerbread residents of the Alpine Christmas village.
 // issue #305 — dense crowd, fully edible, panic/flee, moving snowman.
-import { residentRoster, residentGraph, PROPS, platformTrespassSpots } from "../decor/christmas.js";
+import {
+  residentRoster, residentGraph, PROPS, platformTrespassSpots,
+  waterBlocked, corridorBlocked, buildingFootprints, obbOverlap,
+} from "../decor/christmas.js";
 
 const WALK_SPEED = 1.15;        // units/sec — a stroll, not a march
 const ARRIVE = 0.24;            // how close counts as "reached the node"
@@ -198,7 +201,29 @@ export function createChristmasFolk(THREE, ctx) {
     return IDLE_MIN + ((nodeIdx * 37) % 100) / 100 * IDLE_SPAN;
   }
 
-  // issue #305 — density: spawn DENSITY_MULT folk per roster walker with
+  // Density jitter must never land a folk in water, on the railway, or inside
+  // a wall. Try a few offsets and fall back to the node centre, which is
+  // walkable by construction. Keeps the crowd spread without breaking the
+  // ground invariant that issue #251 established.
+  const FOOTPRINTS = buildingFootprints();
+  const probeBox = { x: 0, z: 0, hx: 0.18, hz: 0.18, deg: 0 };
+  function blockedAt(x, z) {
+    if (waterBlocked(x, z)) return true;
+    if (corridorBlocked(x, z, 0.18)) return true;
+    probeBox.x = x; probeBox.z = z;
+    for (const fp of FOOTPRINTS) if (obbOverlap(fp, probeBox)) return true;
+    return false;
+  }
+  function walkableSpot(node, rnd) {
+    for (let tries = 0; tries < 8; tries++) {
+      const jx = (rnd() * 2 - 1) * DENSITY_JITTER;
+      const jz = (rnd() * 2 - 1) * DENSITY_JITTER;
+      if (!blockedAt(node.x + jx, node.z + jz)) return [node.x + jx, node.z + jz];
+    }
+    return [node.x, node.z];
+  }
+
+  // issue #305 — density: spawn DENSITY_MULT folk per roster node with
   // deterministic jittered offsets so they do not overlap into one blob.
   function makeWalker(rec, i) {
     const copyIdx = i % roster.walkers.length;
@@ -206,12 +231,11 @@ export function createChristmasFolk(THREE, ctx) {
     const rnd = mulberry32(0x2501 + copyIdx * 2654435761 + cloneIdx * 7919);
     const start = (rnd() * graph.nodes.length) | 0;
     const n = graph.nodes[start];
-    const jx = (rnd() * 2 - 1) * DENSITY_JITTER;
-    const jz = (rnd() * 2 - 1) * DENSITY_JITTER;
+    const [sx, sz] = walkableSpot(n, rnd);
     return {
       kind: rec.kind, s: rec.s,
       parts: variants.get(rec.kind) || variants.get("gingerRed"),
-      x: n.x + jx, z: n.z + jz,
+      x: sx, z: sz,
       node: start, last: start, path: [],
       phase: rnd() < 0.45 ? "idle" : "walk",
       idle: IDLE_MIN + rnd() * IDLE_SPAN,

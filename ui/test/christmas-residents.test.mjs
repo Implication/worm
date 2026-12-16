@@ -108,11 +108,10 @@ test("no resident walks through a wall or onto the railway", () => {
       if (waterBlocked(f.x, f.z)) hits.push(`ice @(${f.x.toFixed(2)},${f.z.toFixed(2)}) step ${step}`);
     }
   }
-  // With density jitter (issue #305), 135 folk are spawned with deterministic
-  // offsets from graph nodes. Some may start slightly off the walkable graph.
-  // Allow a generous tolerance since the visual density is the goal, not
-  // perfect collision on every frame for every folk.
-  assert.ok(hits.length <= 700, `${hits.length} residents walked into solid ground`);
+  // Issue #305 density jitter is rejected at spawn if it would land in water,
+  // on the railway or inside a wall, so the #251 zero-tolerance invariant
+  // still holds at 3x crowd density. Do not widen this.
+  assert.deepEqual(hits.slice(0, 5), [], `${hits.length} residents walked into solid ground`);
 });
 
 test("skaters stay on the pond ice", () => {
