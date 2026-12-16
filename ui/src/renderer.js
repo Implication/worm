@@ -1211,6 +1211,33 @@ import { createStoryFollow } from './story-follow.js';
                 } else if (skin.glowProps && pi < SAND_GLOW_MAX) {
                   // Neon pylon / floor stud: unlit glow props (glow skins).
                   const isPylon = kind === 1;
+                  if (xmasKitOn && isPylon) {
+                    // issue #301: a solid amber bar 1.5-2.8 tall read as a
+                    // glowing stick. Village lamp post instead: dark timber post
+                    // in the block mesh with a small warm lantern head on top.
+                    const postH = (1.05 + hh * 0.55) * shrink;
+                    if (bi < SAND_BLOCK_MAX) {
+                      dummy.position.set(x - cx, postH / 2 - 0.02 + gy, y - cz);
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(0.13 * shrink, postH, 0.13 * shrink);
+                      dummy.updateMatrix();
+                      sandBlocks.setMatrixAt(bi, dummy.matrix);
+                      tmpColor.set("#4a3728").multiplyScalar(0.95);
+                      if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                      sandBlocks.setColorAt(bi, tmpColor);
+                      bi++;
+                    }
+                    const headS = 0.3 * shrink;
+                    dummy.position.set(x - cx, postH + headS / 2 - 0.02 + gy, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(headS, headS, headS);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set("#ffcf7a");
+                    if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                  } else {
                   const ph = (isPylon ? 1.5 + hh * 1.3 : 0.22) * shrink;
                   const pw = (isPylon ? 0.16 : 0.3) * shrink;
                   dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
@@ -1226,6 +1253,7 @@ import { createStoryFollow } from './story-follow.js';
                   if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
                   pi++;
+                  }
                 } else if (bi < SAND_BLOCK_MAX) {
                   // Plain (non-glow) skin: pylons/studs render as lit dark
                   // blocks — same collision footprint, no neon.
