@@ -1,0 +1,241 @@
+// Extracted alpine Christmas-market sandbox kit writer (chalet, stall,
+// station, pine/fir/greatfir, woodshed, fence) consuming InstancedPool.
+
+import { hashCell } from "../../sandbox.js";
+
+const SNOW = "#f1f5f9";
+const SPRUCE = "#166534";
+const SPRUCE_D = "#0f3d24";
+const SPRUCE_L = "#1f7a44";
+const TIMBER = "#6b442a";
+const TIMBER_D = "#4a2f1d";
+const TIMBER_L = "#8a5a37";
+const PLASTER = "#e6d8c2";
+const COTTAGE = ["#e6d8c2", "#c9705a", "#7f9c7a", "#8fa8bd", "#e3c98a", "#b5736a"];
+const CRIMSON = "#dc2626";
+const AMBER = "#fbbf24";
+const GOLD = "#fcd34d";
+const STONE_D = "#39434c";
+const STONE = "#4a5560";
+
+export const XMAS_KIT_FACADES = new Set([
+  "chalet", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence",
+]);
+
+/**
+ * @param {{
+ *   game: any,
+ *   structSlots: any[],
+ *   structSlotCount: number,
+ *   cx: number,
+ *   cz: number,
+ *   horizonColor: any,
+ *   solidPool: any,
+ *   glowPool: any,
+ *   christmasAnchors: any,
+ * }} ctx
+ */
+export function writeChristmasKit(ctx) {
+  const { game, structSlots, structSlotCount, cx, cz, horizonColor, solidPool, glowPool, christmasAnchors } = ctx;
+  const xmasKitOn = game.env.theme === "CHRISTMAS" &&
+    !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
+  // The shared garden pools also carry the ARCTIC kit; writeGardenKit owns
+  // clearing them when no kit is active.
+  if (!xmasKitOn) return;
+
+  solidPool.begin();
+  glowPool.begin();
+
+  const put = (px, py, pz, sx, sy, sz, col, yaw, taper) =>
+    solidPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor, {
+      baseMul: 0.45, spanMul: 0.55, taperMin: 0.35, taperSpan: 0.65, fadeOnTaper: true,
+    });
+  const putGlow = (px, py, pz, sx, sy, sz, col, taper) =>
+    glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, {
+      baseMul: 0.5, spanMul: 0.5, fadeOnTaper: false,
+    });
+  const snowCap = (px, py, pz, sx, sz, taper) => put(px, py, pz, sx, 0.10, sz, SNOW, 0, taper);
+
+  for (let t = 0; t < structSlotCount; t++) {
+    const s = structSlots[t];
+    if (!XMAS_KIT_FACADES.has(s.facade)) continue;
+    const ccx = s.ax + (s.fw - 1) / 2 - cx, ccz = s.ay + (s.fh - 1) / 2 - cz;
+    const tp = s.taper;
+    const hs = hashCell(game.seed ^ 0x2c0d15e5, s.ax, s.ay);
+    const W = s.fw * 0.94, D = s.fh * 0.94, H = s.height;
+
+    if (s.facade === "chalet") {
+      const wallH = H * 0.52;
+      put(ccx, s.gy + 0.06, ccz, W + 0.20, 0.12, D + 0.16, STONE_D, 0, tp);
+      put(ccx, s.gy + 0.12 + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, COTTAGE[hs % COTTAGE.length], 0, tp);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          put(ccx + sx * W * 0.44, s.gy + 0.12 + wallH / 2, ccz + sz * D * 0.44, 0.10, wallH, 0.10, TIMBER_D, 0, tp);
+        }
+      }
+      put(ccx, s.gy + 0.12 + wallH + 0.06, ccz, W + 0.30, 0.10, D + 0.26, TIMBER_L, 0, tp);
+      const rBase = s.gy + 0.12 + wallH + 0.12;
+      put(ccx, rBase + 0.08, ccz, W + 0.40, 0.16, D + 0.36, TIMBER_D, 0, tp);
+      put(ccx, rBase + 0.24, ccz, W * 0.74, 0.16, D * 0.70, TIMBER_D, 0, tp);
+      put(ccx, rBase + 0.40, ccz, W * 0.42, 0.14, D * 0.44, TIMBER_D, 0, tp);
+      snowCap(ccx, rBase + 0.18, ccz, W + 0.36, D + 0.32, tp);
+      snowCap(ccx, rBase + 0.34, ccz, W * 0.72, D * 0.68, tp);
+      snowCap(ccx, rBase + 0.50, ccz, W * 0.40, D * 0.42, tp);
+      const chOx = ((hs & 1) ? -1 : 1) * W * 0.28;
+      const chOz = ((hs & 2) ? -1 : 1) * D * 0.22;
+      put(ccx + chOx, rBase + 0.30, ccz + chOz, 0.22, 0.44, 0.22, STONE, 0, tp);
+      snowCap(ccx + chOx, rBase + 0.54, ccz + chOz, 0.20, 0.20, tp);
+      put(ccx, s.gy + 0.12 + wallH * 0.38, ccz + D * 0.45, 0.36, wallH * 0.68, 0.08, CRIMSON, 0, tp);
+      put(ccx, s.gy + 0.12 + wallH * 0.74, ccz + D * 0.46, 0.52, 0.07, 0.10, SNOW, 0, tp);
+      put(ccx, s.gy + 0.06, ccz + D * 0.50, 0.44, 0.06, 0.22, SNOW, 0, tp);
+      const winY = s.gy + 0.12 + wallH * 0.50;
+      const winZ = ccz + D * 0.46;
+      const winOx = W * 0.26;
+      putGlow(ccx - winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+      putGlow(ccx + winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+      putGlow(ccx - W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+      putGlow(ccx + W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+      put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+      put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+      continue;
+    }
+
+    if (s.facade === "stall") {
+      const bodyH = H * 0.40;
+      put(ccx, s.gy + bodyH / 2, ccz, W * 0.90, bodyH, D * 0.90, TIMBER, 0, tp);
+      put(ccx, s.gy + bodyH + 0.05, ccz, W * 0.96, 0.08, D * 0.96, TIMBER_L, 0, tp);
+      put(ccx, s.gy + bodyH * 0.6, ccz - D * 0.42, W * 0.86, bodyH * 0.8, 0.08, TIMBER_D, 0, tp);
+      const postH = H * 0.72;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          put(ccx + sx * W * 0.42, s.gy + postH / 2, ccz + sz * D * 0.42, 0.08, postH, 0.08, TIMBER, 0, tp);
+        }
+      }
+      const canopyY = s.gy + postH + 0.06;
+      const stripeW = (W + 0.20) / 5;
+      for (let i = 0; i < 5; i++) {
+        const c = (i & 1) ? CRIMSON : SNOW;
+        const sx0 = ccx - (W + 0.20) / 2 + stripeW * (i + 0.5);
+        put(sx0, canopyY, ccz, stripeW * 0.92, 0.07, D + 0.24, c, 0, tp);
+        if (!(i & 1)) snowCap(sx0, canopyY + 0.05, ccz, stripeW * 0.88, D + 0.20, tp);
+      }
+      const goodsCols = [CRIMSON, GOLD, SPRUCE_L, PLASTER];
+      for (let g = 0; g < 4; g++) {
+        const gx = ccx - W * 0.28 + g * W * 0.20;
+        put(gx, s.gy + bodyH + 0.14, ccz, 0.18, 0.14, 0.18, goodsCols[g], 0, tp);
+      }
+      continue;
+    }
+
+    if (s.facade === "station") {
+      const wallH = H * 0.48;
+      put(ccx, s.gy + 0.08, ccz, W + 0.50, 0.16, D + 0.50, STONE_D, 0, tp);
+      put(ccx, s.gy + 0.18, ccz, W + 0.60, 0.06, D + 0.60, TIMBER_L, 0, tp);
+      put(ccx, s.gy + 0.20 + wallH / 2, ccz, W * 0.92, wallH, D * 0.88, PLASTER, 0, tp);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          put(ccx + sx * W * 0.46, s.gy + 0.20 + wallH / 2, ccz + sz * D * 0.44, 0.12, wallH, 0.12, TIMBER_D, 0, tp);
+        }
+      }
+      put(ccx, s.gy + 0.20 + wallH + 0.07, ccz, W + 0.56, 0.12, D + 0.52, TIMBER_L, 0, tp);
+      const rBase = s.gy + 0.20 + wallH + 0.14;
+      put(ccx, rBase + 0.10, ccz, W + 0.50, 0.18, D + 0.46, TIMBER_D, 0, tp);
+      put(ccx, rBase + 0.28, ccz, W * 0.60, 0.16, D * 0.60, TIMBER_D, 0, tp);
+      snowCap(ccx, rBase + 0.20, ccz, W + 0.46, D + 0.42, tp);
+      snowCap(ccx, rBase + 0.38, ccz, W * 0.58, D * 0.58, tp);
+      put(ccx, rBase + 0.08, ccz + D * 0.50, W * 0.60, 0.20, 0.06, TIMBER, 0, tp);
+      const winY = s.gy + 0.20 + wallH * 0.48;
+      const winZ = ccz + D * 0.45;
+      for (let w = -1; w <= 1; w++) {
+        putGlow(ccx + w * W * 0.28, winY, winZ, 0.24, 0.22, 0.06, AMBER, tp);
+        put(ccx + w * W * 0.28, winY, winZ + 0.02, 0.28, 0.26, 0.04, TIMBER, 0, tp);
+      }
+      putGlow(ccx - W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+      putGlow(ccx + W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+      const canopyPostH = H * 0.68;
+      for (const sx of [-1, 1]) {
+        put(ccx + sx * W * 0.36, s.gy + 0.18 + canopyPostH / 2, ccz + D * 0.52, 0.10, canopyPostH, 0.10, TIMBER, 0, tp);
+      }
+      put(ccx, s.gy + 0.18 + canopyPostH + 0.05, ccz + D * 0.30, W * 0.80, 0.08, D * 0.56, TIMBER_D, 0, tp);
+      snowCap(ccx, s.gy + 0.18 + canopyPostH + 0.10, ccz + D * 0.30, W * 0.78, D * 0.54, tp);
+      continue;
+    }
+
+    if (s.facade === "pine" || s.facade === "fir" || s.facade === "greatfir") {
+      const isGreat = s.facade === "greatfir";
+      const isFir = s.facade === "fir";
+      const treeW = Math.min(W, D) * (isGreat ? 0.80 : 0.72);
+      const trunkH = H * (isGreat ? 0.18 : 0.14);
+      const crownH = H - trunkH;
+      put(ccx, s.gy + trunkH / 2, ccz, 0.28, trunkH, 0.28, TIMBER_D, 0, tp);
+      const nTiers = 4;
+      for (let ti = 0; ti < nTiers; ti++) {
+        const frac = ti / nTiers;
+        const tierY = s.gy + trunkH + crownH * (frac * 0.90 + 0.10);
+        const tierH = crownH / nTiers * 0.88;
+        const tierW = treeW * (1.0 - frac * 0.65);
+        const col = ti === 0 ? SPRUCE_D : ti === 1 ? SPRUCE : ti === 2 ? SPRUCE_L : SPRUCE;
+        put(ccx, tierY + tierH / 2, ccz, tierW, tierH, tierW, col, 0, tp);
+        if (ti < 3) {
+          put(ccx, tierY + tierH + 0.02, ccz, tierW * 0.90, 0.07, tierW * 0.90, SNOW, 0, tp);
+        } else {
+          put(ccx, tierY + tierH + 0.06, ccz, tierW * 0.50, 0.10, tierW * 0.50, SNOW, 0, tp);
+        }
+      }
+      if (isGreat) {
+        const lightY = s.gy + trunkH + crownH * 0.40;
+        const lightR = treeW * 0.38;
+        for (let li = 0; li < 8; li++) {
+          const a = (li / 8) * Math.PI * 2;
+          putGlow(ccx + Math.cos(a) * lightR, lightY, ccz + Math.sin(a) * lightR, 0.10, 0.10, 0.10, (li & 1) ? GOLD : AMBER, tp);
+        }
+        const starY = s.gy + H + 0.08;
+        putGlow(ccx, starY, ccz, 0.18, 0.18, 0.18, GOLD, tp);
+        putGlow(ccx, starY + 0.06, ccz, 0.40, 0.08, 0.08, GOLD, tp);
+        putGlow(ccx, starY + 0.06, ccz, 0.08, 0.08, 0.40, GOLD, tp);
+        if (christmasAnchors.firs.n < christmasAnchors.firs.length) {
+          const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
+          fa.x = ccx; fa.z = ccz; fa.gy = s.gy;
+          fa.h = H; fa.crownY = s.gy + H * 0.7;
+          fa.star = 1; fa.starY = s.gy + H + 0.16; fa.lights = 8;
+        }
+      }
+      if (isFir && (hs & 3) === 0) {
+        put(ccx + 0.30, s.gy + 0.10, ccz + 0.24, 0.18, 0.18, 0.18, ((hs >>> 2) & 1) ? CRIMSON : SPRUCE_L, 0, tp);
+      }
+      continue;
+    }
+
+    if (s.facade === "woodshed") {
+      const wallH = H * 0.60;
+      put(ccx, s.gy + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, TIMBER_D, 0, tp);
+      for (let p = 0; p < 3; p++) {
+        put(ccx, s.gy + wallH * (0.20 + p * 0.28), ccz + D * 0.45, W * 0.86, 0.04, 0.04, TIMBER, 0, tp);
+      }
+      put(ccx, s.gy + wallH + 0.06, ccz, W + 0.18, 0.10, D + 0.18, TIMBER, 0, tp);
+      snowCap(ccx, s.gy + wallH + 0.12, ccz, W + 0.14, D + 0.14, tp);
+      continue;
+    }
+
+    if (s.facade === "fence") {
+      const axis = s.fw >= s.fh ? 0 : 1;
+      const span = axis === 0 ? s.fw : s.fh;
+      const railH = s.height * 0.70;
+      for (let r = 0; r < 2; r++) {
+        put(ccx, s.gy + railH * (0.38 + r * 0.38), ccz,
+          axis === 0 ? span * 0.96 : 0.06, 0.06, axis === 0 ? 0.06 : span * 0.96, TIMBER, 0, tp);
+      }
+      const nPosts = Math.max(2, Math.round(span));
+      for (let p = 0; p < nPosts; p++) {
+        const frac = p / (nPosts - 1) - 0.5;
+        const px = ccx + (axis === 0 ? frac * span * 0.94 : 0);
+        const pz = ccz + (axis === 1 ? frac * span * 0.94 : 0);
+        put(px, s.gy + railH * 0.50, pz, 0.06, railH, 0.06, TIMBER_D, 0, tp);
+        put(px, s.gy + railH + 0.04, pz, 0.05, 0.05, 0.05, SNOW, 0, tp);
+      }
+    }
+  }
+
+  solidPool.commit();
+  glowPool.commit();
+}
