@@ -225,9 +225,13 @@ function streamedVillage() {
 }
 
 function sandboxRig() {
-  const h = makeRig("CHRISTMAS", [], { anchors: streamedVillage() });
+  const anchors = streamedVillage();
+  const h = makeRig("CHRISTMAS", [], { anchors });
   h.game.sandbox = true;
   for (let i = 0; i < 30; i++) h.rig.update(DT, i * 1000 * DT);
+  // The rig reads the pools fresh each frame, so tests re-shape the stream
+  // by replacing the pools on this same object.
+  h.anchors = anchors;
   return h;
 }
 
@@ -278,4 +282,98 @@ test("sandbox: folk roam freely rather than being pinned to their anchor", () =>
     `only ${roamers.length}/${crowd.length} figures roamed — pinned to anchors`);
   assert.ok(crowd.every((f) => f.panicTicks === undefined),
     "folk still carry panic state in sandbox");
+});
+
+// ---- Independence from the worm (issue #305) -------------------------
+// Dying resets the world, which rebuilds the streamed window. The crowd used
+// to be re-homed wholesale on that rebuild, so 118/141 figures teleported
+// an average of 14u — the village visibly blinked. A window that briefly
+// held no village dropped everyone to zero, and the crowd was placed at
+// `anchor + jitter`, which glued all 135 residents to buildings and left
+// none of them able to reach the worm.
+
+function nearestAnchorDist(f, anchors) {
+  let best = Infinity;
+  for (const key of ["chalets", "stalls"]) {
+    const pool = anchors[key];
+    if (!pool) continue;
+    for (let i = 0; i < pool.n; i++) {
+      const d = Math.hypot(f.x - pool[i].x, f.z - pool[i].z);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+/** Replace the streamed pools in place, as a window rebuild would. */
+function restream(anchors, src) {
+  for (const key of Object.keys(anchors)) anchors[key] = src[key];
+}
+
+const reversedVillage = () => {
+  const v = streamedVillage();
+  return {
+    chalets: Object.assign([...v.chalets].reverse(), { n: v.chalets.n }),
+    stalls: Object.assign([...v.stalls].reverse(), { n: v.stalls.n }),
+    ponds: Object.assign([...v.ponds].reverse(), { n: v.ponds.n }),
+    firs: v.firs, lanterns: v.lanterns, snowmen: v.snowmen,
+    tracks: v.tracks, station: v.station,
+  };
+};
+
+const emptyWindow = () => {
+  const w = {};
+  for (const k of ["chalets", "stalls", "ponds", "firs", "lanterns", "snowmen", "tracks", "station"]) {
+    w[k] = Object.assign([], { n: 0 });
+  }
+  return w;
+};
+
+test("independence: re-ordering the streamed village does not teleport the crowd", () => {
+  const { rig, anchors } = sandboxRig();
+  const crowd = rig.state.folk.filter((f) => !f.skating && !f.snowman);
+  const before = crowd.map((f) => [f.x, f.z]);
+
+  // Same village, collected in the opposite order by the streamer.
+  restream(anchors, reversedVillage());
+  for (let i = 0; i < 4; i++) rig.update(DT, (5000 + i) * DT);
+
+  let maxJump = 0;
+  crowd.forEach((f, i) => {
+    const d = Math.hypot(f.x - before[i][0], f.z - before[i][1]);
+    if (d > maxJump) maxJump = d;
+  });
+  // Four frames of walking is well under 1u; anything larger is a re-home.
+  assert.ok(maxJump < 1.0,
+    `crowd teleported on a cosmetic anchor re-order: max jump ${maxJump.toFixed(2)}u`);
+});
+
+test("independence: a window with no village in it does not blank the crowd", () => {
+  const { rig, anchors } = sandboxRig();
+  restream(anchors, emptyWindow());
+  for (let i = 0; i < 4; i++) rig.update(DT, (6000 + i) * DT);
+  const d = rig.debug();
+  assert.ok(d.liveWalkers >= 100,
+    `transient empty window blanked the crowd: liveWalkers=${d.liveWalkers}`);
+});
+
+test("independence: the crowd occupies the square, not the walls", () => {
+  const { rig, anchors } = sandboxRig();
+  const crowd = rig.state.folk.filter((f) => !f.skating && !f.snowman);
+  // Glued-to-a-wall placement keeps everyone within ~1u of a building.
+  const inSquare = crowd.filter((f) => nearestAnchorDist(f, anchors) > 2.5);
+  assert.ok(inSquare.length > crowd.length * 0.3,
+    `only ${inSquare.length}/${crowd.length} figures out in the open — still tethered to buildings`);
+});
+
+test("independence: snowmen survive a world reset without popping", () => {
+  const { rig, anchors } = sandboxRig();
+  const snowmen = rig.state.folk.filter((f) => f.snowman);
+  const before = snowmen.map((s) => [s.x, s.z]);
+  restream(anchors, reversedVillage());
+  for (let i = 0; i < 4; i++) rig.update(DT, (7000 + i) * DT);
+  snowmen.forEach((s, i) => {
+    const d = Math.hypot(s.x - before[i][0], s.z - before[i][1]);
+    assert.ok(d < 1.0, `snowman teleported ${d.toFixed(2)}u on a reset`);
+  });
 });

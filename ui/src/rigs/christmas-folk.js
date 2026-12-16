@@ -282,10 +282,60 @@ export function createChristmasFolk(THREE, ctx) {
   let base = 0;
   for (const f of folk) { f.base = base; base += f.parts.length; }
 
-  // Re-homing every frame pinned each figure back onto its building, so it
-  // could never roam. Only re-home when the streamed village actually
-  // changes (issue #305).
+  // The crowd must be independent of the worm (issue #305). Two ways it was
+  // not: a streamed-window rebuild re-homed every figure onto a different
+  // building (a 14u mean teleport that reads as the village blinking), and a
+  // window that momentarily holds no village blanked all 135 residents, who
+  // then popped back. Both fire on worm death, because death resets the world
+  // and the window re-collects.
   let anchorSig = -1;
+
+  // Order-independent: the same village re-collected in a different order
+  // must NOT look like a different village. The old signature keyed on the
+  // first anchor, so a re-order re-homed everyone.
+  function anchorSignature(list) {
+    let sum = list.length;
+    let mix = 0;
+    for (const a of list) {
+      const qx = Math.round(a.x * 8), qz = Math.round(a.z * 8);
+      sum += qx * 31 + qz * 17;
+      mix ^= Math.imul(qx + 1, 2654435761) ^ Math.imul(qz + 1, 40503);
+    }
+    return Math.imul(sum, 1000003) + mix;
+  }
+
+  function villageBounds(list) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const a of list) {
+      if (a.x < minX) minX = a.x;
+      if (a.x > maxX) maxX = a.x;
+      if (a.z < minZ) minZ = a.z;
+      if (a.z > maxZ) maxZ = a.z;
+    }
+    return { minX, maxX, minZ, maxZ };
+  }
+
+  // Folk were placed at `anchor + small jitter`, which glued every resident
+  // to one building and left the whole crowd 6-27u from the worm with none
+  // ever in bite range. Spreading them across the village square instead
+  // makes them residents of the place rather than decorations on a wall.
+  const VILLAGE_PAD = 4.5;
+
+  function spreadSpot(bounds, rnd) {
+    const x0 = bounds.minX - VILLAGE_PAD, x1 = bounds.maxX + VILLAGE_PAD;
+    const z0 = bounds.minZ - VILLAGE_PAD, z1 = bounds.maxZ + VILLAGE_PAD;
+    for (let tries = 0; tries < 12; tries++) {
+      const x = x0 + rnd() * (x1 - x0);
+      const z = z0 + rnd() * (z1 - z0);
+      if (!blockedAt(x, z)) return [x, z];
+    }
+    return null;
+  }
+
+  function outsideVillage(f, bounds) {
+    return f.x < bounds.minX - VILLAGE_PAD * 2 || f.x > bounds.maxX + VILLAGE_PAD * 2
+      || f.z < bounds.minZ - VILLAGE_PAD * 2 || f.z > bounds.maxZ + VILLAGE_PAD * 2;
+  }
 
   function bindLiveAnchors() {
     liveWalkerAnchors.length = 0;
@@ -300,52 +350,44 @@ export function createChristmasFolk(THREE, ctx) {
     const pd = anchors.ponds;
     if (pd) for (let i = 0; i < pd.n; i++) livePondAnchors.push(pd[i]);
 
-    const first = liveWalkerAnchors[0];
-    const sig = liveWalkerAnchors.length * 1000003
-      + (first ? Math.round((first.x * 3.7 + first.z * 9.1) * 64) : 0);
-    if (sig === anchorSig) return;
-    anchorSig = sig;
+    // A window with no village in it is transient, not an instruction to
+    // erase the crowd. Keep everyone standing where they are.
+    if (liveWalkerAnchors.length === 0) return;
 
     const n = liveWalkerAnchors.length;
-    liveWalkerCount = n > 0 ? WALKERS : 0;
-    if (n === 0) return;
+    const bounds = villageBounds(liveWalkerAnchors);
+    const sig = anchorSignature(liveWalkerAnchors);
+    const firstBind = anchorSig === -1;
+    if (sig === anchorSig) return;
+    anchorSig = sig;
+    liveWalkerCount = WALKERS;
 
-    // Spread the whole crowd across the live anchors — several figures per
-    // chalet/stall, jittered off the anchor and off each other — rather than
-    // one figure pinned exactly to each building.
     for (let i = 0; i < WALKERS; i++) {
       const f = folk[i];
       if (f.skating) continue;
-      const a = liveWalkerAnchors[i % n];
-      const slot = (i / n) | 0;
-      const rnd = mulberry32(0x305 + i * 2654435761 + slot * 7919);
-      let px = a.x, pz = a.z;
-      for (let tries = 0; tries < 8; tries++) {
-        const jx = (rnd() * 2 - 1) * DENSITY_JITTER * 3;
-        const jz = (rnd() * 2 - 1) * DENSITY_JITTER * 3;
-        if (!blockedAt(a.x + jx, a.z + jz)) { px = a.x + jx; pz = a.z + jz; break; }
-      }
-      f.x = px; f.z = pz;
+      // On a later village change, only re-home figures that are actually
+      // stranded (in a wall/water now, or left behind outside the new
+      // bounds). Everyone else keeps mid-stride, so the crowd never jumps.
+      if (!firstBind && !blockedAt(f.x, f.z) && !outsideVillage(f, bounds)) continue;
+      const rnd = mulberry32(0x305 + i * 2654435761);
+      const spot = spreadSpot(bounds, rnd);
+      if (spot) { f.x = spot[0]; f.z = spot[1]; }
       f.node = 0; f.last = 0; f.path = [];
     }
 
-    // Snowmen roam the live village too, anchored to chalets rather than to
-    // authored graph nodes that may not exist in this stream.
+    // Snowmen roam the live village too, spread across it rather than
+    // parked on one chalet.
     for (let s = 0; s < SNOWMEN; s++) {
       const sm = folk[WALKERS + SKATERS + s];
       if (!sm || !sm.snowman) continue;
-      const a = liveWalkerAnchors[(s * 3 + 1) % n];
+      if (!firstBind && !blockedAt(sm.x, sm.z) && !outsideVillage(sm, bounds)) continue;
       const rnd = mulberry32(0x5f2e + 0x305 + s * 104729);
-      let px = a.x, pz = a.z;
-      for (let tries = 0; tries < 8; tries++) {
-        const jx = (rnd() * 2 - 1) * 2.2;
-        const jz = (rnd() * 2 - 1) * 2.2;
-        if (!blockedAt(a.x + jx, a.z + jz)) { px = a.x + jx; pz = a.z + jz; break; }
-      }
-      sm.x = px; sm.z = pz;
+      const spot = spreadSpot(bounds, rnd);
+      if (spot) { sm.x = spot[0]; sm.z = spot[1]; }
       sm.node = 0; sm.last = 0; sm.path = [];
     }
 
+    if (livePondAnchors.length === 0) return;
     liveSkaterCount = Math.min(SKATERS, livePondAnchors.length);
     for (let i = 0; i < SKATERS; i++) {
       const f = folk[WALKERS + i];
