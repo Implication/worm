@@ -63,7 +63,7 @@ function silhouetteSignature(bp) {
   );
 }
 
-test("registry: CYBER HERO/VILLAIN have blueprints; everything else falls back to the box", () => {
+test("registry: CYBER HERO/VILLAIN/KEEPER have blueprints; everything else falls back to the box", () => {
   const bp = characterBlueprintFor("CYBER", "HERO");
   assert.ok(bp, "CYBER HERO blueprint exists");
   assert.equal(bp.id, "cyber-hero");
@@ -72,6 +72,11 @@ test("registry: CYBER HERO/VILLAIN have blueprints; everything else falls back t
   assert.ok(villain, "CYBER VILLAIN blueprint exists");
   assert.equal(villain.id, "cyber-villain");
   assert.notEqual(villain.id, bp.id, "blueprint ids are unique");
+  const keeper = characterBlueprintFor("CYBER", "KEEPER");
+  assert.ok(keeper, "CYBER KEEPER blueprint exists");
+  assert.equal(keeper.id, "cyber-keeper");
+  assert.notEqual(keeper.id, bp.id, "blueprint ids are unique");
+  assert.notEqual(keeper.id, villain.id, "blueprint ids are unique");
   for (const theme of ALL_THEMES) {
     if (theme === "CYBER") continue;
     for (const arch of ARCHETYPE_IDS) {
@@ -79,7 +84,7 @@ test("registry: CYBER HERO/VILLAIN have blueprints; everything else falls back t
     }
   }
   for (const arch of ARCHETYPE_IDS) {
-    if (arch === "HERO" || arch === "VILLAIN") continue;
+    if (arch === "HERO" || arch === "VILLAIN" || arch === "KEEPER") continue;
     assert.equal(characterBlueprintFor("CYBER", arch), null, `CYBER/${arch} still on the box path`);
   }
   assert.equal(characterBlueprintFor("NOT_A_THEME", "HERO"), null);
@@ -164,6 +169,33 @@ test("variation: deterministic per (seed, resident id) and bounded for VILLAIN",
   assert.deepEqual(a, b, "same inputs ⇒ same variation");
   assert.notDeepEqual(a, characterVariation(43, 7, villain), "different seed varies");
   assert.ok(villain.palette.accents.includes(a.accent), "accent from villain palette");
+  assert.ok(a.height >= 0.94 && a.height <= 1.06, `height bounded (${a.height})`);
+  assert.ok(a.crest >= 0.8 && a.crest <= 1.3, `crest bounded (${a.crest})`);
+  assert.ok(a.spark >= 0 && a.spark < 1, "spark phase in [0,1)");
+});
+
+test("blueprint: CYBER KEEPER is a well-formed box character distinct from HERO/VILLAIN", () => {
+  const keeper = characterBlueprintFor("CYBER", "KEEPER");
+  const hero = characterBlueprintFor("CYBER", "HERO");
+  const villain = characterBlueprintFor("CYBER", "VILLAIN");
+  assertWellFormedCast(keeper, 20);
+  assert.ok(keeper.parts.length >= 20, `keeper has ${keeper.parts.length} parts (≥ 20)`);
+  assert.notEqual(keeper.id, hero.id, "keeper id differs from hero");
+  assert.notEqual(keeper.id, villain.id, "keeper id differs from villain");
+  assert.notEqual(silhouetteSignature(keeper), silhouetteSignature(hero), "keeper silhouette differs from hero");
+  assert.notEqual(silhouetteSignature(keeper), silhouetteSignature(villain), "keeper silhouette differs from villain");
+  assert.ok(keeper.parts.some((p) => p.role === "crest"), "keeper has a crest part for variation");
+  const keeperColor = (THEME_CASTS.CYBER && THEME_CASTS.CYBER.KEEPER && THEME_CASTS.CYBER.KEEPER.color) || "";
+  assert.equal(keeper.palette.accent.toLowerCase(), keeperColor.toLowerCase());
+});
+
+test("variation: deterministic per (seed, resident id) and bounded for KEEPER", () => {
+  const keeper = characterBlueprintFor("CYBER", "KEEPER");
+  const a = characterVariation(99, 12, keeper);
+  const b = characterVariation(99, 12, keeper);
+  assert.deepEqual(a, b, "same inputs ⇒ same variation");
+  assert.notDeepEqual(a, characterVariation(100, 12, keeper), "different seed varies");
+  assert.ok(keeper.palette.accents.includes(a.accent), "accent from keeper palette");
   assert.ok(a.height >= 0.94 && a.height <= 1.06, `height bounded (${a.height})`);
   assert.ok(a.crest >= 0.8 && a.crest <= 1.3, `crest bounded (${a.crest})`);
   assert.ok(a.spark >= 0 && a.spark < 1, "spark phase in [0,1)");

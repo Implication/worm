@@ -189,10 +189,88 @@ const CYBER_VILLAIN = {
   ],
 };
 
+// CYBER KEEPER — Lamp-bot (#323). Squat, stoic archivist automaton: rounded
+// boxy chassis, lantern head with a warm amber beacon, glass core, shelf/drawer
+// torso with brass keys, stubby limbs, antenna. Warm amber/gold with teal
+// trim; clearly non-HERO proportions (wide low body, heavy short legs).
+/** @type {CastBlueprint} */
+const CYBER_KEEPER = {
+  id: "cyber-keeper",
+  label: "Lamp-bot",
+  palette: {
+    shell: "#f59e0b", trim: "#14b8a6", accent: "#f59e0b", gold: "#d97706",
+    accents: ["#f59e0b", "#fbbf24", "#14b8a6", "#fde68a"],
+  },
+  groups: [
+    { id: "body", parent: null, pivot: [0, 0.52, 0] },
+    { id: "head", parent: "body", pivot: [0, 0.44, 0] },
+    { id: "armL", parent: "body", pivot: [-0.38, 0.30, 0] },
+    { id: "armR", parent: "body", pivot: [0.38, 0.30, 0] },
+    { id: "legL", parent: null, pivot: [-0.16, 0.40, 0] },
+    { id: "legR", parent: null, pivot: [0.16, 0.40, 0] },
+  ],
+  parts: [
+    // Boxy wide chassis with rounded corner blocks + teal band
+    { group: "body", size: [0.58, 0.42, 0.40], offset: [0, 0.18, 0], tone: "shell" },
+    { group: "body", size: [0.62, 0.07, 0.44], offset: [0, 0.40, 0], tone: "trim" },
+    { group: "body", size: [0.52, 0.06, 0.38], offset: [0, -0.05, 0], tone: "trim" },
+    { group: "body", size: [0.10, 0.10, 0.10], offset: [-0.27, 0.42, 0.18], tone: "shell" },
+    { group: "body", size: [0.10, 0.10, 0.10], offset: [0.27, 0.42, 0.18], tone: "shell" },
+    { group: "body", size: [0.10, 0.10, 0.10], offset: [-0.27, 0.42, -0.18], tone: "shell" },
+    { group: "body", size: [0.10, 0.10, 0.10], offset: [0.27, 0.42, -0.18], tone: "shell" },
+
+    // Glass core: lit amber window with brass bezel
+    { group: "body", size: [0.26, 0.26, 0.05], offset: [0, 0.20, 0.205], tone: "gold" },
+    { group: "body", size: [0.18, 0.18, 0.05], offset: [0, 0.20, 0.225], tone: "accent" },
+
+    // Shelf torso: brass keys + archive labels on the chest shelf
+    { group: "body", size: [0.44, 0.05, 0.30], offset: [0, 0.05, 0.08], tone: "trim" },
+    { group: "body", size: [0.05, 0.11, 0.05], offset: [-0.14, 0.12, 0.10], tone: "gold" },
+    { group: "body", size: [0.05, 0.11, 0.05], offset: [-0.02, 0.12, 0.10], tone: "gold" },
+    { group: "body", size: [0.05, 0.11, 0.05], offset: [0.10, 0.12, 0.10], tone: "gold" },
+    { group: "body", size: [0.10, 0.06, 0.02], offset: [0.16, 0.33, 0.205], tone: "trim" },
+    { group: "body", size: [0.10, 0.06, 0.02], offset: [-0.16, 0.33, 0.205], tone: "trim" },
+
+    // Lantern head: drum body, glowing amber beacon, single big lens
+    { group: "head", size: [0.34, 0.30, 0.32], offset: [0, 0.16, 0], tone: "shell" },
+    { group: "head", size: [0.38, 0.06, 0.36], offset: [0, 0.33, 0], tone: "trim" },
+    { group: "head", size: [0.30, 0.06, 0.28], offset: [0, 0.005, 0], tone: "trim" },
+    { group: "head", size: [0.20, 0.20, 0.06], offset: [0, 0.17, 0.165], tone: "accent" },
+    { group: "head", size: [0.26, 0.26, 0.04], offset: [0, 0.17, 0.155], tone: "gold" },
+    // Beacon flame inside the lantern + antenna mast with a lit tip
+    { group: "head", size: [0.05, 0.24, 0.05], offset: [0, 0.50, 0], tone: "trim" },
+    { group: "head", size: [0.09, 0.12, 0.09], offset: [0, 0.66, 0], tone: "gold", role: "crest" },
+    { group: "head", size: [0.05, 0.07, 0.05], offset: [-0.20, 0.20, -0.10], tone: "trim" },
+    { group: "head", size: [0.05, 0.07, 0.05], offset: [0.20, 0.20, -0.10], tone: "trim" },
+
+    // Stubby arms: short sleeve, brass joint, mitten claw with teal cuff
+    { group: "armL", size: [0.15, 0.24, 0.17], offset: [0, -0.11, 0], tone: "shell" },
+    { group: "armL", size: [0.16, 0.05, 0.19], offset: [0, -0.20, 0], tone: "trim" },
+    { group: "armL", size: [0.17, 0.13, 0.19], offset: [0, -0.29, 0.01], tone: "gold" },
+    { group: "armL", size: [0.06, 0.07, 0.08], offset: [-0.05, -0.38, 0.05], tone: "accent" },
+    { group: "armL", size: [0.06, 0.07, 0.08], offset: [0.05, -0.38, 0.05], tone: "accent" },
+    { group: "armR", size: [0.15, 0.24, 0.17], offset: [0, -0.11, 0], tone: "shell" },
+    { group: "armR", size: [0.16, 0.05, 0.19], offset: [0, -0.20, 0], tone: "trim" },
+    { group: "armR", size: [0.17, 0.13, 0.19], offset: [0, -0.29, 0.01], tone: "gold" },
+    { group: "armR", size: [0.06, 0.07, 0.08], offset: [-0.05, -0.38, 0.05], tone: "accent" },
+    { group: "armR", size: [0.06, 0.07, 0.08], offset: [0.05, -0.38, 0.05], tone: "accent" },
+
+    // Heavy stubby legs: drum hips, brass knees, wide flat feet
+    { group: "legL", size: [0.19, 0.26, 0.22], offset: [0, -0.15, 0], tone: "shell" },
+    { group: "legL", size: [0.20, 0.06, 0.23], offset: [0, -0.20, 0], tone: "gold" },
+    { group: "legL", size: [0.24, 0.12, 0.30], offset: [0, -0.34, 0.04], tone: "trim" },
+    { group: "legL", size: [0.22, 0.04, 0.26], offset: [0, -0.395, 0.04], tone: "shell" },
+    { group: "legR", size: [0.19, 0.26, 0.22], offset: [0, -0.15, 0], tone: "shell" },
+    { group: "legR", size: [0.20, 0.06, 0.23], offset: [0, -0.20, 0], tone: "gold" },
+    { group: "legR", size: [0.24, 0.12, 0.30], offset: [0, -0.34, 0.04], tone: "trim" },
+    { group: "legR", size: [0.22, 0.04, 0.26], offset: [0, -0.395, 0.04], tone: "shell" },
+  ],
+};
+
 /** Theme → archetype → blueprint. Sparse on purpose; absence = box fallback. */
 /** @type {Record<string, Record<string, CastBlueprint>>} */
 export const CAST_BLUEPRINTS = Object.freeze({
-  CYBER: Object.freeze({ HERO: CYBER_HERO, VILLAIN: CYBER_VILLAIN }),
+  CYBER: Object.freeze({ HERO: CYBER_HERO, VILLAIN: CYBER_VILLAIN, KEEPER: CYBER_KEEPER }),
 });
 
 /**
