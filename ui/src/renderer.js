@@ -42,6 +42,7 @@ import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
 import { observeFrameOpts } from './observe-framing.js';
 import { collectSignatureCandidates } from './signature-shots.js';
+import { createSiteWatch, SITE_ARENA_CENTER, SITE_SANDBOX_Y_LIFT } from './site-watch.js';
 import { createStoryFollow } from './story-follow.js';
 
     const VOXEL_CDN_SOURCES = [
@@ -4436,6 +4437,12 @@ import { createStoryFollow } from './story-follow.js';
 
       // Event-motivated follow (worm#125, A6): a bounded, expiring,
       const storyFollow = createStoryFollow();
+      // Loaded-site watch (worm#192, H7): a bounded loaded-site candidate per
+      // active flagship, published only on LIVE confirmed changes. Fed the
+      // same confirmed landmark poses the site rigs consume — read-only, no
+      // new polling, no writes, no clock advancement. First contact, feed
+      // gaps and resets are history, never news.
+      const siteWatch = createSiteWatch();
       /**
        * @typedef {Object} StoryEpisode
        * @property {string} subjectId planner candidate id of the motivated subject
@@ -4497,6 +4504,9 @@ import { createStoryFollow } from './story-follow.js';
       // Observe candidates (worm#122): the worm head plus one LOCAL wide
       let sigGeneration = 0;
       let lastSigCandidates = Object.freeze([]);
+      // worm#192 (H7): the last published loaded-site candidate (full frozen
+      // record, for the debug probe + framed-once feedback).
+      let lastSiteCandidate = null;
       function signatureCandidates() {
         // Read-only value copies, collected each frame the Observe session
         // consumes them — bounded pool scans (≤128 records per pool), never a
@@ -4537,6 +4547,29 @@ import { createStoryFollow } from './story-follow.js';
         lastSigCandidates = collectSignatureCandidates(input);
         return lastSigCandidates;
       }
+      // worm#192 (H7): the loaded site center for the active flagship, or
+      // null. Arena centers derive from the frozen art (site-watch.js);
+      // sandbox centers come from the cached, window-gated site anchors
+      // (siteFrameState / gardenSiteFrameState already enforce theme + arch +
+      // streamed window). VOLCANO has no landmark site in sandbox — the
+      // harbor is arena-only geography, so it simply publishes nothing there.
+      function siteWatchSite() {
+        const theme = game.env.theme;
+        if (theme === "CYBER") {
+          if (!game.sandbox) return SITE_ARENA_CENTER.CYBER;
+          const st = siteFrameState();
+          if (!st.anchor) return null;
+          return { x: st.anchor.x - cx, y: st.anchor.gy + SITE_SANDBOX_Y_LIFT.CYBER, z: st.anchor.y - cz };
+        }
+        if (theme === "GARDEN") {
+          if (!game.sandbox) return SITE_ARENA_CENTER.GARDEN;
+          const st = gardenSiteFrameState();
+          if (!st.anchor) return null;
+          return { x: st.anchor.x - cx, y: st.anchor.gy + SITE_SANDBOX_Y_LIFT.GARDEN, z: st.anchor.y - cz };
+        }
+        if (theme === "VOLCANO" && !game.sandbox) return SITE_ARENA_CENTER.VOLCANO;
+        return null;
+      }
       function observeCandidates() {
         const out = [];
         const head = segPos[0];
@@ -4553,6 +4586,20 @@ import { createStoryFollow } from './story-follow.js';
         // keeps its generic worm/wide fallback. Never fabricates a target.
         for (const c of signatureCandidates()) {
           out.push({ id: c.id, x: c.x, y: c.y, z: c.z, frame: c.frame });
+        }
+        // worm#192 (H7): the loaded-site candidate (at most one, frozen,
+        // bounded). Published only on a live confirmed change while the site
+        // is loaded; missing/evicted/stale/unframed states simply yield
+        // nothing — the planner keeps its generic schedule.
+        const siteCand = siteWatch.candidates({
+          theme: game.env.theme,
+          sandbox: game.sandbox === true,
+          nowMs: performance.now(),
+          site: siteWatchSite(),
+        });
+        lastSiteCandidate = siteCand;
+        if (siteCand) {
+          out.push({ id: siteCand.id, x: siteCand.x, y: siteCand.y, z: siteCand.z, frame: siteCand.frame });
         }
         return out;
       }
@@ -6047,6 +6094,13 @@ import { createStoryFollow } from './story-follow.js';
               }
             }
           }
+          // worm#192 (H7): feed the confirmed landmark pose stream to the
+          // site watch — the same poses the site rigs consume. While an
+          // Observe session owns the camera this runs every frame; a gap
+          // (takeover / hidden tab) re-baselines silently inside the watch.
+          const sitePose = game.landmarkView && typeof game.landmarkView.pose === "function"
+            ? game.landmarkView.pose() : null;
+          if (sitePose) siteWatch.observePose(sitePose, performance.now());
           const storyCands = observeCandidates();
           if (storyEpisode && storyMotion) {
             const sc = storyCandidate(storyEpisode);
@@ -6065,6 +6119,19 @@ import { createStoryFollow } from './story-follow.js';
             cam.el = shot.elevation;   // planner-bounded to [CAM_EL_MIN, CAM_EL_MAX]
             cam.dist = shot.distance;  // planner-bounded to [distMin, finalDistMax]
             cam.target.set(shot.target.x, shot.target.y, shot.target.z);
+            // worm#192 (H7): feed the planner's resolved target so a framed
+            // generation stays a valid candidate while the shot still resolves
+            // to it — the planner drops any target that leaves the candidate
+            // list (subject integrity + HOLD/FOLLOW retention), so excluding
+            // the site the instant it is marked framed would reframe away
+            // mid-shot and the frame hint would never ease. Read-only feedback.
+            siteWatch.observeShotTarget(shot.targetId);
+            // worm#192 (H7): the selection resolved to the loaded-site
+            // candidate — mark the generation framed so each live change is
+            // framed at most once ("occasionally", never habitual).
+            if (lastSiteCandidate && shot.targetId === lastSiteCandidate.id) {
+              siteWatch.observeFramed(lastSiteCandidate.id);
+            }
             // worm#125 (A6): episode lifecycle — the story is "told" once the
             // planner's selection resolves to its subject, and done once the
             // schedule moves on to the next subject.
@@ -6216,6 +6283,16 @@ import { createStoryFollow } from './story-follow.js';
             candidates: lastSigCandidates,
           });
         },
+        // worm#192 (H7): read-only loaded-site watch probe — stable site
+        // identity, generation, live-change counters and the last published
+        // bounded candidate (frozen plain data). Null-safe probe for the
+        // headless evidence harness.
+        siteDebug() {
+          return Object.freeze({
+            active: observeSession.snapshot().active,
+            ...siteWatch.snapshot(),
+          });
+        },
         // worm#125 (A6): push seam — game.js offers live resident milestones
         storyEvent(evt) {
           const ev = evt && typeof evt === "object" ? evt : {};
@@ -6231,6 +6308,9 @@ import { createStoryFollow } from './story-follow.js';
         storyClear(reason) {
           storyFollow.clear(performance.now(), String(reason || "clear"));
           storyEpisode = null;
+          // worm#192 (H7): the watch re-baselines too — a rewind never carries
+          // site news from the run it left.
+          siteWatch.reset(String(reason || "clear"));
           return true;
         },
         // worm#125 (A6) probe: story queue + live episode + world identity —
@@ -6252,6 +6332,8 @@ import { createStoryFollow } from './story-follow.js';
           // worm#125 (A6): the world's identity changed — stories from the
           storyFollow.clear(performance.now(), "theme-hop");
           storyEpisode = null;
+          // worm#192 (H7): a new world's site is a first contact — history.
+          siteWatch.reset("theme-hop");
         },
         // Living World Feed (worm#109): click-to-focus camera jump — pans the
         focusCell(x, y, ms = 6000) {

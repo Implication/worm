@@ -18,6 +18,8 @@ interface Window {
   __arcticDebug?: () => any;
   __arcticDay?: (phase?: number | null) => void;
   __worldFeed?: () => any;
+  // worm#192 (H7): loaded-site watch probe (bounded candidate state).
+  __siteWatchDebug?: () => any;
   __tunerState?: () => any;
   __tunerToggle?: () => Promise<boolean>;
   __tunerPreset?: () => string;

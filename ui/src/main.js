@@ -1122,6 +1122,11 @@ window.__voxelDebug = () => ({
   xmas: voxel3D && voxel3D.xmasDebug ? voxel3D.xmasDebug() : null,
   // issue #256: streamed arctic anchor pool probe (live counts vs capacity).
   arctic: voxel3D && voxel3D.arcticDebug ? voxel3D.arcticDebug() : null,
+  // worm#192 (H7): read-only loaded-site watch probe — stable site identity,
+  // generation, live-change counters and the last published bounded candidate.
+  // Null-safe when the renderer is not ready. (Distinct from `site` below,
+  // which is the worm#182 streamed-site rig census.)
+  siteWatch: voxel3D && voxel3D.siteDebug ? voxel3D.siteDebug() : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
@@ -1426,6 +1431,9 @@ window.__residents = () => residentSummary(game.residents);
 window.__storyOffer = (evt) => (voxel3D && voxel3D.storyEvent ? voxel3D.storyEvent(evt) : false);
 window.__storyDebug = () => (voxel3D && voxel3D.storyDebug ? voxel3D.storyDebug() : null);
 window.__storyClear = (reason) => (voxel3D && voxel3D.storyClear ? voxel3D.storyClear(reason) : false);
+// Loaded-site watch probe (worm#192, H7): frozen snapshot of the bounded
+// candidate state for the headless evidence harness.
+window.__siteWatchDebug = () => (voxel3D && voxel3D.siteDebug ? voxel3D.siteDebug() : null);
 
 // ---- Timeline Scrubber + Observe spectator (worm#68 / worm#122) -----------
 let scrubberUI = null;
