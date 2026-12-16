@@ -104,10 +104,95 @@ const CYBER_HERO = {
   ],
 };
 
+const JAG = 0.3; // glitch shard cant: sharp asymmetric slant, never squared
+
+// CYBER VILLAIN — the Glitch Wraith (#324). The Neon Sentinel's corrupted
+// mirror: obsidian shell lit by bright magenta/crimson emissive trim, jagged
+// off-kilter glitch shards, horn crown, slit visor, clawed gauntlets and torn
+// cloak tails. Sharper, leaner and slightly tilted vs the HERO's square stance.
+/** @type {CastBlueprint} */
+const CYBER_VILLAIN = {
+  id: "cyber-villain",
+  label: "Glitch Wraith",
+  palette: {
+    shell: "#191024", trim: "#ec4899", accent: "#ec4899", gold: "#f43f5e",
+    accents: ["#ec4899", "#e11d48", "#f0abfc", "#fb7185"],
+  },
+  groups: [
+    { id: "body", parent: null, pivot: [0, 0.66, 0] },
+    { id: "head", parent: "body", pivot: [0.02, 0.62, 0.02], },
+    { id: "armL", parent: "body", pivot: [-0.32, 0.50, 0] },
+    { id: "armR", parent: "body", pivot: [0.32, 0.50, 0] },
+    { id: "legL", parent: null, pivot: [-0.12, 0.56, 0] },
+    { id: "legR", parent: null, pivot: [0.12, 0.56, 0] },
+  ],
+  parts: [
+    // Lean obsidian torso + waist, lit with magenta trim
+    { group: "body", size: [0.40, 0.13, 0.24], offset: [0, -0.08, 0], tone: "shell" },
+    { group: "body", size: [0.44, 0.05, 0.27], offset: [0, -0.03, 0], tone: "trim" },
+    { group: "body", size: [0.12, 0.08, 0.05], offset: [0, -0.03, 0.145], tone: "gold" },
+    { group: "body", size: [0.045, 0.045, 0.03], offset: [0, -0.03, 0.17], tone: "accent" },
+    { group: "body", size: [0.46, 0.52, 0.26], offset: [0, 0.24, 0], tone: "shell" },
+
+    // Glitched chest shards, jagged asymmetric slants
+    { group: "body", size: [0.24, 0.30, 0.05], offset: [0.02, 0.31, 0.15], tone: "accent", rot: [0, 0, JAG] },
+    { group: "body", size: [0.13, 0.17, 0.04], offset: [-0.13, 0.20, 0.155], tone: "trim", rot: [0, 0, -JAG] },
+    { group: "body", size: [0.10, 0.12, 0.04], offset: [0.15, 0.42, 0.155], tone: "gold", rot: [0, 0, -JAG * 0.8] },
+
+    // Torn cloak tails: asymmetric crimson shards trailing behind
+    { group: "body", size: [0.15, 0.44, 0.035], offset: [-0.17, -0.05, -0.14], tone: "trim", rot: [0.12, 0, 0.24] },
+    { group: "body", size: [0.13, 0.54, 0.035], offset: [0.03, -0.10, -0.15], tone: "shell", rot: [-0.1, 0, -0.06] },
+    { group: "body", size: [0.14, 0.38, 0.035], offset: [0.19, -0.02, -0.13], tone: "accent", rot: [0.1, 0, -0.3] },
+
+    // Spiked shoulders + collar (the left one juts higher — off-kilter)
+    { group: "body", size: [0.20, 0.14, 0.27], offset: [-0.35, 0.50, 0], tone: "shell" },
+    { group: "body", size: [0.20, 0.14, 0.27], offset: [0.35, 0.50, 0], tone: "shell" },
+    { group: "body", size: [0.08, 0.18, 0.10], offset: [-0.35, 0.63, 0], tone: "accent", rot: [0, 0, 0.35] },
+    { group: "body", size: [0.08, 0.14, 0.10], offset: [0.35, 0.61, 0], tone: "trim", rot: [0, 0, -0.4] },
+    { group: "body", size: [0.05, 0.12, 0.07], offset: [-0.28, 0.57, 0.06], tone: "gold", rot: [0, 0, 0.2] },
+    { group: "body", size: [0.05, 0.10, 0.07], offset: [0.28, 0.56, -0.06], tone: "gold", rot: [0, 0, -0.25] },
+    { group: "body", size: [0.24, 0.05, 0.22], offset: [0, 0.52, 0], tone: "trim" },
+
+    // Head: jagged hood, slit visor, horn crown
+    { group: "head", size: [0.34, 0.30, 0.32], offset: [0.02, 0.15, 0], tone: "shell" },
+    { group: "head", size: [0.38, 0.10, 0.35], offset: [0.02, 0.27, -0.02], tone: "trim", rot: [0, 0, -0.12] },
+    { group: "head", size: [0.26, 0.06, 0.05], offset: [0.02, 0.16, 0.165], tone: "accent" },
+    { group: "head", size: [0.18, 0.08, 0.05], offset: [0.02, 0.05, 0.16], tone: "trim" },
+    { group: "head", size: [0.07, 0.20, 0.09], offset: [-0.09, 0.38, -0.02], tone: "accent", rot: [0, 0, 0.22] },
+    { group: "head", size: [0.06, 0.15, 0.08], offset: [0.02, 0.41, -0.04], tone: "gold", role: "crest" },
+    { group: "head", size: [0.07, 0.17, 0.09], offset: [0.12, 0.36, -0.02], tone: "trim", rot: [0, 0, -0.28] },
+    { group: "head", size: [0.05, 0.12, 0.06], offset: [-0.16, 0.30, 0.04], tone: "trim", rot: [0, 0, 0.4] },
+
+    // Long clawed arms: sharp elbows, crimson gauntlet cuffs, claw fingers
+    { group: "armL", size: [0.13, 0.44, 0.15], offset: [0, -0.21, 0], tone: "shell" },
+    { group: "armL", size: [0.17, 0.04, 0.20], offset: [0, -0.32, 0], tone: "accent" },
+    { group: "armL", size: [0.17, 0.17, 0.19], offset: [0, -0.44, 0.01], tone: "trim" },
+    { group: "armL", size: [0.035, 0.11, 0.05], offset: [-0.05, -0.57, 0.04], tone: "accent", rot: [0.3, 0, 0.12] },
+    { group: "armL", size: [0.035, 0.11, 0.05], offset: [0.01, -0.58, 0.04], tone: "accent", rot: [0.3, 0, 0] },
+    { group: "armL", size: [0.035, 0.11, 0.05], offset: [0.07, -0.57, 0.04], tone: "accent", rot: [0.3, 0, -0.12] },
+    { group: "armR", size: [0.13, 0.44, 0.15], offset: [0, -0.21, 0], tone: "shell" },
+    { group: "armR", size: [0.17, 0.04, 0.20], offset: [0, -0.32, 0], tone: "accent" },
+    { group: "armR", size: [0.17, 0.17, 0.19], offset: [0, -0.44, 0.01], tone: "trim" },
+    { group: "armR", size: [0.035, 0.11, 0.05], offset: [-0.07, -0.57, 0.04], tone: "accent", rot: [0.3, 0, 0.12] },
+    { group: "armR", size: [0.035, 0.11, 0.05], offset: [-0.01, -0.58, 0.04], tone: "accent", rot: [0.3, 0, 0] },
+    { group: "armR", size: [0.035, 0.11, 0.05], offset: [0.05, -0.57, 0.04], tone: "accent", rot: [0.3, 0, -0.12] },
+
+    // Narrow digitigrade legs, crimson knees, clawed feet
+    { group: "legL", size: [0.13, 0.46, 0.16], offset: [0, -0.29, 0], tone: "shell" },
+    { group: "legL", size: [0.15, 0.05, 0.18], offset: [0, -0.28, 0.02], tone: "accent" },
+    { group: "legL", size: [0.17, 0.17, 0.26], offset: [0, -0.48, 0.04], tone: "trim" },
+    { group: "legL", size: [0.035, 0.09, 0.06], offset: [0, -0.53, 0.18], tone: "gold", rot: [0.35, 0, 0] },
+    { group: "legR", size: [0.13, 0.46, 0.16], offset: [0, -0.29, 0], tone: "shell" },
+    { group: "legR", size: [0.15, 0.05, 0.18], offset: [0, -0.28, 0.02], tone: "accent" },
+    { group: "legR", size: [0.17, 0.17, 0.26], offset: [0, -0.48, 0.04], tone: "trim" },
+    { group: "legR", size: [0.035, 0.09, 0.06], offset: [0, -0.53, 0.18], tone: "gold", rot: [0.35, 0, 0] },
+  ],
+};
+
 /** Theme → archetype → blueprint. Sparse on purpose; absence = box fallback. */
 /** @type {Record<string, Record<string, CastBlueprint>>} */
 export const CAST_BLUEPRINTS = Object.freeze({
-  CYBER: Object.freeze({ HERO: CYBER_HERO }),
+  CYBER: Object.freeze({ HERO: CYBER_HERO, VILLAIN: CYBER_VILLAIN }),
 });
 
 /**

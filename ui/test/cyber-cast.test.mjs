@@ -18,11 +18,60 @@ const FINITE_FIELDS = [
   "armLX", "armLZ", "armRX", "armRZ", "legLX", "legRX", "glow",
 ];
 
-test("registry: CYBER HERO has a blueprint; everything else falls back to the box", () => {
+// Shared well-formedness checks for every CYBER cast blueprint: unique group
+// ids, acyclic group graph, finite positive part boxes, valid tones, palette
+// hex strings, enough parts and a gold crest part for deterministic variation.
+function assertWellFormedCast(bp, minParts) {
+  assert.ok(bp && typeof bp.id === "string" && bp.id.length > 0, "blueprint has an id");
+  assert.ok(typeof bp.label === "string" && bp.label.length > 0, "blueprint has a label");
+  const ids = bp.groups.map((g) => g.id);
+  assert.equal(new Set(ids).size, ids.length, "group ids unique");
+  for (const g of bp.groups) {
+    assert.ok(Array.isArray(g.pivot) && g.pivot.length === 3 && g.pivot.every(Number.isFinite));
+    if (g.parent !== null) assert.ok(ids.includes(g.parent), `parent ${g.parent} exists`);
+  }
+  // Acyclic: walking up from every group must terminate.
+  for (const g of bp.groups) {
+    let cur = g, hops = 0;
+    while (cur.parent !== null) {
+      cur = bp.groups.find((x) => x.id === cur.parent);
+      assert.ok(cur && ++hops <= ids.length, "group graph is acyclic");
+    }
+  }
+  assert.ok(bp.parts.length >= minParts, `at least ${minParts} parts, not a single recolored box`);
+  for (const p of bp.parts) {
+    assert.ok(ids.includes(p.group), `part group ${p.group} exists`);
+    assert.ok(p.size.every((v) => Number.isFinite(v) && v > 0), "positive box size");
+    assert.ok(p.offset.every(Number.isFinite), "finite offset");
+    assert.ok(["shell", "trim", "accent", "gold"].includes(p.tone), `tone ${p.tone}`);
+    if (p.rot !== undefined) {
+      assert.ok(Array.isArray(p.rot) && p.rot.length === 3 && p.rot.every(Number.isFinite), "rot is 3 finite radians");
+    }
+  }
+  for (const key of ["shell", "trim", "accent", "gold"]) {
+    assert.match(bp.palette[key], /^#[0-9a-f]{6}$/i, `palette.${key} is a hex color`);
+  }
+  assert.ok(Array.isArray(bp.palette.accents) && bp.palette.accents.length >= 2, "variation accents available");
+  assert.ok(bp.parts.some((p) => p.role === "crest" && p.tone === "gold"), "crest is a gold part");
+}
+
+// Signature of a blueprint's silhouette: sorted part size/offset triples, so
+// two characters with the same boxes in a different order still collide.
+function silhouetteSignature(bp) {
+  return JSON.stringify(
+    bp.parts.map((p) => [p.group, p.size.map((v) => v.toFixed(3)), p.offset.map((v) => v.toFixed(3))]).sort(),
+  );
+}
+
+test("registry: CYBER HERO/VILLAIN have blueprints; everything else falls back to the box", () => {
   const bp = characterBlueprintFor("CYBER", "HERO");
   assert.ok(bp, "CYBER HERO blueprint exists");
   assert.equal(bp.id, "cyber-hero");
   assert.ok(typeof bp.label === "string" && bp.label.length > 0);
+  const villain = characterBlueprintFor("CYBER", "VILLAIN");
+  assert.ok(villain, "CYBER VILLAIN blueprint exists");
+  assert.equal(villain.id, "cyber-villain");
+  assert.notEqual(villain.id, bp.id, "blueprint ids are unique");
   for (const theme of ALL_THEMES) {
     if (theme === "CYBER") continue;
     for (const arch of ARCHETYPE_IDS) {
@@ -30,7 +79,7 @@ test("registry: CYBER HERO has a blueprint; everything else falls back to the bo
     }
   }
   for (const arch of ARCHETYPE_IDS) {
-    if (arch === "HERO") continue;
+    if (arch === "HERO" || arch === "VILLAIN") continue;
     assert.equal(characterBlueprintFor("CYBER", arch), null, `CYBER/${arch} still on the box path`);
   }
   assert.equal(characterBlueprintFor("NOT_A_THEME", "HERO"), null);
@@ -94,6 +143,30 @@ test("variation: deterministic per (seed, resident id) and bounded", () => {
   // Non-finite inputs never throw or produce NaN fields.
   const junk = characterVariation(NaN, undefined, bp);
   assert.ok(junk.accent && Number.isFinite(junk.height) && Number.isFinite(junk.crest));
+});
+
+test("blueprint: CYBER VILLAIN is a well-formed box character distinct from HERO", () => {
+  const villain = characterBlueprintFor("CYBER", "VILLAIN");
+  const hero = characterBlueprintFor("CYBER", "HERO");
+  assertWellFormedCast(villain, 20);
+  assert.ok(villain.parts.length >= 20, `villain has ${villain.parts.length} parts (≥ 20)`);
+  assert.notEqual(villain.id, hero.id, "villain id differs from hero");
+  assert.notEqual(silhouetteSignature(villain), silhouetteSignature(hero), "villain silhouette differs from hero");
+  assert.ok(villain.parts.some((p) => p.role === "crest"), "villain has a crest part for variation");
+  const villainColor = (THEME_CASTS.CYBER && THEME_CASTS.CYBER.VILLAIN && THEME_CASTS.CYBER.VILLAIN.color) || "";
+  assert.equal(villain.palette.accent.toLowerCase(), villainColor.toLowerCase());
+});
+
+test("variation: deterministic per (seed, resident id) and bounded for VILLAIN", () => {
+  const villain = characterBlueprintFor("CYBER", "VILLAIN");
+  const a = characterVariation(42, 7, villain);
+  const b = characterVariation(42, 7, villain);
+  assert.deepEqual(a, b, "same inputs ⇒ same variation");
+  assert.notDeepEqual(a, characterVariation(43, 7, villain), "different seed varies");
+  assert.ok(villain.palette.accents.includes(a.accent), "accent from villain palette");
+  assert.ok(a.height >= 0.94 && a.height <= 1.06, `height bounded (${a.height})`);
+  assert.ok(a.crest >= 0.8 && a.crest <= 1.3, `crest bounded (${a.crest})`);
+  assert.ok(a.spark >= 0 && a.spark < 1, "spark phase in [0,1)");
 });
 
 test("pose: every state × mood × heading produces finite joint values", () => {
