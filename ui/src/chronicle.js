@@ -239,33 +239,21 @@ function geometryHash(ev) {
   return hashCell(Math.imul(geometrySig(ev), 0x9e3779b1) ^ (KIND_SALT[ev.kind] || 0), ev.x, ev.y);
 }
 
-// One overlay cell descriptor.
-// @returns {{x:number,y:number,code:number,h:number,tint:number,flags:number}}
-//
-// worm#106: only HIGH_SCORE stamps terrain (boulevards are authored path, not
-// debris). The destructive codes — RUIN (CRASH_SITE), OBELISK + BILLBOARD
-// (MERGED_PR), RECLAIM (STUCK_ESCAPE), BEACON (LLM_SURGE) — yielded no cells:
-// their events stay in the log for lore/scrubber/HUD, and the world changes
-// they cause now happen through slot-based World Mutation Ledger mutations
-// (world-ledger.js), never raw voxel piles on the landscape.
-function* footprint(ev) {
-  const { x, y } = ev;
-  const inSafe = (cx, cy) => Math.max(Math.abs(cx), Math.abs(cy)) <= SAFE_ZONE;
-  switch (ev.kind) {
-    case "HIGH_SCORE": {
-      const trail = ev.data.trail || [];
-      for (const p of trail) {
-        if (inSafe(p.x, p.y)) continue;
-        const h = hashCell(KIND_SALT.HIGH_SCORE ^ 0x77, p.x, p.y);
-        // flags bit1: boulevard pylon (mature-district upgrade every few cells)
-        yield { x: p.x, y: p.y, code: OV.BOULEVARD, h: 0.5 + ((h % 100) / 100) * 0.5, tint: (h >>> 8) & 3, flags: (h % 5) === 0 ? 2 : 0 };
-      }
-      break;
-    }
-    default:
-      // CRASH_SITE / MERGED_PR / GITOPS_COMMIT / STUCK_ESCAPE / LLM_SURGE /
-      break;
-  }
+/**
+ * One overlay cell descriptor.
+ * @typedef {{x:number,y:number,code:number,h:number,tint:number,flags:number}} OverlayCell
+ */
+
+/**
+ * #306: no event kind stamps terrain any more. worm#106 had already retired
+ * RUIN / OBELISK / BILLBOARD / RECLAIM / BEACON; the HIGH_SCORE boulevard trail
+ * was the last stamper and is removed here too. Events stay in the log for
+ * lore/scrubber/HUD — play history never paints the landscape.
+ * @param {Record<string, any>} ev
+ * @returns {Generator<OverlayCell, void, unknown>}
+ */
+function* footprint(ev) { // eslint-disable-line require-yield
+  // Intentionally yields nothing for every event kind.
 }
 
 // Spawn safe zone — sandbox.js owns the authoritative SAFE_RADIUS and passes

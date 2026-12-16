@@ -42,7 +42,6 @@ export function createChristmasTrain(THREE, ctx) {
   let runCycle = CYCLE;     // run length in z
   let runBaseY = 0;         // ground height the consist levels to
   let stationIdx = -1;      // which live station slot we follow (-1: arena)
-  let liveX = 0, liveZ = 0; // live anchor placement, consumed as decentered world coords
 
   // ---- Part templates -------------------------------------------------
   // Authored facing +z with the base at y=0, exactly as the static village
@@ -105,23 +104,6 @@ export function createChristmasTrain(THREE, ctx) {
   }
   let puffTimer = 0;
 
-  // ---- Live anchor binding (issue #252 item 2) -------------------------
-  // Pick the live station anchor to follow. Re-resolved each frame: the
-  // streamed window can drop or replace stations between frames, and the
-  // rig must follow the new one, not a stale slot.
-  function bindLiveAnchor() {
-    const st = anchors && anchors.station;
-    if (!st || st.n === 0) return null;
-    // Follow the nearest station to the origin (the player's focus).
-    let best = 0, bestD = Infinity;
-    for (let i = 0; i < st.n; i++) {
-      const a = st[i];
-      const d = a.x * a.x + a.z * a.z;
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    return { a: st[best], i: best };
-  }
-
   function hideAll() {
     if (trainMesh.count !== 0) trainMesh.count = 0;
     if (smokeMesh.count !== 0) smokeMesh.count = 0;
@@ -171,46 +153,24 @@ export function createChristmasTrain(THREE, ctx) {
     // converts with *0.001); SPEED is units/second, so convert before use.
     const clock = moving ? ts * 0.001 : 0;
 
-    // ---- Dual-source placement (issue #252 item 2) ---------------------
-    // Sandbox: the run axis is the live station anchor. The station pool is
-    // already decentered world coords (x - cx, z - cz); consume as-is. When
-    // no station anchor is live, the train draws NOTHING.
+    // ---- Placement ---------------------------------------------------
+    // Sandbox is cancelled (#306): the run axis came from the camera-relative
+    // station anchor, so the consist never sat still in world space and clipped
+    // through terrain and the worm — worst on respawn.
     // Arena: TRACK_X / RUN_FROM / RUN_TO / PHASE exactly as before.
     let locoZ, trackX, baseY;
     if (game.sandbox) {
-      src = "sandbox";
-      const live = bindLiveAnchor();
-      if (!live) {
-        src = "off";
-        hideAll();
-        return;
-      }
-      stationIdx = live.i;
-      const sa = live.a;
-      // The run axis is the z axis through the station berth. The loco runs
-      // a full CYCLE (same speed, same timing) centred on the station.
-      liveX = sa.berthX;
-      liveZ = sa.berthZ;
-      runX = liveX;
-      trackX = runX;
-      baseY = sa.gy || 0;
-      runBaseY = baseY;
-      // The run extent is anchored to the station's z: the train cycles
-      // through the same RUN_FROM..RUN_TO span, offset by the station's z.
-      // This keeps the consist length and speed identical; only the world
-      // placement shifts to the live anchor.
-      runFrom = RUN_FROM + liveZ;
-      runCycle = CYCLE;
-      locoZ = runFrom + (((clock * SPEED / CYCLE) + PHASE) % 1) * runCycle;
-    } else {
-      src = "arena";
-      stationIdx = -1;
-      runX = TRACK_X;
-      trackX = runX;
-      baseY = 0;
-      runBaseY = 0;
-      locoZ = RUN_FROM + (((clock * SPEED / CYCLE) + PHASE) % 1) * CYCLE;
+      src = "off";
+      hideAll();
+      return;
     }
+    src = "arena";
+    stationIdx = -1;
+    runX = TRACK_X;
+    trackX = runX;
+    baseY = 0;
+    runBaseY = 0;
+    locoZ = RUN_FROM + (((clock * SPEED / CYCLE) + PHASE) % 1) * CYCLE;
     drawnLocoZ = locoZ;
 
     // ---- Consist ------------------------------------------------------
