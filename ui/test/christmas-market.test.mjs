@@ -221,11 +221,11 @@ test("the glow batch is warm hearth light only — zero cyan/magenta bleed", () 
 test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(XMAS_ART));
   assert.deepEqual(XMAS_ART.props, [
-    "barrel", "bench", "carriage", "chalet", "cottage", "crateStack", "croft",
+    "barrel", "bench", "candyCane", "carriage", "chalet", "cottage", "crateStack", "croft",
     "drift", "fence", "fir", "firFar", "firGreat", "footprints", "footprints2",
     "giftGold", "giftGreen", "giftRed", "gingerGold", "gingerGreen", "gingerHolly",
     "gingerRed", "gingerSanta", "houseTall", "lantern", "locomotive", "mountain",
-    "pathTile", "portal", "skateGreen", "skateRed", "sleeper", "snowman",
+    "pathTile", "portal", "reindeer", "skateGreen", "skateRed", "sleeper", "snowflake", "snowman",
     "stall", "station", "tender", "workshop",
   ]);
   assert.equal(XMAS_ART.ground, 0, "village sits on the playfield surface");

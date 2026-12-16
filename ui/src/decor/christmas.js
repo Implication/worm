@@ -200,6 +200,37 @@ Object.assign(PROPS, {
 
   // Low snow drift, used to soften foundations and bank the pond.
   drift: [B(0, G, 0, 2.4, 0.22, 1.6, SNOW)],
+
+  // Candy cane: striped pole with hook, festive edging and stall decoration.
+  candyCane: [
+    B(0, G, 0, 0.28, 1.8, 0.28, CRIMSON),
+    B(0, G + 0.3, 0, 0.28, 0.3, 0.28, CREAM),
+    B(0, G + 0.9, 0, 0.28, 0.3, 0.28, CREAM),
+    B(0, G + 1.5, 0, 0.28, 0.3, 0.28, CREAM),
+    B(0.35, G + 1.85, 0, 0.32, 0.28, 0.28, CRIMSON),
+    B(0.65, G + 1.75, 0, 0.28, 0.28, 0.28, CREAM),
+  ],
+
+  // Reindeer: standing village creature with antlers, adds wildlife to the scene.
+  reindeer: [
+    B(0, G, 0, 1.2, 1.1, 1.8, TIMBER),              // body
+    B(-0.4, G + 0.95, 0.6, 0.45, 0.9, 0.45, TIMBER), // front leg L
+    B(0.4, G + 0.95, 0.6, 0.45, 0.9, 0.45, TIMBER),  // front leg R
+    B(-0.4, G + 0.95, -0.6, 0.45, 0.9, 0.45, TIMBER), // back leg L
+    B(0.4, G + 0.95, -0.6, 0.45, 0.9, 0.45, TIMBER),  // back leg R
+    B(0, G + 1.6, 1.0, 0.7, 0.75, 0.85, TIMBER),      // head
+    B(-0.25, G + 2.15, 1.1, 0.18, 0.55, 0.18, TIMBER_D), // antler L base
+    B(0.25, G + 2.15, 1.1, 0.18, 0.55, 0.18, TIMBER_D),  // antler R base
+    B(-0.4, G + 2.45, 1.15, 0.32, 0.28, 0.15, TIMBER_D), // antler L fork
+    B(0.4, G + 2.45, 1.15, 0.32, 0.28, 0.15, TIMBER_D),  // antler R fork
+    B(0, G + 1.75, 1.4, 0.35, 0.3, 0.25, "#6b4423"),    // snout
+    B(0, G + 1.82, 1.55, 0.22, 0.22, 0.18, "#1a1a1a"),  // nose
+  ],
+
+  // Snowflake: ambient falling decoration (rendered as glow instances in build).
+  snowflake: [
+    B(0, G + 8.5, 0, 0.12, 0.12, 0.12, GOLD, "g"),
+  ],
 });
 
 function gift(body, ribbon) {
@@ -612,6 +643,31 @@ const PLAN = [
   ["giftGold", 11.2, -7.6, 25, 0.9],
   ["giftRed", 11.2, 6.8, -35, 1.0],
   ["giftGreen", 9.9, 12.4, 15, 0.9],
+  // more gifts around chalets and square for density (positioned clear of door aprons, train corridor, and playfield)
+  ["giftRed", -13.4, -4.2, 15, 0.9],
+  ["giftGreen", -1.8, -17.2, -25, 0.85],
+  ["giftGold", 12.4, -16.8, 30, 0.9],
+  ["giftRed", 19.8, 1.4, -10, 0.8],
+  ["giftGreen", -22.8, 0.4, 45, 1.0],
+  ["giftGold", -8.6, 11.2, -20, 0.75],
+
+  // candy canes as edging: along market row and around the square perimeter
+  ["candyCane", 10.6, -6.8, 0, 1],
+  ["candyCane", 10.6, -4.2, 0, 1],
+  ["candyCane", 10.6, -1.6, 0, 1],
+  ["candyCane", 10.6, 1.0, 0, 1],
+  ["candyCane", 10.6, 3.6, 0, 1],
+  ["candyCane", 10.6, 6.2, 0, 1],
+  ["candyCane", -10.2, -8.4, 0, 1],
+  ["candyCane", -6.8, -8.4, 0, 1],
+  ["candyCane", 6.8, -8.4, 0, 1],
+  ["candyCane", 10.2, -8.4, 0, 1],
+
+  // reindeer: village wildlife scattered in the valley (avoiding train corridor and door aprons)
+  ["reindeer", -20.4, 6.2, 45, 1],
+  ["reindeer", 24.8, -20.4, -30, 1],
+  ["reindeer", -8.2, 24.2, 120, 1],
+  ["reindeer", 24.4, 21.8, 200, 1],
 
   // south: skating pond, snowman, benches on the near bank
   ["snowman", -9.8, 10.2, 20, 1],
@@ -698,6 +754,21 @@ const FILL = [
   ["skateRed", -7.4, 13.4, 150, 1.1, 0.3],
   ["skateGreen", -4.2, 12.4, -100, 1.15, 0.3],
   ["skateRed", -2.4, 14.0, 70, 1.1, 0.3],
+
+  // snowflakes: ambient falling decoration scattered throughout the village
+  // (warm hearth glow color to match village lighting, positioned off the playfield and corridors)
+  ["snowflake", -15.2, -16.8, 0, 1, 8.5],
+  ["snowflake", -8.4, -18.2, 0, 1, 9.2],
+  ["snowflake", 4.2, -20.6, 0, 1, 8.8],
+  ["snowflake", 12.8, -15.4, 0, 1, 9.5],
+  ["snowflake", -18.6, -4.2, 0, 1, 8.3],
+  ["snowflake", -14.8, 8.6, 0, 1, 9.0],
+  ["snowflake", 20.4, 6.2, 0, 1, 8.7],
+  ["snowflake", -6.2, 16.4, 0, 1, 9.3],
+  ["snowflake", 2.6, 14.8, 0, 1, 8.4],
+  ["snowflake", 20.2, 18.4, 0, 1, 9.1],
+  ["snowflake", -16.4, 12.8, 0, 1, 8.6],
+  ["snowflake", 18.4, -8.2, 0, 1, 8.9],
 ];
 
 // The train: locomotive leading, tender, two lit carriages, standing on the
