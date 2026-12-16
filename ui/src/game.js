@@ -366,7 +366,7 @@ function spawnSandboxNpcs() {
   game.eco = game.sandbox && game.ecoEnabled
     ? createEcosystem({ seed: game.seed, focus })
     : null;
-  game.residents = game.sandbox && game.residentsEnabled
+  game.residents = game.residentsEnabled
     ? createResidents({ seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger })
     : null;
   return game.residents ? residentArrivals(game.residents) : [];
@@ -689,7 +689,7 @@ function setResidentsEnabled(on) {
   if (game.residentsEnabled === next) return { on: next };
   game.residentsEnabled = next;
   saveResidentsPref(next);
-  if (next && game.sandbox) {
+  if (next) {
     const focus = game.worm[0] || { x: 0, y: 0 };
     game.residents = createResidents({
       seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger,
@@ -1308,8 +1308,9 @@ function stepGame() {
     });
   }
 
-  // Named NPC Residents (worm#110, sandbox only): the named cast lives out
-  if (game.sandbox && game.residents) {
+  // Named NPC Residents (worm#110, both profiles): the named cast steps
+  // whenever the lane is enabled.
+  if (game.residents) {
     appendResidentMilestones(stepResidents(game.residents, {
       seed: game.seed,
       themeId: game.env.theme,
