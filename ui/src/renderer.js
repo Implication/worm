@@ -345,6 +345,14 @@ import { createStoryFollow } from './story-follow.js';
         color: "#16324a", roughness: 0.18, metalness: 0.35,
         emissive: "#0a1e30", emissiveIntensity: 0.22,
       });
+      // issue #301: InstancedMesh instance colours MULTIPLY the material colour,
+      // so tinting the shared #16324a water "pale" still rendered near-black
+      // (and a red tracer came out black, which is what gave it away). The
+      // village's skating ponds need their own light ice material.
+      const matIce = new THREE.MeshStandardMaterial({
+        color: "#dcecf7", roughness: 0.12, metalness: 0.22,
+        emissive: "#8fb8d4", emissiveIntensity: 0.10,
+      });
       const matGarden = new THREE.MeshStandardMaterial({ roughness: 0.80, metalness: 0.04 });
       const matGardenGlow = new THREE.MeshBasicMaterial({ fog: true, toneMapped: false });
       const sandWater = new THREE.InstancedMesh(box, matWater, SAND_WATER_MAX);
@@ -654,6 +662,9 @@ import { createStoryFollow } from './story-follow.js';
         // architecture spec carries the christmas layer (theme bleed guard).
         const xmasKitOn = game.env.theme === "CHRISTMAS" &&
           !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
+        // issue #301: swap the pond slab onto the light ice material for the
+        // village; every other theme keeps the deep water material.
+        sandWater.material = xmasKitOn ? matIce : matWater;
         // worm#55: rig anchor state resets with every rebuild (the cell loop
         // fills waters/bridges, writeGardenKit fills the kit anchors).
         gardenAnchors.waters.n = 0; gardenAnchors.bridges.n = 0;
@@ -722,7 +733,13 @@ import { createStoryFollow } from './story-follow.js';
             const shrink = 0.3 + 0.7 * taper;
             // Issue #63 groundY hook: tile top rides the cell's ground height
             // (gy) instead of a flat y=0; flat themes read 0 everywhere.
-            const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
+            // issue #301: the strata basins drop cells far enough below their
+            // neighbours that the directional sun can't reach them (no GI in
+            // three.js) — those shadowed pockets were the black blobs. The village
+            // sits on a near-flat drifted field instead.
+            const gy = xmasKitOn
+              ? ((hashCell(game.seed ^ 0x7a1ce5, x, y) % 7) - 3) * 0.02
+              : (strata ? groundYAt(game.seed, x, y, strata) : 0);
             // worm#55: strata bands — koi pond basins (WATER) and moss terraces
             // (TERRACE), recorded per cell for shadeSandFloor's garden pass.
             const band = strata ? bandAt(game.seed, x, y, strata) : BAND.BASE;
@@ -789,9 +806,11 @@ import { createStoryFollow } from './story-follow.js';
                 dummy.scale.set(0.98 * shrink, 0.11, 0.98 * shrink);
                 dummy.updateMatrix();
                 sandWater.setMatrixAt(wati, dummy.matrix);
-                if (arcticKitOn) sandWaterC.set("#8fd6ea");
-                else sandWaterC.set("#16324a");
-                sandWaterC.multiplyScalar(0.8 + (hsh & 31) / 100);
+                // issue #301: #16324a is near-black against drifted snow — the
+                // "voids" were the ponds. Frozen skating rink instead.
+                if (arcticKitOn) sandWaterC.set("#8fd6ea").multiplyScalar(0.8 + (hsh & 31) / 100);
+                else if (xmasKitOn) sandWaterC.set("#cfe4f2").multiplyScalar(0.86 + (hsh & 31) / 300);
+                else sandWaterC.set("#16324a").multiplyScalar(0.8 + (hsh & 31) / 100);
                 if (taper < 1) { sandWaterC.multiplyScalar(0.35 + 0.65 * taper); sandWaterC.lerp(matHorizon.color, 1 - taper); }
                 sandWater.setColorAt(wati, sandWaterC);
                 wati++;
@@ -970,7 +989,13 @@ import { createStoryFollow } from './story-follow.js';
               const i = ly * CHUNK + lx;
               // Issue #63 groundY hook: blocks, props and chronicle monuments
               // anchor to the cell's ground height (flat themes: gy = 0).
-              const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
+              // issue #301: the strata basins drop cells far enough below their
+              // neighbours that the directional sun can't reach them (no GI in
+              // three.js) — those shadowed pockets were the black blobs. The
+              // village sits on a near-flat drifted field instead.
+              const gy = xmasKitOn
+                ? ((hashCell(game.seed ^ 0x7a1ce5, x, y) % 7) - 3) * 0.02
+                : (strata ? groundYAt(game.seed, x, y, strata) : 0);
               // ---- Per-world architecture (worm#83): the resolved spec owns
               if (hasArch) {
                 const st = archStructureAt(game.seed, x, y, obs, game.arch, game.ledger);
