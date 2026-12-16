@@ -246,6 +246,15 @@ export const THEME_CASTS = Object.freeze({
 
 /** Wander containment around a resident's home (cells). */
 export const HOME_RADIUS = 26;
+/** Ground speed of a speedMul=1 resident, in world cells per REAL second.
+ *  Residents walk on the wall clock, never the worm's tick: the tick rate is a
+ *  game-speed control (SLOW/NORMAL/TURBO, LLM drive) and also varies with frame
+ *  cost, so a per-tick cadence made the cast sprint (~1.3 cells/tick, i.e.
+ *  3-7 cells/s). 1.2 cells/s ≈ a human stroll at ~1 cell ≈ 1 m. */
+export const RESIDENT_WALK_CELLS_PER_SEC = 1.2;
+/** Clamp on one step's elapsed time so a hidden tab or a long GC pause cannot
+ *  teleport the cast across the map on resume. */
+export const RESIDENT_MAX_STEP_SEC = 0.25;
 /** Ticks between landmark scans, staggered per resident (bounded cost).
  *  stepResidents runs at the frame cadence (~60 Hz), so 60 ticks ≈ 1 s. */
 export const VISIT_CHECK_EVERY = 60;
@@ -397,6 +406,7 @@ export function createResidents(opts = {}) {
     seed,
     themeId,
     tick: 0,
+    lastMoveMs: null,
     seenSeq: ledgerHighWater(opts.ledger),
     // Persistent routine RNG: one stream for the whole world (wander turns,
     // rest rolls) — recreated only on a re-cast, so the timeline is a pure
@@ -521,6 +531,7 @@ function stepToward(r, rng) {
  *
  * @param {Record<string, any>} res  driver from createResidents
  * @param {{ seed?: number, themeId?: string, weather?: string,
+ *           nowMs?: number,
  *           arch?: object, ledger?: { list?: () => any[], slotState?: Function } | null,
  *           focus?: {x:number,y:number} | null,
  *           wormHit?: { x: number, y: number, large?: boolean, authored?: boolean } | null }} ctx
@@ -546,6 +557,22 @@ export function stepResidents(res, ctx = {}) {
   const shelterWeather = !!SHELTER_WEATHER[weather];
   const rng = res.rng; // persistent routine stream (recreated on re-cast)
   res.tick = (res.tick + 1) | 0;
+
+  // Movement budget for this call, in cells. Driven by the wall clock so the
+  // cast walks at a human pace no matter how fast the worm's tick is running
+  // (TURBO, LLM drive, or a machine that is rendering fewer frames). Without
+  // ctx.nowMs the driver keeps the legacy one-move-per-tick cadence so the
+  // pure-tick tests stay meaningful.
+  const nowMs = Number.isFinite(+ctx.nowMs) ? +ctx.nowMs : null;
+  let moveUnits = 1;
+  if (nowMs !== null) {
+    const prev = Number.isFinite(res.lastMoveMs) ? res.lastMoveMs : nowMs;
+    const dt = Math.min(RESIDENT_MAX_STEP_SEC, Math.max(0, (nowMs - prev) / 1000));
+    res.lastMoveMs = nowMs;
+    moveUnits = dt * RESIDENT_WALK_CELLS_PER_SEC;
+  } else {
+    res.lastMoveMs = null;
+  }
 
   // New ledger CONSTRUCT entries since the last high-water mark (bounded:
   // the ledger caps at 512; residents only ever look forward).
@@ -592,8 +619,8 @@ export function stepResidents(res, ctx = {}) {
     }
     if (r.panicTicks > 0) r.panicTicks--;
 
-    // -- movement cadence (species speedMul, fractional accumulator) --------
-    r.acc += r.speedMul;
+    // -- movement cadence (wall clock × species speedMul) -------------------
+    r.acc += moveUnits * r.speedMul;
     while (r.acc >= 1) {
       r.acc -= 1;
       arrivedKind = decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, newConstructs, rng, milestones);

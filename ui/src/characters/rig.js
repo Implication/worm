@@ -11,10 +11,12 @@ const MAX_STEP_S = 0.1;
 /**
  * @param {any} THREE
  * @param {{ box: any, scene: any, game: any, cx?: number, cz?: number,
- *           reducedMotion?: () => boolean, now?: () => number }} ctx
+ *           reducedMotion?: () => boolean, now?: () => number,
+ *           scaleFor?: () => number, groundAt?: (x: number, y: number) => number }} ctx
  */
 export function createCastCharacters(THREE, ctx) {
-  const { box, scene, game, cx = 0, cz = 0, reducedMotion = () => false } = ctx;
+  const { box, scene, game, cx = 0, cz = 0, reducedMotion = () => false,
+          scaleFor = null, groundAt = null } = ctx;
   // Own wall-clock: the worm's tick rate (speed setting, LLM drive) and the
   // render loop's ts cannot drive the character animation cadence.
   const now = typeof ctx.now === "function" ? ctx.now
@@ -145,7 +147,10 @@ export function createCastCharacters(THREE, ctx) {
         });
 
         slot.group.visible = true;
-        slot.group.position.set(resident.pos.x - cx, GROUND_Y + pose.lift, resident.pos.y - cz);
+        const scale = scaleFor ? scaleFor() : 1;
+        const ground = groundAt ? groundAt(resident.pos.x, resident.pos.y) : GROUND_Y;
+        slot.group.position.set(resident.pos.x - cx, ground + pose.lift * scale, resident.pos.y - cz);
+        slot.group.scale.setScalar(scale);
         slot.group.rotation.y = pose.yaw;
 
         const body = slot.nodes.get("body");

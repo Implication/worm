@@ -411,3 +411,99 @@ test("rig: claim/update are read-only on the resident and drop claims each frame
   rig.update();
   assert.equal(rig.debug().live.length, 0, "slot hides when unclaimed");
 });
+
+// ---- rig: scale and ground hooks for arena/pedestrian mode -------------------
+
+test("rig: scaleFor and groundAt hooks control size and height", () => {
+  const now = { t: 0 };
+  const THREE = fakeTHREE();
+  const scene = { added: [], add(o) { this.added.push(o); } };
+  const game = { env: { theme: "CYBER", speed: "NORMAL" }, residents: { seed: 1337 }, llmDrive: null };
+  const rig = createCastCharacters(THREE, {
+    box: {}, scene, game, cx: 0, cz: 0,
+    reducedMotion: () => false,
+    now: () => now.t,
+    scaleFor: () => 0.16,
+    groundAt: (x, y) => 1.5,
+  });
+  const resident = {
+    id: 0, archetype: "HERO", state: "WANDER", mood: "CALM", dirIdx: 0,
+    pos: Object.freeze({ x: 10, y: -4 }),
+  };
+  Object.freeze(resident);
+  rig.claim(resident);
+  rig.update();
+  const live = rig.debug().live;
+  assert.equal(live.length, 1);
+  const slot = rig.debug();
+  const group = scene.added.find(g => g.name === "cast-" + live[0].id);
+  assert.ok(group, "slot group exists");
+  assert.equal(group.scale.x, 0.16, "scale hook applied");
+  assert.equal(group.scale.y, 0.16);
+  assert.equal(group.scale.z, 0.16);
+  // Position.y = ground + lift * scale (pose.lift is small for WANDER/CALM)
+  // Exact value depends on pose.lift at t=0, but we can verify the formula holds
+  const pose = castPose({ state: "WANDER", mood: "CALM", dirIdx: 0, t: 0, reducedMotion: false });
+  const expectedY = 1.5 + pose.lift * 0.16;
+  assert.ok(Math.abs(group.position.y - expectedY) < 1e-9, `position.y = ground + lift*scale (${group.position.y} vs ${expectedY})`);
+});
+
+test("rig: no hooks means sandbox parity (scale=1, ground=0.06)", () => {
+  const now = { t: 0 };
+  const THREE = fakeTHREE();
+  const scene = { added: [], add(o) { this.added.push(o); } };
+  const game = { env: { theme: "CYBER", speed: "NORMAL" }, residents: { seed: 1337 }, llmDrive: null };
+  const rig = createCastCharacters(THREE, {
+    box: {}, scene, game, cx: 0, cz: 0,
+    reducedMotion: () => false,
+    now: () => now.t,
+  });
+  const resident = {
+    id: 0, archetype: "HERO", state: "WANDER", mood: "CALM", dirIdx: 0,
+    pos: Object.freeze({ x: 10, y: -4 }),
+  };
+  Object.freeze(resident);
+  rig.claim(resident);
+  rig.update();
+  const live = rig.debug().live;
+  assert.equal(live.length, 1);
+  const group = scene.added.find(g => g.name === "cast-" + live[0].id);
+  assert.ok(group, "slot group exists");
+  assert.equal(group.scale.x, 1, "default scale is 1");
+  assert.equal(group.scale.y, 1);
+  assert.equal(group.scale.z, 1);
+  const pose = castPose({ state: "WANDER", mood: "CALM", dirIdx: 0, t: 0, reducedMotion: false });
+  const expectedY = 0.06 + pose.lift;
+  assert.ok(Math.abs(group.position.y - expectedY) < 1e-9, `sandbox parity position.y (${group.position.y} vs ${expectedY})`);
+});
+
+test("rig: cadence and claim tests still pass with scale applied", () => {
+  const now = { t: 1000 };
+  const THREE = fakeTHREE();
+  const scene = { added: [], add(o) { this.added.push(o); } };
+  const game = { env: { theme: "CYBER", speed: "NORMAL" }, residents: { seed: 1337 }, llmDrive: null };
+  const rig = createCastCharacters(THREE, {
+    box: {}, scene, game, cx: 0, cz: 0,
+    reducedMotion: () => false,
+    now: () => now.t,
+    scaleFor: () => 0.16,
+  });
+  const resident = {
+    id: 0, archetype: "HERO", state: "WANDER", mood: "CALM", dirIdx: 0,
+    pos: Object.freeze({ x: 10, y: -4 }),
+  };
+  Object.freeze(resident);
+
+  // Clock anchors at first frame
+  rig.claim(resident);
+  rig.update();
+  assert.equal(rig.debug().clock, 0, "first frame anchors the clock");
+
+  // 60 frames at 60 Hz = 1 real second (scaled rig still steps correctly)
+  for (let i = 0; i < 60; i++) { now.t += 1000 / 60; rig.claim(resident); rig.update(); }
+  const oneSecond = rig.debug().clock;
+  assert.ok(Math.abs(oneSecond - 1) < 1e-6, `clock is real-time with scale (${oneSecond})`);
+
+  // Slot is drawn
+  assert.equal(rig.debug().live.length, 1, "hero drawn with scale");
+});
