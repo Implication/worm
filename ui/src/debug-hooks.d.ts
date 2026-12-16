@@ -21,6 +21,8 @@ interface Window {
   // Per-source volume mixer (audio trims + persistence probe).
   __audioMix?: () => any;
   __setAudioMix?: (m: Record<string, any>) => any;
+  // Read-only ambient bed probe (theme/weather/gain/cutoff/noise state).
+  __audioAmbient?: () => any;
   __sandboxDebug?: () => any;
   __sandboxDriveThroughSolid?: (maxSteps?: number) => any;
   __stuckState?: () => any;

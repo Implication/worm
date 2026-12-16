@@ -236,12 +236,21 @@ function spawnRocks() {
   }
 }
 
-function pickFruitShape() {
-  const pool = (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"];
+function fruitPool() {
+  return (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"];
+}
+
+function pickFruitShape(pool = fruitPool()) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
 function syncFoodCount() {
+  const pool = fruitPool();
+  // Theme hops keep the fruit positions but must reskin pickups too — a food
+  // carried over from CYBER would otherwise stay a datacore in ARCTIC.
+  for (const f of game.foods) {
+    if (!pool.includes(f.shape)) f.shape = pickFruitShape(pool);
+  }
   // Dream fruit morph (worm#67): the sweep's spawnMul scales the target field
   // (Solar Flare doubles it, Neon Blackout halves it); back to 1 on resolve.
   const spawnMul = (game.dream && game.dream.fruit && game.dream.fruit.spawnMul) || 1;

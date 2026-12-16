@@ -16,7 +16,10 @@ export const SYNTH_PROFILES = {
   // VOLCANO: short mallet attack, narrow pitch bend and a soft resonant tail.
   tideDrum: { class: "MembraneSynth", params: { pitchDecay: 0.018, octaves: 0.65, envelope: { attack: 0.009, decay: 0.42, sustain: 0.01, release: 0.46 }, volume: -15 } },
   membrane: { class: "MembraneSynth", params: { pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.002, decay: 0.34, sustain: 0.01, release: 0.35 }, volume: -10 } },
-  // ARCTIC: crystalline FM bells
+  // ARCTIC: muted felt-piano / soft Rhodes-celesta — warm attack, gentle
+  // bloom, low modulation index so the partials never ping.
+  lofiFrost: { class: "FMSynth", params: { harmonicity: 1, modulationIndex: 0.9, oscillator: { type: "sine" }, modulation: { type: "sine" }, envelope: { attack: 0.024, decay: 0.78, sustain: 0.04, release: 1.15 }, modulationEnvelope: { attack: 0.02, decay: 0.3, sustain: 0, release: 0.45 }, volume: -13 } },
+  // ARCTIC legacy / holiday bells
   bell: { class: "FMSynth", params: { harmonicity: 3, modulationIndex: 8, envelope: { attack: 0.004, decay: 0.5, sustain: 0, release: 0.6 }, volume: -16 } },
   // DUSK: soft AM pad-plucks
   warm: { class: "AMSynth", params: { harmonicity: 2, envelope: { attack: 0.02, decay: 0.25, sustain: 0.35, release: 0.55 }, volume: -13 } },
