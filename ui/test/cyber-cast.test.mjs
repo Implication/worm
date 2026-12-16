@@ -63,7 +63,7 @@ function silhouetteSignature(bp) {
   );
 }
 
-test("registry: CYBER HERO/VILLAIN/KEEPER have blueprints; everything else falls back to the box", () => {
+test("registry: all four CYBER archetypes have blueprints; everything else falls back to the box", () => {
   const bp = characterBlueprintFor("CYBER", "HERO");
   assert.ok(bp, "CYBER HERO blueprint exists");
   assert.equal(bp.id, "cyber-hero");
@@ -77,15 +77,20 @@ test("registry: CYBER HERO/VILLAIN/KEEPER have blueprints; everything else falls
   assert.equal(keeper.id, "cyber-keeper");
   assert.notEqual(keeper.id, bp.id, "blueprint ids are unique");
   assert.notEqual(keeper.id, villain.id, "blueprint ids are unique");
+  const anomaly = characterBlueprintFor("CYBER", "ANOMALY");
+  assert.ok(anomaly, "CYBER ANOMALY blueprint exists");
+  assert.equal(anomaly.id, "cyber-anomaly");
+  const registered = ARCHETYPE_IDS.map((arch) => {
+    const b = characterBlueprintFor("CYBER", arch);
+    assert.ok(b, `CYBER/${arch} resolves a blueprint`);
+    return b.id;
+  });
+  assert.equal(new Set(registered).size, registered.length, "all CYBER blueprint ids unique");
   for (const theme of ALL_THEMES) {
     if (theme === "CYBER") continue;
     for (const arch of ARCHETYPE_IDS) {
       assert.equal(characterBlueprintFor(theme, arch), null, `${theme}/${arch} has no cast character yet`);
     }
-  }
-  for (const arch of ARCHETYPE_IDS) {
-    if (arch === "HERO" || arch === "VILLAIN" || arch === "KEEPER") continue;
-    assert.equal(characterBlueprintFor("CYBER", arch), null, `CYBER/${arch} still on the box path`);
   }
   assert.equal(characterBlueprintFor("NOT_A_THEME", "HERO"), null);
   assert.equal(characterBlueprintFor("", ""), null);
@@ -196,6 +201,32 @@ test("variation: deterministic per (seed, resident id) and bounded for KEEPER", 
   assert.deepEqual(a, b, "same inputs ⇒ same variation");
   assert.notDeepEqual(a, characterVariation(100, 12, keeper), "different seed varies");
   assert.ok(keeper.palette.accents.includes(a.accent), "accent from keeper palette");
+  assert.ok(a.height >= 0.94 && a.height <= 1.06, `height bounded (${a.height})`);
+  assert.ok(a.crest >= 0.8 && a.crest <= 1.3, `crest bounded (${a.crest})`);
+  assert.ok(a.spark >= 0 && a.spark < 1, "spark phase in [0,1)");
+});
+
+test("blueprint: CYBER ANOMALY is a well-formed box character distinct from the rest", () => {
+  const anomaly = characterBlueprintFor("CYBER", "ANOMALY");
+  const others = ["HERO", "VILLAIN", "KEEPER"].map((arch) => characterBlueprintFor("CYBER", arch));
+  assertWellFormedCast(anomaly, 20);
+  assert.ok(anomaly.parts.length >= 20, `anomaly has ${anomaly.parts.length} parts (≥ 20)`);
+  for (const other of others) {
+    assert.notEqual(anomaly.id, other.id, `anomaly id differs from ${other.id}`);
+    assert.notEqual(silhouetteSignature(anomaly), silhouetteSignature(other), `anomaly silhouette differs from ${other.id}`);
+  }
+  assert.ok(anomaly.parts.some((p) => p.role === "crest"), "anomaly has a crest part for variation");
+  const anomalyColor = (THEME_CASTS.CYBER && THEME_CASTS.CYBER.ANOMALY && THEME_CASTS.CYBER.ANOMALY.color) || "";
+  assert.equal(anomaly.palette.accent.toLowerCase(), anomalyColor.toLowerCase());
+});
+
+test("variation: deterministic per (seed, resident id) and bounded for ANOMALY", () => {
+  const anomaly = characterBlueprintFor("CYBER", "ANOMALY");
+  const a = characterVariation(2024, 33, anomaly);
+  const b = characterVariation(2024, 33, anomaly);
+  assert.deepEqual(a, b, "same inputs ⇒ same variation");
+  assert.notDeepEqual(a, characterVariation(2025, 33, anomaly), "different seed varies");
+  assert.ok(anomaly.palette.accents.includes(a.accent), "accent from anomaly palette");
   assert.ok(a.height >= 0.94 && a.height <= 1.06, `height bounded (${a.height})`);
   assert.ok(a.crest >= 0.8 && a.crest <= 1.3, `crest bounded (${a.crest})`);
   assert.ok(a.spark >= 0 && a.spark < 1, "spark phase in [0,1)");
