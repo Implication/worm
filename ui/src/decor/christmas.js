@@ -234,11 +234,6 @@ Object.assign(PROPS, {
     B(0, G + 1.75, 1.4, 0.35, 0.3, 0.25, "#6b4423"),    // snout
     B(0, G + 1.82, 1.55, 0.22, 0.22, 0.18, "#1a1a1a"),  // nose
   ],
-
-  // Snowflake: ambient falling decoration (rendered as glow instances in build).
-  snowflake: [
-    B(0, G + 8.5, 0, 0.12, 0.12, 0.12, GOLD, "g"),
-  ],
 });
 
 function gift(body, ribbon) {
@@ -781,21 +776,6 @@ const FILL = [
   ["skateRed", -7.4, 13.4, 150, 1.1, 0.3],
   ["skateGreen", -4.2, 12.4, -100, 1.15, 0.3],
   ["skateRed", -2.4, 14.0, 70, 1.1, 0.3],
-
-  // snowflakes: ambient falling decoration scattered throughout the village
-  // (warm hearth glow color to match village lighting, positioned off the playfield and corridors)
-  ["snowflake", -15.2, -16.8, 0, 1, 8.5],
-  ["snowflake", -8.4, -18.2, 0, 1, 9.2],
-  ["snowflake", 4.2, -20.6, 0, 1, 8.8],
-  ["snowflake", 12.8, -15.4, 0, 1, 9.5],
-  ["snowflake", -18.6, -4.2, 0, 1, 8.3],
-  ["snowflake", -14.8, 8.6, 0, 1, 9.0],
-  ["snowflake", 20.4, 6.2, 0, 1, 8.7],
-  ["snowflake", -6.2, 16.4, 0, 1, 9.3],
-  ["snowflake", 2.6, 14.8, 0, 1, 8.4],
-  ["snowflake", 20.2, 18.4, 0, 1, 9.1],
-  ["snowflake", -16.4, 12.8, 0, 1, 8.6],
-  ["snowflake", 18.4, -8.2, 0, 1, 8.9],
 ];
 
 // The train: locomotive leading, tender, two lit carriages, standing on the
