@@ -7,7 +7,7 @@ import {
 } from "./e2e/lib/spin-harness.mjs";
 
 const resolvedBrowser = tryResolveBrowser();
-const defaultWorkers = Math.min(4, Math.max(2, cpus().length));
+const defaultWorkers = Math.min(4, Math.max(1, cpus().length));
 const workers = process.env.WORM_E2E_WORKERS
   ? Math.max(1, Number(process.env.WORM_E2E_WORKERS) || 1)
   : defaultWorkers;
@@ -16,8 +16,8 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.spec.mjs",
   fullyParallel: true,
-  workers,
-  retries: process.env.CI ? 1 : 0,
+  workers: process.env.WORM_E2E_LISTEN ? 1 : workers,
+  retries: 0,
   timeout: 180_000,
   expect: {
     timeout: 20_000,

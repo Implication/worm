@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -52,15 +52,16 @@ export class UsageError extends Error {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function normalizeBaseUrl(url) {
-  if (typeof url !== "string" || !url.trim()) {
-    throw new SetupError("baseUrl must be a non-empty http(s) URL");
+export function normalizeBaseUrl(url, { loopback = false } = {}) {
+  if (typeof url !== "string" || !URL.canParse(url)) throw new SetupError("invalid baseUrl");
+  const parsed = new URL(url);
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new SetupError("expected an HTTP(S) base URL without credentials, query or fragment");
   }
-  const trimmed = url.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//.test(trimmed)) {
-    throw new SetupError(`invalid baseUrl: ${url}`);
+  if (loopback && !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)) {
+    throw new SetupError("world E2E requires a loopback Spin instance");
   }
-  return trimmed;
+  return parsed.href.replace(/\/+$/, "");
 }
 
 export function isAllowlistedConsoleError(text, allowlist = CONSOLE_ALLOWLIST) {
@@ -179,12 +180,13 @@ export function startSpin({
 } = {}) {
   const args = ["up", "--listen", listen];
   if (stateDir) args.push("--state-dir", stateDir);
-  let stdio = "ignore";
-  if (logPath) {
-    const fd = openSync(logPath, "a");
-    stdio = ["ignore", fd, fd];
+  const fd = logPath ? openSync(logPath, "a") : null;
+  let child;
+  try {
+    child = spawn(spinBin, args, { cwd: appDir, stdio: fd === null ? "ignore" : ["ignore", fd, fd] });
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
-  const child = spawn(spinBin, args, { cwd: appDir, stdio, detached: false });
   child.on("error", (e) => {
     child._spawnError = e;
   });
@@ -216,20 +218,20 @@ export async function waitForHealth(baseUrl, child = null, timeoutMs = HEALTH_TI
 
 export async function stopSpin(child, baseUrl = null) {
   if (!child) return true;
-  if (child.exitCode === null) {
-    try { child.kill("SIGTERM"); } catch { /* already gone */ }
-    await Promise.race([
-      new Promise((r) => child.once("exit", r)),
-      sleep(8_000),
-    ]);
-    if (child.exitCode === null) {
-      try { child.kill("SIGKILL"); } catch { /* already gone */ }
-      await Promise.race([
-        new Promise((r) => child.once("exit", r)),
-        sleep(2_000),
-      ]);
-    }
+  for (const [signal, timeout] of [["SIGTERM", 8_000], ["SIGKILL", 2_000]]) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) break;
+    await new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        child.off("exit", done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeout);
+      child.once("exit", done);
+      child.kill(signal);
+    });
   }
+  if (child.pid && child.exitCode === null && child.signalCode === null) return false;
   if (baseUrl) {
     const cleanUrl = normalizeBaseUrl(baseUrl);
     const deadline = Date.now() + 5_000;
@@ -250,8 +252,11 @@ export async function launchManagedSpin({
   stateDir = null,
   logDir = null,
   verifyBundle = true,
-  localBundlePath = join(UI_DIR, "dist", "bundle.js"),
+  localBundlePath = join(appDir, "ui", "dist", "bundle.js"),
 } = {}) {
+  if (listen && !/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(listen)) {
+    throw new SetupError("--listen requires a loopback host:port");
+  }
   let spinVersion = null;
   try {
     spinVersion = execFileSync(spinBin, ["--version"], { encoding: "utf8" }).trim().split("\n")[0];
@@ -290,7 +295,7 @@ export async function launchManagedSpin({
       kvDbPath: join(resolvedStateDir, "sqlite_key_value.db"),
       bundleSha256: bundle ? bundle.localSha256 : null,
       async restart() {
-        await stopSpin(child, baseUrl);
+        if (!await stopSpin(child, baseUrl)) throw new SetupError("Spin did not release its port");
         bootCount += 1;
         child = startSpin({
           appDir,
@@ -300,9 +305,14 @@ export async function launchManagedSpin({
           stateDir: resolvedStateDir,
         });
         await waitForHealth(baseUrl, child);
+        if (verifyBundle) await preflightSpin(baseUrl, { localBundlePath });
+      },
+      detach() {
+        child.unref();
+        console.log(`--keep-spin: Spin PID ${child.pid} running at ${baseUrl}, state: ${resolvedStateDir}`);
       },
       async stop({ keepState = false } = {}) {
-        await stopSpin(child, baseUrl);
+        if (!await stopSpin(child, baseUrl)) throw new SetupError("Spin did not release its port");
         if (tempRoot && !keepState) {
           rmSync(tempRoot, { recursive: true, force: true });
         }

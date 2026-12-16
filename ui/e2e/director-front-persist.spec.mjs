@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, expect } from "./fixtures/worm.mjs";
 
 const LEDGER_A = 2120; // CYBER rolls METEORS
-const LEDGER_B = 2114; // CYBER rolls AURORA
+const LEDGER_B = 2114; // CYBER rolls FIREFLIES (AURORA is the baseline)
 const LEDGER_C = 2130; // fresh ledger for expired-while-away
 const EXPIRY_SPEED = 4;
 const EXPIRY_SLEEP_MS = 8_000;
@@ -103,8 +103,7 @@ test.describe("director-front persistence", () => {
     const fb = await forceFront(page);
     const bWeather = fb?.fired?.weather;
     expect(fb?.fired?.lane).toBe("WEATHER_FRONT");
-    expect(typeof bWeather).toBe("string");
-    expect(bWeather).not.toBe("METEORS");
+    expect(bWeather).toBe("FIREFLIES");
     assertWeatherSync(await weather(page), bWeather, bWeather);
 
     await switchLedger(page, LEDGER_A);

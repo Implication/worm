@@ -26,7 +26,7 @@ export const test = base.extend({
   spinServer: [async ({}, use) => {
     const externalUrl = process.env.WORM_E2E_BASE_URL || process.env.WORM_SMOKE_BASE_URL;
     if (externalUrl) {
-      const baseUrl = normalizeBaseUrl(externalUrl);
+      const baseUrl = normalizeBaseUrl(externalUrl, { loopback: true });
       const pre = await preflightSpin(baseUrl);
       await use({
         baseUrl,
@@ -42,14 +42,16 @@ export const test = base.extend({
     }
 
     const managed = await launchManagedSpin({
+      appDir: process.env.WORM_E2E_APP || undefined,
       listen: process.env.WORM_E2E_LISTEN || null,
     });
     try {
       await use(managed);
     } finally {
-      await managed.stop();
+      if (process.env.WORM_E2E_KEEP_SPIN === "1") managed.detach();
+      else await managed.stop();
     }
-  }, { scope: "worker" }],
+  }, { scope: "worker", auto: true }],
 
   errorGate: [async ({ page }, use, testInfo) => {
     const gate = createErrorGate(page);

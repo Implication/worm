@@ -1,4 +1,5 @@
 import test from "node:test";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -25,7 +26,19 @@ import playwrightConfig from "../playwright.config.mjs";
 test("normalizeBaseUrl strips trailing slashes and validates loopback/http urls", () => {
   assert.equal(normalizeBaseUrl("http://127.0.0.1:3000/"), "http://127.0.0.1:3000");
   assert.equal(normalizeBaseUrl("http://127.0.0.1:3012///"), "http://127.0.0.1:3012");
-  assert.throws(() => normalizeBaseUrl(""), SetupError);
+  for (const url of ["", "http://", "http://127.0.0.1@remote.invalid", "https://remote.invalid", "http://localhost/?x"]) {
+    assert.throws(() => normalizeBaseUrl(url, { loopback: true }), SetupError, url);
+  }
+});
+
+test("world CLI reports missing Spin as setup failure", () => {
+  const result = spawnSync(process.execPath, ["scripts/world-departure-return-e2e.mjs"], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8",
+    env: { ...process.env, WORM_SPIN_BIN: "/missing-spin", WORM_UI_BROWSER: process.execPath,
+      WORM_E2E_BASE_URL: "", WORM_SMOKE_BASE_URL: "", CI: "" },
+  });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /spin CLI not found/);
 });
 
 test("isAllowlistedConsoleError filters expected isolation noise and rejects real errors", () => {

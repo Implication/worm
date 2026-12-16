@@ -65,13 +65,55 @@ async function enterWorld(page, seed, expectedTheme = "CYBER") {
   expect(cur.theme).toBe(expectedTheme);
 }
 
-async function waitForPose(page) {
-  let last = null;
+async function waitForPose(page, seed) {
+  const siteId = `cyber:${seed}`;
   await expect.poll(async () => {
-    last = await page.evaluate(() => window.__serverWorldSync());
-    return !!(last && last.ok && last.landmarkMeta);
-  }, { timeout: 150_000, intervals: [1_000, 2_500] }).toBe(true);
-  return last;
+    const sync = await page.evaluate(() => window.__serverWorldSync());
+    return sync.ok && sync.landmarkMeta?.siteId;
+  }, { timeout: 150_000, intervals: [1_000, 2_500] }).toBe(siteId);
+  await expect.poll(() => clientDigest(page)).toMatchObject({
+    landmark: {
+      meta: { siteId, theme: "CYBER", seed }, pose: { siteId },
+      applied: expect.any(Number), rejected: 0, stale: 0,
+    },
+    works: { active: true, seq: { active: true, siteId, sweepFired: false } },
+  });
+  const client = await clientDigest(page);
+  expect(client.landmark.applied).toBeGreaterThan(0);
+  return client;
+}
+
+function expectProgress(before, after) {
+  expect(after.site_id).toBe(before.site_id);
+  expect(after.revision).toBeGreaterThanOrEqual(before.revision);
+  expect(after.pieces).toBeGreaterThanOrEqual(before.pieces);
+}
+
+function expectWorkBound(before, after, elapsedMs, slack = 2) {
+  if (after.stage.index !== before.stage.index || after.phase !== before.phase) return;
+  if ((after.applied_fronts?.length ?? 0) > (before.applied_fronts?.length ?? 0)) return;
+  // landmark.rs delivers four units per 250ms until the third piece.
+  const rate = before.pieces < 3 ? 4 : 1;
+  const bound = Math.ceil(elapsedMs * rate / 250) + slack;
+  const delta = after.stage.work - before.stage.work;
+  expect(delta).toBeGreaterThanOrEqual(0);
+  expect(delta).toBeLessThanOrEqual(bound);
+}
+
+function expectInstalled(client, landmark) {
+  const { meta, pose } = client.landmark;
+  expect(meta.revision).toBeGreaterThanOrEqual(landmark.revision - 1);
+  expect(meta.revision).toBeLessThanOrEqual(landmark.revision);
+  if (pose.pieces === landmark.pieces && pose.phase === landmark.phase && pose.revision === landmark.revision) {
+    expect(landmark.stage.work - pose.stageWork).toBeGreaterThanOrEqual(0);
+    expect(landmark.stage.work - pose.stageWork).toBeLessThanOrEqual(8);
+  }
+  const seq = client.works.seq;
+  expect(seq.stageIdx).toBe(landmark.stage.index);
+  expect(seq.pieces).toBe(landmark.pieces);
+  if (landmark.stage.target > 0) {
+    expect(Math.abs(seq.stageFrac - landmark.stage.work / landmark.stage.target)).toBeLessThanOrEqual(0.05);
+  }
 }
 
 async function maybeShot(page, name) {
@@ -94,10 +136,9 @@ test("world departure, return, second viewer, seed separation, and Spin restart 
   const gate1 = createErrorGate(page1);
   await bootWormPage(page1, `${baseUrl}/`, { require3d: true });
   await enterWorld(page1, SEED);
-  await waitForPose(page1);
-
+  const clientA = await waitForPose(page1, SEED);
   const serverA = await fetchWorld(baseUrl, SEED);
-  const clientA = await clientDigest(page1);
+  expect(serverA.tick).toBeLessThanOrEqual(serverA.max_catchup_ticks);
   expect(serverA.theme).toBe("CYBER");
   expect(serverA.seed).toBe(SEED);
   expect(serverA.persistence?.kv).toBe("ok");
@@ -113,43 +154,35 @@ test("world departure, return, second viewer, seed separation, and Spin restart 
   gate1.assertClean("Phase A viewer 1");
 
   const capMs = serverA.max_catchup_ticks * serverA.pace_ms_per_tick;
-  const capUnits = Math.ceil(capMs / 250) + 1;
+
   await ctx1.close();
   await sleep(capMs + DEPARTURE_MARGIN_MS);
 
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   const page2 = await ctx2.newPage();
   const gate2 = createErrorGate(page2);
-  let firstReturnResp = null;
-  page2.on("response", async (res) => {
-    if (firstReturnResp) return;
-    if (res.status() === 200 && res.url().includes("/api/world/CYBER") && res.url().includes(`seed=${SEED}`)) {
-      try { firstReturnResp = await res.json(); } catch { /* ignore */ }
-    }
-  });
+  const reopened = Date.now();
   await bootWormPage(page2, `${baseUrl}/`, { require3d: true });
-  await enterWorld(page2, SEED);
-  await waitForPose(page2);
-
+  const [response, clientB] = await Promise.all([
+    page2.waitForResponse(res => {
+      const url = new URL(res.url());
+      return res.ok() && url.pathname.endsWith("/api/world/CYBER") && url.searchParams.get("seed") === String(SEED);
+    }, { timeout: 150_000 }),
+    enterWorld(page2, SEED).then(() => waitForPose(page2, SEED)),
+  ]);
+  const firstReturnResp = await response.json();
   const serverB = await fetchWorld(baseUrl, SEED);
-  const clientB = await clientDigest(page2);
-  expect(firstReturnResp).not.toBeNull();
+  expect(serverB).toMatchObject({ theme: "CYBER", seed: SEED, persistence: { kv: "ok" } });
   expect(firstReturnResp.advanced).toBe(firstReturnResp.max_catchup_ticks);
-  const lmB = serverB.living?.landmark;
-  expect(lmB?.site_id).toBe(lmA.site_id);
-  expect(lmB.revision).toBeGreaterThanOrEqual(lmA.revision);
-  expect(lmB.pieces).toBeGreaterThanOrEqual(lmA.pieces);
+  const lmB = serverB.living.landmark;
+  expectProgress(lmA, lmB);
   expect(serverB.advanced).toBeLessThanOrEqual(serverB.max_catchup_ticks);
-
-  const lmR = firstReturnResp.living?.landmark;
-  const frontAppliedR = (lmR?.applied_fronts || []).length > (lmA.applied_fronts || []).length;
-  if (lmR && lmR.pieces === lmA.pieces && lmR.phase === lmA.phase && !frontAppliedR) {
-    const delta = lmR.stage.work - lmA.stage.work;
-    expect(delta).toBeGreaterThanOrEqual(0);
-    expect(delta).toBeLessThanOrEqual(capUnits);
-  }
-  expect(clientB.landmark?.meta?.siteId).toBe(lmB.site_id);
-  expect(clientB.works?.seq?.sweepFired).toBe(false);
+  const progress = lm => [lm.stage.work, lm.pieces, lm.phase, lm.repair, lm.prep, lm.hold];
+  expect(progress(lmB)).not.toEqual(progress(lmA));
+  const lmR = firstReturnResp.living.landmark;
+  expectWorkBound(lmA, lmR, capMs, 1);
+  expectWorkBound(lmR, lmB, Date.now() - reopened);
+  expectInstalled(clientB, lmB);
   await maybeShot(page2, "a2-after-return.png");
   gate2.assertClean("Phase A viewer 2");
 
@@ -159,7 +192,11 @@ test("world departure, return, second viewer, seed separation, and Spin restart 
   await sleep(READS_GAP_MS);
   const r2 = await fetchWorld(baseUrl, SEED);
   const readGapMs = Date.now() - tR1;
+  expect(r2.tick).toBeGreaterThanOrEqual(r1.tick);
   expect(r2.tick - r1.tick).toBeLessThanOrEqual(Math.ceil(readGapMs / serverA.pace_ms_per_tick) + 2);
+  if (r1.living.landmark.revision === r2.living.landmark.revision) {
+    expectWorkBound(r1.living.landmark, r2.living.landmark, readGapMs, 1);
+  }
 
   const serverB2 = await fetchWorld(baseUrl, SEED);
   const tB2 = Date.now();
@@ -168,10 +205,12 @@ test("world departure, return, second viewer, seed separation, and Spin restart 
   const gate3 = createErrorGate(page3);
   await bootWormPage(page3, `${baseUrl}/`, { require3d: true });
   await enterWorld(page3, SEED);
-  await waitForPose(page3);
+  await waitForPose(page3, SEED);
   const serverB3 = await fetchWorld(baseUrl, SEED);
   const dtB = Date.now() - tB2;
-  expect(serverB3.living?.landmark?.site_id).toBe(serverB2.living?.landmark?.site_id);
+  expectProgress(serverB2.living.landmark, serverB3.living.landmark);
+  expectWorkBound(serverB2.living.landmark, serverB3.living.landmark, dtB);
+  expect(serverB3.tick).toBeGreaterThanOrEqual(serverB2.tick);
   expect(serverB3.tick - serverB2.tick).toBeLessThanOrEqual(Math.ceil(dtB / serverA.pace_ms_per_tick) + 4);
   await maybeShot(page3, "b1-second-viewer.png");
 
@@ -181,15 +220,11 @@ test("world departure, return, second viewer, seed separation, and Spin restart 
     if (otherSnap.living?.landmark) break;
     await sleep(3_000);
   }
-  expect(otherSnap.living?.landmark?.site_id).toBe(`cyber:${OTHER}`);
+  expect(otherSnap.living.landmark).toMatchObject({ site_id: `cyber:${OTHER}`, revision: 0, pieces: 0 });
   expect(otherSnap.tick).toBeLessThan(serverB3.tick);
 
-  await page3.fill("#sandbox-seed", String(OTHER));
-  await page3.click("#btn-sandbox-seed");
-  await waitForPose(page3);
-  const clientO = await clientDigest(page3);
-  expect(clientO.landmark?.meta?.siteId).toBe(`cyber:${OTHER}`);
-  expect(clientO.works?.seq?.sweepFired).toBe(false);
+  await enterWorld(page3, OTHER);
+  await waitForPose(page3, OTHER);
   await maybeShot(page3, "b2-other-seed.png");
   gate3.assertClean("Phase B viewer");
   await ctx2.close();
@@ -212,9 +247,10 @@ test("world departure, return, second viewer, seed separation, and Spin restart 
   const gate4 = createErrorGate(page4);
   await bootWormPage(page4, `${baseUrl}/`, { require3d: true });
   await enterWorld(page4, SEED);
-  await waitForPose(page4);
+  const clientE = await waitForPose(page4, SEED);
   const serverC = await fetchWorld(baseUrl, SEED);
-  const clientE = await clientDigest(page4);
+  expectProgress(serverPre.living.landmark, serverC.living.landmark);
+  expectInstalled(clientE, serverC.living.landmark);
   expect(serverC.persistence?.kv).toBe("ok");
   expect(serverC.living?.landmark?.site_id).toBe(serverPre.living.landmark.site_id);
   expect(serverC.totals.recoveries).toBeGreaterThan(serverPre.totals.recoveries);
