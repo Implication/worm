@@ -4,14 +4,23 @@ import { characterBlueprintFor, characterVariation } from "./blueprints.js";
 import { castPose } from "./pose.js";
 
 const GROUND_Y = 0.06;
+// Per-frame cap on the character clock; a stall or tab resume must not skip
+// animation phases. The clock never runs faster than real time.
+const MAX_STEP_S = 0.1;
 
 /**
  * @param {any} THREE
  * @param {{ box: any, scene: any, game: any, cx?: number, cz?: number,
- *           reducedMotion?: () => boolean }} ctx
+ *           reducedMotion?: () => boolean, now?: () => number }} ctx
  */
 export function createCastCharacters(THREE, ctx) {
   const { box, scene, game, cx = 0, cz = 0, reducedMotion = () => false } = ctx;
+  // Own wall-clock: the worm's tick rate (speed setting, LLM drive) and the
+  // render loop's ts cannot drive the character animation cadence.
+  const now = typeof ctx.now === "function" ? ctx.now
+    : () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  let lastNow = null;
+  let clock = 0;
   /** blueprint id → built slot */
   const slots = new Map();
   /** blueprint id → { blueprint, resident } for the frame being rendered */
@@ -111,44 +120,55 @@ export function createCastCharacters(THREE, ctx) {
   }
 
   /** Position + animate every claimed character, hide the rest. Per frame. */
-  function update(ts) {
-    for (const slot of slots.values()) slot.group.visible = false;
-    if (!claimed.size) return;
-    const reduced = !!reducedMotion();
-    const tSec = (Number.isFinite(ts) ? ts : 0) / 1000;
-    const seed = game.residents && Number.isFinite(game.residents.seed) ? game.residents.seed : 0;
-
-    for (const { blueprint, resident } of claimed.values()) {
-      const slot = ensureSlot(blueprint);
-      const variation = applyVariation(slot, seed, resident.id);
-      const pose = castPose({
-        state: resident.state, mood: resident.mood,
-        dirIdx: resident.dirIdx, t: tSec + variation.spark, reducedMotion: reduced,
-      });
-
-      slot.group.visible = true;
-      slot.group.position.set(resident.pos.x - cx, GROUND_Y + pose.lift, resident.pos.y - cz);
-      slot.group.rotation.y = pose.yaw;
-
-      const body = slot.nodes.get("body");
-      if (body) {
-        const p = slot.pivots.get("body") || [0, 0, 0];
-        body.position.y = p[1] + pose.bodyY;
-        body.rotation.x = pose.bodyPitch;
+  function update() {
+    const t = now();
+    if (Number.isFinite(t)) {
+      if (lastNow === null) lastNow = t;
+      else if (t > lastNow) {
+        clock += Math.min((t - lastNow) / 1000, MAX_STEP_S);
+        lastNow = t;
       }
-      const head = slot.nodes.get("head");
-      if (head) { head.rotation.y = pose.headYaw; head.rotation.x = pose.headPitch; }
-      const armL = slot.nodes.get("armL");
-      if (armL) { armL.rotation.x = pose.armLX; armL.rotation.z = pose.armLZ; }
-      const armR = slot.nodes.get("armR");
-      if (armR) { armR.rotation.x = pose.armRX; armR.rotation.z = pose.armRZ; }
-      const legL = slot.nodes.get("legL");
-      if (legL) legL.rotation.x = pose.legLX;
-      const legR = slot.nodes.get("legR");
-      if (legR) legR.rotation.x = pose.legRX;
-      slot.mats.accent.emissiveIntensity = 1.4 * pose.glow;
     }
-    claimed.clear();
+    try {
+      for (const slot of slots.values()) slot.group.visible = false;
+      if (!claimed.size) return;
+      const reduced = !!reducedMotion();
+      const tSec = clock;
+      const seed = game.residents && Number.isFinite(game.residents.seed) ? game.residents.seed : 0;
+
+      for (const { blueprint, resident } of claimed.values()) {
+        const slot = ensureSlot(blueprint);
+        const variation = applyVariation(slot, seed, resident.id);
+        const pose = castPose({
+          state: resident.state, mood: resident.mood,
+          dirIdx: resident.dirIdx, t: tSec + variation.spark, reducedMotion: reduced,
+        });
+
+        slot.group.visible = true;
+        slot.group.position.set(resident.pos.x - cx, GROUND_Y + pose.lift, resident.pos.y - cz);
+        slot.group.rotation.y = pose.yaw;
+
+        const body = slot.nodes.get("body");
+        if (body) {
+          const p = slot.pivots.get("body") || [0, 0, 0];
+          body.position.y = p[1] + pose.bodyY;
+          body.rotation.x = pose.bodyPitch;
+        }
+        const head = slot.nodes.get("head");
+        if (head) { head.rotation.y = pose.headYaw; head.rotation.x = pose.headPitch; }
+        const armL = slot.nodes.get("armL");
+        if (armL) { armL.rotation.x = pose.armLX; armL.rotation.z = pose.armLZ; }
+        const armR = slot.nodes.get("armR");
+        if (armR) { armR.rotation.x = pose.armRX; armR.rotation.z = pose.armRZ; }
+        const legL = slot.nodes.get("legL");
+        if (legL) legL.rotation.x = pose.legLX;
+        const legR = slot.nodes.get("legR");
+        if (legR) legR.rotation.x = pose.legRX;
+        slot.mats.accent.emissiveIntensity = 1.4 * pose.glow;
+      }
+    } finally {
+      claimed.clear();
+    }
   }
 
   function debug() {
@@ -164,7 +184,7 @@ export function createCastCharacters(THREE, ctx) {
         variationKey: slot.variationKey,
       });
     }
-    return { slots: slots.size, live };
+    return { slots: slots.size, clock: +clock.toFixed(3), live };
   }
 
   return { claim, update, debug };

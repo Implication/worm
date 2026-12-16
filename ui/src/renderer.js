@@ -4434,7 +4434,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
         npcBody.count = npcCount;
         npcBody.instanceMatrix.needsUpdate = true;
         if (npcBody.instanceColor) npcBody.instanceColor.needsUpdate = true;
-        castCharacters.update(ts);
+        castCharacters.update();
 
         // Neural-link spine: pulsing energy strip along the worm's back.
         if (isCyber && bodyCount > 0) {

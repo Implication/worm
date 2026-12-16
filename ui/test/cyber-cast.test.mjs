@@ -9,6 +9,7 @@ import {
   CAST_BLUEPRINTS, characterBlueprintFor, characterVariation,
 } from "../src/characters/blueprints.js";
 import { castPose, castYawForDir } from "../src/characters/pose.js";
+import { createCastCharacters } from "../src/characters/rig.js";
 
 const STATES = ["IDLE", "WANDER", "SHELTER", "INVESTIGATE", "VISIT"];
 const MOODS = ["CALM", "CURIOUS", "ALARMED", "DELIGHTED"];
@@ -162,4 +163,115 @@ test("reduced motion: static pose per state, distinct across states", () => {
   assert.equal(seen.size, STATES.length, "each state keeps its own still pose");
   const shelter = castPose({ state: "SHELTER", dirIdx: 0, t: 0, reducedMotion: true });
   assert.ok(shelter.bodyY < -0.15, "shelter still crouches when reduced");
+});
+
+// ---- rig: own animation clock, read-only on residents ----------------------
+
+function fakeTHREE() {
+  class Vec3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    setScalar(v) { this.x = v; this.y = v; this.z = v; return this; }
+  }
+  class Color {
+    constructor(value) { this.value = value; }
+    set(value) { this.value = value; return this; }
+  }
+  class Node {
+    constructor() {
+      this.children = [];
+      this.position = new Vec3();
+      this.rotation = new Vec3();
+      this.scale = new Vec3(1, 1, 1);
+      this.visible = true;
+    }
+    add(child) { this.children.push(child); }
+  }
+  class Mesh extends Node {
+    constructor(box, material) { super(); this.box = box; this.material = material; }
+  }
+  class MeshStandardMaterial {
+    constructor(opts = {}) {
+      Object.assign(this, opts);
+      this.color = new Color(opts.color);
+      this.emissive = new Color(opts.emissive);
+    }
+  }
+  return { Group: Node, Mesh, MeshStandardMaterial };
+}
+
+function makeRig(nowRef) {
+  const THREE = fakeTHREE();
+  const scene = { added: [], add(o) { this.added.push(o); } };
+  const game = { env: { theme: "CYBER", speed: "NORMAL" }, residents: { seed: 1337 }, llmDrive: null };
+  const rig = createCastCharacters(THREE, {
+    box: {}, scene, game, cx: 0, cz: 0,
+    reducedMotion: () => false,
+    now: () => nowRef.t,
+  });
+  const resident = {
+    id: 0, archetype: "HERO", state: "WANDER", mood: "CALM", dirIdx: 0,
+    pos: Object.freeze({ x: 10, y: -4 }),
+  };
+  Object.freeze(resident);
+  return { rig, game, resident };
+}
+
+test("rig: animation clock is its own wall clock, never driven by sim speed", () => {
+  const now = { t: 5000 };
+  const { rig, game, resident } = makeRig(now);
+  rig.claim(resident);
+  rig.update();
+  assert.equal(rig.debug().clock, 0, "first frame anchors the clock");
+
+  // 60 frames at 60 Hz = 1 real second.
+  for (let i = 0; i < 60; i++) { now.t += 1000 / 60; rig.claim(resident); rig.update(); }
+  const oneSecond = rig.debug().clock;
+  assert.ok(Math.abs(oneSecond - 1) < 1e-6, `clock is real-time (${oneSecond})`);
+
+  // Worm speed setting / LLM drive / sim ticks do not stretch the clock.
+  game.env.speed = "TURBO";
+  game.llmDrive = { speedMul: 3.2 };
+  for (let i = 0; i < 60; i++) { now.t += 1000 / 60; rig.claim(resident); rig.update(); }
+  const turboSecond = rig.debug().clock - oneSecond;
+  assert.ok(Math.abs(turboSecond - 1) < 1e-6, `turbo is still 1x animation (${turboSecond})`);
+  assert.equal(rig.debug().live.length, 1, "hero drawn");
+});
+
+test("rig: stalled frames / clock jumps never speed up or rewind animation", () => {
+  const now = { t: 1000 };
+  const { rig, resident } = makeRig(now);
+  rig.claim(resident);
+  rig.update();
+
+  // A 30 s stall (tab backgrounded): at most one 0.1 s step.
+  now.t += 30_000;
+  rig.claim(resident);
+  rig.update();
+  const afterJump = rig.debug().clock;
+  assert.ok(afterJump <= 0.1 + 1e-9, `stall step clamped (${afterJump})`);
+
+  // Normal frames resume at real time (1 s over 60 frames).
+  for (let i = 0; i < 60; i++) { now.t += 1000 / 60; rig.claim(resident); rig.update(); }
+  assert.ok(Math.abs(rig.debug().clock - (afterJump + 1)) < 1e-6, "resumes 1x after the jump");
+
+  // Backwards / non-finite clocks never rewind or corrupt the clock.
+  const before = rig.debug().clock;
+  now.t -= 5000; rig.claim(resident); rig.update();
+  now.t = NaN; rig.claim(resident); rig.update();
+  assert.equal(rig.debug().clock, before, "clock is monotonic and finite");
+});
+
+test("rig: claim/update are read-only on the resident and drop claims each frame", () => {
+  const now = { t: 0 };
+  const { rig, resident } = makeRig(now);
+  assert.equal(rig.claim(resident), true, "CYBER HERO claims the rig");
+  now.t = 16;
+  rig.update();
+  assert.equal(rig.debug().live.length, 1);
+
+  // No claim this frame (e.g. theme switched): slot hides cleanly.
+  now.t = 32;
+  rig.update();
+  assert.equal(rig.debug().live.length, 0, "slot hides when unclaimed");
 });
