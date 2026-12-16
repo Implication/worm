@@ -15,7 +15,7 @@ const LEAN_MAX = 0.34;
 
 // issue #305 — density: spawn multiple folk per roster node.
 const DENSITY_MULT = 3;
-const DENSITY_JITTER = 0.42;   // max offset from node center
+const DENSITY_JITTER = 0.25;   // max offset from node center (reduced to keep on graph)
 // issue #305 — fully edible: remove snack-lane gating, any walker is eatable.
 const BITE_RADIUS = 0.75;
 const BAKE_MIN = 6;            // bake-back respawn (seconds)

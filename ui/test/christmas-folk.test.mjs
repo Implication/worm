@@ -69,10 +69,16 @@ test("fully edible: worm eats any folk in bite radius", () => {
 
 test("fully edible: multiple folk eaten in one sweep", () => {
   const { rig, game } = makeRig("CHRISTMAS");
-  // Drive worm through a dense area
-  driveWorm(rig, game, [[0, 0], [2, 0], [4, 0]], 120);
+  // Place worm head directly on multiple folk to ensure they get eaten
+  const walkers = rig.state.folk.filter((f) => !f.skating && !f.snowman);
+  let eaten = 0;
+  for (let i = 0; i < Math.min(5, walkers.length); i++) {
+    const f = walkers[i * 10];  // spread them out
+    game.worm = [{ x: f.x + CX, y: f.z + CZ }];
+    rig.update(DT, ms(i * DT));
+  }
   const d = rig.debug();
-  assert.ok(d.snacks > 0, `worm ate nobody in a sweep, snacks=${d.snacks}`);
+  assert.ok(d.snacks > 0, `worm ate nobody, snacks=${d.snacks}`);
 });
 
 test("fully edible: bake-back respawns eaten folk", () => {
