@@ -17,9 +17,11 @@ const AMBER = "#fbbf24";
 const GOLD = "#fcd34d";
 const STONE_D = "#39434c";
 const STONE = "#4a5560";
+const GINGER = "#9c5a2c";
+const GINGER_D = "#7a421e";
 
 export const XMAS_KIT_FACADES = new Set([
-  "chalet", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence",
+  "chalet", "gingerhouse", "workshop", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence",
 ]);
 
 /**
@@ -51,6 +53,30 @@ export function writeChristmasKit(ctx) {
   const putGlow = (px, py, pz, sx, sy, sz, col, taper) =>
     glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, true);
   const snowCap = (px, py, pz, sx, sz, taper) => put(px, py, pz, sx, 0.10, sz, SNOW, 0, taper);
+  const putCandyCane = (px, gy, pz, tp) => {
+    put(px, gy + 0.12, pz, 0.10, 0.24, 0.10, CRIMSON, 0, tp);
+    put(px, gy + 0.36, pz, 0.10, 0.24, 0.10, SNOW, 0, tp);
+    put(px, gy + 0.60, pz, 0.10, 0.24, 0.10, CRIMSON, 0, tp);
+    put(px + 0.08, gy + 0.74, pz, 0.18, 0.10, 0.10, SNOW, 0, tp);
+    put(px + 0.16, gy + 0.68, pz, 0.10, 0.12, 0.10, CRIMSON, 0, tp);
+  };
+  const putEaveLights = (cx0, y, z, span, n, tp) => {
+    for (let i = 0; i < n; i++) {
+      const lx = cx0 - span * 0.44 + (span * 0.88 * i) / Math.max(1, n - 1);
+      putGlow(lx, y, z, 0.09, 0.09, 0.09, (i & 1) ? GOLD : AMBER, tp);
+    }
+  };
+  const putMiniReindeer = (rx, gy, rz, tp) => {
+    put(rx - 0.10, gy + 0.14, rz + 0.16, 0.07, 0.28, 0.07, TIMBER_D, 0, tp);
+    put(rx + 0.10, gy + 0.14, rz + 0.16, 0.07, 0.28, 0.07, TIMBER_D, 0, tp);
+    put(rx - 0.10, gy + 0.14, rz - 0.16, 0.07, 0.28, 0.07, TIMBER_D, 0, tp);
+    put(rx + 0.10, gy + 0.14, rz - 0.16, 0.07, 0.28, 0.07, TIMBER_D, 0, tp);
+    put(rx, gy + 0.36, rz, 0.28, 0.22, 0.48, TIMBER, 0, tp);
+    put(rx, gy + 0.56, rz + 0.22, 0.18, 0.22, 0.22, TIMBER, 0, tp);
+    put(rx, gy + 0.58, rz + 0.36, 0.08, 0.08, 0.08, CRIMSON, 0, tp);
+    put(rx - 0.08, gy + 0.74, rz + 0.20, 0.05, 0.18, 0.05, TIMBER_D, 0, tp);
+    put(rx + 0.08, gy + 0.74, rz + 0.20, 0.05, 0.18, 0.05, TIMBER_D, 0, tp);
+  };
 
   for (let t = 0; t < structSlotCount; t++) {
     const s = structSlots[t];
@@ -93,6 +119,84 @@ export function writeChristmasKit(ctx) {
       putGlow(ccx + W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
       put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
       put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+      putEaveLights(ccx, s.gy + 0.12 + wallH + 0.04, ccz + D * 0.52, W, 4, tp);
+      continue;
+    }
+
+    if (s.facade === "gingerhouse") {
+      const wallH = H * 0.52;
+      put(ccx, s.gy + 0.06, ccz, W + 0.22, 0.12, D + 0.18, SNOW, 0, tp);
+      put(ccx, s.gy + 0.12 + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, GINGER, 0, tp);
+      // Piped white-icing corner columns and eave trim
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          put(ccx + sx * W * 0.44, s.gy + 0.12 + wallH / 2, ccz + sz * D * 0.44, 0.12, wallH, 0.12, SNOW, 0, tp);
+        }
+      }
+      put(ccx, s.gy + 0.12 + wallH + 0.06, ccz, W + 0.32, 0.10, D + 0.28, SNOW, 0, tp);
+      const rBase = s.gy + 0.12 + wallH + 0.12;
+      put(ccx, rBase + 0.08, ccz, W + 0.42, 0.16, D + 0.38, GINGER_D, 0, tp);
+      put(ccx, rBase + 0.24, ccz, W * 0.74, 0.16, D * 0.70, GINGER_D, 0, tp);
+      put(ccx, rBase + 0.40, ccz, W * 0.42, 0.14, D * 0.44, GINGER_D, 0, tp);
+      snowCap(ccx, rBase + 0.18, ccz, W + 0.38, D + 0.34, tp);
+      snowCap(ccx, rBase + 0.34, ccz, W * 0.72, D * 0.68, tp);
+      snowCap(ccx, rBase + 0.50, ccz, W * 0.40, D * 0.42, tp);
+      // Gumdrop candy buttons along the frosted roof
+      const drops = [CRIMSON, SPRUCE_L, GOLD, CRIMSON];
+      for (let g = 0; g < 4; g++) {
+        const gx = ccx - W * 0.30 + g * W * 0.20;
+        put(gx, rBase + 0.26, ccz + D * 0.34, 0.14, 0.12, 0.14, drops[g], 0, tp);
+      }
+      // Chimney with frosting cap
+      const chOx = ((hs & 1) ? -1 : 1) * W * 0.26;
+      put(ccx + chOx, rBase + 0.32, ccz - D * 0.16, 0.24, 0.48, 0.24, GINGER_D, 0, tp);
+      snowCap(ccx + chOx, rBase + 0.58, ccz - D * 0.16, 0.28, 0.28, tp);
+      // Door + peppermint candy-cane door posts
+      put(ccx, s.gy + 0.12 + wallH * 0.36, ccz + D * 0.45, 0.38, wallH * 0.66, 0.08, CRIMSON, 0, tp);
+      put(ccx, s.gy + 0.12 + wallH * 0.72, ccz + D * 0.46, 0.50, 0.08, 0.10, SNOW, 0, tp);
+      putCandyCane(ccx - 0.34, s.gy + 0.08, ccz + D * 0.52, tp);
+      putCandyCane(ccx + 0.30, s.gy + 0.08, ccz + D * 0.52, tp);
+      // Glowing warm windows + eave string lights
+      const winY = s.gy + 0.12 + wallH * 0.52;
+      const winZ = ccz + D * 0.46;
+      const winOx = W * 0.28;
+      putGlow(ccx - winOx, winY, winZ, 0.26, 0.26, 0.06, AMBER, tp);
+      putGlow(ccx + winOx, winY, winZ, 0.26, 0.26, 0.06, AMBER, tp);
+      put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.32, 0.04, SNOW, 0, tp);
+      put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.32, 0.04, SNOW, 0, tp);
+      putEaveLights(ccx, s.gy + 0.12 + wallH + 0.04, ccz + D * 0.52, W, 5, tp);
+      continue;
+    }
+
+    if (s.facade === "workshop") {
+      const wallH = H * 0.54;
+      put(ccx, s.gy + 0.08, ccz, W + 0.24, 0.16, D + 0.20, STONE_D, 0, tp);
+      put(ccx, s.gy + 0.16 + wallH / 2, ccz, W * 0.90, wallH, D * 0.86, TIMBER, 0, tp);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          put(ccx + sx * W * 0.45, s.gy + 0.16 + wallH / 2, ccz + sz * D * 0.43, 0.12, wallH, 0.12, TIMBER_D, 0, tp);
+        }
+      }
+      const rBase = s.gy + 0.16 + wallH + 0.06;
+      put(ccx, rBase + 0.10, ccz, W + 0.44, 0.18, D + 0.38, CRIMSON, 0, tp);
+      put(ccx, rBase + 0.28, ccz, W * 0.68, 0.16, D * 0.64, CRIMSON, 0, tp);
+      snowCap(ccx, rBase + 0.20, ccz, W + 0.40, D + 0.34, tp);
+      snowCap(ccx, rBase + 0.38, ccz, W * 0.66, D * 0.62, tp);
+      // Warm workshop windows + glowing eave lights
+      const winY = s.gy + 0.16 + wallH * 0.50;
+      for (let w = -1; w <= 1; w += 2) {
+        putGlow(ccx + w * W * 0.26, winY, ccz + D * 0.44, 0.32, 0.28, 0.06, GOLD, tp);
+        put(ccx + w * W * 0.26, winY, ccz + D * 0.46, 0.36, 0.32, 0.04, TIMBER_D, 0, tp);
+      }
+      putEaveLights(ccx, s.gy + 0.16 + wallH + 0.02, ccz + D * 0.50, W, 5, tp);
+      // Outdoor toy workshop bench out front with wrapped toys + lantern
+      const bz = ccz + D * 0.56;
+      put(ccx - 0.32, s.gy + 0.18, bz, 0.08, 0.36, 0.08, TIMBER_D, 0, tp);
+      put(ccx + 0.32, s.gy + 0.18, bz, 0.08, 0.36, 0.08, TIMBER_D, 0, tp);
+      put(ccx, s.gy + 0.38, bz, 0.82, 0.08, 0.34, TIMBER_L, 0, tp);
+      put(ccx - 0.22, s.gy + 0.48, bz, 0.16, 0.14, 0.16, CRIMSON, 0, tp);
+      put(ccx + 0.02, s.gy + 0.47, bz, 0.14, 0.12, 0.14, SPRUCE_L, 0, tp);
+      putGlow(ccx + 0.26, s.gy + 0.50, bz, 0.10, 0.14, 0.10, AMBER, tp);
       continue;
     }
 
@@ -120,6 +224,8 @@ export function writeChristmasKit(ctx) {
         const gx = ccx - W * 0.28 + g * W * 0.20;
         put(gx, s.gy + bodyH + 0.14, ccz, 0.18, 0.14, 0.18, goodsCols[g], 0, tp);
       }
+      putEaveLights(ccx, canopyY - 0.05, ccz + D * 0.52, W, 3, tp);
+      if ((hs & 1) === 0) putCandyCane(ccx + W * 0.46, s.gy, ccz + D * 0.44, tp);
       continue;
     }
 
@@ -198,6 +304,8 @@ export function writeChristmasKit(ctx) {
       }
       if (isFir && (hs & 3) === 0) {
         put(ccx + 0.30, s.gy + 0.10, ccz + 0.24, 0.18, 0.18, 0.18, ((hs >>> 2) & 1) ? CRIMSON : SPRUCE_L, 0, tp);
+      } else if (isFir && (hs & 7) === 1) {
+        putMiniReindeer(ccx + treeW * 0.42, s.gy, ccz + treeW * 0.32, tp);
       }
       continue;
     }

@@ -81,10 +81,20 @@ const WIRE_C = "#3f2d1c";
 // (g >= 0.35) and cream is blue-led (b > r); both read wrong against the hearth light.
 const BULB_WARM = [AMBER, GOLD, AMBER, GOLD, AMBER];
 
-function lightRun(len, bulbs, h) {
+function lightRun(len, bulbs, h, posted = false) {
   // Sizes are deliberately chunky: at 0.055 the wire was sub-pixel at normal
   // play distance and the bulbs read as dots with nothing stringing them.
   const out = [B(0, G + h, 0, len, 0.16, 0.16, WIRE_C)];
+  if (posted) {
+    // Slim timber/iron support poles at both ends so freestanding canopy runs
+    // are physically anchored to the ground rather than floating in mid-air.
+    for (const side of [-1, 1]) {
+      const px = side * (len / 2);
+      out.push(B(px, G, 0, 0.28, 0.18, 0.28, STONE_D));
+      out.push(B(px, G + 0.18, 0, 0.16, h + 0.04, 0.16, TIMBER_D));
+      out.push(B(px, G + h + 0.18, 0, 0.22, 0.14, 0.22, GOLD));
+    }
+  }
   for (let i = 0; i < bulbs; i++) {
     const t = (i + 0.5) / bulbs;
     const x = (t - 0.5) * len;
@@ -97,7 +107,7 @@ function lightRun(len, bulbs, h) {
 
 Object.assign(PROPS, {
   lightRunShort: lightRun(5.4, 7, 2.9),
-  lightRunMid: lightRun(8.4, 11, 3.1),
+  lightRunMid: lightRun(8.4, 11, 3.1, true),
   lightRunLong: lightRun(11.4, 15, 3.3),
 });
 

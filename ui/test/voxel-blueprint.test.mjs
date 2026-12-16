@@ -105,9 +105,9 @@ test("compiled christmas JSON blueprint preserves exact XMAS_ART, placement coun
   assert.equal(christmasBlueprint.train.length, 4);
   assert.equal(christmasBlueprint.solvedTrees.length, 162);
 
-  // 789 baseline + 37 issue #305 additions (18 gifts, 10 candy canes,
-  // 4 reindeer, 5 festoon runs).
-  assert.equal(allPlacements().length, 826);
+  // 789 baseline + 40 issue #305 additions (18 gifts, 10 candy canes,
+  // 2 toy benches, 5 reindeer, 5 festoon runs).
+  assert.equal(allPlacements().length, 829);
   assert.equal(TRAIN.length, 4);
   assert.equal(XMAS_ART.fir.tip, 8.096);
   assert.equal(XMAS_ART.fir.starY, 8.625);

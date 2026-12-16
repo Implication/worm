@@ -368,7 +368,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
       // worm#55 Zen GARDEN pools: koi-pond water slabs (strata BAND.WATER
       const SAND_WATER_MAX = 1536;
       const SAND_GARDEN_MAX = 8192;
-      const SAND_GARDEN_GLOW_MAX = 1024;
+      const SAND_GARDEN_GLOW_MAX = 2048;
       const matWater = new THREE.MeshStandardMaterial({
         color: "#16324a", roughness: 0.18, metalness: 0.35,
         emissive: "#0a1e30", emissiveIntensity: 0.22,
@@ -1001,7 +1001,8 @@ import { resolveGpuBudget } from './gpu-guard.js';
               sa.deckY = s.gy; sa.canopyY = s.gy + st.height * 0.8;
               sa.signX = bx; sa.signY = s.gy + st.height; sa.signZ = bz;
               sa.berthX = bx; sa.berthZ = bz + 1.5; sa.facing = 0;
-            } else if (st.id === "chalet" && christmasAnchors.chalets.n < christmasAnchors.chalets.length) {
+            } else if ((st.id === "chalet" || st.id === "gingerbread-house" || st.id === "toy-workshop") &&
+                christmasAnchors.chalets.n < christmasAnchors.chalets.length) {
               const ca = christmasAnchors.chalets[christmasAnchors.chalets.n++];
               ca.x = bx; ca.z = bz; ca.gy = s.gy;
               ca.doorZ = bz + 1.2; ca.roofY = s.gy + st.height;
