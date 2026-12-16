@@ -220,12 +220,19 @@ const sfx = {
       bus.connect(rev); rev.connect(this.master);
       bus.connect(del); del.connect(this.master);
       const inst = this.makeSynth(cfg.synth || "fat");
-      inst.connect(bus);
+      // A voice profile may declare its own rolloff (lofiHearth) so the
+      // profile owns the whole voice shape. The filter sits between the
+      // synth and the bus, leaving `inst` the triggerable node.
+      const voiceProfile = SYNTH_PROFILES[cfg.synth || "fat"];
+      const voiceFilter = voiceProfile && voiceProfile.filter ? new T.Filter(voiceProfile.filter) : null;
+      if (voiceFilter) { inst.connect(voiceFilter); voiceFilter.connect(bus); }
+      else inst.connect(bus);
       const uiSynth = new T.Synth({ oscillator: { type: "sine" }, envelope: { attack: 0.002, decay: 0.04, sustain: 0, release: 0.05 }, volume: -30 });
       uiSynth.connect(this.master);
       const noise = new T.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.03, decay: 0.5, sustain: 0.05, release: 0.3 }, volume: -26 });
       noise.connect(bus);
       const nodes = [bus, rev, del, inst, uiSynth, noise];
+      if (voiceFilter) nodes.push(voiceFilter);
       let ambNoise = null, ambFilter = null, ambGain = null;
       const bed = ambientBedConfig(key);
       if (bed) {

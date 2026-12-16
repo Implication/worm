@@ -12,6 +12,24 @@ export const AMBIENT_BEDS = {
       WETFOG: { gain: 0.048, cutoff: 620 },
     },
   },
+  // CHRISTMAS: winter-night hearth bed (issue #253). Brown noise rather than
+  // pink — the energy sits low, so it reads as room-warmth and a distant
+  // draught instead of hiss. Cutoffs stay well below the ARCTIC breeze so
+  // the village never sounds like open mountain air, and SNOWSTORM gains
+  // depth without getting brighter (a storm here is felt, not heard loud).
+  CHRISTMAS: {
+    noise: "brown",
+    filter: { type: "lowpass", frequency: 520, rolloff: -12 },
+    base: { gain: 0.016, cutoff: 520 },
+    weather: {
+      CLEAR: { gain: 0.010, cutoff: 620 },
+      AURORA: { gain: 0.009, cutoff: 680 },
+      SNOW: { gain: 0.020, cutoff: 480 },
+      SNOWSTORM: { gain: 0.034, cutoff: 400 },
+      FOG: { gain: 0.016, cutoff: 380 },
+      WETFOG: { gain: 0.018, cutoff: 420 },
+    },
+  },
   // ARCTIC: airy high-altitude breeze — deeper in a SNOWSTORM, crisp and
   // quiet in CLEAR/AURORA.
   ARCTIC: {
