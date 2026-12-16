@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run build && npm test",
     "test": "node --test test/*.test.mjs",
+    "e2e": "playwright test",
+    "e2e:fast": "playwright test e2e/director-front-persist.spec.mjs e2e/ambient-hud.spec.mjs",
     "smoke:visual": "node scripts/visual-smoke.mjs",
     "fronts:e2e": "node scripts/director-front-persist-e2e.mjs",
     "ambient:e2e": "node scripts/ambient-hud-e2e.mjs",
@@ -17,6 +19,7 @@
     "evidence:preview": "node scripts/ci-preview-evidence.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "esbuild": "^0.28.0",
     "playwright-core": "1.66.0",
     "typescript": "^7.0.0"

@@ -67,6 +67,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileS
 import { tmpdir } from "node:os";
 import { join, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  startSpin as startSharedSpin,
+  stopSpin as stopSharedSpin,
+  waitForHealth as waitSharedHealth,
+} from "../e2e/lib/spin-harness.mjs";
 
 const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const UI_DIR = resolve(SCRIPT_DIR, "..");
@@ -194,48 +199,19 @@ function spinVersion(spinBin) {
 }
 
 async function waitForHealth(baseUrl, spinChild, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr = "no response yet";
-  while (Date.now() < deadline) {
-    if (spinChild.exitCode !== null) {
-      throw new PrerequisiteError(
-        `spin exited early (code ${spinChild.exitCode}) — see the spin log above for details`
-      );
-    }
-    try {
-      const res = await fetch(baseUrl + "/healthz", { signal: AbortSignal.timeout(5_000) });
-      if (res.status === 200) return;
-      lastErr = `HTTP ${res.status}`;
-    } catch (e) {
-      lastErr = e.message;
-    }
-    await new Promise((r) => setTimeout(r, 750));
+  try {
+    await waitSharedHealth(baseUrl, spinChild, timeoutMs);
+  } catch (e) {
+    throw new PrerequisiteError(e.message);
   }
-  throw new PrerequisiteError(`spin did not become healthy at ${baseUrl} within ${timeoutMs / 1000}s (last: ${lastErr})`);
 }
 
 function startSpin(spinBin, port, cwd, logPath) {
-  const logFd = openSync(logPath, "w");
-  const child = spawn(spinBin, ["up", "--listen", `127.0.0.1:${port}`], {
-    cwd,
-    stdio: ["ignore", logFd, logFd],
-  });
-  child.on("error", () => {}); // surfaced via exitCode polling in waitForHealth
-  child.once("exit", () => { try { closeSync(logFd); } catch { /* already closed */ } });
-  return child;
+  return startSharedSpin({ appDir: cwd, spinBin, listen: `127.0.0.1:${port}`, logPath });
 }
 
 async function stopSpin(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  child.kill("SIGTERM");
-  const exited = await new Promise((res) => {
-    const t = setTimeout(() => res(false), 10_000);
-    child.once("exit", () => { clearTimeout(t); res(true); });
-  });
-  if (!exited) {
-    child.kill("SIGKILL");
-    await new Promise((res) => child.once("exit", () => res(true)));
-  }
+  await stopSharedSpin(child);
 }
 
 // ---- Phases ------------------------------------------------------------------

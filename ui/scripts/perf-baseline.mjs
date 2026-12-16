@@ -120,6 +120,14 @@ import {
   checkChunkBounds, checkTrialEquality, checkLoopParity,
   aggregateScenario, formatSummaryMd,
 } from "./perf-stats.mjs";
+import {
+  BROWSER_ARGS,
+  SetupError,
+  UsageError,
+  gitCommit,
+  preflightSpin as preflight,
+  resolveBrowser,
+} from "../e2e/lib/spin-harness.mjs";
 
 const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const UI_DIR = resolve(SCRIPT_DIR, "..");
@@ -252,16 +260,7 @@ const ALL_CASE_NAMES = [
   "loop-parity",
 ];
 
-const BROWSER_ARGS = [
-  "--no-sandbox",
-  "--disable-dev-shm-usage",
-  "--enable-unsafe-swiftshader", // software WebGL (SwiftShader) in headless
-  "--use-gl=angle",
-  "--use-angle=swiftshader",
-  "--hide-scrollbars",
-  "--force-color-profile=srgb",
-  "--mute-audio",
-];
+// Shared BROWSER_ARGS imported from ../e2e/lib/spin-harness.mjs.
 
 // ---- CLI ---------------------------------------------------------------------
 function parseArgs(argv) {
@@ -296,9 +295,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-class UsageError extends Error {}
-class SetupError extends Error {}
-
 function printUsage() {
   console.log(`usage: node scripts/perf-baseline.mjs [options]
   --base-url <url>          loopback Spin base URL (default http://127.0.0.1:3000)
@@ -312,87 +308,7 @@ function printUsage() {
   --perturb-retained-pool   FAILURE PROOF: theme switches retain decor (must trip leaks)`);
 }
 
-// ---- Browser resolution (same chain as B1's visual-smoke.mjs) ----------------
-function resolveBrowser() {
-  const fromEnv = process.env.WORM_UI_BROWSER;
-  if (fromEnv) {
-    if (!existsSync(fromEnv)) throw new SetupError(`WORM_UI_BROWSER points at a missing file: ${fromEnv}`);
-    return { path: fromEnv, source: "WORM_UI_BROWSER" };
-  }
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const installHint = "install one with: npx playwright-core install chromium-headless-shell (or `chromium`)";
-  if (existsSync(cache)) {
-    // Prefer the newest installed chromium_headless_shell build in the ms-playwright cache.
-    const dirs = [];
-    for (const entry of readdirSafe(cache)) {
-      const m = /^(chromium_headless_shell|chromium)-(\d+)$/.exec(entry);
-      if (m) dirs.push({ entry, kind: m[1], rev: Number(m[2]) });
-    }
-    dirs.sort((a, b) => (a.kind === b.kind ? b.rev - a.rev : a.kind === "chromium_headless_shell" ? -1 : 1));
-    for (const d of dirs) {
-      const sub = d.kind === "chromium_headless_shell"
-        ? join(cache, d.entry, "chrome-headless-shell-linux64", "chrome-headless-shell")
-        : join(cache, d.entry, "chrome-linux64", "chrome");
-      if (existsSync(sub)) return { path: sub, source: `ms-playwright cache (${d.entry})` };
-    }
-  }
-  for (const sys of ["/usr/bin/chromium-browser", "/usr/bin/chromium", "/snap/bin/chromium"]) {
-    if (existsSync(sys)) return { path: sys, source: "system chromium" };
-  }
-  throw new SetupError(`no Chromium found. ${installHint}`);
-}
-
-function readdirSafe(p) {
-  try { return readdirSync(p); } catch { return []; }
-}
-
-// ---- Preflight: Spin reachable + served bundle == built bundle (B1 pattern) --
-async function preflight(baseUrl) {
-  let health;
-  try {
-    const res = await fetch(baseUrl + "/healthz", { signal: AbortSignal.timeout(10_000) });
-    health = { status: res.status, body: await res.text() };
-  } catch (e) {
-    throw new SetupError(
-      `Spin not reachable at ${baseUrl} (${e.message}).\n` +
-      `Build and serve first:\n` +
-      `  npm --prefix ui ci && npm --prefix ui run build\n` +
-      `  cargo build --target wasm32-wasip2 --release\n` +
-      `  spin up --listen 127.0.0.1:3000 &`
-    );
-  }
-  if (health.status !== 200) {
-    throw new SetupError(`Spin /healthz returned ${health.status}: ${health.body.slice(0, 200)}`);
-  }
-  const localPath = join(UI_DIR, "dist", "bundle.js");
-  if (!existsSync(localPath)) {
-    throw new SetupError(`ui/dist/bundle.js missing — run: npm --prefix ui run build`);
-  }
-  const local = createHash("sha256").update(readFileSync(localPath)).digest("hex");
-  let served;
-  try {
-    const res = await fetch(baseUrl + "/dist/bundle.js", { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    served = createHash("sha256").update(Buffer.from(await res.arrayBuffer())).digest("hex");
-  } catch (e) {
-    throw new SetupError(`could not fetch served /dist/bundle.js from ${baseUrl}: ${e.message}`);
-  }
-  if (served !== local) {
-    throw new SetupError(
-      `served bundle (${served.slice(0, 16)}…) ≠ built ui/dist/bundle.js (${local.slice(0, 16)}…).\\n` +
-      `The wasm embeds the bundle at compile time — rebuild and restart Spin.`
-    );
-  }
-  return { localSha256: local, servedSha256: served, health };
-}
-
-function gitCommit() {
-  try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: UI_DIR, encoding: "utf8" }).trim();
-  } catch {
-    return null;
-  }
-}
+// Browser resolution, Spin preflight, and gitCommit live in ../e2e/lib/spin-harness.mjs.
 
 // ---- In-page test-only adapters (product code untouched) ----------------------
 // Seeded Math.random + optional rAF stub (fixed lane) and/or the rAF recorder
