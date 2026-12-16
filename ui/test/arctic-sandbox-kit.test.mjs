@@ -213,9 +213,14 @@ test("inactive christmas kit leaves the shared garden/arctic pools intact", () =
   const src = readFileSync(new URL("../src/renderer.js", import.meta.url), "utf8");
   const start = src.indexOf("function writeChristmasKit()");
   assert.ok(start >= 0, "writeChristmasKit must exist");
-  const guard = src.slice(start, src.indexOf("// Colors as string constants", start));
+  const end = src.indexOf("\n      }", start);
+  const guard = src.slice(start, end);
   assert.ok(guard.includes("if (!xmasKitOn) return;"), "inactive christmas kit must return without touching sandGarden");
   assert.ok(!guard.includes("sandGarden.count"), "writeChristmasKit must not clear the shared ARCTIC/GARDEN kit pool");
+
+  const kitSrc = readFileSync(new URL("../src/engine/kits/christmas-kit.js", import.meta.url), "utf8");
+  assert.ok(kitSrc.includes("if (!xmasKitOn) return;"), "christmas-kit module must return early without clearing shared pools");
+  assert.ok(!kitSrc.includes("solidPool.clear()"), "christmas-kit module must not clear the shared ARCTIC/GARDEN pool");
 });
 
 test("fog weather hides sandbox glow layers (windows, neon strips, steam)", () => {
