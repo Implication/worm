@@ -271,8 +271,8 @@ test("cyber worksite: cityWorks is deterministic across rebuilds (no RNG)", () =
   assert.deepEqual(a.anchors, b.anchors);
 });
 
-test("cyber worksite: source hygiene — no imports, no Math.random (decor contract)", () => {
+test("cyber worksite: source hygiene — only static JSON, no Math.random (decor contract)", () => {
   const src = readFileSync(fileURLToPath(new URL("../src/decor/cyber.js", import.meta.url)), "utf8");
-  assert.ok(!/^\s*import\s/m.test(src), "decor module must not import (renderer injects THREE)");
+  assert.deepEqual(src.match(/^\s*import\s.+$/gm), ['import cityData from "./blueprints/cyber.json" with { type: "json" };']);
   assert.ok(!/Math\.random/.test(src), "decor must use hashed noise, not Math.random");
 });

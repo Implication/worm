@@ -1,5 +1,5 @@
 // ui/src/decor/christmas.js
-import { compileBlueprint } from "./voxel-blueprint.js";
+import { compileBlueprint, placeBox } from "./voxel-blueprint.js";
 import xmasData from "./blueprints/christmas.json" with { type: "json" };
 
 // Snow surface. Ground tiles are centred at y=-0.25 with height 0.5, so the
@@ -1803,15 +1803,7 @@ export function build(ctx) {
 
   // Place a template box through a (scale, yaw, translate) transform.
   const emit = (rel, px, pz, ry, s) => {
-    const rx = rel.x * s, rz = rel.z * s;
-    const cos = Math.cos(ry), sin = Math.sin(ry);
-    const out = {
-      x: px + rx * cos + rz * sin,
-      y: rel.y * s,
-      z: pz - rx * sin + rz * cos,
-      sx: rel.sx * s, sy: rel.sy * s, sz: rel.sz * s,
-      c: rel.c, ry,
-    };
+    const out = placeBox(rel, px, pz, ry, s);
     if (rel.k === "g") glow.push(out);
     else if (rel.k === "i") ice.push(out);
     else if (rel.k === "s") std.push(out);
