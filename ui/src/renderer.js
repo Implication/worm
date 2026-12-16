@@ -345,6 +345,14 @@ import { createStoryFollow } from './story-follow.js';
         color: "#16324a", roughness: 0.18, metalness: 0.35,
         emissive: "#0a1e30", emissiveIntensity: 0.22,
       });
+      // issue #301: InstancedMesh instance colours MULTIPLY the material colour,
+      // so tinting the shared #16324a water "pale" still rendered near-black
+      // (and a red tracer came out black, which is what gave it away). The
+      // village's skating ponds need their own light ice material.
+      const matIce = new THREE.MeshStandardMaterial({
+        color: "#dcecf7", roughness: 0.12, metalness: 0.22,
+        emissive: "#8fb8d4", emissiveIntensity: 0.10,
+      });
       const matGarden = new THREE.MeshStandardMaterial({ roughness: 0.80, metalness: 0.04 });
       const matGardenGlow = new THREE.MeshBasicMaterial({ fog: true, toneMapped: false });
       const sandWater = new THREE.InstancedMesh(box, matWater, SAND_WATER_MAX);
@@ -368,6 +376,11 @@ import { createStoryFollow } from './story-follow.js';
       // issue #256: ARCTIC polar-outpost facades are drawn by the arctic kit
       // writer (writeGardenKit batch) instead of the generic tier stacker.
       const ARCTIC_KIT_FACADES = new Set(["stilt-cabin", "prism-arch", "radio-mast", "glacial-ridge", "observatory", "lift-station"]);
+      // issue #301: CHRISTMAS facade vocabulary owned by writeChristmasKit.
+      // Mirrors GARDEN_KIT_FACADES so the generic tower-tier writer skips
+      // these structures instead of painting them as grey city blocks with
+      // neon green bands (cpal.border = #22c55e for this theme).
+      const XMAS_KIT_FACADES = new Set(["chalet", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence"]);
       scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
@@ -377,6 +390,8 @@ import { createStoryFollow } from './story-follow.js';
       const sandWaterC = new THREE.Color(), sandGardenC = new THREE.Color();   // garden pool scratch (worm#55)
       const sandMossC = new THREE.Color("#44704a");                            // moss terrace tint (worm#55)
       const sandRakedC = new THREE.Color("#c5bca8");                           // karesansui raked gravel (worm#55)
+      const sandSnowC = new THREE.Color("#e8eef5");                            // drifted snow floor (issue #301)
+      const sandIceC = new THREE.Color("#b9d5e8");                             // frozen pond ice (issue #301)
       const sandRakedGrooveC = new THREE.Color("#a89f8b");                     // karesansui rake groove (worm#55)
       const sandBandBuf = new Uint8Array(SAND_N);   // per-cell strata band (BAND.*), rebuild-local
       // worm#55: garden anchor state — collected per rebuild, read per frame
@@ -647,6 +662,9 @@ import { createStoryFollow } from './story-follow.js';
         // architecture spec carries the christmas layer (theme bleed guard).
         const xmasKitOn = game.env.theme === "CHRISTMAS" &&
           !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
+        // issue #301: swap the pond slab onto the light ice material for the
+        // village; every other theme keeps the deep water material.
+        sandWater.material = xmasKitOn ? matIce : matWater;
         // worm#55: rig anchor state resets with every rebuild (the cell loop
         // fills waters/bridges, writeGardenKit fills the kit anchors).
         gardenAnchors.waters.n = 0; gardenAnchors.bridges.n = 0;
@@ -715,7 +733,13 @@ import { createStoryFollow } from './story-follow.js';
             const shrink = 0.3 + 0.7 * taper;
             // Issue #63 groundY hook: tile top rides the cell's ground height
             // (gy) instead of a flat y=0; flat themes read 0 everywhere.
-            const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
+            // issue #301: the strata basins drop cells far enough below their
+            // neighbours that the directional sun can't reach them (no GI in
+            // three.js) — those shadowed pockets were the black blobs. The village
+            // sits on a near-flat drifted field instead.
+            const gy = xmasKitOn
+              ? ((hashCell(game.seed ^ 0x7a1ce5, x, y) % 7) - 3) * 0.02
+              : (strata ? groundYAt(game.seed, x, y, strata) : 0);
             // worm#55: strata bands — koi pond basins (WATER) and moss terraces
             // (TERRACE), recorded per cell for shadeSandFloor's garden pass.
             const band = strata ? bandAt(game.seed, x, y, strata) : BAND.BASE;
@@ -782,9 +806,11 @@ import { createStoryFollow } from './story-follow.js';
                 dummy.scale.set(0.98 * shrink, 0.11, 0.98 * shrink);
                 dummy.updateMatrix();
                 sandWater.setMatrixAt(wati, dummy.matrix);
-                if (arcticKitOn) sandWaterC.set("#8fd6ea");
-                else sandWaterC.set("#16324a");
-                sandWaterC.multiplyScalar(0.8 + (hsh & 31) / 100);
+                // issue #301: #16324a is near-black against drifted snow — the
+                // "voids" were the ponds. Frozen skating rink instead.
+                if (arcticKitOn) sandWaterC.set("#8fd6ea").multiplyScalar(0.8 + (hsh & 31) / 100);
+                else if (xmasKitOn) sandWaterC.set("#cfe4f2").multiplyScalar(0.86 + (hsh & 31) / 300);
+                else sandWaterC.set("#16324a").multiplyScalar(0.8 + (hsh & 31) / 100);
                 if (taper < 1) { sandWaterC.multiplyScalar(0.35 + 0.65 * taper); sandWaterC.lerp(matHorizon.color, 1 - taper); }
                 sandWater.setColorAt(wati, sandWaterC);
                 wati++;
@@ -963,7 +989,13 @@ import { createStoryFollow } from './story-follow.js';
               const i = ly * CHUNK + lx;
               // Issue #63 groundY hook: blocks, props and chronicle monuments
               // anchor to the cell's ground height (flat themes: gy = 0).
-              const gy = strata ? groundYAt(game.seed, x, y, strata) : 0;
+              // issue #301: the strata basins drop cells far enough below their
+              // neighbours that the directional sun can't reach them (no GI in
+              // three.js) — those shadowed pockets were the black blobs. The
+              // village sits on a near-flat drifted field instead.
+              const gy = xmasKitOn
+                ? ((hashCell(game.seed ^ 0x7a1ce5, x, y) % 7) - 3) * 0.02
+                : (strata ? groundYAt(game.seed, x, y, strata) : 0);
               // ---- Per-world architecture (worm#83): the resolved spec owns
               if (hasArch) {
                 const st = archStructureAt(game.seed, x, y, obs, game.arch, game.ledger);
@@ -1040,8 +1072,12 @@ import { createStoryFollow } from './story-follow.js';
                 } else {
                   if (bi >= SAND_BLOCK_MAX) continue;
                   const v = ch.variant[i];
-                  const h = (0.9 + v * 0.45) * shrink;
-                  const w = (0.86 + (v & 1) * 0.06) * shrink;
+                  // issue #301: in the alpine kit a solid cell is a snow-covered
+                  // drift, not a grey city block. Footprint and collision are
+                  // unchanged — only the silhouette (low + wide) and the colour.
+                  const drift = xmasKitOn;
+                  const h = (drift ? 0.26 + (v % 3) * 0.12 : 0.9 + v * 0.45) * shrink;
+                  const w = (drift ? 0.94 : 0.86 + (v & 1) * 0.06) * shrink;
                   dummy.position.set(x - cx, h / 2 - 0.02 + gy, y - cz);   // base anchored to the cell's ground
                   dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
                   dummy.scale.set(w, h, w);
@@ -1050,7 +1086,8 @@ import { createStoryFollow } from './story-follow.js';
                   if (arcticKitOn) {
                     if (v === 3) sandRock.set("#8ed3e6").multiplyScalar(0.86 + (v * 0.04));
                     else sandRock.set((v & 1) ? "#cfe6f1" : "#b7d9e8");
-                  } else if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
+                  } else if (drift) sandRock.set("#eef4fa").multiplyScalar(0.9 + (v % 4) * 0.03);
+                  else if (v === 3) sandRock.set(cpal.border).multiplyScalar(0.72 * skin.blockTint);
                   else sandRock.set(cpal.rock).multiplyScalar((0.8 + v * 0.25) * skin.blockTint);
                   if (taper < 1) { sandRock.multiplyScalar(0.35 + 0.65 * taper); sandRock.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
@@ -1157,12 +1194,16 @@ import { createStoryFollow } from './story-follow.js';
                 } else if (kind === 3) {
                   // Low slab decor (shares the standard-material block mesh).
                   if (bi < SAND_BLOCK_MAX) {
+                    // issue #301: this cpal.rock slab was the dark grey cube
+                    // scattered all over the village. Render it as snow-covered.
+                    const xmasSlab = xmasKitOn;
                     dummy.position.set(x - cx, 0.21 * shrink + gy, y - cz);
                     dummy.rotation.set(0, 0, 0);
                     dummy.scale.set(0.7 * shrink, 0.42 * shrink, 0.7 * shrink);
                     dummy.updateMatrix();
                     sandBlocks.setMatrixAt(bi, dummy.matrix);
-                    tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint);
+                    if (xmasSlab) tmpColor.set("#e2eaf3").multiplyScalar(0.9);
+                    else tmpColor.set(cpal.rock).multiplyScalar(0.55 * skin.blockTint);
                     if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                     sandBlocks.setColorAt(bi, tmpColor);
                     bi++;
@@ -1170,6 +1211,33 @@ import { createStoryFollow } from './story-follow.js';
                 } else if (skin.glowProps && pi < SAND_GLOW_MAX) {
                   // Neon pylon / floor stud: unlit glow props (glow skins).
                   const isPylon = kind === 1;
+                  if (xmasKitOn && isPylon) {
+                    // issue #301: a solid amber bar 1.5-2.8 tall read as a
+                    // glowing stick. Village lamp post instead: dark timber post
+                    // in the block mesh with a small warm lantern head on top.
+                    const postH = (1.05 + hh * 0.55) * shrink;
+                    if (bi < SAND_BLOCK_MAX) {
+                      dummy.position.set(x - cx, postH / 2 - 0.02 + gy, y - cz);
+                      dummy.rotation.set(0, 0, 0);
+                      dummy.scale.set(0.13 * shrink, postH, 0.13 * shrink);
+                      dummy.updateMatrix();
+                      sandBlocks.setMatrixAt(bi, dummy.matrix);
+                      tmpColor.set("#4a3728").multiplyScalar(0.95);
+                      if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
+                      sandBlocks.setColorAt(bi, tmpColor);
+                      bi++;
+                    }
+                    const headS = 0.3 * shrink;
+                    dummy.position.set(x - cx, postH + headS / 2 - 0.02 + gy, y - cz);
+                    dummy.rotation.set(0, 0, 0);
+                    dummy.scale.set(headS, headS, headS);
+                    dummy.updateMatrix();
+                    sandGlow.setMatrixAt(pi, dummy.matrix);
+                    sandGlowC.set("#ffcf7a");
+                    if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
+                    sandGlow.setColorAt(pi, sandGlowC);
+                    pi++;
+                  } else {
                   const ph = (isPylon ? 1.5 + hh * 1.3 : 0.22) * shrink;
                   const pw = (isPylon ? 0.16 : 0.3) * shrink;
                   dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
@@ -1177,23 +1245,31 @@ import { createStoryFollow } from './story-follow.js';
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandGlow.setMatrixAt(pi, dummy.matrix);
-                  sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
+                  // issue #301: cpal.border/cpal.head are neon green here — the
+                  // bright green bars over the snow. Warm lantern amber instead.
+                  if (xmasKitOn) sandGlowC.set((ch.propTint[i] & 1) ? "#f59e0b" : "#fbbf24");
+                  else sandGlowC.set((ch.propTint[i] & 1) ? cpal.border : cpal.head);
                   // Fog-immune neon: dissolve via colour (no fog lever out here).
                   if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
                   pi++;
+                  }
                 } else if (bi < SAND_BLOCK_MAX) {
                   // Plain (non-glow) skin: pylons/studs render as lit dark
                   // blocks — same collision footprint, no neon.
                   const isPylon = kind === 1;
-                  const ph = (isPylon ? 1.2 + hh * 1.0 : 0.18) * shrink;
-                  const pw = (isPylon ? 0.24 : 0.34) * shrink;
+                  // issue #301: in the alpine kit these read as snow-covered
+                  // rocks, not dark city studs. Same footprint, low + pale.
+                  const xmasRock = xmasKitOn;
+                  const ph = (xmasRock ? 0.22 + hh * 0.18 : isPylon ? 1.2 + hh * 1.0 : 0.18) * shrink;
+                  const pw = (xmasRock ? 0.62 : isPylon ? 0.24 : 0.34) * shrink;
                   dummy.position.set(x - cx, ph / 2 - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
                   dummy.scale.set(pw, ph, pw);
                   dummy.updateMatrix();
                   sandBlocks.setMatrixAt(bi, dummy.matrix);
-                  tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45);
+                  if (xmasRock) tmpColor.set("#e2eaf3").multiplyScalar(0.88 + hh * 0.2);
+                  else tmpColor.set(cpal.rock).multiplyScalar(isPylon ? 0.62 : 0.45);
                   if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
@@ -1202,7 +1278,7 @@ import { createStoryFollow } from './story-follow.js';
               // ---- worm#61: chunk district architecture ----------------------
               if (districts && !ch.solid[i] && !gardenKitOn) {
                 const st = structureAt(game.seed, x, y, game.chron, obs, game.arch, game.ledger);
-                if (st === ST.BILLBOARD && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
+                if (st === ST.BILLBOARD && !xmasKitOn && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                   // post + glowing lore panel (district furniture; the
                   // chronicle lays no billboards since worm#109)
                   dummy.position.set(x - cx, 0.6 * shrink - 0.02 + gy, y - cz);
@@ -1224,7 +1300,7 @@ import { createStoryFollow } from './story-follow.js';
                   if (taper < 1) sandGlowC.lerp(matHorizon.color, 1 - taper);
                   sandGlow.setColorAt(pi, sandGlowC);
                   pi++;
-                } else if (st === ST.MONORAIL_PYLON && bi < SAND_BLOCK_MAX) {
+                } else if (st === ST.MONORAIL_PYLON && !xmasKitOn && bi < SAND_BLOCK_MAX) {
                   // track support column (every fourth cell of a line)
                   dummy.position.set(x - cx, 1.5 * shrink - 0.02 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
@@ -1235,7 +1311,7 @@ import { createStoryFollow } from './story-follow.js';
                   if (taper < 1) { tmpColor.multiplyScalar(0.35 + 0.65 * taper); tmpColor.lerp(matHorizon.color, 1 - taper); }
                   sandBlocks.setColorAt(bi, tmpColor);
                   bi++;
-                } else if (st === ST.STEAM_VENT && bi < SAND_BLOCK_MAX) {
+                } else if (st === ST.STEAM_VENT && !xmasKitOn && bi < SAND_BLOCK_MAX) {
                   // flush street grate — the plume pool animates steam over it
                   dummy.position.set(x - cx, 0.015 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
@@ -1264,7 +1340,7 @@ import { createStoryFollow } from './story-follow.js';
                   pi++;
                 }
                 // elevated monorail decks along every third avenue line
-                const md = monorailDeckAt(x, y, obs);
+                const md = xmasKitOn ? 0 : monorailDeckAt(x, y, obs);   // no elevated rail in the village (issue #301)
                 if ((md & MONORAIL.X_LINE) && bi < SAND_BLOCK_MAX) {
                   dummy.position.set(x - cx, 3.1 + gy, y - cz);
                   dummy.rotation.set(0, 0, 0);
@@ -1552,6 +1628,7 @@ import { createStoryFollow } from './story-follow.js';
         computeStructCutMarks();
         writeTowerKits();
         writeGardenKit();   // worm#55: dense high-detail voxel zen-garden kit
+        writeChristmasKit(); // issue #301: alpine christmas market kit
         prevCutMark.set(cutMark);
         prevStructCutMark.set(structCutMark);
       }
@@ -1999,9 +2076,14 @@ import { createStoryFollow } from './story-follow.js';
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
         const arcticKitOn = game.env.theme === "ARCTIC" &&
           !!(game.arch && game.arch.arctic && game.arch.arctic.style === "glacier-outpost");
+        // issue #301: christmas kit facades belong to writeChristmasKit — the
+        // generic tier writer must not paint chalets/stalls/pines as grey city
+        // blocks wearing the theme's neon green border (#22c55e).
+        const xmasKitOn = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
         for (let t = 0; t < structSlotCount; t++) {
           const s = structSlots[t];
-          if (volcanoKitOn || (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade))) continue;
+          if (volcanoKitOn || (gardenKitOn && GARDEN_KIT_FACADES.has(s.facade)) || (xmasKitOn && XMAS_KIT_FACADES.has(s.facade))) continue;
           if (arcticKitOn && ARCTIC_KIT_FACADES.has(s.facade)) continue;
           const isCut = !!structCutMark[t];
           const ccx = s.ax + (s.fw - 1) / 2, ccz = s.ay + (s.fh - 1) / 2;
@@ -2771,6 +2853,351 @@ import { createStoryFollow } from './story-follow.js';
         if (sandGardenGlow.instanceColor) sandGardenGlow.instanceColor.needsUpdate = true;
       }
 
+      // issue #301: writeChristmasKit — streams the alpine Christmas-market
+      // facades (chalet, stall, station, pine, greatfir, fir, woodshed, fence)
+      // into the sandGarden / sandGardenGlow pools. The generic tower-tier
+      // writer skips these facades via XMAS_KIT_FACADES so they are never
+      // painted as grey city blocks with neon green CYBER bands.
+      //
+      // Color palette mirrors the arena reference in decor/christmas.js:
+      //   SNOW    #f1f5f9   cream snow
+      //   SNOW_D  #cbd8e3   shaded snow
+      //   SPRUCE  #166534   frosted spruce (mid)
+      //   SPRUCE_D #0f3d24  deep spruce
+      //   SPRUCE_L #1f7a44  lit spruce
+      //   TIMBER  #6b442a   cedar
+      //   TIMBER_D #4a2f1d  dark timber
+      //   TIMBER_L #8a5a37  light timber
+      //   PLASTER #e6d8c2   chalet walls
+      //   CRIMSON #dc2626   door / awning stripe
+      //   AMBER   #fbbf24   hearth light (glow)
+      //   GOLD    #fcd34d   star / ornament
+      //   STONE_D #39434c   foundation
+      //
+      function writeChristmasKit() {
+        const xmasKitOn = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
+        if (!xmasKitOn) {
+          sandGarden.count = 0;
+          sandGardenGlow.count = 0;
+          return;
+        }
+        // Colors as string constants (matching decor/christmas.js arena palette)
+        const SNOW    = "#f1f5f9";
+        const SNOW_D  = "#cbd8e3";
+        const SPRUCE  = "#166534";
+        const SPRUCE_D = "#0f3d24";
+        const SPRUCE_L = "#1f7a44";
+        const TIMBER  = "#6b442a";
+        const TIMBER_D = "#4a2f1d";
+        const TIMBER_L = "#8a5a37";
+        const PLASTER = "#e6d8c2";
+        // issue #301: every chalet in identical cream made the village read as one
+        // flat pale mass. Per-instance cottage colours give it festive contrast.
+        const COTTAGE = ["#e6d8c2", "#c9705a", "#7f9c7a", "#8fa8bd", "#e3c98a", "#b5736a"];
+        const CRIMSON = "#dc2626";
+        const AMBER   = "#fbbf24";
+        const GOLD    = "#fcd34d";
+        const STONE_D = "#39434c";
+        const STONE   = "#4a5560";
+
+        // Scratch colors — reuse the garden scratch to avoid allocation
+        const tmpC = sandGardenC;
+        let gi = 0, ggli = 0;
+
+        // put: draw one solid box onto sandGarden (standard material)
+        const put = (px, py, pz, sx, sy, sz, col, yaw, taper) => {
+          if (gi >= SAND_GARDEN_MAX) return;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(0, yaw || 0, 0);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          sandGarden.setMatrixAt(gi, dummy.matrix);
+          tmpC.set(col).multiplyScalar(0.45 + 0.55 * taper);
+          if (taper < 1) { tmpC.multiplyScalar(0.35 + 0.65 * taper); tmpC.lerp(matHorizon.color, 1 - taper); }
+          sandGarden.setColorAt(gi, tmpC);
+          gi++;
+        };
+        // putGlow: draw one emissive box onto sandGardenGlow (basic material, toneMapped=false)
+        const putGlow = (px, py, pz, sx, sy, sz, col, taper) => {
+          if (ggli >= SAND_GARDEN_GLOW_MAX) return;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          sandGardenGlow.setMatrixAt(ggli, dummy.matrix);
+          tmpC.set(col).multiplyScalar(0.5 + 0.5 * taper);
+          if (taper < 1) tmpC.lerp(matHorizon.color, 1 - taper);
+          sandGardenGlow.setColorAt(ggli, tmpC);
+          ggli++;
+        };
+
+        // Snow cap helper: always draws a thin snow layer on top of a roof
+        const snowCap = (px, py, pz, sx, sz, taper) => {
+          put(px, py, pz, sx, 0.10, sz, SNOW, 0, taper);
+        };
+
+        for (let t = 0; t < structSlotCount; t++) {
+          const s = structSlots[t];
+          if (!XMAS_KIT_FACADES.has(s.facade)) continue;
+          const ccx = s.ax + (s.fw - 1) / 2 - cx, ccz = s.ay + (s.fh - 1) / 2 - cz;
+          const tp = s.taper;
+          const hs = hashCell(game.seed ^ 0x2c0d15e5, s.ax, s.ay);
+          const W = s.fw * 0.94, D = s.fh * 0.94, H = s.height;
+
+          if (s.facade === "chalet") {
+            // ---- CHALET: stepped gabled roof + snow cap, cream walls, red door, amber windows ----
+            const wallH = H * 0.52;
+            // Foundation
+            put(ccx, s.gy + 0.06, ccz, W + 0.20, 0.12, D + 0.16, STONE_D, 0, tp);
+            // Walls (per-instance cottage colour)
+            put(ccx, s.gy + 0.12 + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, COTTAGE[hs % COTTAGE.length], 0, tp);
+            // Corner posts (dark timber)
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.44, s.gy + 0.12 + wallH / 2, ccz + sz * D * 0.44,
+                  0.10, wallH, 0.10, TIMBER_D, 0, tp);
+              }
+            }
+            // Eave beam
+            put(ccx, s.gy + 0.12 + wallH + 0.06, ccz, W + 0.30, 0.10, D + 0.26, TIMBER_L, 0, tp);
+            // Stepped gabled roof (3 tiers, dark timber)
+            const rBase = s.gy + 0.12 + wallH + 0.12;
+            put(ccx, rBase + 0.08, ccz, W + 0.40, 0.16, D + 0.36, TIMBER_D, 0, tp);
+            put(ccx, rBase + 0.24, ccz, W * 0.74, 0.16, D * 0.70, TIMBER_D, 0, tp);
+            put(ccx, rBase + 0.40, ccz, W * 0.42, 0.14, D * 0.44, TIMBER_D, 0, tp);
+            // Snow caps on each roof tier
+            snowCap(ccx, rBase + 0.18, ccz, W + 0.36, D + 0.32, tp);
+            snowCap(ccx, rBase + 0.34, ccz, W * 0.72, D * 0.68, tp);
+            snowCap(ccx, rBase + 0.50, ccz, W * 0.40, D * 0.42, tp);
+            // Chimney
+            const chOx = ((hs & 1) ? -1 : 1) * W * 0.28;
+            const chOz = ((hs & 2) ? -1 : 1) * D * 0.22;
+            put(ccx + chOx, rBase + 0.30, ccz + chOz, 0.22, 0.44, 0.22, STONE, 0, tp);
+            snowCap(ccx + chOx, rBase + 0.54, ccz + chOz, 0.20, 0.20, tp);
+            // Red door (front face = +z)
+            put(ccx, s.gy + 0.12 + wallH * 0.38, ccz + D * 0.45, 0.36, wallH * 0.68, 0.08, CRIMSON, 0, tp);
+            // Snow sill over door
+            put(ccx, s.gy + 0.12 + wallH * 0.74, ccz + D * 0.46, 0.52, 0.07, 0.10, SNOW, 0, tp);
+            // Doorstep snow
+            put(ccx, s.gy + 0.06, ccz + D * 0.50, 0.44, 0.06, 0.22, SNOW, 0, tp);
+            // Amber windows (glow) — two on the front face
+            const winY = s.gy + 0.12 + wallH * 0.50;
+            const winZ = ccz + D * 0.46;
+            const winOx = W * 0.26;
+            putGlow(ccx - winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+            putGlow(ccx + winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+            // Side windows (one per side)
+            putGlow(ccx - W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+            putGlow(ccx + W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+            // Window frames (dark timber)
+            put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+            put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
+            continue;
+          }
+
+          if (s.facade === "stall") {
+            // ---- STALL: small body + striped canopy ----
+            const bodyH = H * 0.40;
+            // Counter body
+            put(ccx, s.gy + bodyH / 2, ccz, W * 0.90, bodyH, D * 0.90, TIMBER, 0, tp);
+            // Counter top (light timber)
+            put(ccx, s.gy + bodyH + 0.05, ccz, W * 0.96, 0.08, D * 0.96, TIMBER_L, 0, tp);
+            // Back board
+            put(ccx, s.gy + bodyH * 0.6, ccz - D * 0.42, W * 0.86, bodyH * 0.8, 0.08, TIMBER_D, 0, tp);
+            // Corner posts (tall enough to hold canopy)
+            const postH = H * 0.72;
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.42, s.gy + postH / 2, ccz + sz * D * 0.42,
+                  0.08, postH, 0.08, TIMBER, 0, tp);
+              }
+            }
+            // Striped canopy: 5 stripes alternating CRIMSON / SNOW
+            const canopyY = s.gy + postH + 0.06;
+            const stripeW = (W + 0.20) / 5;
+            for (let i = 0; i < 5; i++) {
+              const c = (i & 1) ? CRIMSON : SNOW;
+              const sx0 = ccx - (W + 0.20) / 2 + stripeW * (i + 0.5);
+              put(sx0, canopyY, ccz, stripeW * 0.92, 0.07, D + 0.24, c, 0, tp);
+              // Snow dusting on alternating stripes
+              if (!(i & 1)) snowCap(sx0, canopyY + 0.05, ccz, stripeW * 0.88, D + 0.20, tp);
+            }
+            // Goods on counter (small colored blocks)
+            const goodsCols = [CRIMSON, GOLD, SPRUCE_L, "#e6d8c2"];
+            for (let g = 0; g < 4; g++) {
+              const gx = ccx - W * 0.28 + g * W * 0.20;
+              put(gx, s.gy + bodyH + 0.14, ccz, 0.18, 0.14, 0.18, goodsCols[g], 0, tp);
+            }
+            continue;
+          }
+
+          if (s.facade === "station") {
+            // ---- STATION: wider building + platform + gable ----
+            const wallH = H * 0.48;
+            // Foundation / platform base (stone)
+            put(ccx, s.gy + 0.08, ccz, W + 0.50, 0.16, D + 0.50, STONE_D, 0, tp);
+            // Platform edge (light timber strip)
+            put(ccx, s.gy + 0.18, ccz, W + 0.60, 0.06, D + 0.60, TIMBER_L, 0, tp);
+            // Main walls (plaster)
+            put(ccx, s.gy + 0.20 + wallH / 2, ccz, W * 0.92, wallH, D * 0.88, PLASTER, 0, tp);
+            // Corner posts
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                put(ccx + sx * W * 0.46, s.gy + 0.20 + wallH / 2, ccz + sz * D * 0.44,
+                  0.12, wallH, 0.12, TIMBER_D, 0, tp);
+              }
+            }
+            // Eave beam
+            put(ccx, s.gy + 0.20 + wallH + 0.07, ccz, W + 0.56, 0.12, D + 0.52, TIMBER_L, 0, tp);
+            // Gabled roof (2 tiers)
+            const rBase = s.gy + 0.20 + wallH + 0.14;
+            put(ccx, rBase + 0.10, ccz, W + 0.50, 0.18, D + 0.46, TIMBER_D, 0, tp);
+            put(ccx, rBase + 0.28, ccz, W * 0.60, 0.16, D * 0.60, TIMBER_D, 0, tp);
+            // Snow caps on roof
+            snowCap(ccx, rBase + 0.20, ccz, W + 0.46, D + 0.42, tp);
+            snowCap(ccx, rBase + 0.38, ccz, W * 0.58, D * 0.58, tp);
+            // Sign board (front face)
+            put(ccx, rBase + 0.08, ccz + D * 0.50, W * 0.60, 0.20, 0.06, TIMBER, 0, tp);
+            // Amber windows (3 across the front)
+            const winY = s.gy + 0.20 + wallH * 0.48;
+            const winZ = ccz + D * 0.45;
+            for (let w = -1; w <= 1; w++) {
+              putGlow(ccx + w * W * 0.28, winY, winZ, 0.24, 0.22, 0.06, AMBER, tp);
+              put(ccx + w * W * 0.28, winY, winZ + 0.02, 0.28, 0.26, 0.04, TIMBER, 0, tp);
+            }
+            // Side windows
+            putGlow(ccx - W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+            putGlow(ccx + W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+            // Platform canopy posts (2 tall posts flanking the front)
+            const canopyPostH = H * 0.68;
+            for (const sx of [-1, 1]) {
+              put(ccx + sx * W * 0.36, s.gy + 0.18 + canopyPostH / 2, ccz + D * 0.52,
+                0.10, canopyPostH, 0.10, TIMBER, 0, tp);
+            }
+            // Platform canopy (flat roof over the platform)
+            put(ccx, s.gy + 0.18 + canopyPostH + 0.05, ccz + D * 0.30,
+              W * 0.80, 0.08, D * 0.56, TIMBER_D, 0, tp);
+            snowCap(ccx, s.gy + 0.18 + canopyPostH + 0.10, ccz + D * 0.30,
+              W * 0.78, D * 0.54, tp);
+            continue;
+          }
+
+          if (s.facade === "pine" || s.facade === "fir" || s.facade === "greatfir") {
+            // ---- PINE / FIR / GREATFIR: stacked conical tiers ----
+            // greatfir is larger and has golden lights + star
+            const isGreat = s.facade === "greatfir";
+            const isFir = s.facade === "fir";
+            // Scale tree to fill the footprint and height
+            const treeW = Math.min(W, D) * (isGreat ? 0.80 : 0.72);
+            const trunkH = H * (isGreat ? 0.18 : 0.14);
+            const crownH = H - trunkH;
+            // Trunk (dark timber cylinder approximation)
+            put(ccx, s.gy + trunkH / 2, ccz, 0.28, trunkH, 0.28, TIMBER_D, 0, tp);
+            // 4 conical tiers (bottom to top), each tier a box that narrows
+            const nTiers = 4;
+            for (let ti = 0; ti < nTiers; ti++) {
+              const frac = ti / nTiers;
+              const tierY = s.gy + trunkH + crownH * (frac * 0.90 + 0.10);
+              const tierH = crownH / nTiers * 0.88;
+              // Width narrows toward the top
+              const tierW = treeW * (1.0 - frac * 0.65);
+              const tierD = tierW; // square cross-section
+              // Color: darker at bottom, lighter at top
+              const col = ti === 0 ? SPRUCE_D : ti === 1 ? SPRUCE : ti === 2 ? SPRUCE_L : SPRUCE;
+              put(ccx, tierY + tierH / 2, ccz, tierW, tierH, tierD, col, 0, tp);
+              // Snow cap on each tier (thin layer on top)
+              if (ti < 3) {
+                const snowY = tierY + tierH + 0.02;
+                put(ccx, snowY, ccz, tierW * 0.90, 0.07, tierD * 0.90, SNOW, 0, tp);
+              } else {
+                // Top tier gets a pointed snow cap
+                put(ccx, tierY + tierH + 0.06, ccz, tierW * 0.50, 0.10, tierD * 0.50, SNOW, 0, tp);
+              }
+            }
+            // Great fir: golden lights (garland) + star on top
+            if (isGreat) {
+              // 8 lights around the mid-tier
+              const lightY = s.gy + trunkH + crownH * 0.40;
+              const lightR = treeW * 0.38;
+              for (let li = 0; li < 8; li++) {
+                const a = (li / 8) * Math.PI * 2;
+                const lx = ccx + Math.cos(a) * lightR;
+                const lz = ccz + Math.sin(a) * lightR;
+                putGlow(lx, lightY, lz, 0.10, 0.10, 0.10, (li & 1) ? GOLD : AMBER, tp);
+              }
+              // Star on top (cross shape)
+              const starY = s.gy + H + 0.08;
+              putGlow(ccx, starY, ccz, 0.18, 0.18, 0.18, GOLD, tp);
+              putGlow(ccx, starY + 0.06, ccz, 0.40, 0.08, 0.08, GOLD, tp);
+              putGlow(ccx, starY + 0.06, ccz, 0.08, 0.08, 0.40, GOLD, tp);
+              // Fill the star anchor for the M2/M3 rig
+              if (christmasAnchors.firs.n < christmasAnchors.firs.length) {
+                const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
+                fa.x = ccx; fa.z = ccz; fa.gy = s.gy;
+                fa.h = H; fa.crownY = s.gy + H * 0.7;
+                fa.star = 1; fa.starY = s.gy + H + 0.16; fa.lights = 8;
+              }
+            }
+            // Fir-cluster: small gift at the base
+            if (isFir && (hs & 3) === 0) {
+              put(ccx + 0.30, s.gy + 0.10, ccz + 0.24, 0.18, 0.18, 0.18,
+                ((hs >>> 2) & 1) ? CRIMSON : SPRUCE_L, 0, tp);
+            }
+            continue;
+          }
+
+          if (s.facade === "woodshed") {
+            // ---- WOODSHED: small plain brown + snow cap ----
+            const wallH = H * 0.60;
+            put(ccx, s.gy + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, TIMBER_D, 0, tp);
+            // Horizontal plank lines (darker timber strips)
+            for (let p = 0; p < 3; p++) {
+              const py = s.gy + wallH * (0.20 + p * 0.28);
+              put(ccx, py, ccz + D * 0.45, W * 0.86, 0.04, 0.04, TIMBER, 0, tp);
+            }
+            // Flat roof with slight overhang
+            put(ccx, s.gy + wallH + 0.06, ccz, W + 0.18, 0.10, D + 0.18, TIMBER, 0, tp);
+            // Snow cap on roof
+            snowCap(ccx, s.gy + wallH + 0.12, ccz, W + 0.14, D + 0.14, tp);
+            continue;
+          }
+
+          if (s.facade === "fence") {
+            // ---- FENCE: thin rails ----
+            const axis = s.fw >= s.fh ? 0 : 1;
+            const span = axis === 0 ? s.fw : s.fh;
+            const railH = s.height * 0.70;
+            // Two horizontal rails
+            for (let r = 0; r < 2; r++) {
+              const ry = s.gy + railH * (0.38 + r * 0.38);
+              put(ccx, ry, ccz,
+                axis === 0 ? span * 0.96 : 0.06, 0.06,
+                axis === 0 ? 0.06 : span * 0.96,
+                TIMBER, 0, tp);
+            }
+            // Posts at each end and midpoint
+            const nPosts = Math.max(2, Math.round(span));
+            for (let p = 0; p < nPosts; p++) {
+              const frac = p / (nPosts - 1) - 0.5;
+              const px = ccx + (axis === 0 ? frac * span * 0.94 : 0);
+              const pz = ccz + (axis === 1 ? frac * span * 0.94 : 0);
+              put(px, s.gy + railH * 0.50, pz, 0.06, railH, 0.06, TIMBER_D, 0, tp);
+              // Snow cap on post top
+              put(px, s.gy + railH + 0.04, pz, 0.05, 0.05, 0.05, SNOW, 0, tp);
+            }
+            continue;
+          }
+        }
+
+        sandGarden.count = gi;
+        sandGarden.instanceMatrix.needsUpdate = true;
+        if (sandGarden.instanceColor) sandGarden.instanceColor.needsUpdate = true;
+        sandGardenGlow.count = ggli;
+        sandGardenGlow.instanceMatrix.needsUpdate = true;
+        if (sandGardenGlow.instanceColor) sandGardenGlow.instanceColor.needsUpdate = true;
+      }
+
       function updateTowerCutaway(ts = 0) {
         if (!game.sandbox || (towerCount === 0 && structSlotCount === 0)) return;
         computeTowerCutMarks();
@@ -3161,6 +3588,11 @@ import { createStoryFollow } from './story-follow.js';
         // worm#55: garden ground pass — moss terraces read green and raked
         const garden = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
+        // issue #301: the alpine village must sit on drifted snow, not city
+        // asphalt. cpal.grid is a dark grey for CHRISTMAS, so the floor read as a
+        // plowed lot under the chalets no matter how good the facades looked.
+        const xmas = game.env.theme === "CHRISTMAS" &&
+          !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
         for (let y = y0; y < y0 + SAND_WIN; y++) {
           for (let x = x0; x < x0 + SAND_WIN; x++) {
             const gi = (y - y0) * SAND_WIN + (x - x0);
@@ -3186,6 +3618,18 @@ import { createStoryFollow } from './story-follow.js';
                 } else if ((y & 1) === 0) {
                   tmpColor.multiplyScalar(0.95);
                 }
+              }
+            }
+            if (xmas) {
+              const band = sandBandBuf[gi];
+              const dv = ((hashCell(game.seed ^ 0x2c0d15e5, x, y) & 7) - 3) * 0.018;
+              if (band === BAND.WATER) {
+                tmpColor.lerp(sandIceC, 0.9);
+              } else {
+                // Avenue/plaza cells bake a very dark asphalt tint into sandBase, so
+                // a gentle lerp left them reading as grey slabs on the snow. 0.9
+                // keeps just enough of the base for packed-snow paths.
+                tmpColor.lerp(sandSnowC, 0.9).multiplyScalar(1 + dv);
               }
             }
             const rk = sandTrail.resKindAt(x, y);
