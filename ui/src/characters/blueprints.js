@@ -14,7 +14,8 @@
  * @property {string} group
  * @property {[number, number, number]} size   box dimensions (w, h, d)
  * @property {[number, number, number]} offset box centre relative to group pivot
- * @property {"shell"|"trim"|"accent"} tone
+ * @property {"shell"|"trim"|"accent"|"gold"} tone
+ * @property {[number, number, number]} [rot]  optional Euler rotation (radians)
  * @property {string} [role]  named part the per-resident variation scales
  */
 
@@ -22,20 +23,26 @@
  * @typedef {Object} CastBlueprint
  * @property {string} id
  * @property {string} label
- * @property {{ shell: string, trim: string, accent: string, accents: string[] }} palette
+ * @property {{ shell: string, trim: string, accent: string, gold: string, accents: string[] }} palette
  * @property {CastGroupDef[]} groups
  * @property {CastPartDef[]} parts
  */
 
 const ACCENT_HUES = Object.freeze(["#22d3ee", "#06b6d4", "#38bdf8", "#2dd4bf"]);
 
-// CYBER HERO — the Neon Sentinel. Deliberately angular: tall crest, visor band,
-// glowing chest core; a humanoid silhouette the shared unit box never had.
+const DIAMOND = Math.PI / 4; // sentai chest emblem: a square turned on its corner
+
+// CYBER HERO — the Neon Sentinel. Colour-coded sentai ranger built from chunky
+// boxes: bright spandex suit, white gloves/boots/belt, gold lightning crest and
+// chest diamond, glowing visor + lines of justice (white chevron, lit trim).
 /** @type {CastBlueprint} */
 const CYBER_HERO = {
   id: "cyber-hero",
   label: "Neon Sentinel",
-  palette: { shell: "#34467f", trim: "#0c1226", accent: "#22d3ee", accents: [...ACCENT_HUES] },
+  palette: {
+    shell: "#1fb4ee", trim: "#ffffff", accent: "#22d3ee", gold: "#ffd23f",
+    accents: [...ACCENT_HUES],
+  },
   groups: [
     { id: "body", parent: null, pivot: [0, 0.72, 0] },
     { id: "head", parent: "body", pivot: [0, 0.52, 0] },
@@ -45,41 +52,55 @@ const CYBER_HERO = {
     { id: "legR", parent: null, pivot: [0.15, 0.62, 0] },
   ],
   parts: [
-    // Hips + torso
-    { group: "body", size: [0.44, 0.16, 0.26], offset: [0, -0.06, 0], tone: "trim" },
-    { group: "body", size: [0.54, 0.06, 0.31], offset: [0, 0.03, 0], tone: "accent" },
-    { group: "body", size: [0.52, 0.46, 0.30], offset: [0, 0.23, 0], tone: "shell" },
-    { group: "body", size: [0.36, 0.30, 0.06], offset: [0, 0.25, 0.17], tone: "trim" },
-    { group: "body", size: [0.14, 0.14, 0.05], offset: [0, 0.27, 0.21], tone: "accent" },
-    { group: "body", size: [0.20, 0.14, 0.28], offset: [-0.36, 0.48, 0], tone: "shell" },
-    { group: "body", size: [0.20, 0.14, 0.28], offset: [0.36, 0.48, 0], tone: "shell" },
-    { group: "body", size: [0.32, 0.32, 0.14], offset: [0, 0.27, -0.22], tone: "trim" },
-    { group: "body", size: [0.06, 0.16, 0.05], offset: [-0.09, 0.27, -0.30], tone: "accent" },
-    { group: "body", size: [0.06, 0.16, 0.05], offset: [0.09, 0.27, -0.30], tone: "accent" },
+    // Hips, white belt + gold buckle, torso
+    { group: "body", size: [0.46, 0.16, 0.27], offset: [0, -0.06, 0], tone: "shell" },
+    { group: "body", size: [0.50, 0.085, 0.31], offset: [0, -0.02, 0], tone: "trim" },
+    { group: "body", size: [0.13, 0.095, 0.05], offset: [0, -0.02, 0.165], tone: "gold" },
+    { group: "body", size: [0.05, 0.05, 0.03], offset: [0, -0.02, 0.19], tone: "accent" },
+    { group: "body", size: [0.54, 0.46, 0.31], offset: [0, 0.23, 0], tone: "shell" },
 
-    // Head: helmet, brow band, visor, ear pods, swept crest
-    { group: "head", size: [0.34, 0.32, 0.32], offset: [0, 0.16, 0], tone: "shell" },
-    { group: "head", size: [0.38, 0.06, 0.34], offset: [0, 0.27, 0], tone: "trim" },
-    { group: "head", size: [0.30, 0.10, 0.05], offset: [0, 0.17, 0.165], tone: "accent" },
-    { group: "head", size: [0.05, 0.14, 0.14], offset: [-0.19, 0.16, 0], tone: "trim" },
-    { group: "head", size: [0.05, 0.14, 0.14], offset: [0.19, 0.16, 0], tone: "trim" },
-    { group: "head", size: [0.05, 0.26, 0.12], offset: [0, 0.45, -0.06], tone: "accent", role: "crest" },
+    // Chest: white diamond plate + glowing emblem, white justice chevron
+    { group: "body", size: [0.27, 0.27, 0.05], offset: [0, 0.30, 0.165], tone: "trim", rot: [0, 0, DIAMOND] },
+    { group: "body", size: [0.12, 0.12, 0.04], offset: [0, 0.30, 0.195], tone: "accent", rot: [0, 0, DIAMOND] },
+    { group: "body", size: [0.33, 0.045, 0.035], offset: [-0.155, 0.39, 0.165], tone: "trim", rot: [0, 0, -0.42] },
+    { group: "body", size: [0.33, 0.045, 0.035], offset: [0.155, 0.39, 0.165], tone: "trim", rot: [0, 0, 0.42] },
 
-    // Arms: sleeve, gauntlet band, hand
-    { group: "armL", size: [0.14, 0.42, 0.16], offset: [0, -0.20, 0], tone: "shell" },
-    { group: "armL", size: [0.155, 0.05, 0.175], offset: [0, -0.10, 0], tone: "accent" },
-    { group: "armL", size: [0.16, 0.13, 0.18], offset: [0, -0.45, 0.01], tone: "trim" },
-    { group: "armR", size: [0.14, 0.42, 0.16], offset: [0, -0.20, 0], tone: "shell" },
-    { group: "armR", size: [0.155, 0.05, 0.175], offset: [0, -0.10, 0], tone: "accent" },
-    { group: "armR", size: [0.16, 0.13, 0.18], offset: [0, -0.45, 0.01], tone: "trim" },
+    // Shoulder pads with white caps, white collar
+    { group: "body", size: [0.22, 0.16, 0.30], offset: [-0.365, 0.46, 0], tone: "shell" },
+    { group: "body", size: [0.22, 0.16, 0.30], offset: [0.365, 0.46, 0], tone: "shell" },
+    { group: "body", size: [0.23, 0.05, 0.31], offset: [-0.365, 0.53, 0], tone: "trim" },
+    { group: "body", size: [0.23, 0.05, 0.31], offset: [0.365, 0.53, 0], tone: "trim" },
+    { group: "body", size: [0.28, 0.06, 0.26], offset: [0, 0.49, 0], tone: "trim" },
 
-    // Legs: shin, knee accent, boot
+    // Helmet: dome, white brow band, big glowing visor, white mouth plate,
+    // ear fins, gold lightning crest + forehead bolts
+    { group: "head", size: [0.38, 0.34, 0.36], offset: [0, 0.17, 0], tone: "shell" },
+    { group: "head", size: [0.40, 0.07, 0.38], offset: [0, 0.28, 0], tone: "trim" },
+    { group: "head", size: [0.34, 0.13, 0.06], offset: [0, 0.19, 0.185], tone: "accent" },
+    { group: "head", size: [0.26, 0.12, 0.06], offset: [0, 0.08, 0.18], tone: "trim" },
+    { group: "head", size: [0.05, 0.18, 0.16], offset: [-0.21, 0.20, -0.02], tone: "trim" },
+    { group: "head", size: [0.05, 0.18, 0.16], offset: [0.21, 0.20, -0.02], tone: "trim" },
+    { group: "head", size: [0.06, 0.30, 0.14], offset: [0, 0.44, -0.05], tone: "gold", role: "crest" },
+    { group: "head", size: [0.11, 0.045, 0.03], offset: [-0.055, 0.335, 0.19], tone: "gold", rot: [0, 0, -0.55] },
+    { group: "head", size: [0.11, 0.045, 0.03], offset: [0.055, 0.335, 0.19], tone: "gold", rot: [0, 0, 0.55] },
+
+    // Arms: cyan sleeve, white gloves with lit cuff band
+    { group: "armL", size: [0.15, 0.42, 0.17], offset: [0, -0.20, 0], tone: "shell" },
+    { group: "armL", size: [0.20, 0.045, 0.22], offset: [0, -0.31, 0], tone: "accent" },
+    { group: "armL", size: [0.19, 0.20, 0.21], offset: [0, -0.43, 0.01], tone: "trim" },
+    { group: "armR", size: [0.15, 0.42, 0.17], offset: [0, -0.20, 0], tone: "shell" },
+    { group: "armR", size: [0.20, 0.045, 0.22], offset: [0, -0.31, 0], tone: "accent" },
+    { group: "armR", size: [0.19, 0.20, 0.21], offset: [0, -0.43, 0.01], tone: "trim" },
+
+    // Legs: cyan shin with white side stripe, white boots with lit cuff
     { group: "legL", size: [0.17, 0.50, 0.20], offset: [0, -0.31, 0], tone: "shell" },
-    { group: "legL", size: [0.18, 0.05, 0.21], offset: [0, -0.12, 0], tone: "accent" },
-    { group: "legL", size: [0.21, 0.14, 0.30], offset: [0, -0.54, 0.04], tone: "trim" },
+    { group: "legL", size: [0.03, 0.46, 0.11], offset: [-0.10, -0.30, 0], tone: "trim" },
+    { group: "legL", size: [0.24, 0.035, 0.32], offset: [0, -0.40, 0.03], tone: "accent" },
+    { group: "legL", size: [0.21, 0.20, 0.32], offset: [0, -0.51, 0.03], tone: "trim" },
     { group: "legR", size: [0.17, 0.50, 0.20], offset: [0, -0.31, 0], tone: "shell" },
-    { group: "legR", size: [0.18, 0.05, 0.21], offset: [0, -0.12, 0], tone: "accent" },
-    { group: "legR", size: [0.21, 0.14, 0.30], offset: [0, -0.54, 0.04], tone: "trim" },
+    { group: "legR", size: [0.03, 0.46, 0.11], offset: [0.10, -0.30, 0], tone: "trim" },
+    { group: "legR", size: [0.24, 0.035, 0.32], offset: [0, -0.40, 0.03], tone: "accent" },
+    { group: "legR", size: [0.21, 0.20, 0.32], offset: [0, -0.51, 0.03], tone: "trim" },
   ],
 };
 

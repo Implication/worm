@@ -59,10 +59,14 @@ test("blueprint: CYBER HERO is a well-formed box character with a distinct silho
     assert.ok(ids.includes(p.group), `part group ${p.group} exists`);
     assert.ok(p.size.every((v) => Number.isFinite(v) && v > 0), "positive box size");
     assert.ok(p.offset.every(Number.isFinite), "finite offset");
-    assert.ok(["shell", "trim", "accent"].includes(p.tone), `tone ${p.tone}`);
+    assert.ok(["shell", "trim", "accent", "gold"].includes(p.tone), `tone ${p.tone}`);
+    if (p.rot !== undefined) {
+      assert.ok(Array.isArray(p.rot) && p.rot.length === 3 && p.rot.every(Number.isFinite), "rot is 3 finite radians");
+    }
   }
-  assert.ok(bp.parts.some((p) => p.role === "crest" && p.tone === "accent"), "crest is an accent part");
-  for (const key of ["shell", "trim", "accent"]) {
+  assert.ok(bp.parts.some((p) => p.role === "crest" && p.tone === "gold"), "crest is a gold part");
+  assert.ok(bp.parts.some((p) => p.rot && p.tone === "trim"), "sentai diamond plate uses rotated trim boxes");
+  for (const key of ["shell", "trim", "accent", "gold"]) {
     assert.match(bp.palette[key], /^#[0-9a-f]{6}$/i, `palette.${key} is a hex color`);
   }
   assert.ok(bp.palette.accents.length >= 2, "variation accents available");

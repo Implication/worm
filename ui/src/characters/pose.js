@@ -92,8 +92,11 @@ export function castPose(input) {
   } else { // IDLE — and the safe default for an unknown state
     pose.bodyY = Math.sin(t * 1.8) * 0.012;
     pose.headYaw = Math.sin(t * 0.7) * 0.08;
+    pose.headPitch = -0.03;
     pose.armLX = Math.sin(t * 1.8) * 0.035;
     pose.armRX = -pose.armLX;
+    pose.armLZ = -0.14; // heroic sentai stance: arms clear of the suit
+    pose.armRZ = 0.14;
     pose.glow = 1 + 0.1 * Math.sin(t * 2.2);
   }
 

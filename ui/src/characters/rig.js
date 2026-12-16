@@ -28,12 +28,24 @@ export function createCastCharacters(THREE, ctx) {
     group.add(base);
 
     const pal = blueprint.palette;
+    // Low metalness + a touch of self-emission: there is no env map in the
+    // night scenes, so the suit/white/gold must stay readable without one.
     const mats = {
-      shell: new THREE.MeshStandardMaterial({ color: pal.shell, roughness: 0.45, metalness: 0.35 }),
-      trim: new THREE.MeshStandardMaterial({ color: pal.trim, roughness: 0.6, metalness: 0.25 }),
+      shell: new THREE.MeshStandardMaterial({
+        color: pal.shell, emissive: pal.shell, emissiveIntensity: 0.35,
+        roughness: 0.5, metalness: 0.05,
+      }),
+      trim: new THREE.MeshStandardMaterial({
+        color: pal.trim, emissive: pal.trim, emissiveIntensity: 0.3,
+        roughness: 0.55, metalness: 0.05,
+      }),
       accent: new THREE.MeshStandardMaterial({
         color: pal.accent, emissive: pal.accent, emissiveIntensity: 1.4,
-        roughness: 0.3, metalness: 0.15,
+        roughness: 0.3, metalness: 0.05,
+      }),
+      gold: new THREE.MeshStandardMaterial({
+        color: pal.gold || "#ffd23f", emissive: pal.gold || "#ffd23f", emissiveIntensity: 0.45,
+        roughness: 0.4, metalness: 0.15,
       }),
     };
 
@@ -54,6 +66,7 @@ export function createCastCharacters(THREE, ctx) {
       const mesh = new THREE.Mesh(box, mats[p.tone] || mats.shell);
       mesh.scale.set(p.size[0], p.size[1], p.size[2]);
       mesh.position.set(p.offset[0], p.offset[1], p.offset[2]);
+      if (p.rot) mesh.rotation.set(p.rot[0], p.rot[1], p.rot[2]);
       mesh.castShadow = true;
       (nodes.get(p.group) || base).add(mesh);
       parts.push({ def: p, mesh });
