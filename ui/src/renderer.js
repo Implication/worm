@@ -2892,6 +2892,9 @@ import { createStoryFollow } from './story-follow.js';
         const TIMBER_D = "#4a2f1d";
         const TIMBER_L = "#8a5a37";
         const PLASTER = "#e6d8c2";
+        // issue #301: every chalet in identical cream made the village read as one
+        // flat pale mass. Per-instance cottage colours give it festive contrast.
+        const COTTAGE = ["#e6d8c2", "#c9705a", "#7f9c7a", "#8fa8bd", "#e3c98a", "#b5736a"];
         const CRIMSON = "#dc2626";
         const AMBER   = "#fbbf24";
         const GOLD    = "#fcd34d";
@@ -2947,8 +2950,8 @@ import { createStoryFollow } from './story-follow.js';
             const wallH = H * 0.52;
             // Foundation
             put(ccx, s.gy + 0.06, ccz, W + 0.20, 0.12, D + 0.16, STONE_D, 0, tp);
-            // Walls (cream plaster)
-            put(ccx, s.gy + 0.12 + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, PLASTER, 0, tp);
+            // Walls (per-instance cottage colour)
+            put(ccx, s.gy + 0.12 + wallH / 2, ccz, W * 0.88, wallH, D * 0.88, COTTAGE[hs % COTTAGE.length], 0, tp);
             // Corner posts (dark timber)
             for (const sx of [-1, 1]) {
               for (const sz of [-1, 1]) {
