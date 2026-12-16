@@ -212,3 +212,80 @@ test("a snack costs instances, not draw calls", () => {
   assert.ok(rig.debug().crumbs > 0, "no crumbs to budget");
   assert.ok(rig.debug().instances <= rig.mesh.count + 48, "instance batch overflowed");
 });
+
+// ---- Sandbox mode ----------------------------------------------------
+// The sandbox path had no coverage at all, which is how the whole crowd,
+// the panic and the snowmen ended up rendering only in arena.
+
+/** A streamed village shaped like the real one: 8 chalets, 8 stalls, 4 ponds. */
+function streamedVillage() {
+  const withN = (arr) => { arr.n = arr.length; return arr; };
+  return {
+    chalets: withN(Array.from({ length: 8 }, (_, i) => ({ x: -20 + i * 5, z: -14 + (i % 3) * 4 }))),
+    stalls: withN(Array.from({ length: 8 }, (_, i) => ({ x: -16 + i * 4.5, z: 6 + (i % 2) * 3 }))),
+    ponds: withN(Array.from({ length: 4 }, (_, i) => ({ x: -6 + i * 4, z: 16, w: 6, d: 3 }))),
+    firs: withN(Array.from({ length: 4 }, (_, i) => ({ x: 10 + i * 3, z: -10 }))),
+    lanterns: withN(Array.from({ length: 4 }, (_, i) => ({ x: i * 4, z: 0 }))),
+    snowmen: withN(Array.from({ length: 4 }, (_, i) => ({ x: -4 + i * 3, z: 12 }))),
+    tracks: withN([{ x: 0, z: -20 }]),
+    station: withN([{ x: 18, z: -14 }]),
+  };
+}
+
+function sandboxRig() {
+  const h = makeRig("CHRISTMAS", [], { anchors: streamedVillage() });
+  h.game.sandbox = true;
+  for (let i = 0; i < 30; i++) h.rig.update(DT, i * 1000 * DT);
+  return h;
+}
+
+test("sandbox: the full crowd renders, not one figure per anchor", () => {
+  const { rig } = sandboxRig();
+  const d = rig.debug();
+  assert.equal(d.src, "sandbox");
+  // 16 anchors used to cap this at 16; the crowd is 135.
+  assert.ok(d.liveWalkers >= 100,
+    `sandbox crowd capped at ${d.liveWalkers}, expected the full 135`);
+});
+
+test("sandbox: snowmen render", () => {
+  const { rig } = sandboxRig();
+  const snowmen = rig.state.folk.filter((f) => f.snowman);
+  assert.equal(snowmen.length, 2, "no snowmen in the rig");
+  // They must actually be written, not skipped by the sandbox cull.
+  assert.ok(rig.debug().instances > 0, "nothing drawn in sandbox");
+  const drawn = snowmen.every((s) => Number.isFinite(s.x) && Number.isFinite(s.z));
+  assert.ok(drawn, "snowmen have no live position in sandbox");
+});
+
+test("sandbox: snowmen move over time", () => {
+  const { rig } = sandboxRig();
+  const snowmen = rig.state.folk.filter((f) => f.snowman);
+  const start = snowmen.map((s) => [s.x, s.z]);
+  // Max idle is IDLE_MIN + IDLE_SPAN = 6.2s, so watch for 12s.
+  for (let i = 0; i < 720; i++) rig.update(DT, (3000 + i) * DT);
+  const moved = snowmen.filter((s, i) => Math.hypot(s.x - start[i][0], s.z - start[i][1]) > 0.01);
+  assert.equal(moved.length, snowmen.length, "snowmen are frozen in sandbox");
+});
+
+test("sandbox: folk flee the worm instead of being pinned to their anchor", () => {
+  const { rig, game } = sandboxRig();
+  const crowd = rig.state.folk.filter((f) => !f.skating && !f.snowman);
+  const cx = crowd.reduce((s, f) => s + f.x, 0) / crowd.length;
+  const cz = crowd.reduce((s, f) => s + f.z, 0) / crowd.length;
+  game.worm = [{ x: cx - CX, y: cz - CZ }];
+  const start = crowd.map((f) => [f.x, f.z]);
+  for (let i = 0; i < 120; i++) rig.update(DT, (1000 + i) * DT);
+
+  const panicking = crowd.filter((f) => f.panicTicks > 0);
+  assert.ok(panicking.length > 10, `only ${panicking.length} figures panicked`);
+  const disp = panicking.map((f) => {
+    const i = crowd.indexOf(f);
+    return Math.hypot(f.x - start[i][0], f.z - start[i][1]);
+  });
+  const mean = disp.reduce((s, v) => s + v, 0) / disp.length;
+  // Flee speed is 2.4u/s, so 2s should move a panicking figure ~4.8u.
+  // A figure pinned to its anchor by a per-frame re-bind would move 0.
+  assert.ok(mean > 1.5,
+    `panicking figures moved only ${mean.toFixed(2)}u in 2s — still pinned to anchors`);
+});
