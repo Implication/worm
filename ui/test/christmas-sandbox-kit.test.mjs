@@ -24,12 +24,12 @@ test("resolveArchitecture('CHRISTMAS') ships the contracted structures + landmar
   assert.equal(XMAS.slot, 4);
   assert.equal(XMAS.salt, 0x2c0d15e5);
   assert.equal(XMAS.landmarkPct, 3);
-  assert.equal(XMAS.structurePct, 68);
+  assert.equal(XMAS.structurePct, 84);
   assert.equal(XMAS.basePct, 2);
 
   assert.deepEqual(
     XMAS.structures.map((b) => b.id),
-    ["chalet", "market-stall", "pine", "fir-cluster", "woodshed", "fence"],
+    ["chalet", "gingerbread-house", "toy-workshop", "market-stall", "pine", "fir-cluster", "woodshed", "fence"],
   );
   assert.deepEqual(
     XMAS.landmarks.map((b) => b.id),
@@ -60,6 +60,8 @@ test("the raw ARCH_REGISTRY.CHRISTMAS blueprint carries the contracted footprint
 
   // Facades drive the renderer's material picks.
   assert.deepEqual(struct("chalet").facades, ["chalet"]);
+  assert.deepEqual(struct("gingerbread-house").facades, ["gingerhouse"]);
+  assert.deepEqual(struct("toy-workshop").facades, ["workshop"]);
   assert.deepEqual(struct("market-stall").facades, ["stall"]);
   assert.deepEqual(lm("great-fir").facades, ["greatfir"]);
   assert.deepEqual(lm("timber-station").facades, ["station"]);

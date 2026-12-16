@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, doorFrontage, obbOverlap, TRAIN } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, PROPS, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, doorFrontage, obbOverlap, TRAIN } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -221,12 +221,13 @@ test("the glow batch is warm hearth light only — zero cyan/magenta bleed", () 
 test("art contract is frozen and names every prop in the composition", () => {
   assert.ok(Object.isFrozen(XMAS_ART));
   assert.deepEqual(XMAS_ART.props, [
-    "barrel", "bench", "carriage", "chalet", "cottage", "crateStack", "croft",
-    "drift", "fence", "fir", "firFar", "firGreat", "footprints", "footprints2",
-    "giftGold", "giftGreen", "giftRed", "gingerGold", "gingerGreen", "gingerHolly",
-    "gingerRed", "gingerSanta", "houseTall", "lantern", "locomotive", "mountain",
-    "pathTile", "portal", "skateGreen", "skateRed", "sleeper", "snowman",
-    "stall", "station", "tender", "workshop",
+    "barrel", "bench", "candyCane", "carriage", "chalet", "cottage", "crateStack",
+    "croft", "drift", "fence", "fir", "firFar", "firGreat", "footprints",
+    "footprints2", "giftGold", "giftGreen", "giftRed", "gingerGold",
+    "gingerGreen", "gingerHolly", "gingerRed", "gingerSanta", "houseTall",
+    "lantern", "lightRunLong", "lightRunMid", "lightRunShort", "locomotive",
+    "mountain", "pathTile", "portal", "reindeer", "skateGreen", "skateRed",
+    "sleeper", "snowman", "stall", "station", "tender", "toyBench", "workshop",
   ]);
   assert.equal(XMAS_ART.ground, 0, "village sits on the playfield surface");
   assert.equal(XMAS_ART.pond.x, -4.6);
@@ -633,4 +634,53 @@ test("no two conifers interpenetrate outside the Great Fir cluster", () => {
     }
   }
   assert.deepEqual(offenders, []);
+});
+
+test("issue #305 decorative props do not merge into buildings or other props", () => {
+  const flat = new Set(["pathTile", "footprints", "footprints2", "drift", "sleeper"]);
+  const checked = new Set(["candyCane", "reindeer", "toyBench"]);
+  const boxOf = ([name, x, z, deg = 0, s = 1]) => {
+    const parts = PROPS[name];
+    if (!parts) return null;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of parts) {
+      minX = Math.min(minX, p.x - p.sx / 2); maxX = Math.max(maxX, p.x + p.sx / 2);
+      minZ = Math.min(minZ, p.z - p.sz / 2); maxZ = Math.max(maxZ, p.z + p.sz / 2);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y + p.sy);
+    }
+    const hx = ((maxX - minX) / 2) * s, hz = ((maxZ - minZ) / 2) * s;
+    const cx = ((minX + maxX) / 2) * s, cz = ((minZ + maxZ) / 2) * s;
+    const rad = (deg * Math.PI) / 180;
+    return {
+      name, rawX: x, rawZ: z,
+      x: x + cx * Math.cos(rad) + cz * Math.sin(rad),
+      z: z - cx * Math.sin(rad) + cz * Math.cos(rad),
+      hx, hz, deg, minY: minY * s, maxY: maxY * s,
+    };
+  };
+  const all = allPlacements().map(boxOf).filter(Boolean);
+  const offenders = [];
+  for (let i = 0; i < all.length; i++) {
+    const a = all[i];
+    if (!checked.has(a.name)) continue;
+    for (let j = 0; j < all.length; j++) {
+      if (i === j) continue;
+      const b = all[j];
+      if (flat.has(b.name) || b.name.startsWith("lightRun")) continue;
+      if (a.maxY <= b.minY + 0.05 || b.maxY <= a.minY + 0.05) continue;
+      if (obbOverlap(a, b)) {
+        offenders.push(`${a.name}@(${a.rawX},${a.rawZ}) <-> ${b.name}@(${b.rawX},${b.rawZ})`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("freestanding canopy festoon runs carry ground-to-wire support poles", () => {
+  const parts = PROPS.lightRunMid;
+  assert.ok(parts && parts.length > 0, "lightRunMid missing");
+  const poles = parts.filter((p) => p.y <= 0.25 && p.sy >= 2.5);
+  assert.equal(poles.length, 2, `expected 2 ground-to-wire support poles, got ${poles.length}`);
+  assert.ok(poles.some((p) => p.x < -3.5) && poles.some((p) => p.x > 3.5),
+    "support poles must anchor both ends of the light run");
 });

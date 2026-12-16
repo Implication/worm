@@ -220,7 +220,7 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     glowPool,
     christmasAnchors: xmasAnchors,
   });
-  assert.deepEqual([gardenMesh.count, glowMesh.count], [29, 15]);
+  assert.deepEqual([gardenMesh.count, glowMesh.count], [29, 19]);
   assert.equal(xmasAnchors.firs[0].starY, 5.16);
   assert.equal(xmasAnchors.firs.n, 1);
   assert.equal(xmasAnchors.firs[0].star, 1);

@@ -151,15 +151,17 @@ export const ARCH_REGISTRY = {
     slot: 4,
     salt: 0x2c0d15e5,
     landmarkPct: 3,
-    structurePct: 68,
+    structurePct: 84,  // dense village + evergreen canopy to screen horizon edges (issue #305)
     basePct: 2,
     structures: [
       bp("chalet", [[3, 2], [2, 3], [2, 2]], 1.8, 2.6, [1, 1], ["chalet"], 6),
+      bp("gingerbread-house", [[3, 2], [2, 3], [2, 2]], 2.0, 2.8, [1, 1], ["gingerhouse"], 6),
+      bp("toy-workshop", [[3, 2], [2, 3]], 2.2, 3.0, [1, 1], ["workshop"], 3),
       bp("market-stall", [[2, 1], [1, 2]], 1.0, 1.4, [1, 1], ["stall"], 5),
-      bp("pine", [[1, 1], [2, 1], [1, 2]], 2.2, 3.6, [1, 2], ["pine"], 7),
-      bp("fir-cluster", [[2, 2], [1, 2], [2, 1]], 1.8, 2.8, [1, 1], ["fir"], 5),
+      bp("pine", [[1, 1], [2, 1], [1, 2]], 2.4, 4.2, [1, 2], ["pine"], 7),
+      bp("fir-cluster", [[2, 2], [1, 2], [2, 1]], 2.2, 3.6, [1, 1], ["fir"], 6),
       bp("woodshed", [[2, 2], [2, 1]], 1.2, 1.8, [1, 1], ["woodshed"], 3),
-      bp("fence", [[3, 1], [1, 3]], 0.8, 1.1, [1, 1], ["fence"], 4),
+      bp("fence", [[3, 1], [1, 3]], 0.8, 1.1, [1, 1], ["fence"], 3),
     ],
     landmarks: [
       bp("great-fir", [[2, 2]], 6.0, 8.5, [1, 1], ["greatfir"], 1, true),
