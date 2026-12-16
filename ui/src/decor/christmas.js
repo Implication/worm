@@ -653,6 +653,20 @@ const PLAN = [
   ["giftRed", 19.8, 1.4, -10, 0.8],
   ["giftGreen", -22.8, 0.4, 45, 1.0],
   ["giftGold", -8.6, 11.2, -20, 0.75],
+  // extra gifts against chalet walls and under eaves (north row)
+  ["giftRed", -14.2, -11.8, 20, 0.8],
+  ["giftGreen", -12.8, -11.6, -15, 0.85],
+  ["giftGold", -6.4, -13.6, 30, 0.75],
+  ["giftRed", -7.8, -13.8, -25, 0.8],
+  ["giftGreen", 7.2, -13.6, 15, 0.85],
+  ["giftGold", 8.2, -12.8, -30, 0.8],
+  ["giftRed", 12.8, -11.8, 25, 0.75],
+  ["giftGreen", 11.4, -11.6, -20, 0.8],
+  // gifts on station platform and around great fir base
+  ["giftGold", 10.2, 12.8, 45, 0.7],
+  ["giftRed", 12.6, 13.4, -40, 0.75],
+  ["giftGreen", -3.2, -11.4, 10, 0.85],
+  ["giftRed", 3.0, -11.2, -15, 0.8],
 
   // candy canes as edging: along market row and around the square perimeter
   ["candyCane", 10.6, -6.8, 0, 1],
