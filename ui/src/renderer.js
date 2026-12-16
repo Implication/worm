@@ -52,7 +52,9 @@ import { writeZenGardenKit } from './engine/kits/garden-kit.js';
 import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine/kits/christmas-kit.js';
 import { resolveGpuBudget } from './gpu-guard.js';
 
-const ARENA_CAST_SCALE = 0.16;
+// Named cast in the arena: ~2.5x the generic instanced pedestrians (~0.26u) so
+// the named characters read as themselves, still far under building scale.
+const ARENA_CAST_SCALE = 0.4;
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -4420,7 +4422,7 @@ const ARENA_CAST_SCALE = 0.16;
             if (npcCount >= NPC_MAX) break;
             const sheltering = r.state === "SHELTER";
             const busy = r.state === "VISIT" || r.state === "INVESTIGATE";
-            const s = (sheltering ? 0.62 : 0.8) * (game.sandbox ? 1 : 0.2);
+            const s = (sheltering ? 0.62 : 0.8) * (game.sandbox ? 1 : ARENA_CAST_SCALE);
             dummy.position.set(r.pos.x - cx, s * 0.5 + (sheltering ? 0.02 : 0.06), r.pos.y - cz);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(s, sheltering ? s * 0.7 : s * 1.25, s);
