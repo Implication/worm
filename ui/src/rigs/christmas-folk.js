@@ -287,6 +287,11 @@ export function createChristmasFolk(THREE, ctx) {
   let base = 0;
   for (const f of folk) { f.base = base; base += f.parts.length; }
 
+  // Re-homing every frame pinned each figure back onto its building, which made
+  // fleeing impossible in sandbox. Only re-home when the streamed village
+  // actually changes (issue #305).
+  let anchorSig = -1;
+
   function bindLiveAnchors() {
     liveWalkerAnchors.length = 0;
     livePondAnchors.length = 0;
@@ -300,18 +305,50 @@ export function createChristmasFolk(THREE, ctx) {
     const pd = anchors.ponds;
     if (pd) for (let i = 0; i < pd.n; i++) livePondAnchors.push(pd[i]);
 
-    liveWalkerCount = Math.min(WALKERS, liveWalkerAnchors.length);
+    const first = liveWalkerAnchors[0];
+    const sig = liveWalkerAnchors.length * 1000003
+      + (first ? Math.round((first.x * 3.7 + first.z * 9.1) * 64) : 0);
+    if (sig === anchorSig) return;
+    anchorSig = sig;
+
+    const n = liveWalkerAnchors.length;
+    liveWalkerCount = n > 0 ? WALKERS : 0;
+    if (n === 0) return;
+
+    // Spread the whole crowd across the live anchors — several figures per
+    // chalet/stall, jittered off the anchor and off each other — rather than
+    // one figure pinned exactly to each building.
     for (let i = 0; i < WALKERS; i++) {
       const f = folk[i];
       if (f.skating) continue;
-      if (i < liveWalkerCount) {
-        const a = liveWalkerAnchors[i % liveWalkerAnchors.length];
-        f.x = a.x;
-        f.z = a.z;
-        f.node = 0;
-        f.last = 0;
-        f.path = [];
+      const a = liveWalkerAnchors[i % n];
+      const slot = (i / n) | 0;
+      const rnd = mulberry32(0x305 + i * 2654435761 + slot * 7919);
+      let px = a.x, pz = a.z;
+      for (let tries = 0; tries < 8; tries++) {
+        const jx = (rnd() * 2 - 1) * DENSITY_JITTER * 3;
+        const jz = (rnd() * 2 - 1) * DENSITY_JITTER * 3;
+        if (!blockedAt(a.x + jx, a.z + jz)) { px = a.x + jx; pz = a.z + jz; break; }
       }
+      f.x = px; f.z = pz;
+      f.node = 0; f.last = 0; f.path = [];
+    }
+
+    // Snowmen roam the live village too, anchored to chalets rather than to
+    // authored graph nodes that may not exist in this stream.
+    for (let s = 0; s < SNOWMEN; s++) {
+      const sm = folk[WALKERS + SKATERS + s];
+      if (!sm || !sm.snowman) continue;
+      const a = liveWalkerAnchors[(s * 3 + 1) % n];
+      const rnd = mulberry32(0x5f2e + 0x305 + s * 104729);
+      let px = a.x, pz = a.z;
+      for (let tries = 0; tries < 8; tries++) {
+        const jx = (rnd() * 2 - 1) * 2.2;
+        const jz = (rnd() * 2 - 1) * 2.2;
+        if (!blockedAt(a.x + jx, a.z + jz)) { px = a.x + jx; pz = a.z + jz; break; }
+      }
+      sm.x = px; sm.z = pz;
+      sm.node = 0; sm.last = 0; sm.path = [];
     }
 
     liveSkaterCount = Math.min(SKATERS, livePondAnchors.length);
@@ -615,8 +652,9 @@ export function createChristmasFolk(THREE, ctx) {
 
       if (src === "sandbox") {
         if (f.skating && fi >= WALKERS && fi - WALKERS >= liveSkaterCount) continue;
-        if (f.snowman) continue;
-        if (fi >= liveWalkerCount) continue;
+        // Snowmen roam the live village now, so they are not subject to the
+        // walker-count cull (issue #305).
+        if (!f.snowman && fi >= liveWalkerCount) continue;
       }
 
       f.base = i;
