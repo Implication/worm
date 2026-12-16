@@ -1,0 +1,160 @@
+// issue #305 — dense folk are fully edible, panic/flee from the worm.
+//
+// These tests replace the old christmas-snack.test.mjs which tested the
+// deprecated rare snack-lane behavior. Now ANY folk in bite radius is eaten,
+// and folk in alarm radius flee from the worm.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { makeRig, run } from "./helpers/three-shim.mjs";
+
+const DT = 1 / 60;
+const CX = 10.5, CZ = 7.5;
+const ms = (sec) => sec * 1000;
+
+function tick(rig, ts) { const n = ts + DT; rig.update(DT, ms(n)); return n; }
+
+/**
+ * Drive the worm head along a path and assert on the rig state.
+ * `headPath` is an array of [x, y] world positions; each frame advances
+ * the head to the next position (interpolated over the segment).
+ */
+function driveWorm(rig, game, headPath, frames, ts0 = 0) {
+  let ts = ts0;
+  const segs = headPath.length - 1;
+  for (let i = 0; i < frames; i++) {
+    const t = Math.min(0.999, i / frames);
+    const seg = Math.floor(t * segs);
+    const frac = (t * segs) - seg;
+    const a = headPath[seg];
+    const b = headPath[Math.min(seg + 1, segs)];
+    game.worm = [{ x: a[0] + (b[0] - a[0]) * frac, y: a[1] + (b[1] - a[1]) * frac }];
+    ts = tick(rig, ts);
+  }
+  return ts;
+}
+
+// ---- Density ---------------------------------------------------------
+
+test("density: 3x walkers per roster node (135 total)", () => {
+  const { rig } = makeRig("CHRISTMAS");
+  const d = rig.debug();
+  assert.equal(d.walkers, 135, `expected 135 walkers, got ${d.walkers}`);
+});
+
+test("density: folk are spread out, not clustered", () => {
+  const { rig } = makeRig("CHRISTMAS");
+  const positions = rig.debug().positions;
+  // Check that positions are not all identical (jitter worked)
+  const first = positions[0];
+  let distinct = 0;
+  for (const p of positions.slice(0, 20)) {
+    if (Math.abs(p[0] - first[0]) > 0.01 || Math.abs(p[1] - first[1]) > 0.01) distinct++;
+  }
+  assert.ok(distinct > 5, `positions are clustered, only ${distinct}/20 distinct`);
+});
+
+// ---- Fully edible ----------------------------------------------------
+
+test("fully edible: worm eats any folk in bite radius", () => {
+  const { rig, game } = makeRig("CHRISTMAS");
+  // Place worm head right on top of a folk
+  const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
+  game.worm = [{ x: f.x + CX, y: f.z + CZ }];
+  rig.update(DT, 1000);
+  const d = rig.debug();
+  assert.ok(d.snacks > 0, "worm did not eat the folk");
+});
+
+test("fully edible: multiple folk eaten in one sweep", () => {
+  const { rig, game } = makeRig("CHRISTMAS");
+  // Drive worm through a dense area
+  driveWorm(rig, game, [[0, 0], [2, 0], [4, 0]], 120);
+  const d = rig.debug();
+  assert.ok(d.snacks > 0, `worm ate nobody in a sweep, snacks=${d.snacks}`);
+});
+
+test("fully edible: bake-back respawns eaten folk", () => {
+  const { rig, game } = makeRig("CHRISTMAS");
+  // Eat someone
+  const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
+  game.worm = [{ x: f.x + CX, y: f.z + CZ }];
+  rig.update(DT, 1000);
+  assert.ok(f.eaten, "folk not marked eaten");
+  // Wait for bake-back (6-10s = 360-600 frames at 60fps)
+  for (let i = 0; i < 700; i++) rig.update(DT, ms((i + 2) * DT));
+  assert.ok(!f.eaten, "folk did not bake back");
+});
+
+// ---- Panic / flee ----------------------------------------------------
+
+test("panic: folk in alarm radius flee from worm", () => {
+  const { rig, game } = makeRig("CHRISTMAS");
+  // Place a folk and record position
+  const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
+  const startX = f.x, startZ = f.z;
+  // Drive worm head close but not biting (within alarm radius 24u)
+  game.worm = [{ x: f.x + CX + 10, y: f.z + CZ }];
+  // Tick a few frames
+  for (let i = 0; i < 30; i++) rig.update(DT, ms(i * DT));
+  const d = rig.debug();
+  assert.ok(d.panicking > 0, `no folk panicking, panicking=${d.panicking}`);
+  // Folk should have moved away from worm
+  const moved = Math.hypot(f.x - startX, f.z - startZ);
+  assert.ok(moved > 0.5, `folk did not flee, moved only ${moved.toFixed(2)}u`);
+});
+
+test("panic: folk calm down after worm leaves", () => {
+  const { rig, game } = makeRig("CHRISTMAS");
+  const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
+  // Startle them
+  game.worm = [{ x: f.x + CX + 10, y: f.z + CZ }];
+  for (let i = 0; i < 10; i++) rig.update(DT, ms(i * DT));
+  assert.ok(f.panicTicks > 0, "folk not panicking");
+  // Remove worm
+  game.worm = [];
+  for (let i = 0; i < 100; i++) rig.update(DT, ms((10 + i) * DT));
+  assert.equal(f.panicTicks, 0, "folk still panicking after worm left");
+});
+
+// ---- Moving snowman --------------------------------------------------
+
+test("moving snowman: 2 snowmen present", () => {
+  const { rig } = makeRig("CHRISTMAS");
+  const d = rig.debug();
+  assert.equal(d.snowmen, 2, `expected 2 snowmen, got ${d.snowmen}`);
+});
+
+test("moving snowman: snowmen move over time", () => {
+  const { rig } = makeRig("CHRISTMAS");
+  const snowmen = rig.state.folk.filter((f) => f.snowman);
+  const prev = snowmen.map((f) => [f.x, f.z]);
+  run(rig, 300);  // 5 seconds
+  let moved = 0;
+  for (let i = 0; i < snowmen.length; i++) {
+    const d = Math.hypot(snowmen[i].x - prev[i][0], snowmen[i].z - prev[i][1]);
+    if (d > 0.1) moved++;
+  }
+  assert.ok(moved > 0, "no snowman moved in 5s");
+});
+
+// ---- Determinism -----------------------------------------------------
+
+test("determinism: same seed replays identically", () => {
+  const rig1 = makeRig("CHRISTMAS");
+  const rig2 = makeRig("CHRISTMAS");
+  run(rig1.rig, 600);
+  run(rig2.rig, 600);
+  const d1 = rig1.rig.debug();
+  const d2 = rig2.rig.debug();
+  assert.deepEqual(d1.positions, d2.positions, "positions diverged under same seed");
+});
+
+// ---- Theme gating ----------------------------------------------------
+
+test("no folk outside CHRISTMAS theme", () => {
+  const { rig } = makeRig("DEFAULT");
+  const d = rig.debug();
+  assert.equal(d.instances, 0, "folk rendered in non-Christmas theme");
+});

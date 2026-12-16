@@ -338,10 +338,17 @@ export function createChristmasFolk(THREE, ctx) {
     if (f.phase === "eaten") { f.moving = false; return; }
 
     // issue #305 — panic/flee: if alarmed, flee from worm.
-    if (f.panicTicks > 0 && head) {
-      f.panicTicks--;
-      advanceAway(f, head.x, head.z, dt);
-      return;
+    if (f.panicTicks > 0) {
+      if (head) {
+        f.panicTicks--;
+        advanceAway(f, head.x, head.z, dt);
+        return;
+      } else {
+        // No worm — decay panic even without a head target
+        f.panicTicks--;
+        f.moving = false;
+        return;
+      }
     }
 
     if (f.phase === "idle") {
