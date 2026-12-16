@@ -1318,6 +1318,12 @@ function stepGame() {
       nowMs: (typeof performance !== "undefined" ? performance.now() : Date.now()),
       arch: game.arch,
       ledger: game.ledger,
+      // worm#330: occupancy inputs — the cast must never stand on solid
+      // terrain, structures, props, active work cells or the worm's body.
+      chron: game.chron,
+      obstacles: game.env.obstacles,
+      sandbox: game.sandbox,
+      wormBody: game.sandbox ? null : game.worm,
       wormHit,
     }));
   }

@@ -1,8 +1,13 @@
 // Named NPC Residents (worm#110): a small cast of persistent, NAMED central
+// citizens. Since worm#330 they move as continuous pedestrians: an integer
+// cell remains the logical decision unit, but every render position comes
+// from an integrated float position (r.fx/r.fy) that moves at the resident's
+// walk speed each frame — no more cell-to-cell teleporting.
 
 import { resolveThemeWeather } from "./data.js";
 import { slotPlan, defaultArchitecture } from "./architecture.js";
 import { SPECIES_BY_ID, SPECIES_IDS } from "./species.js";
+import { createOccupancy } from "./resident-occupancy.js";
 
 // ---------------------------------------------------------------------------
 // Vocabulary
@@ -358,6 +363,13 @@ export function castResidents(seed, themeId, focus) {
       flavor: typeof over.flavor === "string" && over.flavor ? over.flavor : def.flavor,
       home: { x: h.x, y: h.y },
       pos: { x: h.x, y: h.y },
+      // Continuous render position (worm#330): floats that integrate toward
+      // the logical cell at walk speed. Seeded at home so the first frame
+      // never pops.
+      fx: h.x, fy: h.y,
+      yaw: 0, lastYaw: 0, lastFx: h.x, lastFy: h.y,
+      moving: false,
+      stepTarget: null, // cell the current move-step committed to
       dirIdx: Math.floor(rng() * 4) % 4,
       state: "IDLE",
       mood: "CALM",
@@ -491,17 +503,61 @@ function planCenter(plan) {
 
 /** DIRS kept local to keep this module dependency-light (data.js owns the canonical set). */
 const DIRS = Object.freeze([[1, 0], [0, 1], [-1, 0], [0, -1]]);
+/** Yaw (radians) for a DIRS heading — the rig interpolates toward it. */
+const DIR_YAW = Object.freeze(DIRS.map((d) => Math.atan2(d[0], d[1])));
+/** Max yaw change per second (rad/s). ~0.9π/s: a 180° turn takes ~0.35 s —
+ *  a deliberate pivot, never a snap. */
+export const RESIDENT_MAX_TURN_RATE = Math.PI * 0.9;
+/** Radians of per-frame slack before the continuous position is re-snapped
+ *  to the logical cell (guards float drift; invisible at pedestrian speeds). */
+const POS_SNAP_EPS = 0.02;
+
+/** Shortest signed angle from a to b, in (-π, π]. */
+function angleDelta(a, b) {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 /**
  * One greedy axis step toward the resident's target (or a wander step when
- * there is no target). Returns true when the target was reached this step.
+ * there is no target). The INTEGER cell is the decision unit; the continuous
+ * position is only re-anchored when a step actually lands. Returns true when
+ * the target was reached this step.
  * @param {Record<string, any>} r @param {() => number} rng
+ * @param {{ blocked?: (x: number, y: number) => boolean } | null} occ
  */
-function stepToward(r, rng) {
+function stepToward(r, rng, occ = null) {
+  // A resident standing on a cell that just became blocked (a tower rose
+  // under them) evacuates toward the nearest free neighbour instead of
+  // sitting or floating on the work site.
+  if (occ && occ.blocked(r.pos.x, r.pos.y)) {
+    let best = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < 4; i++) {
+      const nx = r.pos.x + DIRS[i][0];
+      const ny = r.pos.y + DIRS[i][1];
+      if (occ.blocked(nx, ny)) continue;
+      const d = Math.abs(nx - r.pos.x) + Math.abs(ny - r.pos.y);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    if (best === null) { r.pos.x = r.fx; r.pos.y = r.fy; return false; } // boxed in: hold
+    r.dirIdx = best;
+  }
   if (!r.target) {
     // Wander: keep the heading most of the time, turn sometimes — seeded.
+    // A blocked direction is re-rolled (up to 4 tries) instead of entered.
     const roll = rng();
     if (roll < 0.35) r.dirIdx = (r.dirIdx + (roll < 0.175 ? 1 : 3)) % 4;
+    if (occ) {
+      for (let tries = 0; tries < 4 && occ.blocked(r.pos.x + DIRS[r.dirIdx][0], r.pos.y + DIRS[r.dirIdx][1]); tries++) {
+        r.dirIdx = (r.dirIdx + 1) % 4;
+      }
+      if (occ.blocked(r.pos.x + DIRS[r.dirIdx][0], r.pos.y + DIRS[r.dirIdx][1])) {
+        return false; // all four sides blocked: stay put this step
+      }
+    }
     const d = DIRS[r.dirIdx];
     r.pos.x += d[0];
     r.pos.y += d[1];
@@ -510,14 +566,79 @@ function stepToward(r, rng) {
   const dx = r.target.x - r.pos.x;
   const dy = r.target.y - r.pos.y;
   if (dx === 0 && dy === 0) return true;
+  let nx = r.pos.x;
+  let ny = r.pos.y;
   if (Math.abs(dx) >= Math.abs(dy)) {
-    r.pos.x += dx > 0 ? 1 : -1;
+    nx += dx > 0 ? 1 : -1;
     r.dirIdx = dx > 0 ? 0 : 2;
   } else {
-    r.pos.y += dy > 0 ? 1 : -1;
+    ny += dy > 0 ? 1 : -1;
     r.dirIdx = dy > 0 ? 1 : 3;
   }
+  // Rejection: never step into a blocked cell. Fall back to the other axis
+  // toward the target; if both are blocked, hold (the evacuation check above
+  // keeps the resident from ever BEING on a blocked cell).
+  if (occ && occ.blocked(nx, ny)) {
+    const altX = dx !== 0 ? r.pos.x + (dx > 0 ? 1 : -1) : null;
+    const altY = dy !== 0 ? r.pos.y + (dy > 0 ? 1 : -1) : null;
+    if (altX !== null && !occ.blocked(altX, r.pos.y)) {
+      r.pos.x = altX;
+      r.dirIdx = dx > 0 ? 0 : 2;
+    } else if (altY !== null && !occ.blocked(r.pos.x, altY)) {
+      r.pos.y = altY;
+      r.dirIdx = dy > 0 ? 1 : 3;
+    } else {
+      return r.pos.x === r.target.x && r.pos.y === r.target.y;
+    }
+  }
   return r.pos.x === r.target.x && r.pos.y === r.target.y;
+}
+
+/**
+ * Integrate one resident's continuous position toward its committed step
+ * cell. Pure function of (dt, speed): consumes NO rng, so the decision
+ * stream stays byte-identical. `r.stepTarget` is the cell the last move-step
+ * committed to (target cell for directed states, else one wander step ahead).
+ * Movement budget is the same `dt × RESIDENT_WALK_CELLS_PER_SEC` the cadence
+ * test pins — the accumulator (× speedMul) fires it once per cell.
+ */
+function integrateMotion(r, dtSec) {
+  const goal = r.stepTarget || { x: r.pos.x, y: r.pos.y };
+  const dx = goal.x - r.fx;
+  const dy = goal.y - r.fy;
+  const dist = Math.hypot(dx, dy);
+  const budget = dtSec * RESIDENT_WALK_CELLS_PER_SEC;
+  if (dist <= budget) {
+    r.fx = goal.x;
+    r.fy = goal.y;
+    r.moving = false;
+  } else if (dist > 1e-6) {
+    r.fx += (dx / dist) * budget;
+    r.fy += (dy / dist) * budget;
+    r.moving = true;
+  } else {
+    r.moving = false;
+  }
+  // Re-anchor safety: never drift more than half a cell from the logical cell
+  // (e.g. after a re-cast or a clamped pause) — the jump is ≤ 0.5 cells.
+  if (Math.abs(r.fx - r.pos.x) > 0.5 || Math.abs(r.fy - r.pos.y) > 0.5) {
+    r.fx = r.pos.x;
+    r.fy = r.pos.y;
+  }
+  // Yaw: interpolate toward the heading of travel at a bounded rate — no
+  // instant 180° snaps.
+  if (r.moving) {
+    const wantYaw = Math.atan2(r.fx - r.lastFx, r.fy - r.lastFy);
+    if (Number.isFinite(wantYaw) && Math.abs(r.fx - r.lastFx) + Math.abs(r.fy - r.lastFy) > 1e-9) {
+      const d = angleDelta(r.yaw, wantYaw);
+      const maxTurn = RESIDENT_MAX_TURN_RATE * Math.max(dtSec, 1e-4);
+      r.yaw += Math.max(-maxTurn, Math.min(maxTurn, d));
+    }
+  } else if (!Number.isFinite(r.yaw)) {
+    r.yaw = DIR_YAW[r.dirIdx % 4];
+  }
+  r.lastFx = r.fx;
+  r.lastFy = r.fy;
 }
 
 /**
@@ -534,6 +655,8 @@ function stepToward(r, rng) {
  *           nowMs?: number,
  *           arch?: object, ledger?: { list?: () => any[], slotState?: Function } | null,
  *           focus?: {x:number,y:number} | null,
+ *           chron?: any, obstacles?: string | null, sandbox?: boolean,
+ *           wormBody?: { x: number, y: number }[] | null,
  *           wormHit?: { x: number, y: number, large?: boolean, authored?: boolean } | null }} ctx
  * @returns {{ residentId: number, name: string, archetype: string, milestone: string, x: number, y: number, detail: string }[]}
  */
@@ -592,6 +715,17 @@ export function stepResidents(res, ctx = {}) {
   const wormHit = ctx.wormHit && Number.isFinite(ctx.wormHit.x) && Number.isFinite(ctx.wormHit.y)
     ? ctx.wormHit : null;
 
+  // worm#330: one occupancy view per step — the single source of truth for
+  // "may a pedestrian stand here". Without chron/obstacles nothing can block
+  // (pure unit-test worlds keep the legacy open-grid behaviour).
+  const occ = createOccupancy({
+    seed, chron: ctx.chron || null, obstacles: ctx.obstacles || null,
+    arch, ledger, sandbox: !!ctx.sandbox, wormBody: ctx.wormBody || null,
+  });
+  // dtSec for this call: the wall-clock slice (legacy tick mode ⇒ 1 s budget,
+  // which the accumulator bounds anyway).
+  const dtSec = nowMs !== null ? Math.min(RESIDENT_MAX_STEP_SEC, moveUnits / RESIDENT_WALK_CELLS_PER_SEC) : 1;
+
   for (const r of res.residents) {
     const def = ARCHETYPE_REGISTRY[r.archetype] || ARCHETYPE_REGISTRY.HERO;
     let arrivedKind = null;
@@ -623,10 +757,16 @@ export function stepResidents(res, ctx = {}) {
     r.acc += moveUnits * r.speedMul;
     while (r.acc >= 1) {
       r.acc -= 1;
-      arrivedKind = decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, newConstructs, rng, milestones);
+      arrivedKind = decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, newConstructs, rng, occ, milestones);
       r.stateTicks++;
       if (arrivedKind) break; // one milestone event per tick per resident (cap below)
     }
+    // -- continuous motion: integrate toward the committed step cell (worm#330).
+    //    Runs every call regardless of accumulator fires so the render position
+    //    moves smoothly between logical steps.
+    integrateMotion(r, dtSec);
+    // The accumulator fired ⇒ a move-step committed a new cell; the next
+    // stepTarget is set inside decideAndStep (wander) or on arrival (target).
 
     // -- mood (derived, deterministic; timed moods decay via moodTicks) -----
     if (r.state === "SHELTER" || r.panicTicks > 0) r.mood = "ALARMED";
@@ -652,8 +792,18 @@ export function stepResidents(res, ctx = {}) {
  * may push a milestone. Returns the milestone kind when this step completed
  * an arrival worth logging (null otherwise).
  */
-function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, newConstructs, rng, milestones) {
+function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, newConstructs, rng, occ, milestones) {
   const atHome = r.pos.x === r.home.x && r.pos.y === r.home.y;
+  // Commit the cell this move-step will walk toward (worm#330): directed
+  // states use the target cell; wander is one step ahead in dirIdx.
+  function commitStep() {
+    if (r.target) {
+      r.stepTarget = { x: r.target.x, y: r.target.y };
+    } else {
+      const d = DIRS[r.dirIdx % 4];
+      r.stepTarget = { x: r.pos.x + d[0], y: r.pos.y + d[1] };
+    }
+  }
 
   // 1) SHELTER — storms send sheltering residents home (theme-resolved:
   //    GARDEN/VOLCANO never see HURRICANE, so they never shelter from it).
@@ -675,9 +825,11 @@ function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, 
       r.target = { x: r.home.x, y: r.home.y };
       r.targetKind = "home";
       r.mood = "ALARMED";
-      if (stepToward(r, rng)) {
+      commitStep();
+      if (stepToward(r, rng, occ)) {
         r.sheltered = true;
         r.state = "SHELTER";
+        r.stepTarget = { x: r.home.x, y: r.home.y };
         milestones.push(milestone(r, "SHELTERED", `shelters at home from the ${weather.toLowerCase()}`));
         return "SHELTERED";
       }
@@ -706,10 +858,12 @@ function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, 
     if (!atHome) {
       r.target = { x: r.home.x, y: r.home.y };
       r.targetKind = "home";
-      stepToward(r, rng);
+      commitStep();
+      stepToward(r, rng, occ);
     } else {
       r.target = null;
       r.targetKind = null;
+      r.stepTarget = { x: r.pos.x, y: r.pos.y };
     }
     return null;
   }
@@ -745,7 +899,7 @@ function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, 
   if (r.state === "INVESTIGATE") {
     if (!r.target) {
       r.state = "IDLE"; // target vanished (should not happen — defensive)
-    } else if (stepToward(r, rng)) {
+    } else if (commitStep(), stepToward(r, rng, occ)) {
       const built = investigationDetail(ctx, arch, r.targetSlot, res.seed);
       r.mood = "DELIGHTED";
       r.moodTicks = 300; // ~5 s at the frame cadence — readable, then decays
@@ -777,7 +931,7 @@ function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, 
   if (r.state === "VISIT") {
     if (!r.target) {
       r.state = "IDLE";
-    } else if (stepToward(r, rng)) {
+    } else if (commitStep(), stepToward(r, rng, occ)) {
       r.visited++;
       r.lastVisitTick = res.tick;
       r.mood = "DELIGHTED";
@@ -804,17 +958,20 @@ function decideAndStep(res, r, def, ctx, arch, ledger, weather, shelterWeather, 
     r.state = "WANDER";
     r.target = { x: r.home.x, y: r.home.y };
     r.targetKind = "home";
-    if (stepToward(r, rng)) {
+    commitStep();
+    if (stepToward(r, rng, occ)) {
       r.target = null;
       r.targetKind = null;
       r.state = "IDLE";
+      r.stepTarget = { x: r.pos.x, y: r.pos.y };
     }
     return null;
   }
   r.state = "WANDER";
   r.target = null;
   r.targetKind = null;
-  stepToward(r, rng);
+  commitStep();
+  stepToward(r, rng, occ);
   return null;
 }
 
@@ -892,6 +1049,11 @@ export function residentSummary(res) {
       state: r.state,
       mood: r.mood,
       pos: { x: r.pos.x, y: r.pos.y },
+      // Continuous render position (worm#330): what the rig actually draws.
+      fx: Number.isFinite(r.fx) ? +r.fx.toFixed(3) : r.pos.x,
+      fy: Number.isFinite(r.fy) ? +r.fy.toFixed(3) : r.pos.y,
+      yaw: Number.isFinite(r.yaw) ? +r.yaw.toFixed(3) : 0,
+      moving: !!r.moving,
       home: { x: r.home.x, y: r.home.y },
       visited: r.visited,
       investigated: Object.keys(r.investigated || {}).length,
