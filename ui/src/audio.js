@@ -1,6 +1,7 @@
 // Synthesized SFX — tone.js rig per theme, raw WebAudio fallback.
 import { THEME_REGISTRY, WEATHER_REGISTRY } from './data.js';
 import { SYNTH_PROFILES, EAT_RECIPE } from './audio-profiles.js';
+import { ambientBedConfig, ambientTarget } from './audio-ambient.js';
 import { game } from './game.js';
 import { storageKey } from './preview-base.js';
 
@@ -120,23 +121,38 @@ const sfx = {
     }
   },
 
-  // Gentle lofi rain/breeze bed for GARDEN — warm low-pass pink noise that
-  // breathes with the active weather and respects sfxEnabled + masterVol.
+  // Gentle weather-reactive bed for themes with an ambient profile (GARDEN
+  // rain, ARCTIC mountain breeze). Respects sfxEnabled, masterVol and dreams.
   syncAmbient() {
     const rig = this.rig;
     if (!rig || !rig.ambGain || !this.Tone) return;
     const running = this.Tone.context && this.Tone.context.state === "running";
-    const active = sfxEnabled && running && !this._dreamKey && this.rigTheme === "GARDEN" && this.masterVol > 0;
-    const w = game.env.weather;
-    const wet = w === "RAIN" || w === "STORM" || w === "WETFOG";
-    const targetGain = active ? (wet ? 0.048 : 0.018) * this.masterVol : 0;
-    const targetFreq = w === "STORM" ? 820 : wet ? 620 : 420;
+    const active = sfxEnabled && running && !this._dreamKey && this.masterVol > 0;
+    const target = ambientTarget(this.rigTheme, game.env.weather, active, this.masterVol);
+    if (!target) return;
     try {
       const now = this.Tone.now();
-      rig.ambGain.gain.rampTo(targetGain, 0.35, now);
-      if (rig.ambFilter) rig.ambFilter.frequency.rampTo(targetFreq, 0.4, now);
+      rig.ambGain.gain.rampTo(target.gain, 0.35, now);
+      if (rig.ambFilter) rig.ambFilter.frequency.rampTo(target.cutoff, 0.4, now);
       if (active && rig.ambNoise && rig.ambNoise.state !== "started") rig.ambNoise.start();
     } catch (e) {}
+  },
+
+  // Read-only ambient-bed snapshot for headless audition/verification.
+  ambientDebug() {
+    const rig = this.rig;
+    return {
+      theme: this.rigTheme,
+      weather: game.env.weather,
+      sfxEnabled,
+      masterVol: this.masterVol,
+      dreamKey: this._dreamKey,
+      bed: !!(rig && rig.ambGain),
+      nodes: rig ? rig.nodes.length : 0,
+      gain: rig && rig.ambGain ? rig.ambGain.gain.value : 0,
+      cutoff: rig && rig.ambFilter ? rig.ambFilter.frequency.value : 0,
+      noiseState: rig && rig.ambNoise ? rig.ambNoise.state : "",
+    };
   },
 
   async init() {
@@ -190,7 +206,13 @@ const sfx = {
     const T = this.Tone;
     const fx = cfg.fx || {};
     try {
-      if (this.rig) for (const n of this.rig.nodes) { try { n.dispose(); } catch (e) {} }
+      if (this.rig) {
+        const oldNoise = this.rig.ambNoise;
+        if (oldNoise && oldNoise.state === "started" && typeof oldNoise.stop === "function") {
+          try { oldNoise.stop(); } catch (e) {}
+        }
+        for (const n of this.rig.nodes) { try { n.dispose(); } catch (e) {} }
+      }
       const bus = new T.Gain(1);
       const rev = new T.Reverb({ decay: 1.4 + (fx.rev || 0) * 2.4, wet: fx.rev ?? 0.3 });
       const del = new T.FeedbackDelay({ delayTime: 0.24, feedback: 0.32, wet: fx.del ?? 0.12 });
@@ -205,10 +227,10 @@ const sfx = {
       noise.connect(bus);
       const nodes = [bus, rev, del, inst, uiSynth, noise];
       let ambNoise = null, ambFilter = null, ambGain = null;
-      if (key === "GARDEN") {
-        // Soft lofi rain/wind bed (pink noise -> warm low-pass -> gentle gain)
-        ambNoise = new T.Noise("pink");
-        ambFilter = new T.Filter({ type: "lowpass", frequency: 620, rolloff: -12 });
+      const bed = ambientBedConfig(key);
+      if (bed) {
+        ambNoise = new T.Noise(bed.noise);
+        ambFilter = new T.Filter(bed.filter);
         ambGain = new T.Gain(0);
         ambNoise.connect(ambFilter);
         ambFilter.connect(ambGain);

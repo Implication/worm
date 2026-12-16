@@ -1628,6 +1628,7 @@ window.onload = async () => {
   // Per-source volume mixer probe: read the live trims, or set them (headless
   // verification of the audio mixer + its localStorage persistence).
   window.__audioMix = () => sfx.getSourceVolumes();
+  window.__audioAmbient = () => sfx.ambientDebug();
   window.__setAudioMix = (m) => {
     if (!m || typeof m !== "object") return sfx.getSourceVolumes();
     if (typeof m.master === "number") sfx.setMasterVolume(m.master);

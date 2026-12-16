@@ -2878,11 +2878,9 @@ import { createStoryFollow } from './story-follow.js';
       function writeChristmasKit() {
         const xmasKitOn = game.env.theme === "CHRISTMAS" &&
           !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
-        if (!xmasKitOn) {
-          sandGarden.count = 0;
-          sandGardenGlow.count = 0;
-          return;
-        }
+        // The shared garden pools also carry the ARCTIC kit; writeGardenKit
+        // owns clearing them when no kit is active.
+        if (!xmasKitOn) return;
         // Colors as string constants (matching decor/christmas.js arena palette)
         const SNOW    = "#f1f5f9";
         const SNOW_D  = "#cbd8e3";
