@@ -14,6 +14,7 @@ import { runPilotStep, runClassicPilotStep } from './pilot.js';
 import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
+import { resolveGpuBudget, createFramePacer } from './gpu-guard.js';
 // Ecosystem & dream events (worm#67): species warps, the seeded dream
 // timeline, and the sandbox NPC population.
 import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
@@ -1461,7 +1462,21 @@ function llmStepInterval(baseMs, drive, lethalAhead) {
   return interval;
 }
 
-let lastFrameTs = 0;
+const gpuBudget = resolveGpuBudget();
+const framePacer = createFramePacer({
+  fpsCap: gpuBudget.fpsCap,
+  pauseWhenHidden: gpuBudget.pauseWhenHidden,
+});
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) framePacer.reset();
+  });
+}
+
+function gpuPacerDebug() {
+  return framePacer.debug();
+}
+
 function gameLoop(ts) {
   let interval = SPEED_MS[game.env.speed] || 95;
   // LLM mode: inference load drives step rate (more workers = faster worm),
@@ -1475,10 +1490,12 @@ function gameLoop(ts) {
     game.lastTick = ts;
     stepGame();
   }
-  const dt = Math.min(0.1, lastFrameTs ? (ts - lastFrameTs) / 1000 : 1 / 60);
-  lastFrameTs = ts;
-  if (rendererMode === "3d" && voxel3D) voxel3D.render(ts, dt);
-  else drawGame(ts);
+  const hidden = typeof document !== "undefined" && !!document.hidden;
+  const pace = framePacer.tick(ts, hidden);
+  if (pace.render) {
+    if (rendererMode === "3d" && voxel3D) voxel3D.render(ts, pace.dt);
+    else drawGame(ts);
+  }
   game.rafId = requestAnimationFrame(gameLoop);
 }
 
@@ -1488,7 +1505,7 @@ newWorldSchedule();
 
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
-  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval,
+  refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval, gpuPacerDebug,
   // worm#108: World Director control seams (main.js debug hooks + headless
   // probes): force one proposal, reset the clock, toggle the lane.
   forceDirector, resetDirector, setDirectorEnabled,

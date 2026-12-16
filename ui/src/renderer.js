@@ -49,6 +49,7 @@ import { rayHitsBox, createLandmarkSiteController } from './engine/landmark-site
 import { writeTowerKits as runTowerKits } from './engine/kits/tower-kits.js';
 import { writeZenGardenKit } from './engine/kits/garden-kit.js';
 import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine/kits/christmas-kit.js';
+import { resolveGpuBudget } from './gpu-guard.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -92,10 +93,32 @@ import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine
       const wrap = document.getElementById("arena-wrap");
       const cx = (COLS - 1) / 2, cz = (ROWS - 1) / 2;   // grid -> world centering
 
-      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.shadowMap.enabled = true;
+      const gpuBudget = resolveGpuBudget(
+        typeof location !== "undefined" ? location.search : "",
+        window.devicePixelRatio || 1
+      );
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: gpuBudget.powerPreference,
+      });
+      renderer.setPixelRatio(gpuBudget.pixelRatio);
+      renderer.shadowMap.enabled = gpuBudget.shadowMapSize > 0;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      // Guard against driver/GPU resets: stop submitting draw calls while the
+      // WebGL context is lost and cleanly resync targets once restored.
+      let contextLost = false;
+      const onContextLost = (ev) => {
+        ev.preventDefault();
+        contextLost = true;
+      };
+      const onContextRestored = () => {
+        contextLost = false;
+        resize();
+      };
+      canvas.addEventListener("webglcontextlost", onContextLost, false);
+      canvas.addEventListener("webglcontextrestored", onContextRestored, false);
 
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(45, COLS / ROWS, 0.1, 220);
@@ -106,8 +129,10 @@ import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine
       const ambient = new THREE.AmbientLight(0x26314f, 0.62);
       const sun = new THREE.DirectionalLight(0x9be7ff, 1.15);
       sun.position.set(11, 19, 8);
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(2048, 2048);
+      sun.castShadow = gpuBudget.shadowMapSize > 0;
+      if (gpuBudget.shadowMapSize > 0) {
+        sun.shadow.mapSize.set(gpuBudget.shadowMapSize, gpuBudget.shadowMapSize);
+      }
       sun.shadow.camera.left = -17; sun.shadow.camera.right = 17;
       sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
       sun.shadow.camera.near = 2; sun.shadow.camera.far = 55;
@@ -3790,6 +3815,11 @@ import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine
         for (const m of decorMats) m.dispose();
         decorMats.length = 0;
         decorMatCache.clear();
+        // Dispose InstancedMesh GPU instance buffers before clearing the group
+        // so repeated theme hops don't retain stale instanceMatrix/Color buffers.
+        decorGroup.traverse((obj) => {
+          if (obj && obj.isInstancedMesh && typeof obj.dispose === "function") obj.dispose();
+        });
         decorGroup.clear();
         arenaVolcanoAnchors.reset();
         arenaGardenAnchors.waters.n = 0; arenaGardenAnchors.bridges.n = 0;
@@ -4064,6 +4094,7 @@ import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine
       }
 
       function render(ts, dt) {
+        if (contextLost) return;
         fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.08;
         if (game.env.theme !== appliedTheme || game.env.walls !== appliedWalls) applyWorldLook();
         // K3: a confirmed-season change re-bakes the VOLCANO shelf in place
@@ -4935,6 +4966,8 @@ import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine
       }
 
       function dispose() {
+        canvas.removeEventListener("webglcontextlost", onContextLost, false);
+        canvas.removeEventListener("webglcontextrestored", onContextRestored, false);
         postfx.dispose();
         renderer.dispose();
         for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
@@ -5182,6 +5215,7 @@ import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine
         // Live tuner + post-processing surface (worm#60 ?tune=1 / Shift+G).
         applyTune, getTune,
         postfxDebug: () => postfx.debug(),
+        gpuGuardDebug: () => ({ ...gpuBudget, contextLost }),
         fxJolt: (s) => { postfx.jolt(s || 0.6); },
         // EERIE broken-city probe: windows dropping/surging + signs dead.
         cityFxDebug: () => cityLife.debug(),
