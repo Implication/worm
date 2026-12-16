@@ -4,6 +4,8 @@ import {
   residentRoster, residentGraph, PROPS, platformTrespassSpots,
   waterBlocked, corridorBlocked, buildingFootprints, obbOverlap,
 } from "../decor/christmas.js";
+import { cellBlocked, bandAt, BAND, hashCell, SAND_HALF } from "../sandbox.js";
+import { sandboxSkin } from "../data.js";
 
 const WALK_SPEED = 1.15;        // units/sec — a stroll, not a march
 const ARRIVE = 0.24;            // how close counts as "reached the node"
@@ -30,6 +32,18 @@ const CRUMB_GRAVITY = 7.5;
 // issue #305 — moving snowman.
 const SNOWMAN_SPEED = 0.65;
 const SNOWMAN_COUNT = 2;
+
+// Sandbox streaming constants: folk live in world space around the camera
+// focus (independent of the worm and of anchor-pool churn). They only recycle
+// once far off-screen in the horizon taper zone, so on-screen folk and snowmen
+// never pop or clip in/out when the camera follows the worm.
+const SANDBOX_SPAWN_R = 26;
+const SANDBOX_NEAR_R = 11;
+const SANDBOX_RECYCLE_R = SAND_HALF - 2;
+const SANDBOX_RING_IN = 22;
+const SANDBOX_RING_OUT = 32;
+const ANCHOR_CLEAR_R2 = 1.35 * 1.35;
+const XMAS_STRATA = sandboxSkin("CHRISTMAS").groundY || null;
 
 /** Deterministic PRNG so a given seed replays the same village life. */
 function mulberry32(seed) {
@@ -73,7 +87,7 @@ function angleDelta(from, to) {
 /**
  * @param {any} THREE
  * @param {{box: any, scene: any, game: any, tmpColor: any,
- *   cx?: number, cz?: number,
+ *   cx?: number, cz?: number, cam?: any,
  *   reducedMotion?: () => boolean,
  *   onSnack?: ((f: any) => void) | null,
  *   anchors?: any}} ctx
@@ -82,6 +96,7 @@ export function createChristmasFolk(THREE, ctx) {
   const {
     box, scene, game, tmpColor,
     cx = 10.5, cz = 7.5,
+    cam = null,
     reducedMotion = () => false,
     onSnack = null,
     anchors = null,
@@ -282,112 +297,246 @@ export function createChristmasFolk(THREE, ctx) {
   let base = 0;
   for (const f of folk) { f.base = base; base += f.parts.length; }
 
-  // The crowd must be independent of the worm (issue #305). Two ways it was
-  // not: a streamed-window rebuild re-homed every figure onto a different
-  // building (a 14u mean teleport that reads as the village blinking), and a
-  // window that momentarily holds no village blanked all 135 residents, who
-  // then popped back. Both fire on worm death, because death resets the world
-  // and the window re-collects.
-  let anchorSig = -1;
+  // Sandbox world-space state: completely independent of the worm's lifecycle
+  // and of rebuildSandWindow() anchor-pool churn.
+  let sandboxInit = false;
+  let focusX = 0, focusZ = 0, focusInitialized = false;
+  let prevFocusX = 0, prevFocusZ = 0;
+  let travelX = 0, travelZ = 0;
 
-  // Order-independent: the same village re-collected in a different order
-  // must NOT look like a different village. The old signature keyed on the
-  // first anchor, so a re-order re-homed everyone.
-  function anchorSignature(list) {
-    let sum = list.length;
-    let mix = 0;
-    for (const a of list) {
-      const qx = Math.round(a.x * 8), qz = Math.round(a.z * 8);
-      sum += qx * 31 + qz * 17;
-      mix ^= Math.imul(qx + 1, 2654435761) ^ Math.imul(qz + 1, 40503);
-    }
-    return Math.imul(sum, 1000003) + mix;
+  function sandboxGroundY(x, z) {
+    if (src !== "sandbox" || !Number.isFinite(game.seed)) return 0;
+    const gx = Math.round(x + cx), gz = Math.round(z + cz);
+    return ((hashCell(game.seed ^ 0x7a1ce5, gx, gz) % 7) - 3) * 0.02;
   }
 
-  function villageBounds(list) {
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const a of list) {
-      if (a.x < minX) minX = a.x;
-      if (a.x > maxX) maxX = a.x;
-      if (a.z < minZ) minZ = a.z;
-      if (a.z > maxZ) maxZ = a.z;
+  function sandboxBlockedAt(x, z) {
+    if (Number.isFinite(game.seed)) {
+      const gx = Math.round(x + cx), gz = Math.round(z + cz);
+      if (cellBlocked(game.seed, gx, gz, game.chron, game.env && game.env.obstacles, game.arch, game.ledger)) {
+        return true;
+      }
+      if (XMAS_STRATA && bandAt(game.seed, gx, gz, XMAS_STRATA) === BAND.WATER) {
+        return true;
+      }
     }
-    return { minX, maxX, minZ, maxZ };
+    for (let i = 0; i < liveWalkerAnchors.length; i++) {
+      const a = liveWalkerAnchors[i];
+      const dx = x - a.x, dz = z - a.z;
+      if (dx * dx + dz * dz < ANCHOR_CLEAR_R2) return true;
+    }
+    return false;
   }
 
-  // Folk were placed at `anchor + small jitter`, which glued every resident
-  // to one building and left the whole crowd 6-27u from the worm with none
-  // ever in bite range. Spreading them across the village square instead
-  // makes them residents of the place rather than decorations on a wall.
-  const VILLAGE_PAD = 4.5;
+  function resolveSandboxFocus() {
+    if (cam && cam.target && Number.isFinite(cam.target.x) && Number.isFinite(cam.target.z)) {
+      focusX = cam.target.x;
+      focusZ = cam.target.z;
+      focusInitialized = true;
+      return;
+    }
+    if (!focusInitialized && liveWalkerAnchors.length > 0) {
+      let sx = 0, sz = 0;
+      for (const a of liveWalkerAnchors) { sx += a.x; sz += a.z; }
+      focusX = sx / liveWalkerAnchors.length;
+      focusZ = sz / liveWalkerAnchors.length;
+      focusInitialized = true;
+    }
+  }
 
-  function spreadSpot(bounds, rnd) {
-    const x0 = bounds.minX - VILLAGE_PAD, x1 = bounds.maxX + VILLAGE_PAD;
-    const z0 = bounds.minZ - VILLAGE_PAD, z1 = bounds.maxZ + VILLAGE_PAD;
-    for (let tries = 0; tries < 12; tries++) {
-      const x = x0 + rnd() * (x1 - x0);
-      const z = z0 + rnd() * (z1 - z0);
-      if (!blockedAt(x, z)) return [x, z];
+  function pickWalkableRing(cx0, cz0, rMin, rMax, rnd, avoidHead = null, minHeadDist = 0) {
+    const minH2 = minHeadDist * minHeadDist;
+    for (let tries = 0; tries < 16; tries++) {
+      const a = rnd() * Math.PI * 2;
+      const r = rMin + Math.sqrt(rnd()) * (rMax - rMin);
+      const x = cx0 + Math.cos(a) * r;
+      const z = cz0 + Math.sin(a) * r;
+      if (avoidHead) {
+        const hx = x - avoidHead.x, hz = z - avoidHead.z;
+        if (hx * hx + hz * hz < minH2) continue;
+      }
+      if (!sandboxBlockedAt(x, z)) return [x, z];
     }
     return null;
   }
 
-  function outsideVillage(f, bounds) {
-    return f.x < bounds.minX - VILLAGE_PAD * 2 || f.x > bounds.maxX + VILLAGE_PAD * 2
-      || f.z < bounds.minZ - VILLAGE_PAD * 2 || f.z > bounds.maxZ + VILLAGE_PAD * 2;
+  function pickLeadingRecycleSpot(f, rnd) {
+    // Prefer spawning ahead of camera motion in the off-screen ring so new
+    // residents stroll into view naturally; fall back to opposite-side wrap.
+    const hasTravel = travelX !== 0 || travelZ !== 0;
+    const baseAngle = hasTravel
+      ? Math.atan2(travelZ, travelX)
+      : Math.atan2(focusZ - f.z, focusX - f.x);
+    for (let tries = 0; tries < 16; tries++) {
+      const spread = (rnd() - 0.5) * Math.PI * 1.1;
+      const a = baseAngle + spread;
+      const r = SANDBOX_RING_IN + rnd() * (SANDBOX_RING_OUT - SANDBOX_RING_IN);
+      const x = focusX + Math.cos(a) * r;
+      const z = focusZ + Math.sin(a) * r;
+      if (!sandboxBlockedAt(x, z)) return [x, z];
+    }
+    // Mirror across focus as a guaranteed fallback within the window.
+    const dx = f.x - focusX, dz = f.z - focusZ;
+    const d = Math.hypot(dx, dz) || 1;
+    const r = SANDBOX_RING_IN + 2;
+    return [focusX - (dx / d) * r, focusZ - (dz / d) * r];
   }
 
-  function bindLiveAnchors() {
-    liveWalkerAnchors.length = 0;
-    livePondAnchors.length = 0;
-    if (!anchors) return;
+  function pickSandboxTarget(f) {
+    // Occasionally stroll toward a nearby chalet or market stall so folk
+    // behave like village inhabitants rather than drifting in one direction.
+    if (liveWalkerAnchors.length > 0 && f.rndPick() < 0.35) {
+      let nearby = null;
+      let seen = 0;
+      for (let i = 0; i < liveWalkerAnchors.length; i++) {
+        const a = liveWalkerAnchors[i];
+        const d = Math.hypot(a.x - f.x, a.z - f.z);
+        if (d > 2.0 && d < 16.0) {
+          seen++;
+          if (f.rndPick() * seen < 1) nearby = a;
+        }
+      }
+      if (nearby) {
+        for (let tries = 0; tries < 6; tries++) {
+          const ang = f.rndPick() * Math.PI * 2;
+          const dist = 1.8 + f.rndPick() * 1.8;
+          const tx = nearby.x + Math.cos(ang) * dist;
+          const tz = nearby.z + Math.sin(ang) * dist;
+          if (!sandboxBlockedAt(tx, tz)) {
+            f.tx = tx; f.tz = tz; f.phase = "walk";
+            return true;
+          }
+        }
+      }
+    }
+    for (let tries = 0; tries < 10; tries++) {
+      const ang = f.rndPick() * Math.PI * 2;
+      const dist = 2.5 + f.rndPick() * 5.0;
+      const tx = f.x + Math.cos(ang) * dist;
+      const tz = f.z + Math.sin(ang) * dist;
+      if (Math.abs(tx - focusX) > SANDBOX_RECYCLE_R - 2 || Math.abs(tz - focusZ) > SANDBOX_RECYCLE_R - 2) continue;
+      if (!sandboxBlockedAt(tx, tz)) {
+        f.tx = tx; f.tz = tz; f.phase = "walk";
+        return true;
+      }
+    }
+    return false;
+  }
 
-    const ch = anchors.chalets;
-    const st = anchors.stalls;
-    if (ch) for (let i = 0; i < ch.n; i++) liveWalkerAnchors.push(ch[i]);
-    if (st) for (let i = 0; i < st.n; i++) liveWalkerAnchors.push(st[i]);
-
-    const pd = anchors.ponds;
-    if (pd) for (let i = 0; i < pd.n; i++) livePondAnchors.push(pd[i]);
-
-    // A window with no village in it is transient, not an instruction to
-    // erase the crowd. Keep everyone standing where they are.
-    if (liveWalkerAnchors.length === 0) return;
-
-    const n = liveWalkerAnchors.length;
-    const bounds = villageBounds(liveWalkerAnchors);
-    const sig = anchorSignature(liveWalkerAnchors);
-    const firstBind = anchorSig === -1;
-    if (sig === anchorSig) return;
-    anchorSig = sig;
-    liveWalkerCount = WALKERS;
-
+  function resetArenaPositions() {
     for (let i = 0; i < WALKERS; i++) {
       const f = folk[i];
-      if (f.skating) continue;
-      // On a later village change, only re-home figures that are actually
-      // stranded (in a wall/water now, or left behind outside the new
-      // bounds). Everyone else keeps mid-stride, so the crowd never jumps.
-      if (!firstBind && !blockedAt(f.x, f.z) && !outsideVillage(f, bounds)) continue;
-      const rnd = mulberry32(0x305 + i * 2654435761);
-      const spot = spreadSpot(bounds, rnd);
-      if (spot) { f.x = spot[0]; f.z = spot[1]; }
-      f.node = 0; f.last = 0; f.path = [];
+      const n = graph.nodes[f.node] || graph.nodes[0];
+      f.x = n.x; f.z = n.z;
+      f.path = []; f.phase = "idle"; f.idle = idleFor(f.node);
     }
-
-    // Snowmen roam the live village too, spread across it rather than
-    // parked on one chalet.
     for (let s = 0; s < SNOWMEN; s++) {
       const sm = folk[WALKERS + SKATERS + s];
       if (!sm || !sm.snowman) continue;
-      if (!firstBind && !blockedAt(sm.x, sm.z) && !outsideVillage(sm, bounds)) continue;
-      const rnd = mulberry32(0x5f2e + 0x305 + s * 104729);
-      const spot = spreadSpot(bounds, rnd);
-      if (spot) { sm.x = spot[0]; sm.z = spot[1]; }
-      sm.node = 0; sm.last = 0; sm.path = [];
+      const n = graph.nodes[sm.node] || graph.nodes[0];
+      sm.x = n.x; sm.z = n.z;
+      sm.path = []; sm.phase = "idle"; sm.idle = idleFor(sm.node);
+    }
+  }
+
+  function syncSandbox() {
+    liveWalkerAnchors.length = 0;
+    livePondAnchors.length = 0;
+    if (anchors) {
+      const ch = anchors.chalets;
+      const st = anchors.stalls;
+      if (ch) for (let i = 0; i < ch.n; i++) liveWalkerAnchors.push(ch[i]);
+      if (st) for (let i = 0; i < st.n; i++) liveWalkerAnchors.push(st[i]);
+      const pd = anchors.ponds;
+      if (pd) for (let i = 0; i < pd.n; i++) livePondAnchors.push(pd[i]);
     }
 
-    if (livePondAnchors.length === 0) return;
+    resolveSandboxFocus();
+
+    if (!sandboxInit) {
+      sandboxInit = true;
+      liveWalkerCount = WALKERS;
+      prevFocusX = focusX;
+      prevFocusZ = focusZ;
+      travelX = 0;
+      travelZ = 0;
+
+      for (let i = 0; i < WALKERS; i++) {
+        const f = folk[i];
+        if (f.skating) continue;
+        const rnd = mulberry32(0x305 + i * 2654435761);
+        // Place ~1/3 in the inner village (2..11u) so folk are immediately
+        // present and edible near the player, and the rest across the full
+        // village (3..26u) rather than crammed into one corner.
+        const near = (i % 3) === 0;
+        const spot = pickWalkableRing(
+          focusX, focusZ,
+          near ? 2.0 : 3.5,
+          near ? SANDBOX_NEAR_R : SANDBOX_SPAWN_R,
+          rnd,
+        );
+        if (spot) { f.x = spot[0]; f.z = spot[1]; }
+        else { f.x = focusX + (rnd() * 2 - 1) * 8; f.z = focusZ + (rnd() * 2 - 1) * 8; }
+        f.speed = WALK_SPEED * (0.85 + rnd() * 0.35);
+        f.tx = f.x; f.tz = f.z;
+        f.path = [];
+        f.phase = rnd() < 0.4 ? "idle" : "walk";
+        f.idle = IDLE_MIN * 0.4 + rnd() * IDLE_SPAN;
+        if (f.phase === "walk" && !pickSandboxTarget(f)) f.phase = "idle";
+      }
+
+      for (let s = 0; s < SNOWMEN; s++) {
+        const sm = folk[WALKERS + SKATERS + s];
+        if (!sm || !sm.snowman) continue;
+        const rnd = mulberry32(0x5f2e + 0x305 + s * 104729);
+        const spot = pickWalkableRing(focusX, focusZ, 4.0, 16.0, rnd);
+        if (spot) { sm.x = spot[0]; sm.z = spot[1]; }
+        sm.tx = sm.x; sm.tz = sm.z;
+        sm.path = [];
+        sm.phase = "idle";
+        sm.idle = 1.0 + rnd() * 3.0;
+      }
+    } else {
+      const dfx = focusX - prevFocusX;
+      const dfz = focusZ - prevFocusZ;
+      const moveD = Math.hypot(dfx, dfz);
+      if (moveD > 0.05) {
+        travelX = dfx / moveD;
+        travelZ = dfz / moveD;
+        prevFocusX = focusX;
+        prevFocusZ = focusZ;
+      }
+
+      // Only recycle figures that have drifted far off-screen (outside the
+      // visible window in the horizon fade). On-screen folk and snowmen are
+      // never teleported or re-homed when anchors change or the worm dies.
+      for (let i = 0; i < folk.length; i++) {
+        const f = folk[i];
+        if (f.skating || f.eaten) continue;
+        if (Math.abs(f.x - focusX) <= SANDBOX_RECYCLE_R && Math.abs(f.z - focusZ) <= SANDBOX_RECYCLE_R) {
+          continue;
+        }
+        const spot = pickLeadingRecycleSpot(f, f.rndPick);
+        f.x = spot[0]; f.z = spot[1];
+        f.tx = f.x; f.tz = f.z;
+        f.path = [];
+        if (f.snowman) {
+          f.phase = "idle";
+          f.idle = 1.0 + f.rndPick() * 2.5;
+        } else {
+          f.phase = "walk";
+          if (!pickSandboxTarget(f)) {
+            f.phase = "idle";
+            f.idle = 0.5 + f.rndPick() * 1.5;
+          }
+        }
+      }
+    }
+
+    if (livePondAnchors.length === 0) {
+      liveSkaterCount = 0;
+      return;
+    }
     liveSkaterCount = Math.min(SKATERS, livePondAnchors.length);
     for (let i = 0; i < SKATERS; i++) {
       const f = folk[WALKERS + i];
@@ -414,7 +563,42 @@ export function createChristmasFolk(THREE, ctx) {
     return false;
   }
 
+  function stepSandboxWalker(f, dt) {
+    if (f.phase === "eaten") { f.moving = false; return; }
+    if (f.phase === "idle") {
+      f.moving = false;
+      f.idle -= dt;
+      if (f.idle > 0) return;
+      if (!pickSandboxTarget(f)) f.idle = 0.8 + f.rndPick() * 1.6;
+      return;
+    }
+    const dx = f.tx - f.x, dz = f.tz - f.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= ARRIVE) {
+      f.x = f.tx; f.z = f.tz;
+      f.phase = "idle";
+      f.idle = IDLE_MIN + f.rndPick() * IDLE_SPAN;
+      f.moving = false;
+      return;
+    }
+    const spd = f.speed || WALK_SPEED;
+    const step = Math.min(d, spd * dt);
+    const nx = f.x + (dx / d) * step;
+    const nz = f.z + (dz / d) * step;
+    if (sandboxBlockedAt(nx, nz)) {
+      f.phase = "idle";
+      f.idle = 0.4 + f.rndPick() * 0.8;
+      f.moving = false;
+      return;
+    }
+    f.x = nx; f.z = nz;
+    f.yaw += angleDelta(f.yaw, Math.atan2(dx, dz)) * Math.min(1, TURN_RATE * dt);
+    f.gait = (f.gait + dt * 2.15) % 1;
+    f.moving = true;
+  }
+
   function stepWalker(f, dt, head) {
+    if (src === "sandbox") { stepSandboxWalker(f, dt); return; }
     if (f.phase === "eaten") { f.moving = false; return; }
 
     if (f.phase === "idle") {
@@ -469,9 +653,23 @@ export function createChristmasFolk(THREE, ctx) {
       f.moving = false;
       f.idle -= dt;
       if (f.idle > 0) return;
-      const a = f.rndPick() * Math.PI * 2;
-      f.tx = f.x + Math.cos(a) * 3.0;
-      f.tz = f.z + Math.sin(a) * 3.0;
+      if (src === "sandbox") {
+        let picked = false;
+        for (let tries = 0; tries < 8; tries++) {
+          const a = f.rndPick() * Math.PI * 2;
+          const dist = 2.0 + f.rndPick() * 3.0;
+          const tx = f.x + Math.cos(a) * dist;
+          const tz = f.z + Math.sin(a) * dist;
+          if (!sandboxBlockedAt(tx, tz)) {
+            f.tx = tx; f.tz = tz; picked = true; break;
+          }
+        }
+        if (!picked) { f.idle = 1.0 + f.rndPick() * 2.0; return; }
+      } else {
+        const a = f.rndPick() * Math.PI * 2;
+        f.tx = f.x + Math.cos(a) * 3.0;
+        f.tz = f.z + Math.sin(a) * 3.0;
+      }
       f.phase = "walk";
       f.idle = 2.0 + f.rndPick() * 3.0;
       return;
@@ -486,8 +684,16 @@ export function createChristmasFolk(THREE, ctx) {
         return;
       }
       const step = Math.min(d, SNOWMAN_SPEED * dt);
-      f.x += (dx / d) * step;
-      f.z += (dz / d) * step;
+      const nx = f.x + (dx / d) * step;
+      const nz = f.z + (dz / d) * step;
+      if (src === "sandbox" && sandboxBlockedAt(nx, nz)) {
+        f.phase = "idle";
+        f.idle = 1.0 + f.rndPick() * 2.0;
+        f.moving = false;
+        return;
+      }
+      f.x = nx;
+      f.z = nz;
       f.yaw += angleDelta(f.yaw, Math.atan2(dx, dz)) * Math.min(1, TURN_RATE * 0.5 * dt);
       f.gait = (f.gait + dt * 1.2) % 1;
       f.moving = true;
@@ -512,7 +718,18 @@ export function createChristmasFolk(THREE, ctx) {
     if (onSnack) onSnack(f);
   }
 
-  function reviveFolk(f) {
+  function reviveFolk(f, head) {
+    if (src === "sandbox") {
+      const spot = pickWalkableRing(focusX, focusZ, 6.0, 20.0, f.rndPick, head, 4.0);
+      if (spot) { f.x = spot[0]; f.z = spot[1]; }
+      f.tx = f.x; f.tz = f.z;
+      f.path = [];
+      f.phase = "idle";
+      f.idle = 0.6 + f.rndPick() * 1.5;
+      f.eaten = false;
+      f.bakeAt = 0;
+      return;
+    }
     const pool = doorNodes.length ? doorNodes : [0];
     const at = pool[(f.rndPick() * pool.length) | 0];
     const n = graph.nodes[at];
@@ -589,7 +806,7 @@ export function createChristmasFolk(THREE, ctx) {
 
   function stepRig(dt, t, head) {
     for (const f of folk) {
-      if (f.eaten && t >= f.bakeAt) reviveFolk(f);
+      if (f.eaten && t >= f.bakeAt) reviveFolk(f, head);
     }
 
     if (head) {
@@ -605,7 +822,7 @@ export function createChristmasFolk(THREE, ctx) {
   }
 
   function writeFigure(f, startIdx, bob, roll, swing, lift) {
-    pos.set(f.x, bob, f.z);
+    pos.set(f.x, sandboxGroundY(f.x, f.z) + bob, f.z);
     scl.setScalar(f.s);
     qYaw.setFromAxisAngle(UP, f.yaw);
     qRoll.setFromAxisAngle(LOCAL_Z, roll);
@@ -633,14 +850,21 @@ export function createChristmasFolk(THREE, ctx) {
       for (const c of crumbs) c.life = 0;
       liveCrumbs = 0;
       havePrevHead = false;
+      sandboxInit = false;
+      focusInitialized = false;
       return;
     }
     lastTs = ts;
 
     if (game.sandbox) {
-      bindLiveAnchors();
+      syncSandbox();
       src = (liveWalkerCount > 0 || liveSkaterCount > 0) ? "sandbox" : "off";
     } else {
+      if (sandboxInit) {
+        sandboxInit = false;
+        focusInitialized = false;
+        resetArenaPositions();
+      }
       src = "arena";
     }
 

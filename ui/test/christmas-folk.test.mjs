@@ -377,3 +377,113 @@ test("independence: snowmen survive a world reset without popping", () => {
     assert.ok(d < 1.0, `snowman teleported ${d.toFixed(2)}u on a reset`);
   });
 });
+
+test("sandbox: camera locked on moving worm never teleports on-screen folk or snowmen", () => {
+  const cam = { target: { x: 60, z: -40 } };
+  const anchors = streamedVillage();
+  const { rig, game } = makeRig("CHRISTMAS", [{ x: 60 + CX, y: -40 + CZ }], { anchors, cam });
+  game.sandbox = true;
+  rig.update(DT, 0);
+
+  // Move the camera + worm 18 units across the world, rebuilding anchors every
+  // 3 cells (shifting the NW-corner pool just like rebuildSandWindow does).
+  let maxOnScreenJump = 0;
+  for (let step = 1; step <= 180; step++) {
+    cam.target.x = 60 + step * 0.1;
+    cam.target.z = -40 + step * 0.05;
+    game.worm = [{ x: cam.target.x + CX, y: cam.target.z + CZ }];
+    if (step % 30 === 0) {
+      // Simulate rebuildSandWindow replacing the NW-corner chalets/stalls.
+      const ox = cam.target.x - 30;
+      const oz = cam.target.z - 30;
+      restream(anchors, {
+        ...streamedVillage(),
+        chalets: Object.assign(
+          Array.from({ length: 8 }, (_, i) => ({ x: ox + i * 2, z: oz + (i % 2) * 3 })),
+          { n: 8 },
+        ),
+        stalls: Object.assign(
+          Array.from({ length: 8 }, (_, i) => ({ x: ox + i * 2 + 1, z: oz + 6 })),
+          { n: 8 },
+        ),
+      });
+    }
+    const prev = rig.state.folk.map((f) => [f.x, f.z, f.eaten]);
+    rig.update(DT, ms(step * DT));
+    for (let i = 0; i < rig.state.folk.length; i++) {
+      const f = rig.state.folk[i];
+      if (f.skating || f.eaten || prev[i][2]) continue;
+      // Only check figures that were on-screen before the step (well inside the
+      // 34u off-screen recycle boundary).
+      if (Math.abs(prev[i][0] - cam.target.x) <= 26 && Math.abs(prev[i][1] - cam.target.z) <= 26) {
+        const d = Math.hypot(f.x - prev[i][0], f.z - prev[i][1]);
+        if (d > maxOnScreenJump) maxOnScreenJump = d;
+      }
+    }
+  }
+  assert.ok(maxOnScreenJump < 0.5,
+    `on-screen figure clipped/teleported ${maxOnScreenJump.toFixed(2)}u while camera followed worm`);
+});
+
+test("sandbox: folk spawn near the worm/focus and bake back locally, not at arena origin", () => {
+  const cam = { target: { x: 80, z: 60 } };
+  const anchors = streamedVillage();
+  const { rig, game } = makeRig("CHRISTMAS", [{ x: 80 + CX, y: 60 + CZ }], { anchors, cam });
+  game.sandbox = true;
+  rig.update(DT, 1000);
+
+  const walkers = rig.state.folk.filter((f) => !f.skating && !f.snowman);
+  const nearby = walkers.filter((f) => Math.hypot(f.x - 80, f.z - 60) <= 12);
+  assert.ok(nearby.length >= 20,
+    `only ${nearby.length} folk within 12u of worm/focus — spawned too far away`);
+
+  // Eat one of the nearby folk and let it bake back; it must respawn near
+  // (80, 60) in the sandbox village, NOT at arena origin (0, 0).
+  const victim = nearby[0];
+  game.worm = [{ x: victim.x + CX, y: victim.z + CZ }];
+  rig.update(DT, 2000);
+  assert.ok(victim.eaten, "nearby sandbox folk was not eaten");
+
+  // Park worm slightly aside while waiting for bake-back (max 10s).
+  game.worm = [{ x: 80 + CX, y: 60 + CZ }];
+  for (let i = 0; i < 700; i++) rig.update(DT, 2000 + ms((i + 1) * DT));
+  assert.ok(!victim.eaten, "sandbox folk did not bake back");
+  const distFromFocus = Math.hypot(victim.x - 80, victim.z - 60);
+  assert.ok(distFromFocus <= 24,
+    `revived sandbox folk teleported ${distFromFocus.toFixed(1)}u from focus (likely arena origin)`);
+});
+
+test("sandbox: folk wander naturally in all directions rather than marching toward origin", () => {
+  const cam = { target: { x: 80, z: 60 } };
+  const anchors = streamedVillage();
+  const { rig, game } = makeRig("CHRISTMAS", [], { anchors, cam });
+  game.sandbox = true;
+  rig.update(DT, 0);
+
+  const walkers = rig.state.folk.filter((f) => !f.skating && !f.snowman);
+  const start = walkers.map((f) => [f.x, f.z]);
+  const startMeanX = start.reduce((s, p) => s + p[0], 0) / start.length;
+  const startMeanZ = start.reduce((s, p) => s + p[1], 0) / start.length;
+
+  for (let i = 1; i <= 600; i++) rig.update(DT, ms(i * DT));
+
+  let posX = 0, negX = 0, posZ = 0, negZ = 0;
+  walkers.forEach((f, i) => {
+    const dx = f.x - start[i][0];
+    const dz = f.z - start[i][1];
+    if (dx > 0.3) posX++;
+    if (dx < -0.3) negX++;
+    if (dz > 0.3) posZ++;
+    if (dz < -0.3) negZ++;
+  });
+  // Before the fix, every single walker marched in -x, -z toward arena (0,0),
+  // giving posX === 0 and posZ === 0.
+  assert.ok(posX > 15 && negX > 15, `walkers biased in X: +x=${posX}, -x=${negX}`);
+  assert.ok(posZ > 15 && negZ > 15, `walkers biased in Z: +z=${posZ}, -z=${negZ}`);
+
+  const endMeanX = walkers.reduce((s, f) => s + f.x, 0) / walkers.length;
+  const endMeanZ = walkers.reduce((s, f) => s + f.z, 0) / walkers.length;
+  const drift = Math.hypot(endMeanX - startMeanX, endMeanZ - startMeanZ);
+  assert.ok(drift < 4.0,
+    `crowd drifted ${drift.toFixed(2)}u in unison toward a single direction`);
+});
