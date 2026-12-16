@@ -151,7 +151,7 @@ export const ARCH_REGISTRY = {
     slot: 4,
     salt: 0x2c0d15e5,
     landmarkPct: 3,
-    structurePct: 68,
+    structurePct: 78,  // raised from 68 for denser village cluster (issue #305)
     basePct: 2,
     structures: [
       bp("chalet", [[3, 2], [2, 3], [2, 2]], 1.8, 2.6, [1, 1], ["chalet"], 6),

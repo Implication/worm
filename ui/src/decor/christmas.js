@@ -70,6 +70,37 @@ Object.assign(PROPS, {
   giftGold: gift(GOLD, CRIMSON),
 });
 
+// ---- Festoon runs ----------------------------------------------------
+// A taut wire with bulbs hung along it, authored CENTRED on the origin and
+// running along +/-X: the placement point is the middle of the run, which is
+// what the footprint oracles assume (they centre a prop's box on the
+// placement point). The kit has no rotated geometry, so the sag of a real
+// string is faked by dropping the midspan bulbs further than the ends.
+const WIRE_C = "#3f2d1c";
+// Amber and gold only. Crimson fails the village glow contract's green floor
+// (g >= 0.35) and cream is blue-led (b > r); both read wrong against the hearth light.
+const BULB_WARM = [AMBER, GOLD, AMBER, GOLD, AMBER];
+
+function lightRun(len, bulbs, h) {
+  // Sizes are deliberately chunky: at 0.055 the wire was sub-pixel at normal
+  // play distance and the bulbs read as dots with nothing stringing them.
+  const out = [B(0, G + h, 0, len, 0.16, 0.16, WIRE_C)];
+  for (let i = 0; i < bulbs; i++) {
+    const t = (i + 0.5) / bulbs;
+    const x = (t - 0.5) * len;
+    const drop = 0.2 + 0.5 * Math.sin(Math.PI * t);
+    out.push(B(x, G + h - drop / 2, 0, 0.08, drop, 0.08, WIRE_C));
+    out.push(B(x, G + h - drop - 0.18, 0, 0.32, 0.36, 0.32, BULB_WARM[i % BULB_WARM.length], "g"));
+  }
+  return out;
+}
+
+Object.assign(PROPS, {
+  lightRunShort: lightRun(5.4, 7, 2.9),
+  lightRunMid: lightRun(8.4, 11, 3.1),
+  lightRunLong: lightRun(11.4, 15, 3.3),
+});
+
 function gift(body, ribbon) {
   return [
     B(0, G, 0, 0.8, 0.62, 0.8, body),
