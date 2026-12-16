@@ -24,7 +24,7 @@ test("resolveArchitecture('CHRISTMAS') ships the contracted structures + landmar
   assert.equal(XMAS.slot, 4);
   assert.equal(XMAS.salt, 0x2c0d15e5);
   assert.equal(XMAS.landmarkPct, 3);
-  assert.equal(XMAS.structurePct, 68);
+  assert.equal(XMAS.structurePct, 78);  // raised from 68 for density (issue #305)
   assert.equal(XMAS.basePct, 2);
 
   assert.deepEqual(
