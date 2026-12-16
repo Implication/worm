@@ -1,3 +1,5 @@
+import cityData from "./blueprints/cyber.json" with { type: "json" };
+
 // Neon-Shinjuku layout shared by the CYBER decor builder and the city-life rig.
 export const CITY = {
   // Chords nudged off the tower faces so the guide girders under the
@@ -165,16 +167,7 @@ export function build(ctx) {
       base: parts.map((m) => [m.position.x, m.position.y, m.position.z]) });
   }
   // Density pass — mid-ground low-rise clusters fill the ring between
-  const lowries = [
-    [-15.3, -4.8, 2.0, 2.6], [-16.6, -0.8, 2.2, 3.0], [-14.8, 4.4, 1.8, 2.2],
-    [-16.4, 7.6, 2.0, 2.6], [-19.3, -5.8, 1.9, 2.4], [-15.6, -8.6, 1.8, 2.4],
-    [-4.8, -15.2, 2.0, 2.8], [-1.8, -18.2, 2.2, 3.2], [1.8, -14.2, 1.7, 2.2],
-    [-7.8, -13.4, 1.6, 2.0], [8.8, -14.5, 1.9, 2.6], [11.2, -18.5, 2.1, 3.0],
-    [13.4, -5.2, 1.9, 2.4], [13.8, 2.2, 1.7, 2.0], [14.2, 7.8, 1.9, 2.2],
-    [18.9, -4.2, 2.0, 2.8], [18.9, 2.8, 1.8, 2.2],
-    [2.8, 10.2, 1.7, 1.8], [7.5, 10.4, 1.9, 2.2], [11.2, 10.8, 1.8, 1.9],
-    [5.2, 14.6, 2.0, 2.4], [12.4, 14.6, 1.8, 2.0],
-  ];
+  const lowries = cityData.lowRises;
   for (let i = 0; i < lowries.length; i++) {
     const [x, z, w, h] = lowries[i];
     const len = Math.hypot(x, z) || 1;
@@ -199,7 +192,7 @@ export function build(ctx) {
   }
   // Mid-ring towers join the window mesh too — hoisted so their grids
   // are collected before winMesh is built.
-  const towers = [[-16, -14, 2.4, 9], [-20.5, -9.5, 2, 6], [-13.5, -19, 2.8, 12], [-22, -17, 2.2, 8], [14.5, -16, 2, 7], [-17, 11.5, 2.4, 5], [16, 11.5, 2, 4.5], [-8, -19.5, 2.2, 7.5], [18.5, -13, 2, 6], [-21, 3.5, 2.4, 5.5]];
+  const towers = cityData.towers;
   for (let i = 0; i < towers.length; i++) {
     const [x, z, w, h] = towers[i];
     const len = Math.hypot(x, z) || 1;
@@ -268,8 +261,7 @@ export function build(ctx) {
 
   // Holo-signs on three low-rise roofs. The flickering one carries a
   // unique dmat intensity so it never shares a material with a band.
-  /** @type {[number, number, number, string, number, boolean][]} */
-  const holoSigns = [[-16.6, -0.8, 3.0, CY, 1.75, true], [8.8, -14.5, 2.6, PK, 1.9, false], [7.5, 10.4, 2.2, IN, 1.7, false]];
+  const holoSigns = /** @type {[number, number, number, string, number, boolean][]} */ (cityData.holoSigns);
   for (const [rx, rz, rh, c, ei, flick] of holoSigns) {
     const panel = db(rx, -0.5 + rh, rz, 0.9, 0.5, 0.12, c, c, ei);
     if (flick) cityFlicker.push({ m: panel.material, base: ei, sp: 0.0052, ph: 2.9 });
@@ -279,8 +271,7 @@ export function build(ctx) {
   // Far-district ad screens: mid-height emissive panels standing in the
   // far-ring gaps so the upper band of the frame reads as city, not open
   // gradient. Tops may clip at extreme pan states — skyline class, fine.
-  /** @type {[number, number, string, number, boolean][]} */
-  const adScreens = [[-8, -19, CY, 2.05, true], [2.5, -23.5, PK, 1.85, false], [12, -21, IN, 1.95, false]];
+  const adScreens = /** @type {[number, number, string, number, boolean][]} */ (cityData.adScreens);
   for (const [ax, az, c, ei, flick] of adScreens) {
     db(ax - 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
     db(ax + 0.9, -0.5, az, 0.18, 1.5, 0.18, DARK);
@@ -334,8 +325,7 @@ export function build(ctx) {
   }
 
   // Neon billboards on the faces that look over the board; the first
-  /** @type {[number, number, number, string, number, boolean][]} */
-  const signs = [[0, 2.2, 5.4, CY, 1.55, true], [1, 1.6, 3.9, PK, 1.6, true], [2, 3.0, 6.5, IN, 1.3, false], [4, 1.8, 4.2, CY, 1.35, false], [9, 1.4, 3.6, PK, 1.4, false]];
+  const signs = /** @type {[number, number, number, string, number, boolean][]} */ (cityData.signs);
   for (const [ti, yb, ph, c, ei, flick] of signs) {
     const [x, z, w] = towers[ti];
     const len = Math.hypot(x, z) || 1;
@@ -374,11 +364,7 @@ export function build(ctx) {
   regDead(db(16.5, 4.06, -14.5, 4.4, 0.1, 0.94, PK, PK, 1.2), 1.2);
 
   // Street level: avenue from the board's back edge to the torii +
-  db(5.5, -0.5, -16.1, 2.3, 0.06, 13.8, ROAD);
-  db(0, -0.5, -10.9, 43, 0.05, 1.7, ROAD);
-  db(0, -0.5, 12.6, 31, 0.05, 1.7, ROAD);       // near-side cross street
-  db(16.5, -0.5, -0.4, 1.9, 0.055, 26, ROAD);    // right-side avenue (reaches the near street)
-  db(-12.9, -0.5, 0.85, 1.7, 0.055, 23.5, ROAD); // west street: completes the grid around the board
+  for (const [x, z, w, h, d] of cityData.streets) db(x, -0.5, z, w, h, d, ROAD);
   // Town snow cover: caps over every rooftop (the cityBlocks entries above)
   // plus thin blankets over the streets. citylife.js eases `cover` from the
   // weather's snowCover field; the mesh renders at count 0 when cover is 0.
@@ -388,8 +374,7 @@ export function build(ctx) {
       if (b.kind === 2) caps.push({ x: b.x, y: -0.5 + b.h, z: b.z, sx: b.w, sz: b.w });
       else caps.push({ x: b.bx, y: b.by + b.sy / 2, z: b.bz, sx: b.sx, sz: b.sz });
     }
-    const streets = [[5.5, -16.1, 2.3, 13.8], [0, -10.9, 43, 1.7], [0, 12.6, 31, 1.7], [16.5, -0.4, 1.9, 26], [-12.9, 0.85, 1.7, 23.5]];
-    for (const [rx, rz, rw, rd] of streets) caps.push({ x: rx, y: -0.44, z: rz, sx: rw + 0.5, sz: rd + 0.5 });
+    for (const [rx, rz, rw, , rd] of cityData.streets) caps.push({ x: rx, y: -0.44, z: rz, sx: rw + 0.5, sz: rd + 0.5 });
     const snowMat = new THREE.MeshStandardMaterial({ color: "#e9f1fa", roughness: 0.9, metalness: 0.02, emissive: "#dce9f7", emissiveIntensity: 0, transparent: true, opacity: 0 });
     decorMats.push(snowMat);
     const snowMesh = new THREE.InstancedMesh(box, snowMat, caps.length);
@@ -427,8 +412,7 @@ export function build(ctx) {
   decorGroup.add(dashMesh);
 
   // Vending machines and lamps lining the avenue (faces toward x=5.5).
-  /** @type {[number, number, string][]} */
-  const vendMachines = [[3.8, -12.3, CY], [7.2, -14.6, PK], [3.8, -17.2, PK], [7.2, -19.6, CY]];
+  const vendMachines = /** @type {[number, number, string][]} */ (cityData.vendMachines);
   for (const [vx, vz, c] of vendMachines) {
     db(vx, -0.5, vz, 0.62, 0.95, 0.5, "#1a2340");
     regDead(db(vx + (vx < 5.5 ? 0.32 : -0.32), -0.36, vz, 0.05, 0.62, 0.36, c, c, 1.7), 1.7);
@@ -987,8 +971,7 @@ export function build(ctx) {
   }
 
   // Near-side kiosk row filling the bottom-left approach. Placed a
-  /** @type {[number, number, string][]} */
-  const kiosks = [[-10.6, 9.6, CY], [-11.4, 10.7, PK], [-9.8, 11.1, CY]];
+  const kiosks = /** @type {[number, number, string][]} */ (cityData.kiosks);
   for (const [kx, kz, c] of kiosks) {
     db(kx, -0.5, kz, 0.7, 0.85, 0.55, DARK);
     db(kx + 0.36, -0.34, kz, 0.05, 0.55, 0.4, c, c, 1.7);
@@ -1325,7 +1308,7 @@ export function build(ctx) {
   const rwin = [];  // ruin + landmark + haze windows, own mesh
   const COLDWIN = [CY, "#9be7ff", IN];
   const AMBERWIN = ["#f59e0b", "#fbbf24"];
-  const LAND_MARKS = [[20, -42], [-38, 26], [46, 6], [-46, -8], [-6, -44], [33, 29]];
+  const LAND_MARKS = cityData.landmarks;
   const HAZE = ["#1e3a5f", "#27507a", "#16324f"];
   for (let i = 0; i < 16; i++) {
     const ang = (i / 16) * Math.PI * 2 + 0.47;

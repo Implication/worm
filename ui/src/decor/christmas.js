@@ -1,8 +1,10 @@
 // ui/src/decor/christmas.js
+import { compileBlueprint, placeBox } from "./voxel-blueprint.js";
+import xmasData from "./blueprints/christmas.json" with { type: "json" };
 
 // Snow surface. Ground tiles are centred at y=-0.25 with height 0.5, so the
 // playfield surface the village is built on sits at y=0.
-const G = 0;
+const G = xmasData.groundY;
 
 // Great-fir cap: the plain template tips out at 3.52 (snow cap on the last
 // tier) and the star sits on that tip. The fir anchor's `h`/`starY` read
@@ -11,28 +13,12 @@ const FIR_TIP = 3.52;
 const FIR_STAR_BASE = FIR_TIP - 0.02;
 const FIR_STAR_TOP = FIR_STAR_BASE + 0.5;
 
-// Palette: deep evergreen night, hearth amber, mulled-wine crimson, soft cream
-// snow, frosted spruce, timber cedar, warm key light.
-const SNOW = "#f1f5f9";        // soft cream snow
-const SNOW_D = "#cbd8e3";      // shaded snow / drift undersides
-const SPRUCE = "#166534";      // frosted spruce (mid)
-const SPRUCE_D = "#0f3d24";    // deep spruce (lower tiers)
-const SPRUCE_L = "#1f7a44";    // lit spruce (upper tiers)
-const PINE_FAR = "#12301f";    // conifer slope, mid distance
-const PINE_FART = "#0c2217";   // ridge silhouette
-const TIMBER = "#6b442a";      // timber cedar
-const TIMBER_D = "#4a2f1d";
-const TIMBER_L = "#8a5a37";
-const PLASTER = "#e6d8c2";     // chalet walls
-const STONE = "#4a5560";
-const STONE_D = "#39434c";
-const AMBER = "#fbbf24";       // hearth amber
-const GOLD = "#fcd34d";
-const CRIMSON = "#dc2626";     // mulled-wine crimson
-const PINE_GREEN = "#22c55e";  // gift wrap / garland accent
-const CREAM = "#f8fafc";
-const ICE = "#cfe3f2";
-const ICE_D = "#a9c6de";
+const {
+  SNOW, SNOW_D, SPRUCE, SPRUCE_D, SPRUCE_L, PINE_FAR, PINE_FART,
+  TIMBER, TIMBER_D, TIMBER_L, PLASTER, STONE, STONE_D,
+  AMBER, GOLD, CRIMSON, PINE_GREEN, CREAM, ICE, ICE_D,
+  GINGER, GINGER_D, ICING,
+} = xmasData.palette;
 
 // Batch kinds: "s" structure (lit), "g" glow (unlit, tone-mapped off),
 // "i" ice (glossy). Anything else is a bug, and build() asserts on it.
@@ -40,95 +26,9 @@ function B(x, y, z, sx, sy, sz, c, k) {
   return { x, y, z, sx, sy, sz, c, k: k || "s" };
 }
 
-// ---- Prop templates ------------------------------------------------------
-
-const PROPS = {
-  // Snow-laden conifer, ~3.6 units tall at s=1.
-  fir: [
-    B(0, G, 0, 0.34, 0.9, 0.34, TIMBER_D),
-    B(0, G + 0.55, 0, 2.1, 0.95, 2.1, SPRUCE_D),
-    B(0, G + 1.45, 0, 1.6, 0.85, 1.6, SPRUCE),
-    B(0, G + 2.2, 0, 1.15, 0.75, 1.15, SPRUCE_L),
-    B(0, G + 2.9, 0, 0.55, 0.62, 0.55, SPRUCE),
-    B(0, G + 1.5, 0, 1.72, 0.15, 1.72, SNOW),
-    B(0, G + 2.25, 0, 1.24, 0.14, 1.24, SNOW),
-    B(0, G + 2.95, 0, 0.44, 0.16, 0.44, SNOW),
-  ],
-
-  // Ridge / far-slope conifer: flat colour, no snow caps, no trunk.
-  firFar: [
-    B(0, G, 0, 1.7, 1.0, 1.7, PINE_FART),
-    B(0, G + 0.9, 0, 1.25, 1.0, 1.25, PINE_FAR),
-    B(0, G + 1.8, 0, 0.8, 0.9, 0.8, PINE_FAR),
-    B(0, G + 2.6, 0, 0.4, 0.7, 0.4, PINE_FAR),
-  ],
-
-  // Ishidoro-style iron street lantern: post, hood, glowing core, snow cap.
-  lantern: [
-    B(0, G, 0, 0.5, 0.22, 0.5, STONE_D),
-    B(0, G + 0.15, 0, 0.2, 2.25, 0.2, TIMBER_D),
-    B(0, G + 2.3, 0, 0.5, 0.14, 0.5, TIMBER),
-    B(0, G + 2.42, 0, 0.62, 0.14, 0.62, SNOW),
-    B(0, G + 1.85, 0, 0.38, 0.46, 0.38, AMBER, "g"),
-  ],
-
-  // Timber chalet, ~5 units tall, front (door + lit windows) facing +z.
-  chalet: [
-    B(0, G - 0.05, 0, 4.7, 0.5, 4.1, STONE_D),                    // foundation
-    B(0, G + 0.4, 0, 4.4, 2.2, 3.8, PLASTER),                     // walls
-    B(-2.05, G + 0.4, -1.75, 0.32, 2.3, 0.32, TIMBER),            // corner posts
-    B(2.05, G + 0.4, -1.75, 0.32, 2.3, 0.32, TIMBER),
-    B(-2.05, G + 0.4, 1.75, 0.32, 2.3, 0.32, TIMBER),
-    B(2.05, G + 0.4, 1.75, 0.32, 2.3, 0.32, TIMBER),
-    B(0, G + 2.55, 0, 4.9, 0.22, 4.3, TIMBER_L),                  // eave beam
-    B(0, G + 2.75, 0, 5.5, 0.5, 4.9, TIMBER_D),                   // roof, low tier
-    B(0, G + 3.22, 0, 5.2, 0.16, 4.6, SNOW),
-    B(0, G + 3.34, 0, 4.7, 0.52, 3.2, TIMBER_D),                  // roof, mid tier
-    B(0, G + 3.82, 0, 4.4, 0.16, 2.95, SNOW),
-    B(0, G + 3.94, 0, 2.5, 0.5, 1.6, TIMBER_D),                   // roof, crest
-    B(0, G + 4.4, 0, 2.3, 0.18, 1.4, SNOW),
-    B(-1.3, G + 3.3, -0.7, 0.55, 1.7, 0.55, STONE),               // chimney
-    B(-1.3, G + 4.95, -0.7, 0.72, 0.18, 0.72, SNOW),
-    B(-1.05, G + 1.05, 1.9, 0.78, 0.82, 0.14, TIMBER),            // window frames
-    B(1.05, G + 1.05, 1.9, 0.78, 0.82, 0.14, TIMBER),
-    B(-1.05, G + 1.15, 1.98, 0.56, 0.62, 0.1, AMBER, "g"),        // hearth light
-    B(1.05, G + 1.15, 1.98, 0.56, 0.62, 0.1, AMBER, "g"),
-    B(0, G + 0.42, 1.9, 0.9, 1.4, 0.14, CRIMSON),                 // door
-    B(0, G + 0.3, 2.25, 1.1, 0.14, 0.6, SNOW),                    // doorstep
-    B(0, G + 1.95, 1.94, 1.5, 0.12, 0.34, SNOW),                  // sill snow over door
-  ],
-
-  // Market stall, ~2.6 units tall, counter and awning facing +z. The awning is
-  // six stripes per row in alternating cream/crimson, two rows deep.
-  stall: [
-    B(0, G, -1.25, 0.22, 2.1, 0.22, TIMBER),                      // corner posts
-    B(0, G, 1.25, 0.22, 2.1, 0.22, TIMBER),
-    B(-1.15, G, -1.25, 0.22, 2.1, 0.22, TIMBER),
-    B(-1.15, G, 1.25, 0.22, 2.1, 0.22, TIMBER),
-    B(-1.2, G + 0.5, 0, 0.18, 1.6, 2.7, TIMBER_D),                // back board
-    B(-0.55, G + 0.95, 0, 1.0, 0.3, 2.7, TIMBER),                 // counter body
-    B(-0.5, G + 1.22, 0, 1.15, 0.12, 2.85, TIMBER_L),             // counter top
-    B(-0.5, G + 1.34, -0.95, 0.62, 0.34, 0.5, CRIMSON),           // goods on counter
-    B(-0.5, G + 1.34, -0.32, 0.62, 0.34, 0.5, GOLD),
-    B(-0.5, G + 1.34, 0.32, 0.62, 0.34, 0.5, SPRUCE_L),
-    B(-0.5, G + 1.34, 0.95, 0.62, 0.34, 0.5, CREAM),
-    B(0.55, G, 1.55, 0.7, 0.55, 0.7, TIMBER),                     // crate out front
-    ...awning(),
-  ],
-};
-
-// Awning geometry: two rows of six stripes, sloping out from the roofline.
-function awning() {
-  const out = [];
-  for (let i = 0; i < 6; i++) {
-    const zz = -1.45 + i * 0.58;
-    const c = i % 2 ? CREAM : CRIMSON;
-    out.push(B(-1.55, G + 2.05, zz, 1.0, 0.14, 0.55, c));
-    out.push(B(-0.65, G + 2.35, zz, 1.0, 0.14, 0.55, c));
-    out.push(B(-0.65, G + 2.48, zz, 0.86, 0.12, 0.4, SNOW));
-  }
-  return out;
-}
+// ---- Prop templates (static blueprints compiled from blueprints/christmas.json) --
+const { props: PROPS } = compileBlueprint(xmasData);
+const STATION = xmasData.station;
 
 // The decorated great fir: the same tree plus warm golden lights and a star
 function firLights() {
@@ -165,41 +65,9 @@ const FIR_LIGHTS = firLights();
 const FIR_STAR = firStar();
 Object.assign(PROPS, {
   firGreat: [...PROPS.fir, ...FIR_LIGHTS, ...FIR_STAR],
-  // Wrapped present, ~0.75 units tall: box, lid, two ribbon runs.
   giftRed: gift(CRIMSON, GOLD),
   giftGreen: gift(PINE_GREEN, CREAM),
   giftGold: gift(GOLD, CRIMSON),
-
-  // Three-ball snowman with a carrot nose and a crimson scarf.
-  snowman: [
-    B(0, G, 0, 1.15, 0.95, 1.15, SNOW),
-    B(0, G + 0.85, 0, 0.85, 0.75, 0.85, SNOW),
-    B(0, G + 1.5, 0, 0.6, 0.58, 0.6, SNOW),
-    B(0, G + 1.42, 0, 0.72, 0.16, 0.72, CRIMSON),                 // scarf collar
-    B(0.18, G + 1.52, 0.28, 0.3, 0.12, 0.22, CRIMSON),            // scarf tail
-    B(0, G + 1.68, 0.3, 0.22, 0.14, 0.26, "#fb923c"),             // nose
-    B(-0.13, G + 1.78, 0.28, 0.1, 0.1, 0.1, "#0f172a"),           // eyes
-    B(0.13, G + 1.78, 0.28, 0.1, 0.1, 0.1, "#0f172a"),
-    B(-0.5, G + 0.95, 0, 0.5, 0.1, 0.1, TIMBER_D),                // arms
-    B(0.5, G + 1.05, 0, 0.5, 0.1, 0.1, TIMBER_D),
-    B(0, G + 1.98, 0, 0.5, 0.14, 0.5, SNOW),                      // hat brim
-    B(0, G + 2.08, 0, 0.34, 0.3, 0.34, CRIMSON),                  // hat crown
-  ],
-
-  // Snow-covered park bench, seat facing +z.
-  bench: [
-    B(0, G + 0.28, 0, 2.2, 0.14, 0.62, TIMBER_L),
-    B(0, G + 0.62, -0.28, 2.2, 0.5, 0.14, TIMBER),
-    B(-0.85, G, 0, 0.16, 0.3, 0.55, TIMBER_D),
-    B(0.85, G, 0, 0.16, 0.3, 0.55, TIMBER_D),
-    B(0, G + 0.42, 0, 2.05, 0.1, 0.5, SNOW),
-  ],
-
-  // Track sleeper (spans across a run heading +z; rotate for the cross run).
-  sleeper: [B(0, G + 0.14, 0, 2.3, 0.12, 0.36, TIMBER_D)],
-
-  // Low snow drift, used to soften foundations and bank the pond.
-  drift: [B(0, G, 0, 2.4, 0.22, 1.6, SNOW)],
 });
 
 function gift(body, ribbon) {
@@ -212,113 +80,13 @@ function gift(body, ribbon) {
   ];
 }
 
-// Station contract: the numbers M2's train rig berths against. Named once and
-// read by both the template below and the anchors, so the platform edge the
-// train lines up with is the edge that is actually drawn.
-const STATION = {
-  deckY: 0.5,      // platform deck top — the train floor lines up here
-  canopyY: 2.5,    // canopy underside, the door-clearance height
-  signY: 2.62,     // top of the lit sign face
-  signZ: -2.05,    // sign face, on the track side of the platform
-  berthZ: -2.1,    // platform edge nearest the track bed (half the 4.2 deck)
-};
-
-// Station: platform, canopy, lit sign board, a crate left on the platform.
-// Authored with the platform edge facing -z (toward the track).
-PROPS.station = [
-  B(0, G, 0, 3.6, STATION.deckY, 4.2, STONE),
-  B(0, G + 0.5, -2.15, 3.6, 0.14, 0.24, SNOW),
-  B(-1.2, G + 0.5, 0.6, 0.18, 2.0, 0.18, TIMBER),
-  B(1.2, G + 0.5, 0.6, 0.18, 2.0, 0.18, TIMBER),
-  B(-1.2, G + 0.5, -1.4, 0.18, 2.0, 0.18, TIMBER),
-  B(1.2, G + 0.5, -1.4, 0.18, 2.0, 0.18, TIMBER),
-  B(0, G + STATION.canopyY, -0.4, 4.2, 0.34, 3.6, TIMBER_D),
-  B(0, G + 2.82, -0.4, 3.9, 0.16, 3.3, SNOW),
-  B(0, G + 2.2, -1.95, 2.6, 0.5, 0.16, CRIMSON),
-  B(0, G + 2.28, STATION.signZ, 2.2, 0.34, 0.08, GOLD, "g"),
-  B(0, G + 0.62, 1.2, 1.6, 0.12, 0.5, TIMBER_L),
-  B(-1.35, G + 0.5, -1.0, 0.9, 0.9, 0.9, TIMBER),
-  B(-1.35, G + 1.35, -1.0, 0.7, 0.14, 0.7, SNOW),
-];
-
 /**
  * A placed prop: [name, x, z, rotation(deg), scale, lift?]. `lift` raises the
  * prop off the apron (pond ice, the railway berm, terraces).
  * @typedef {[string, number, number, number, number, number?]} XmasPlacement
  */
 
-// ---- Steam train -------------------------------------------------------
-const TRAIN_DARK = "#2b2f38";
-const TRAIN_IRON = "#3d434f";
-const TRAIN_CAB = "#7a2f38";
-const TRAIN_SHADE = "#171a20";
-
-function wheels(zs, r, xOff) {
-  const out = [];
-  for (const z of zs) {
-    for (const x of [-xOff, xOff]) {
-      out.push(B(x, G + r - 0.45, z, 0.88, 0.9, 0.32, TRAIN_SHADE));
-      out.push(B(x, G + r - 0.2, z, 0.5, 0.42, 0.36, TRAIN_IRON));
-    }
-  }
-  return out;
-}
-
-function carriageWindows() {
-  const out = [];
-  for (let i = 0; i < 4; i++) {
-    const z = -1.62 + i * 1.08;
-    out.push(B(-0.92, G + 1.05, z, 0.1, 0.64, 0.64, AMBER, "g"));
-    out.push(B(0.92, G + 1.05, z, 0.1, 0.64, 0.64, AMBER, "g"));
-  }
-  return out;
-}
-
-PROPS.locomotive = [
-  B(0, G + 0.18, 0, 1.9, 0.32, 5.0, TRAIN_DARK),                    // frame
-  B(0, G + 0.2, 2.62, 1.75, 0.5, 0.55, "#9a6237"),                  // cowcatcher
-  B(0, G + 0.52, 2.45, 1.35, 0.34, 0.3, "#9a6237"),
-  B(0, G + 0.5, 0.75, 1.35, 1.25, 3.4, TRAIN_IRON),                  // boiler
-  B(0, G + 0.58, 2.4, 1.15, 1.1, 0.3, "#c3c9d4"),                    // smokebox door
-  B(0, G + 1.72, 0.75, 1.46, 0.12, 3.3, SNOW),                       // snow on boiler
-  B(0, G + 1.75, 1.95, 0.62, 0.85, 0.62, TRAIN_SHADE),               // funnel
-  B(0, G + 2.55, 1.95, 0.82, 0.22, 0.82, "#0f1218"),
-  B(0, G + 1.75, 0.25, 0.56, 0.46, 0.56, TRAIN_IRON),                // steam dome
-  B(0, G + 1.75, -0.45, 0.5, 0.4, 0.5, TRAIN_IRON),                  // sandbox
-  B(0, G + 0.5, -1.6, 1.8, 1.62, 1.75, TRAIN_CAB),                   // cab
-  B(0, G + 1.18, -1.02, 1.5, 0.78, 0.12, AMBER, "g"),                // cab window
-  B(0, G + 2.1, -1.6, 2.02, 0.16, 1.95, TIMBER_D),                   // cab roof
-  B(0, G + 2.22, -1.6, 1.92, 0.14, 1.85, SNOW),
-  B(0, G + 1.62, 2.32, 0.44, 0.44, 0.3, GOLD, "g"),                  // headlamp
-  B(0, G + 2.02, 2.32, 0.52, 0.14, 0.42, SNOW),
-  ...wheels([0.95, -0.05, -1.05], 0.85, 0.86),
-  ...wheels([2.15], 0.6, 0.86),
-];
-
-PROPS.tender = [
-  B(0, G + 0.18, 0, 1.9, 0.3, 3.5, TRAIN_DARK),
-  B(0, G + 0.48, 0, 1.72, 1.12, 3.3, TRAIN_IRON),
-  B(0, G + 1.58, 0, 1.5, 0.5, 2.7, "#23262e"),                       // coal load
-  B(0, G + 1.62, 0.45, 1.15, 0.3, 1.15, "#14171c"),
-  B(0, G + 1.64, -0.6, 0.95, 0.26, 0.95, "#14171c"),
-  B(0, G + 1.7, 0, 1.6, 0.12, 3.05, SNOW),
-  ...wheels([1.0, -1.0], 0.7, 0.86),
-];
-
-PROPS.carriage = [
-  B(0, G + 0.18, 0, 1.9, 0.28, 4.6, TRAIN_DARK),
-  B(0, G + 0.46, 0, 1.8, 1.5, 4.4, "#6d2f3a"),
-  B(0, G + 0.52, 0, 1.86, 0.1, 4.45, GOLD),                           // trim
-  B(0, G + 1.96, 0, 2.0, 0.18, 4.6, TIMBER_D),
-  B(0, G + 2.1, 0, 1.9, 0.14, 4.4, SNOW),
-  ...carriageWindows(),
-  ...wheels([1.45, -1.45], 0.68, 0.86),
-];
-
 // ---- Gingerbread folk --------------------------------------------------
-const GINGER = "#a9662f";
-const GINGER_D = "#8a4f24";
-const ICING = "#fdf7ec";
 
 /**
  * @param {string} accent bow / button colour
@@ -369,135 +137,7 @@ PROPS.gingerHolly = gingerbread(ICING, SPRUCE, false);
 PROPS.skateRed = gingerbread(CRIMSON, CRIMSON, true);
 PROPS.skateGreen = gingerbread(GOLD, PINE_GREEN, true);
 
-// ---- Housing density ---------------------------------------------------
-const ROCK = "#4b5a66";
-const ROCK_D = "#33414d";
-const ROCK_L = "#5d6f7c";
-
-function tudorWindows() {
-  const out = [];
-  for (const y of [1.05, 2.4]) {
-    for (const x of [-1.25, 0, 1.25]) {
-      if (y === 1.05 && x === 0) continue;                 // doorway
-      out.push(B(x, G + y, 1.8, 0.62, 0.72, 0.12, TIMBER));
-      out.push(B(x, G + y + 0.06, 1.86, 0.46, 0.54, 0.1, AMBER, "g"));
-    }
-  }
-  for (const y of [1.05, 2.4]) {
-    for (const z of [-0.9, 0.7]) {
-      out.push(B(-1.98, G + y, z, 0.12, 0.72, 0.62, TIMBER));
-      out.push(B(-2.04, G + y + 0.06, z, 0.1, 0.54, 0.46, AMBER, "g"));
-      out.push(B(1.98, G + y, z, 0.12, 0.72, 0.62, TIMBER));
-      out.push(B(2.04, G + y + 0.06, z, 0.1, 0.54, 0.46, AMBER, "g"));
-    }
-  }
-  // roof dormer
-  out.push(B(0, G + 4.25, 1.45, 1.05, 0.85, 0.95, PLASTER));
-  out.push(B(0, G + 5.0, 1.45, 1.2, 0.16, 1.1, TIMBER_D));
-  out.push(B(0, G + 5.13, 1.45, 1.1, 0.12, 1.0, SNOW));
-  out.push(B(0, G + 4.4, 1.95, 0.52, 0.56, 0.1, AMBER, "g"));
-  return out;
-}
-
-PROPS.houseTall = [
-  B(0, G - 0.05, 0, 4.2, 0.5, 3.8, STONE_D),
-  B(0, G + 0.4, 0, 3.9, 3.5, 3.5, PLASTER),
-  B(-1.8, G + 0.4, -1.6, 0.28, 3.6, 0.28, TIMBER),
-  B(1.8, G + 0.4, -1.6, 0.28, 3.6, 0.28, TIMBER),
-  B(-1.8, G + 0.4, 1.6, 0.28, 3.6, 0.28, TIMBER),
-  B(1.8, G + 0.4, 1.6, 0.28, 3.6, 0.28, TIMBER),
-  B(-0.95, G + 0.4, 1.72, 0.2, 3.5, 0.16, TIMBER),
-  B(0.95, G + 0.4, 1.72, 0.2, 3.5, 0.16, TIMBER),
-  B(0, G + 1.75, 1.74, 3.9, 0.16, 0.16, TIMBER),
-  B(0, G + 2.1, 1.74, 3.9, 0.14, 0.16, TIMBER),
-  ...tudorWindows(),
-  B(0, G + 3.85, 0, 4.5, 0.2, 4.0, TIMBER_L),
-  B(0, G + 4.02, 0, 4.95, 0.55, 4.4, TIMBER_D),
-  B(0, G + 4.52, 0, 4.65, 0.16, 4.1, SNOW),
-  B(0, G + 4.64, 0, 3.6, 0.6, 3.0, TIMBER_D),
-  B(0, G + 5.2, 0, 3.35, 0.16, 2.75, SNOW),
-  B(0, G + 5.32, 0, 2.0, 0.55, 1.6, TIMBER_D),
-  B(0, G + 5.82, 0, 1.85, 0.18, 1.45, SNOW),
-  B(1.25, G + 4.2, -0.6, 0.6, 2.3, 0.6, STONE),
-  B(1.25, G + 6.45, -0.6, 0.78, 0.18, 0.78, SNOW),
-  B(0, G + 0.42, 1.78, 0.85, 1.35, 0.14, CRIMSON),
-  B(0, G + 0.3, 2.1, 1.05, 0.14, 0.55, SNOW),
-  B(0, G + 2.05, 1.98, 2.3, 0.1, 0.5, TIMBER),
-  B(0, G + 2.32, 2.18, 2.3, 0.46, 0.1, TIMBER_L),
-];
-
-PROPS.cottage = [
-  B(0, G - 0.04, 0, 3.2, 0.42, 2.9, STONE_D),
-  B(0, G + 0.34, 0, 2.9, 1.5, 2.6, PLASTER),
-  B(-1.35, G + 0.34, -1.2, 0.24, 1.6, 0.24, TIMBER),
-  B(1.35, G + 0.34, -1.2, 0.24, 1.6, 0.24, TIMBER),
-  B(-1.35, G + 0.34, 1.2, 0.24, 1.6, 0.24, TIMBER),
-  B(1.35, G + 0.34, 1.2, 0.24, 1.6, 0.24, TIMBER),
-  B(0, G + 1.15, 1.32, 2.9, 0.14, 0.14, TIMBER),
-  B(-0.85, G + 0.95, 1.34, 0.6, 0.66, 0.12, TIMBER),
-  B(-0.85, G + 1.0, 1.4, 0.44, 0.5, 0.1, AMBER, "g"),
-  B(0.85, G + 0.95, 1.34, 0.6, 0.66, 0.12, TIMBER),
-  B(0.85, G + 1.0, 1.4, 0.44, 0.5, 0.1, AMBER, "g"),
-  B(0, G + 0.36, 1.32, 0.78, 1.2, 0.14, CRIMSON),
-  B(0, G + 1.8, 0, 3.5, 0.18, 3.1, TIMBER_L),
-  B(0, G + 1.95, 0, 3.8, 0.5, 3.4, TIMBER_D),
-  B(0, G + 2.42, 0, 3.55, 0.16, 3.15, SNOW),
-  B(0, G + 2.54, 0, 2.2, 0.45, 1.9, TIMBER_D),
-  B(0, G + 2.96, 0, 2.05, 0.16, 1.75, SNOW),
-  B(-0.95, G + 2.05, -0.5, 0.5, 1.5, 0.5, STONE),
-  B(-0.95, G + 3.5, -0.5, 0.64, 0.16, 0.64, SNOW),
-];
-
-// ---- Snowy mountain ----------------------------------------------------
-PROPS.mountain = [
-  B(0, G + 0.0, 0, 7.0, 2.8, 6.2, ROCK_D),
-  B(0, G + 2.4, 0, 6.0, 2.6, 5.4, ROCK_D),
-  B(0, G + 4.6, 0, 4.9, 2.4, 4.4, ROCK),
-  B(0, G + 6.5, 0, 3.8, 2.1, 3.4, SNOW_D),   // snowline
-  B(0, G + 8.2, 0, 2.6, 1.9, 2.3, SNOW_D),
-  B(0, G + 9.7, 0, 1.4, 1.5, 1.3, SNOW),     // summit
-  // Snow gullies run down from the cap into the rock face — vertical runs,
-  // so they read as snow clinging to a slope rather than floating blocks.
-  B(-1.9, G + 5.4, 1.0, 0.9, 3.6, 0.8, SNOW_D),
-  B(1.7, G + 5.8, -0.9, 0.8, 3.4, 0.7, SNOW_D),
-  B(-0.7, G + 7.4, -1.3, 0.7, 2.8, 0.6, SNOW),
-  // Buttresses widen the foot so neighbouring peaks knit into a ridge.
-  B(-3.2, G + 1.2, -1.7, 1.6, 3.0, 1.5, ROCK_D),
-  B(3.1, G + 1.5, 1.5, 1.5, 2.8, 1.4, ROCK_D),
-];
-
-// ---- Small fill: fences, crates, barrels -------------------------------
-PROPS.fence = [
-  B(-0.9, G, 0, 0.16, 1.0, 0.16, TIMBER_D),
-  B(0.9, G, 0, 0.16, 1.0, 0.16, TIMBER_D),
-  B(0, G + 0.72, 0, 1.95, 0.12, 0.1, TIMBER),
-  B(0, G + 0.4, 0, 1.95, 0.12, 0.1, TIMBER),
-  B(-0.9, G + 1.0, 0, 0.22, 0.12, 0.22, SNOW),
-  B(0.9, G + 1.0, 0, 0.22, 0.12, 0.22, SNOW),
-];
-
-PROPS.crateStack = [
-  B(0, G + 0.3, 0, 0.75, 0.6, 0.75, TIMBER),
-  B(0.1, G + 0.9, -0.08, 0.6, 0.6, 0.6, TIMBER_L),
-  B(-0.05, G + 0.02, 0.05, 0.85, 0.14, 0.85, SNOW),
-  B(0.1, G + 0.62, -0.08, 0.68, 0.12, 0.68, SNOW),
-];
-
-PROPS.barrel = [
-  B(0, G + 0.42, 0, 0.62, 0.84, 0.62, TIMBER_D),
-  B(0, G + 0.2, 0, 0.68, 0.1, 0.68, STONE),
-  B(0, G + 0.62, 0, 0.68, 0.1, 0.68, STONE),
-  B(0, G + 0.86, 0, 0.56, 0.1, 0.56, SNOW),
-];
-
-// ---- Countryside fill --------------------------------------------------
-// Packed-snow path tile and a footprint scatter. These are what make the
-// open snow read as "people walk here" instead of an empty white floor.
-PROPS.pathTile = [
-  B(0, G - 0.02, 0, 1.7, 0.1, 1.3, "#dbe4ee"),
-  B(0, G + 0.06, 0, 1.5, 0.06, 1.1, "#c9d6e2"),
-];
-
+// ---- Procedural footprints + JSON-backed placement plans ---------------
 function footprints(seed) {
   const out = [];
   for (let i = 0; i < 6; i++) {
@@ -512,203 +152,12 @@ function footprints(seed) {
 PROPS.footprints = footprints(1);
 PROPS.footprints2 = footprints(7);
 
-// Santa's workshop: a long timber hall with a steep snow roof, a lit window
-// band, a chimney, and a loading gable. Sits out in the countryside as a
-// landmark, not in the square. Front (door + sign) faces +z.
-PROPS.workshop = [
-  B(0, G - 0.1, 0, 13.5, 0.7, 9.5, STONE_D),                    // foundation
-  B(0, G + 0.6, 0, 12.8, 3.6, 8.8, TIMBER_D),                   // hall body
-  B(0, G + 1.5, 0, 13.2, 1.5, 8.4, TIMBER),                      // banding
-  ...[-5.9, 5.9].flatMap((x) =>
-    [-1.6, 0, 1.6].map((z) => B(x, G + 1.4, z, 0.4, 3.8, 0.4, TIMBER_L))),
-  B(0, G + 4.3, 0, 13.8, 0.28, 9.4, TIMBER_L),                   // eave
-  B(0, G + 4.55, 0, 14.4, 0.9, 9.8, TIMBER_D),                   // roof low tier
-  B(0, G + 5.4, 0, 13.4, 0.2, 9.0, SNOW),
-  B(0, G + 5.6, 0, 11.0, 0.9, 7.4, TIMBER_D),                    // roof mid tier
-  B(0, G + 6.45, 0, 10.2, 0.2, 6.8, SNOW),
-  B(0, G + 6.65, 0, 7.0, 0.85, 4.8, TIMBER_D),                   // roof crest
-  B(0, G + 7.45, 0, 6.4, 0.2, 4.4, SNOW),
-  B(-4.2, G + 5.2, -1.4, 1.1, 3.4, 1.1, STONE),                  // chimney
-  B(-4.2, G + 8.55, -1.4, 1.35, 0.2, 1.35, SNOW),
-  // lit window band along the front
-  ...[-4.8, -2.4, 2.4, 4.8].flatMap((x) => [
-    B(x, G + 2.5, 4.45, 1.5, 1.5, 0.16, TIMBER),
-    B(x, G + 2.55, 4.55, 1.2, 1.2, 0.12, AMBER, "g"),
-    B(x, G + 3.35, 4.5, 1.6, 0.16, 0.3, SNOW),
-  ]),
-  // loading door + sign gable
-  B(0, G + 0.9, 4.4, 3.0, 2.4, 0.2, CRIMSON),
-  B(0, G + 2.2, 4.55, 3.2, 0.18, 0.3, SNOW),
-  B(0, G + 3.7, 4.6, 4.2, 0.7, 0.22, TIMBER_L),
-  B(0, G + 3.7, 4.72, 3.6, 0.44, 0.1, GOLD, "g"),
-  B(-1.9, G + 4.4, 4.5, 0.22, 0.9, 0.22, TIMBER_D),
-  B(1.9, G + 4.4, 4.5, 0.22, 0.9, 0.22, TIMBER_D),
-  // side windows
-  ...[-2.6, 0, 2.6].flatMap((z) => [
-    B(-6.45, G + 2.5, z, 0.16, 1.4, 1.3, TIMBER),
-    B(-6.55, G + 2.55, z, 0.12, 1.1, 1.05, AMBER, "g"),
-    B(6.45, G + 2.5, z, 0.16, 1.4, 1.3, TIMBER),
-    B(6.55, G + 2.55, z, 0.12, 1.1, 1.05, AMBER, "g"),
-  ]),
-];
-
-// A small croft: cottage plus its own yard, for the outlying farms.
-PROPS.croft = [
-  ...PROPS.cottage,
-  B(2.6, G + 0.5, 2.4, 1.6, 1.0, 1.6, TIMBER_D),                 // shed
-  B(2.6, G + 1.15, 2.4, 1.9, 0.2, 1.9, SNOW),
-  B(-2.8, G + 0.3, 2.6, 1.2, 0.7, 1.2, TIMBER),
-];
-
-// Tunnel portal the running line passes through. Placed unrotated on the
-// line: the piers sit either side of the track and the arch spans it.
-PROPS.portal = [
-  B(-2.1, G + 1.7, 0, 1.5, 3.8, 2.8, STONE),
-  B(2.1, G + 1.7, 0, 1.5, 3.8, 2.8, STONE),
-  B(-2.1, G + 3.7, 0, 1.7, 0.3, 3.0, SNOW),
-  B(2.1, G + 3.7, 0, 1.7, 0.3, 3.0, SNOW),
-  B(0, G + 4.1, 0, 5.8, 1.2, 3.0, STONE_D),
-  B(0, G + 4.85, 0, 6.2, 0.3, 3.4, SNOW),
-  B(0, G + 4.4, 1.5, 2.4, 0.8, 0.3, TIMBER_L),
-  B(0, G + 4.4, 1.68, 1.9, 0.5, 0.12, GOLD, "g"),
-];
-
-
-// ---- Placement plan ----------------------------------------------------
 /** @type {XmasPlacement[]} */
-const PLAN = [
-  // north: chalet row (fronts face the square) + the decorated great fir
-  ["chalet", -13.6, -13.0, 0, 1.0],
-  ["chalet", -7.2, -14.8, 0, 0.9],
-  ["chalet", 6.5, -14.8, 0, 0.9],
-  ["chalet", 12.15, -13.0, 0, 1.0],
-  ["firGreat", 0, -12.4, 0, 2.3],
-  ["fir", -0.6, -12.2, 0, 1.1],
-  ["fir", 3.8, -12.2, 0, 1.1],
-  ["fir", -14.52, -16.02, 0, 1.25],
-  ["fir", 12.92, -18.82, 0, 1.25],
-  ["fir", -17.55, -10.23, 0, 1.5],
-  ["fir", 24.1, -10.6, 0, 1.5],
-
-  // lantern walk along the north edge of the square
-  ["lantern", -11.4, -9.6, 0, 1],
-  ["lantern", -3.4, -9.2, 0, 1],
-  ["lantern", 3.4, -9.2, 0, 1],
-  ["lantern", 10.83, -9.03, 0, 1],
-  ["lantern", 11.5, -2.9, -90, 1],
-  ["lantern", 11.5, 2.5, -90, 1],
-
-  // east: market stalls, fronts turned west into the square
-  ["stall", 12.8, -5.6, -90, 1],
-  ["stall", 12.8, -0.2, -90, 1],
-  ["stall", 12.8, 5.2, -90, 1],
-
-  // gifts heaped around the great fir, plus a few by the stalls and station
-  ["giftRed", -2.6, -10.6, 12, 1.1],
-  ["giftGreen", 2.4, -10.8, -20, 1.0],
-  ["giftGold", -1.4, -9.9, 40, 0.85],
-  ["giftRed", 1.5, -9.6, -8, 0.8],
-  ["giftGreen", 0.1, -10.3, 65, 1.25],
-  ["giftGold", 11.2, -7.6, 25, 0.9],
-  ["giftRed", 11.2, 6.8, -35, 1.0],
-  ["giftGreen", 9.9, 12.4, 15, 0.9],
-
-  // south: skating pond, snowman, benches on the near bank
-  ["snowman", -9.8, 10.2, 20, 1],
-  ["bench", -5.2, 15.4, 180, 1],
-  ["bench", -3.2, 15.4, 180, 1],
-  ["bench", 10.2, 13.6, 180, 0.9],
-
-  // s-e: the station, platform edge facing the track bed
-  ["station", 11.4, 13.2, 0, 1],
-
-  // west + south conifer slopes
-  ["fir", -13.98, -6.07, 0, 1.6],
-  ["fir", -14, -2.4, 0, 1.8],
-  ["fir", -13.6, 1.6, 0, 1.5],
-  ["fir", -19.42, 6.32, 0, 1.7],
-  ["fir", -13.2, 6.6, 0, 1.2],
-  ["fir", -20.11, -7.94, 0, 1.9],
-  ["fir", -20.58, 8.84, 0, 1.6],
-  ["fir", -15.6, 11.4, 0, 1.4],
-  ["fir", -10.8, 14.2, 0, 1.3],
-  ["fir", 2.6, 15.2, 0, 1.25],
-  ["fir", 6.17, 13.42, 0, 1.1],
-  ["fir", 19.8, 13.4, 0, 1.35],
-];
-
-// ---- Density fill ------------------------------------------------------
+const PLAN = /** @type {XmasPlacement[]} */ (xmasData.plan);
 /** @type {XmasPlacement[]} */
-const FILL = [
-  // north: a second row of townhouses behind the chalets, closing the square
-  ["houseTall", -18.5, -20.2, 18, 1.0],
-  ["houseTall", -11.2, -21.8, 0, 1.05],
-  ["houseTall", -3.6, -21.8, -8, 1.0],
-  ["houseTall", 3.6, -21.8, 8, 1.0],
-  ["houseTall", 11.0, -21.8, 0, 1.05],
-  ["houseTall", 22.0, -19.2, -18, 1.0],
-  ["cottage", -19.8, -13.0, 35, 1.0],
-  ["cottage", -24.2, -24.5, 18, 0.95],
-  ["cottage", 26.2, -13.2, -15, 0.95],
-  ["cottage", 22.2, -12.8, 0, 1.0],
-
-  // west flank: dwellings and yards running down the slope
-  ["houseTall", -20.2, -2.0, 90, 0.95],
-  ["cottage", -19.4, -6.6, 90, 1.0],
-  ["cottage", -19.0, 2.6, 90, 0.95],
-  ["cottage", -18.6, 6.8, 100, 0.9],
-  ["fence", -16.6, -4.4, 78, 1],
-  ["fence", -15.8, -0.4, 84, 1],
-  ["fence", -15.2, 3.4, 96, 1],
-  ["fence", -14.8, 7.4, 100, 1],
-  ["crateStack", -17.6, -8.8, 20, 1],
-  ["barrel", -14.6, -3.0, 0, 1],
-  ["barrel", -14.2, 5.0, 40, 1],
-
-  // south: the near bank of the pond, packed with village life
-  ["cottage", -18.2, 14.6, -170, 1.0],
-  ["cottage", -13.0, 17.4, -175, 0.95],
-  ["houseTall", -7.4, 18.6, 180, 1.0],
-  ["cottage", -1.2, 18.2, 180, 0.95],
-  ["cottage", 5.6, 18.4, 175, 1.0],
-  ["fence", -16.0, 12.6, -160, 1],
-  ["fence", -10.4, 16.8, 175, 1],
-  ["fence", 1.8, 16.4, -170, 1],
-  ["fence", 8.4, 16.6, 170, 1],
-  ["crateStack", -11.2, 15.8, -25, 1],
-  ["crateStack", 3.4, 16.8, 15, 1],
-  ["barrel", -9.2, 16.4, 30, 1],
-  ["barrel", 7.2, 17.2, -20, 1],
-
-  // east: the railway quarter — freight and yards beside the running line
-  ["cottage", 21.51, -6.94, -90, 0.95],
-  ["cottage", 21.8, -2.6, -90, 1.0],
-  ["cottage", 21.8, 3.4, -90, 0.95],
-  ["crateStack", 19.4, -11.4, 10, 1],
-  ["crateStack", 19.6, 0.6, -15, 1],
-  ["barrel", 19.77, -5.63, 0, 1],
-  ["barrel", 19.4, 5.8, 25, 1],
-  ["fence", 19.36, -13.13, -80, 1],
-
-  // gingerbread skaters on the pond ice (lift = ice surface + blade seat)
-  ["skateRed", -6.6, 12.0, 40, 1.15, 0.3],
-  ["skateGreen", -3.2, 13.2, -60, 1.1, 0.3],
-  ["skateRed", -5.0, 14.2, 120, 1.15, 0.3],
-  ["skateGreen", -1.8, 11.6, -30, 1.1, 0.3],
-  ["skateRed", -7.4, 13.4, 150, 1.1, 0.3],
-  ["skateGreen", -4.2, 12.4, -100, 1.15, 0.3],
-  ["skateRed", -2.4, 14.0, 70, 1.1, 0.3],
-];
-
-// The train: locomotive leading, tender, two lit carriages, standing on the
-// running line just short of the switch at the station.
+const FILL = /** @type {XmasPlacement[]} */ (xmasData.fill);
 /** @type {XmasPlacement[]} */
-const TRAIN = [
-  ["locomotive", 16.6, 6.0, 0, 1.0],
-  ["tender", 16.6, 1.8, 0, 1.0],
-  ["carriage", 16.6, -2.4, 0, 1.0],
-  ["carriage", 16.6, -7.0, 0, 1.0],
-];
+const TRAIN = /** @type {XmasPlacement[]} */ (xmasData.train);
 
 // ---- The mountain range ------------------------------------------------
 /** @type {{r:number,n:number,sMin:number,sMax:number,northBoost:number,jit:number}[]} */
@@ -1727,171 +1176,8 @@ function portalPlacements() {
 }
 
 /** @returns {XmasPlacement[]} */
-// Conifer coordinates solved offline against the module's own oracles
-const SOLVED_TREES = [
-  [0, -12.4],
-  [-0.6, -12.2],
-  [2.69, -10.69],
-  [-14.52, -26.46],
-  [12.92, -7.14],
-  [-29.81, 3.36],
-  [25.44, 6.77],
-  [-26.74, 13.6],
-  [-30.04, -7.66],
-  [-30.4, 6.07],
-  [-23.42, 3.98],
-  [-22.87, 19.41],
-  [4.98, -29.58],
-  [-22.8, 16.67],
-  [-25.45, 17.71],
-  [-10.7, 13.51],
-  [2.36, 14.78],
-  [6.17, 13.42],
-  [19.8, 13.4],
-  [-23.52, -5.84],
-  [-29.98, -1.18],
-  [-18.6, 18.14],
-  [-5.46, 29.5],
-  [-23.23, -18.98],
-  [-0.09, -26.51],
-  [-8.8, -9.62],
-  [-28.94, 11.1],
-  [-20.42, 18.93],
-  [-12.2, 21.4],
-  [-3.04, -26.61],
-  [3.39, -26.54],
-  [-10.63, -8.05],
-  [13.46, -17.39],
-  [-1.6, -16.6],
-  [-1.72, 21.86],
-  [-6.1, -26.11],
-  [1.21, -17.42],
-  [-16.82, 19.1],
-  [7.23, 21.95],
-  [20.07, -26.51],
-  [6.04, -26.27],
-  [5.55, 22.13],
-  [9.77, 21.43],
-  [10.4, -26.48],
-  [11.4, 11.6],
-  [10.91, 14.16],
-  [25.23, -2.42],
-  [13.4, 17.2],
-  [20.6, 11],
-  [-51.4, 4.9],
-  [-47.35, -17.99],
-  [-47.45, -7.58],
-  [-49.08, -2.45],
-  [-45.35, 12.77],
-  [-47.13, 18.68],
-  [-43.99, -5.32],
-  [-43.4, 15.7],
-  [-39.7, -13.2],
-  [-39.1, -8.9],
-  [-39.7, 24],
-  [-42.83, 31.58],
-  [-35.46, -16.22],
-  [-35.1, 3.1],
-  [-39.57, 18.9],
-  [-27.29, 36.81],
-  [-32.3, -2.8],
-  [-32.3, 0.72],
-  [-32, 12],
-  [-33.13, 24.51],
-  [-21.87, 36.58],
-  [-31.7, 39.4],
-  [-27.1, 0.9],
-  [-16.18, 41.43],
-  [-24.13, -45.99],
-  [-27.05, -4.12],
-  [-25.97, 23.47],
-  [-30.31, -13.06],
-  [-23.1, 27.7],
-  [-18.39, 20.64],
-  [-18.22, 24.04],
-  [-18.58, 28.96],
-  [-28.87, 31.02],
-  [-9.66, 46.64],
-  [-10.56, 26.21],
-  [-17.43, -48.49],
-  [-15.07, -41.26],
-  [-17.65, -37.5],
-  [-12.3, -31.4],
-  [-8.62, -28.27],
-  [-6.03, 24.42],
-  [-3.62, 26.87],
-  [0.75, 31.06],
-  [-9.2, 32.2],
-  [-13.2, 35.1],
-  [-11.7, 39.1],
-  [-4.14, 48.87],
-  [-4.78, -29.95],
-  [-7.7, 37.2],
-  [3.05, 49.28],
-  [0.44, -32.42],
-  [-4, 35.4],
-  [-2.8, 43.4],
-  [0.9, -47.1],
-  [6.62, -34.17],
-  [0.6, 24.9],
-  [5.21, 27.21],
-  [5.74, 34.34],
-  [1.64, 38.77],
-  [7.81, 47.67],
-  [5.35, -50.9],
-  [-5.04, -35.61],
-  [8.44, 24.68],
-  [23.52, 23.83],
-  [7.84, -27.97],
-  [11.68, 27.27],
-  [10.32, 31.73],
-  [33.12, -12.35],
-  [27.1, 11.1],
-  [27.51, 16.5],
-  [32.42, 14.45],
-  [29.2, 23.7],
-  [32.6, -28.3],
-  [29.92, -18.42],
-  [33.99, -6.15],
-  [32.7, -1.15],
-  [32.6, 9.2],
-  [32.3, 18.84],
-  [29.09, 27.64],
-  [28.51, 33.54],
-  [41.45, -32.74],
-  [37.46, -9.65],
-  [37.25, -1.55],
-  [35.42, 2.52],
-  [38.58, 7.95],
-  [36, 34.8],
-  [41.2, -24.9],
-  [41.2, -16.9],
-  [38.31, 14.18],
-  [41.14, 1.88],
-  [28.65, 38.75],
-  [42.59, -3.62],
-  [41.75, -12.91],
-  [44.1, 7.24],
-  [42.86, 13.55],
-  [48, -15.7],
-  [49.95, -5],
-  [49.17, 1.86],
-  [43.96, -20.75],
-  [51.94, -9.23],
-  [50.48, 8.78],
-  [-16.29, -25.18],
-  [-10.98, -26.3],
-  [1.08, -28.34],
-  [-0.9, -28.99],
-  [13.05, -25.9],
-  [25.49, 0.7],
-  [19.76, 7.1],
-  [26.17, -8.69],
-  [25.51, 3.13],
-  [-24.05, -1.53],
-  [-21.04, 21.39],
-  [19.51, 9.38],
-];
+// Conifer coordinates solved offline against the module's own oracles (in blueprints/christmas.json)
+const SOLVED_TREES = xmasData.solvedTrees;
 
 /** Same predicate the solver used to select conifers — must match or ordinals drift. */
 const SOLVED_TREE_RE = /^(fir|pine|spruce|tree)/i;
@@ -2031,17 +1317,7 @@ function countryPlacements() {
 // Outlying holdings, composed by hand rather than scattered: each one reads
 // as a farm that chose that patch of ground.
 /** @type {XmasPlacement[]} */
-const CROFT_TABLE = [
-  ["croft", -44, 6, 14, 1.0],
-  ["croft", -36, 32, -22, 1.0],
-  ["croft", 34, -36, 196, 1.0],
-  ["croft", 40, 24, -142, 1.0],
-  ["croft", -8, -44, 6, 1.0],
-  ["houseTall", -24, -40, 12, 1.05],
-  ["houseTall", 22, 42, 180, 1.0],
-  ["cottage", 46, -8, -96, 1.0],
-  ["cottage", -48, -12, 92, 1.0],
-];
+const CROFT_TABLE = /** @type {XmasPlacement[]} */ (xmasData.croftTable);
 
 // Workshop yard: freight, a fence line and the folk who work there.
 function workshopYard() {
@@ -2527,15 +1803,7 @@ export function build(ctx) {
 
   // Place a template box through a (scale, yaw, translate) transform.
   const emit = (rel, px, pz, ry, s) => {
-    const rx = rel.x * s, rz = rel.z * s;
-    const cos = Math.cos(ry), sin = Math.sin(ry);
-    const out = {
-      x: px + rx * cos + rz * sin,
-      y: rel.y * s,
-      z: pz - rx * sin + rz * cos,
-      sx: rel.sx * s, sy: rel.sy * s, sz: rel.sz * s,
-      c: rel.c, ry,
-    };
+    const out = placeBox(rel, px, pz, ry, s);
     if (rel.k === "g") glow.push(out);
     else if (rel.k === "i") ice.push(out);
     else if (rel.k === "s") std.push(out);
