@@ -8,7 +8,7 @@ WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2`
 - `ui/` — Product browser client: ES modules (`ui/src/`), esbuild + `tsc` (`ui/package.json`), HTML entrypoint (`index.html`), Node tests (`ui/test/`). See [`ui/AGENTS.md`](ui/AGENTS.md).
 - `train/` — Deterministic Python/Node training scripts that regenerate committed NN weights and baselines. See [`train/AGENTS.md`](train/AGENTS.md).
 - `deploy/` — Kustomize manifests synced by Argo CD (`local-platform-worm-lab`) and links to companion platform repos (`local-platform-control`, `local-platform-docs`). See [`deploy/AGENTS.md`](deploy/AGENTS.md).
-- Root config: `spin.toml`, `Dockerfile` (`FROM scratch`), `Cargo.toml`, `renovate.json`, `.rgignore`.
+- Root config: `spin.toml`, `Dockerfile` (`FROM scratch`), `Cargo.toml`, `renovate.json`, `.rgignore`, `repomix.config.json`.
 - CI: `.github/workflows/build.yaml` (main branch build, GHCR push, pins sha256 digest into `deploy/deployment.yaml`), `.github/workflows/preview-worm-image.yaml` (PR preview `pr-<N>-<headSha>` -> `https://worm-preview.alligator-darter.ts.net/pr/<N>/`).
 
 ## Build and test
@@ -34,6 +34,7 @@ cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
 - **Comments: concise "why", never PR essays:** Keep JSDoc types (`@param`/`@returns`/`@typedef`) for `tsc --noEmit`, plus short 1–2 line comments for non-obvious invariants. Do **not** write multi-paragraph issue narratives, PR histories, or ASCII banners in source comments — that belongs in git commits and GitHub PRs.
 - **Reuse harnesses; don't clone one-off scripts:** Do not add a new 500-line Playwright script per feature PR. Extend `ui/scripts/visual-smoke.mjs` or existing core lanes (`smoke:visual`, `perf:baseline`, `ambient:e2e`, `world:e2e`, `fronts:e2e`), and keep one-off PR verification scripts out of the repo.
 - **Skip generated blobs:** `.rgignore` excludes generated weights (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/test/hash-parity.json`) from default search. Do not read them unless verifying generation.
+- **Whole-repo snapshots (`repomix.config.json`):** Use `repomix` (defaults to Tree-sitter `--compress` and mirrors `.rgignore`) for architectural reviews, planning snapshots, remote repo inspection, or packing context for secondary models (e.g., local Qwen4). Write CLI packs to `/tmp/` (never commit `repomix-output.*`) and stick to targeted search/read for routine localized edits.
 - **Avoid verbose full-suite loops:** Use targeted test commands during iteration and run full `npm --prefix ui run check` / `cargo t` once before pushing.
 
 ## Cross-cutting invariants
