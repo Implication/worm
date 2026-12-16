@@ -119,6 +119,8 @@ const CASES = [
   { name: "sandbox-cyber", theme: "CYBER", mode: "sandbox", weather: "CLEAR", steps: SIM_STEPS },
   { name: "sandbox-garden", theme: "GARDEN", mode: "sandbox", weather: "RAIN", steps: SIM_STEPS },
   { name: "sandbox-volcano", theme: "VOLCANO", mode: "sandbox", weather: "EMBERFALL", steps: SIM_STEPS },
+  { name: "arena-arctic", theme: "ARCTIC", mode: "arena", weather: "AURORA", steps: SIM_STEPS },
+  { name: "sandbox-arctic", theme: "ARCTIC", mode: "sandbox", weather: "AURORA", steps: SIM_STEPS },
 ];
 // Theme round trip: CYBER → GARDEN → CYBER inside one context, zero sim steps.
 // No stepping means no milestone events, so the ledger/chronicle stay empty and

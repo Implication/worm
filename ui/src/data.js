@@ -236,6 +236,8 @@ const SANDBOX_SKINS = {
     groundY: { style: "archipelago", water: -0.23, magma: -0.1, base: 0, terrace: 0.32, waterPct: 39, terracePct: 38 },
     phase: { mode: "ember", color: "#fb923c", wire: null, shard: "#facc15", coreOpacity: 0.36, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 3, bodyDim: 0.65 } },
   ARCTIC: { checkerDim: 0.9, traceTile: null, solidDim: 0.66, blockTint: 0.85, glowProps: false, headLight: 0,
+    // issue #256 glacier strata: WATER = frozen leads, TERRACE = stacked glacial ridges.
+    groundY: { water: -0.18, base: 0, terrace: 0.36, waterPct: 12, terracePct: 26 },
     phase: { mode: "shatter", color: "#7dd3fc", wire: "#e0f2fe", shard: "#f0f9ff", coreOpacity: 0.3, wireOpacity: 0.45, flickerHz: 10, jitter: 0.12, shards: 3, bodyDim: 0.7 } },
   DESERT: { checkerDim: 0.9, traceTile: null, solidDim: 0.64, blockTint: 0.88, glowProps: false, headLight: 0,
     phase: { mode: "fade", color: "#fcd34d", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },

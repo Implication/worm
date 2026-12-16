@@ -1120,6 +1120,8 @@ window.__voxelDebug = () => ({
   // issue #252: read-only christmas streamed-anchor pool probe (live counts
   // vs fixed capacity per pool) — proves the village populates while roaming.
   xmas: voxel3D && voxel3D.xmasDebug ? voxel3D.xmasDebug() : null,
+  // issue #256: streamed arctic anchor pool probe (live counts vs capacity).
+  arctic: voxel3D && voxel3D.arcticDebug ? voxel3D.arcticDebug() : null,
   cloudsOn: voxel3D ? voxel3D.cloudsOn : null,
   headPos: voxel3D ? voxel3D.headPos : null,
   theme: game.env.theme,
@@ -1243,6 +1245,7 @@ window.__stepWeather = (n = 1, dt = 1 / 60) => { window.__voxelStep(n, dt); };
 
 // Stuck-guard hooks (worm#45): headless wedge repro + training-corpus export.
 window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
+window.__arcticAnchorsDebug = () => (voxel3D && voxel3D.arcticDebug ? voxel3D.arcticDebug() : null);
 window.__stuckCorpus = () => corpusJSONL();
 window.__stuckCorpusClear = () => { clearCorpus(); };
 

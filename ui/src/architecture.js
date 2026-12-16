@@ -25,6 +25,7 @@ const DEFAULT_SPEC = {
   cityLife: null,          // opt-in city-life layer (ONLY CYBER ships cyber-tokyo; other themes stay clean)
   garden: null,            // opt-in zen-garden layer (ONLY GARDEN ships zen; other themes stay clean)
   christmas: null,         // opt-in alpine-market layer (ONLY CHRISTMAS ships alpine-market; other themes stay clean)
+  arctic: null,            // opt-in glacier-outpost layer (ONLY ARCTIC ships it; other themes stay clean)
   props: { salt: 0x5f3a7c11, pct: 10, mix: [[1, 4], [2, 7], [3, 10]], heightScale: 1 },
 };
 
@@ -169,6 +170,29 @@ export const ARCH_REGISTRY = {
     christmas: { style: "alpine-market" },
     props: { salt: 0x1a2b3c4d, pct: 18, mix: [[2, 8], [3, 16], [1, 22]], heightScale: 0.95 },
   },
+  // ARCTIC — infinite Sunlit Glacier Outpost kit (issue #256): stilt research
+  // cabins, prism-ice arches, radio masts, glacial ridges, and the rare
+  // observatory-ridge + lift-station landmarks the signature shot frames.
+  ARCTIC: {
+    id: "ARCTIC",
+    slot: 4,
+    salt: 0x4a1c7e25,
+    landmarkPct: 5,
+    structurePct: 62,
+    basePct: 2,
+    structures: [
+      bp("stilt-cabin", [[2, 2], [2, 3], [3, 2]], 1.6, 2.4, [1, 2], ["stilt-cabin"], 5),
+      bp("prism-arch", [[3, 1], [1, 3]], 1.8, 2.6, [1, 1], ["prism-arch"], 3),
+      bp("radio-mast", [[1, 1], [1, 2]], 4.6, 6.8, [1, 1], ["radio-mast"], 2, true),
+      bp("glacial-ridge", [[2, 2], [3, 2], [2, 3]], 1.2, 2.0, [1, 2], ["glacial-ridge"], 6),
+    ],
+    landmarks: [
+      bp("observatory-ridge", [[3, 3], [4, 4]], 5.8, 8.2, [3, 4], ["observatory"], 1, true),
+      bp("lift-station", [[3, 2], [2, 3]], 2.8, 3.8, [1, 2], ["lift-station"], 2, true),
+    ],
+    arctic: { style: "glacier-outpost" },
+    props: { salt: 0x2f5a9c71, pct: 14, mix: [[1, 6], [2, 10], [3, 14]], heightScale: 0.85 },
+  },
   VOLCANO: {
     id: "VOLCANO", slot: 5, salt: 0x54ff1037, landmarkPct: 4, structurePct: 76, basePct: 0,
     volcano: { style: "archipelago" },
@@ -287,6 +311,9 @@ export function resolveArchitecture(themeId, override) {
   const christmas = merged.christmas && typeof merged.christmas === "object"
     ? { style: String(merged.christmas.style || "alpine-market") }
     : null;
+  const arctic = merged.arctic && typeof merged.arctic === "object"
+    ? { style: String(merged.arctic.style || "glacier-outpost") }
+    : null;
   return {
     id: String(merged.id || base.id || "DEFAULT"),
     slot,
@@ -300,6 +327,7 @@ export function resolveArchitecture(themeId, override) {
     cityLife,
     garden,
     christmas,
+    arctic,
     ...(themeId === "VOLCANO" && merged.volcano?.style === "archipelago"
       ? { volcano: { style: "archipelago" } } : {}),
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
