@@ -1,8 +1,9 @@
-// issue #305 — dense folk are fully edible, panic/flee from the worm.
+// issue #305 — dense folk are fully edible.
 //
 // These tests replace the old christmas-snack.test.mjs which tested the
-// deprecated rare snack-lane behavior. Now ANY folk in bite radius is eaten,
-// and folk in alarm radius flee from the worm.
+// deprecated rare snack-lane behavior. Now ANY folk in bite radius is
+// eaten. The folk do not flee: the owner dropped the panic response because
+// the crowd sits too far from the worm for it to read as interaction.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -93,35 +94,26 @@ test("fully edible: bake-back respawns eaten folk", () => {
   assert.ok(!f.eaten, "folk did not bake back");
 });
 
-// ---- Panic / flee ----------------------------------------------------
+// ---- No panic / flee (removed by owner request) ----------------------
+// The folk stood too far from the worm for fleeing to read as interaction,
+// so the alarm response was dropped. They walk, and the worm eats them.
 
-test("panic: folk in alarm radius flee from worm", () => {
+test("no panic: folk have no alarm response to the worm", () => {
   const { rig, game } = makeRig("CHRISTMAS");
-  // Place a folk and record position
   const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
-  const startX = f.x, startZ = f.z;
-  // Drive worm head close but not biting (within alarm radius 24u)
+  // Park the worm nearby but outside bite radius: nothing should startle.
   game.worm = [{ x: f.x + CX + 10, y: f.z + CZ }];
-  // Tick a few frames
-  for (let i = 0; i < 30; i++) rig.update(DT, ms(i * DT));
-  const d = rig.debug();
-  assert.ok(d.panicking > 0, `no folk panicking, panicking=${d.panicking}`);
-  // Folk should have moved away from worm
-  const moved = Math.hypot(f.x - startX, f.z - startZ);
-  assert.ok(moved > 0.5, `folk did not flee, moved only ${moved.toFixed(2)}u`);
+  for (let i = 0; i < 60; i++) rig.update(DT, ms(i * DT));
+  assert.equal(f.panicTicks, undefined, "folk still carry panic state");
+  assert.equal(rig.debug().panicking, undefined, "debug still reports a panicking counter");
 });
 
-test("panic: folk calm down after worm leaves", () => {
+test("no panic: a nearby worm does not eat, folk just carry on", () => {
   const { rig, game } = makeRig("CHRISTMAS");
   const f = rig.state.folk.find((x) => !x.skating && !x.snowman);
-  // Startle them
   game.worm = [{ x: f.x + CX + 10, y: f.z + CZ }];
-  for (let i = 0; i < 10; i++) rig.update(DT, ms(i * DT));
-  assert.ok(f.panicTicks > 0, "folk not panicking");
-  // Remove worm
-  game.worm = [];
-  for (let i = 0; i < 100; i++) rig.update(DT, ms((10 + i) * DT));
-  assert.equal(f.panicTicks, 0, "folk still panicking after worm left");
+  for (let i = 0; i < 60; i++) rig.update(DT, ms(i * DT));
+  assert.equal(rig.debug().eaten, 0, "out-of-reach worm ate someone");
 });
 
 // ---- Moving snowman --------------------------------------------------
@@ -268,24 +260,22 @@ test("sandbox: snowmen move over time", () => {
   assert.equal(moved.length, snowmen.length, "snowmen are frozen in sandbox");
 });
 
-test("sandbox: folk flee the worm instead of being pinned to their anchor", () => {
+test("sandbox: folk roam freely rather than being pinned to their anchor", () => {
   const { rig, game } = sandboxRig();
   const crowd = rig.state.folk.filter((f) => !f.skating && !f.snowman);
   const cx = crowd.reduce((s, f) => s + f.x, 0) / crowd.length;
   const cz = crowd.reduce((s, f) => s + f.z, 0) / crowd.length;
-  game.worm = [{ x: cx - CX, y: cz - CZ }];
+  // Worm parked far from the crowd: no eating, and no flee response either.
+  game.worm = [{ x: cx - CX + 60, y: cz - CZ + 60 }];
   const start = crowd.map((f) => [f.x, f.z]);
-  for (let i = 0; i < 120; i++) rig.update(DT, (1000 + i) * DT);
+  for (let i = 0; i < 240; i++) rig.update(DT, (1000 + i) * DT);
 
-  const panicking = crowd.filter((f) => f.panicTicks > 0);
-  assert.ok(panicking.length > 10, `only ${panicking.length} figures panicked`);
-  const disp = panicking.map((f) => {
-    const i = crowd.indexOf(f);
-    return Math.hypot(f.x - start[i][0], f.z - start[i][1]);
-  });
-  const mean = disp.reduce((s, v) => s + v, 0) / disp.length;
-  // Flee speed is 2.4u/s, so 2s should move a panicking figure ~4.8u.
-  // A figure pinned to its anchor by a per-frame re-bind would move 0.
-  assert.ok(mean > 1.5,
-    `panicking figures moved only ${mean.toFixed(2)}u in 2s — still pinned to anchors`);
+  assert.equal(rig.debug().eaten, 0, "a far-away worm ate someone");
+  // A figure hard-snapped to its anchor every frame by bindLiveAnchors would
+  // never move; the crowd must roam on its own walk schedule.
+  const roamers = crowd.filter((f, i) => Math.hypot(f.x - start[i][0], f.z - start[i][1]) > 0.25);
+  assert.ok(roamers.length > crowd.length * 0.3,
+    `only ${roamers.length}/${crowd.length} figures roamed — pinned to anchors`);
+  assert.ok(crowd.every((f) => f.panicTicks === undefined),
+    "folk still carry panic state in sandbox");
 });

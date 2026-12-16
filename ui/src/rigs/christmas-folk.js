@@ -1,5 +1,5 @@
 // issue #251 (M2) — gingerbread residents of the Alpine Christmas village.
-// issue #305 — dense crowd, fully edible, panic/flee, moving snowman.
+// issue #305 — dense crowd, fully edible, moving snowman.
 import {
   residentRoster, residentGraph, PROPS, platformTrespassSpots,
   waterBlocked, corridorBlocked, buildingFootprints, obbOverlap,
@@ -27,10 +27,6 @@ const CRUMB_PER_SNACK = 12;
 const CRUMB_MAX = 48;
 const CRUMB_LIFE = 0.85;
 const CRUMB_GRAVITY = 7.5;
-// issue #305 — panic/flee: mirror sim residents.js feel.
-const WORM_ALARM_RADIUS = 24;  // Chebyshev radius (sim uses this)
-const FLEE_TICKS = 75;         // frames at 60fps = ~1.25s of panic decay
-const FLEE_SPEED = 2.4;        // units/sec, faster than WALK_SPEED=1.15
 // issue #305 — moving snowman.
 const SNOWMAN_SPEED = 0.65;
 const SNOWMAN_COUNT = 2;
@@ -242,7 +238,6 @@ export function createChristmasFolk(THREE, ctx) {
       gait: rnd(),
       yaw: (rnd() * 2 - 1) * Math.PI,
       moving: false,
-      panicTicks: 0,
       rndPick: mulberry32(0x9e3779b1 ^ (i * 2246822519)),
     };
   }
@@ -287,9 +282,9 @@ export function createChristmasFolk(THREE, ctx) {
   let base = 0;
   for (const f of folk) { f.base = base; base += f.parts.length; }
 
-  // Re-homing every frame pinned each figure back onto its building, which made
-  // fleeing impossible in sandbox. Only re-home when the streamed village
-  // actually changes (issue #305).
+  // Re-homing every frame pinned each figure back onto its building, so it
+  // could never roam. Only re-home when the streamed village actually
+  // changes (issue #305).
   let anchorSig = -1;
 
   function bindLiveAnchors() {
@@ -377,40 +372,8 @@ export function createChristmasFolk(THREE, ctx) {
     return false;
   }
 
-  // issue #305 — panic/flee: move away from worm head at FLEE_SPEED.
-  function advanceAway(f, hx, hz, dt) {
-    const dx = f.x - hx, dz = f.z - hz;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.01) {
-      const a = f.rndPick() * Math.PI * 2;
-      f.x += Math.cos(a) * FLEE_SPEED * dt;
-      f.z += Math.sin(a) * FLEE_SPEED * dt;
-    } else {
-      const step = FLEE_SPEED * dt;
-      f.x += (dx / d) * step;
-      f.z += (dz / d) * step;
-    }
-    f.yaw += angleDelta(f.yaw, Math.atan2(dx, dz)) * Math.min(1, TURN_RATE * dt);
-    f.gait = (f.gait + dt * 3.5) % 1;
-    f.moving = true;
-  }
-
   function stepWalker(f, dt, head) {
     if (f.phase === "eaten") { f.moving = false; return; }
-
-    // issue #305 — panic/flee: if alarmed, flee from worm.
-    if (f.panicTicks > 0) {
-      if (head) {
-        f.panicTicks--;
-        advanceAway(f, head.x, head.z, dt);
-        return;
-      } else {
-        // No worm — decay panic even without a head target
-        f.panicTicks--;
-        f.moving = false;
-        return;
-      }
-    }
 
     if (f.phase === "idle") {
       f.moving = false;
@@ -517,7 +480,6 @@ export function createChristmasFolk(THREE, ctx) {
     f.idle = idleFor(at);
     f.eaten = false;
     f.bakeAt = 0;
-    f.panicTicks = 0;
   }
 
   function spawnCrumbs(f) {
@@ -590,15 +552,12 @@ export function createChristmasFolk(THREE, ctx) {
 
     if (head) {
       const r2 = BITE_RADIUS * BITE_RADIUS;
-      const alarm2 = WORM_ALARM_RADIUS * WORM_ALARM_RADIUS;
       for (const f of folk) {
         if (f.eaten || f.skating) continue;
         const dx = f.x - head.x, dz = f.z - head.z;
         const d2 = dx * dx + dz * dz;
         // issue #305 — fully edible: any walker in bite radius is eaten.
         if (d2 <= r2) { eatFolk(f, t); continue; }
-        // issue #305 — panic/flee: any walker in alarm radius panics.
-        if (d2 <= alarm2) { f.panicTicks = FLEE_TICKS; }
       }
     }
   }
@@ -700,11 +659,10 @@ export function createChristmasFolk(THREE, ctx) {
   }
 
   function debug() {
-    let moving = 0, idle = 0, skating = 0, eaten = 0, panicking = 0, snowmen = 0;
+    let moving = 0, idle = 0, skating = 0, eaten = 0, snowmen = 0;
     for (const f of folk) {
       if (f.eaten) eaten++;
       if (f.snowman) snowmen++;
-      if (f.panicTicks > 0 && !f.eaten) panicking++;
       if (f.skating) skating++;
       else if (f.moving) moving++;
       else if (!f.eaten) idle++;
@@ -721,7 +679,6 @@ export function createChristmasFolk(THREE, ctx) {
       moving,
       idle,
       skating,
-      panicking,
       eaten,
       snacks,
       crumbs: liveCrumbs,
