@@ -130,15 +130,43 @@ test("disabling drops the cast; stepping emits zero resident events", () => {
   setEcoEnabled(false);
 });
 
-test("enabling in the arena stores the pref but spawns nothing until sandbox", () => {
+test("enabling in the arena spawns the cast immediately (issue #327)", () => {
   reseed(SEED);
   setSandbox(false, SEED);
   setResidentsEnabled(true);
   assert.equal(game.residentsEnabled, true);
-  assert.equal(game.residents, null, "residents are sandbox-only — arena stays clean");
+  assert.ok(game.residents, "arena now spawns the resident cast");
+  assert.equal(game.residents.residents.length, ARCHETYPE_IDS.length);
+  // Sandbox still works the same way.
   setSandbox(true, SEED);
   assert.ok(game.residents, "entering sandbox honors the stored pref");
   assert.equal(game.residents.residents.length, ARCHETYPE_IDS.length);
+});
+
+test("default OFF: arena spawns nothing until explicit toggle (issue #327)", () => {
+  // Clear stored preference to simulate fresh state.
+  store.delete(RES_KEY);
+  reseed(SEED);
+  setSandbox(false, SEED);
+  
+  // Manually reset residentsEnabled (it's cached from a prior test).
+  game.residentsEnabled = false;
+  game.residents = null;
+  
+  // Verify default is OFF: no cast spawned.
+  assert.equal(game.residentsEnabled, false, "default is OFF");
+  assert.equal(game.residents, null, "no cast spawned when OFF");
+  
+  // Explicitly turn ON, verify cast appears.
+  setResidentsEnabled(true);
+  assert.ok(game.residents, "cast spawns when explicitly enabled");
+  assert.equal(game.residentsEnabled, true);
+  
+  // Turn OFF again, verify cast drops.
+  setResidentsEnabled(false);
+  assert.equal(game.residents, null, "cast drops when disabled");
+  assert.equal(game.residentsEnabled, false);
+  assert.equal(store.get(RES_KEY), "0", "off state persisted");
 });
 
 test("eco toggle is independent of the resident cast (no re-cast, no clear)", () => {
