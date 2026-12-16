@@ -14,6 +14,7 @@ interface Window {
   __hurricaneDebug?: () => any;
   __hurricanePlace?: (i: number, x: number, z: number) => boolean;
   __xmasFolkDebug?: () => any;
+  __castCharactersDebug?: () => any;
   __xmasTrainDebug?: () => any;
   __arcticDebug?: () => any;
   __arcticDay?: (phase?: number | null) => void;

@@ -44,6 +44,7 @@ import { observeFrameOpts } from './observe-framing.js';
 import { collectSignatureCandidates } from './signature-shots.js';
 import { createSiteWatch, SITE_ARENA_CENTER, SITE_SANDBOX_Y_LIFT } from './site-watch.js';
 import { createStoryFollow } from './story-follow.js';
+import { createCastCharacters } from './characters/rig.js';
 import { createInstancedPool } from './engine/instanced-pool.js';
 import { rayHitsBox, createLandmarkSiteController } from './engine/landmark-site-controller.js';
 import { writeTowerKits as runTowerKits } from './engine/kits/tower-kits.js';
@@ -3714,6 +3715,9 @@ import { resolveGpuBudget } from './gpu-guard.js';
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
+      // issue #320: per-theme resident characters (CYBER HERO first).
+      const castCharacters = createCastCharacters(THREE, { box, scene, game, cx, cz,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // issue #251: gingerbread residents walk the Christmas village.
       // Constructed once; self-gates to CHRISTMAS the same way fireworks
       // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
@@ -3781,6 +3785,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
       window.__hurricaneDebug = () => hurricane.debug();
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       window.__xmasFolkDebug = () => xmasFolk.debug();
+      window.__castCharactersDebug = () => castCharacters.debug();
       window.__xmasTrainDebug = () => xmasTrain.debug();
       window.__arcticDebug = () => arcticRig.debug();
       window.__arcticDay = (phase) => setArcticDayPhase(phase);
@@ -4402,6 +4407,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
         // Named NPC Residents (worm#110, sandbox only): the named cast rides
         if (game.sandbox && game.residents && game.residents.residents) {
           for (const r of game.residents.residents) {
+            if (castCharacters.claim(r)) continue; // issue #320: character rig draws this resident
             if (npcCount >= NPC_MAX) break;
             const sheltering = r.state === "SHELTER";
             const busy = r.state === "VISIT" || r.state === "INVESTIGATE";
@@ -4428,6 +4434,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
         npcBody.count = npcCount;
         npcBody.instanceMatrix.needsUpdate = true;
         if (npcBody.instanceColor) npcBody.instanceColor.needsUpdate = true;
+        castCharacters.update(ts);
 
         // Neural-link spine: pulsing energy strip along the worm's back.
         if (isCyber && bodyCount > 0) {
