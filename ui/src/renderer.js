@@ -52,9 +52,10 @@ import { writeZenGardenKit } from './engine/kits/garden-kit.js';
 import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine/kits/christmas-kit.js';
 import { resolveGpuBudget } from './gpu-guard.js';
 
-// Named cast in the arena: ~2.5x the generic instanced pedestrians (~0.26u) so
-// the named characters read as themselves, still far under building scale.
-const ARENA_CAST_SCALE = 0.4;
+// Named cast in the arena: 0.8x the sandbox rig — roughly 3x the generic
+// instanced pedestrians (~0.26u), so the named NPCs read as the important
+// figures they are while staying under building scale.
+const ARENA_CAST_SCALE = 0.8;
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",

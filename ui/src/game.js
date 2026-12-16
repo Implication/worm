@@ -1315,6 +1315,7 @@ function stepGame() {
       seed: game.seed,
       themeId: game.env.theme,
       weather: game.env.weather,
+      nowMs: (typeof performance !== "undefined" ? performance.now() : Date.now()),
       arch: game.arch,
       ledger: game.ledger,
       wormHit,
