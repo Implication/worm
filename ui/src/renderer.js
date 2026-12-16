@@ -3721,7 +3721,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
       // issue #252 item 2: in Sandbox the folk bind to live anchors;
       // the arena path keeps using the authored graph/roster.
       const xmasFolk = createChristmasFolk(THREE, {
-        box, scene, game, tmpColor, cx, cz,
+        box, scene, game, tmpColor, cx, cz, cam,
         anchors: christmasAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
         onSnack: () => chew(),

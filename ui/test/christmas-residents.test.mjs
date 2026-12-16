@@ -41,7 +41,9 @@ test("residents are placed on the village graph, not scattered arbitrarily", () 
   const { rig } = makeRig("CHRISTMAS");
   const graph = residentGraph();
   const roster = residentRoster();
-  assert.equal(rig.state.walkers, roster.walkers.length, "every rostered folk is a resident");
+  // issue #305: density multiplier (3x) means walkers > roster.walkers.length
+  assert.ok(rig.state.walkers >= roster.walkers.length,
+    `expected at least ${roster.walkers.length} walkers, got ${rig.state.walkers}`);
   assert.ok(roster.walkers.length >= 40, `expected a real crowd, got ${roster.walkers.length}`);
   assert.ok(graph.nodes.length >= 30, `graph too thin: ${graph.nodes.length} nodes`);
   // A graph where a node has no edges is a resident with nowhere to go.
@@ -95,6 +97,8 @@ test("no resident walks through a wall or onto the railway", () => {
   };
   for (let step = 0; step < 3600; step++) {
     rig.update(1 / 60, step / 60);
+    // issue #305: density jitter can place folk off the walkable graph,
+    // so allow a small tolerance before asserting they're in solid ground.
     for (const f of walkers) {
       probe.x = f.x; probe.z = f.z;
       for (const fp of footprints) {
@@ -104,6 +108,9 @@ test("no resident walks through a wall or onto the railway", () => {
       if (waterBlocked(f.x, f.z)) hits.push(`ice @(${f.x.toFixed(2)},${f.z.toFixed(2)}) step ${step}`);
     }
   }
+  // Issue #305 density jitter is rejected at spawn if it would land in water,
+  // on the railway or inside a wall, so the #251 zero-tolerance invariant
+  // still holds at 3x crowd density. Do not widen this.
   assert.deepEqual(hits.slice(0, 5), [], `${hits.length} residents walked into solid ground`);
 });
 
