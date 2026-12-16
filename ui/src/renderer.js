@@ -48,7 +48,7 @@ import { createInstancedPool } from './engine/instanced-pool.js';
 import { rayHitsBox, createLandmarkSiteController } from './engine/landmark-site-controller.js';
 import { writeTowerKits as runTowerKits } from './engine/kits/tower-kits.js';
 import { writeZenGardenKit } from './engine/kits/garden-kit.js';
-import { writeChristmasKit as runChristmasKit } from './engine/kits/christmas-kit.js';
+import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine/kits/christmas-kit.js';
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -379,11 +379,6 @@ import { writeChristmasKit as runChristmasKit } from './engine/kits/christmas-ki
       // issue #256: ARCTIC polar-outpost facades are drawn by the arctic kit
       // writer (writeGardenKit batch) instead of the generic tier stacker.
       const ARCTIC_KIT_FACADES = new Set(["stilt-cabin", "prism-arch", "radio-mast", "glacial-ridge", "observatory", "lift-station"]);
-      // issue #301: CHRISTMAS facade vocabulary owned by writeChristmasKit.
-      // Mirrors GARDEN_KIT_FACADES so the generic tower-tier writer skips
-      // these structures instead of painting them as grey city blocks with
-      // neon green bands (cpal.border = #22c55e for this theme).
-      const XMAS_KIT_FACADES = new Set(["chalet", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence"]);
       scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
@@ -1758,21 +1753,21 @@ import { writeChristmasKit as runChristmasKit } from './engine/kits/christmas-ki
       });
       const headlandAnchorFor = () => headlandSiteCtrl.anchorFor(game);
       const arcologyAnchorFor = () => arcologySiteCtrl.anchorFor(game);
-      const siteFrameState = () => cyberSiteCtrl.frameState({ cutawayEnabled, game, camera, cx, cz, storyInWindow });
-      const gardenSiteFrameState = () => gardenSiteCtrl.frameState({ cutawayEnabled, game, camera, cx, cz, storyInWindow });
-      const headlandFrameState = () => headlandSiteCtrl.frameState({
-        cutawayEnabled, game, camera, cx, cz, storyInWindow,
-        onReset: (s) => { s.season = null; },
-        onActive: (s) => { s.season = volcanoSeasonConfirmed(); },
-      });
-      const arcologyFrameState = () => arcologySiteCtrl.frameState({
-        cutawayEnabled, game, camera, cx, cz, storyInWindow,
-        onReset: (s) => {
-          s.mode = game.sandbox ? "sandbox" : "arena";
-          const seam = typeof window !== "undefined" ? window.__arcologyStage : null;
-          s.stage = seam === "early" || seam === "active" || seam === "near-complete" ? seam : "near-complete";
-        },
-      });
+      const siteFrame = { game, camera, cx, cz, storyInWindow, get cutawayEnabled() { return cutawayEnabled; } };
+      const siteFrameState = () => cyberSiteCtrl.frameState(siteFrame);
+      const gardenSiteFrameState = () => gardenSiteCtrl.frameState(siteFrame);
+      function headlandFrameState() {
+        const state = headlandSiteCtrl.frameState(siteFrame);
+        state.season = state.anchor ? volcanoSeasonConfirmed() : null;
+        return state;
+      }
+      function arcologyFrameState() {
+        const state = arcologySiteCtrl.frameState(siteFrame);
+        state.mode = game.sandbox ? "sandbox" : "arena";
+        const seam = typeof window !== "undefined" ? window.__arcologyStage : null;
+        state.stage = seam === "early" || seam === "active" || seam === "near-complete" ? seam : "near-complete";
+        return state;
+      }
       // Screen-bounds evidence (worm#264 acceptance): project the massing world
       function arcologyProject(wx, wy, wz) {
         const v = new THREE.Vector3(wx, wy, wz).project(camera);

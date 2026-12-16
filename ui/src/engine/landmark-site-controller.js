@@ -57,13 +57,13 @@ export function rayHitsBox(ox, oy, oz, dx, dy, dz, minX, minY, minZ, maxX, maxY,
  * }} spec
  */
 export function createLandmarkSiteController(spec) {
-  let cache = { theme: "", seed: NaN, arch: null, site: null };
+  let cache = null;
   /** @type {any} */
   const state = { anchor: null, cut: false, ...(spec.initialExtra || {}) };
 
   function anchorFor(game) {
     const seed = game.seed | 0;
-    if (cache.theme !== game.env.theme || cache.seed !== seed || cache.arch !== game.arch) {
+    if (!cache || cache.theme !== game.env.theme || cache.seed !== seed || cache.arch !== game.arch) {
       cache = {
         theme: game.env.theme,
         seed,
@@ -74,10 +74,8 @@ export function createLandmarkSiteController(spec) {
     return cache.site;
   }
 
-  /**
-   * @param {{ cutawayEnabled: boolean, game: any, camera: any, cx: number, cz: number, mode?: "arena"|"sandbox", anchor?: any }} args
-   */
-  function cutawayFor({ cutawayEnabled, game, camera, cx, cz, mode = "sandbox", anchor }) {
+  function cutawayFor({ cutawayEnabled, game, camera, cx, cz }, anchor) {
+    const mode = game.sandbox ? "sandbox" : "arena";
     if (!cutawayEnabled || !game.worm.length) return false;
     if (!spec.allowArena && !game.sandbox) return false;
 
@@ -102,26 +100,21 @@ export function createLandmarkSiteController(spec) {
       wx - hw, anchor.gy, wz - hh, wx + hw, anchor.gy + spec.height, wz + hh);
   }
 
-  function frameState({ cutawayEnabled, game, camera, cx, cz, storyInWindow, onActive = null, onReset = null }) {
+  function frameState(frame) {
+    const { game, storyInWindow } = frame;
     state.anchor = null;
     state.cut = false;
-    if (onReset) onReset(state);
-
-    if (game.env.theme !== spec.theme || !spec.archMatches(game.arch)) return state;
-    if (!spec.allowArena && !game.sandbox) return state;
-
+    const active = game.env.theme === spec.theme && spec.archMatches(game.arch);
+    if (!active || !game.sandbox) cache = null;
+    if (!active || (!game.sandbox && !spec.allowArena)) return state;
     if (game.sandbox) {
-      const anch = anchorFor(game);
-      if (!anch || !storyInWindow(anch.x, anch.y)) return state;
-      state.anchor = anch;
-      state.cut = cutawayFor({ cutawayEnabled, game, camera, cx, cz, mode: "sandbox", anchor: anch });
-      if (onActive) onActive(state, "sandbox", anch);
-    } else if (spec.allowArena) {
-      state.cut = cutawayFor({ cutawayEnabled, game, camera, cx, cz, mode: "arena", anchor: null });
-      if (onActive) onActive(state, "arena", null);
+      const anchor = anchorFor(game);
+      if (!anchor || !storyInWindow(anchor.x, anchor.y)) return state;
+      state.anchor = anchor;
     }
+    state.cut = cutawayFor(frame, state.anchor);
     return state;
   }
 
-  return { anchorFor, cutawayFor, frameState, state };
+  return { anchorFor, frameState };
 }

@@ -25,13 +25,9 @@ export function writeZenGardenKit(ctx) {
   glowPool.begin();
 
   const put = (px, py, pz, sx, sy, sz, col, yaw, taper) =>
-    solidPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor, {
-      baseMul: 0.45, spanMul: 0.55, taperMin: 0.35, taperSpan: 0.65, fadeOnTaper: true,
-    });
+    solidPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor);
   const putGlow = (px, py, pz, sx, sy, sz, col, taper) =>
-    glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, {
-      baseMul: 0.5, spanMul: 0.5, fadeOnTaper: false,
-    });
+    glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, true);
 
   for (let t = 0; t < structSlotCount; t++) {
     const s = structSlots[t];

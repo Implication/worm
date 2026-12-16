@@ -7,6 +7,7 @@
  * @param {{ dummy: any, scratchColor: any }} scratch - Shared per-renderer scratch objects.
  */
 export function createInstancedPool(mesh, capacity, { dummy, scratchColor }) {
+  capacity = Math.min(capacity, mesh.instanceMatrix.count ?? capacity);
   let cursor = 0;
 
   return {
@@ -66,25 +67,19 @@ export function createInstancedPool(mesh, capacity, { dummy, scratchColor }) {
      * @param {number} yaw
      * @param {number} taper
      * @param {any} horizonColor
-     * @param {{ baseMul?: number, spanMul?: number, taperMin?: number, taperSpan?: number, fadeOnTaper?: boolean }} [opts]
+     * @param {boolean} [glow]
      * @returns {boolean}
      */
-    pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor, opts = {}) {
+    pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor, glow = false) {
       if (cursor >= capacity) return false;
       dummy.position.set(px, py, pz);
       dummy.rotation.set(0, yaw || 0, 0);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       mesh.setMatrixAt(cursor, dummy.matrix);
-      const baseMul = opts.baseMul ?? 0.45;
-      const spanMul = opts.spanMul ?? 0.55;
-      scratchColor.set(col).multiplyScalar(baseMul + spanMul * taper);
+      scratchColor.set(col).multiplyScalar(glow ? 0.5 + 0.5 * taper : 0.45 + 0.55 * taper);
       if (taper < 1) {
-        if (opts.fadeOnTaper !== false) {
-          const tMin = opts.taperMin ?? 0.35;
-          const tSpan = opts.taperSpan ?? 0.65;
-          scratchColor.multiplyScalar(tMin + tSpan * taper);
-        }
+        if (!glow) scratchColor.multiplyScalar(0.35 + 0.65 * taper);
         if (horizonColor) scratchColor.lerp(horizonColor, 1 - taper);
       }
       mesh.setColorAt(cursor, scratchColor);

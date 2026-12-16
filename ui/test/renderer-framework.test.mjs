@@ -56,7 +56,7 @@ function makeFakeMesh(capacity) {
     capacity,
     count: 0,
     disposed: false,
-    instanceMatrix: { needsUpdate: false },
+    instanceMatrix: { count: capacity, needsUpdate: false },
     instanceColor: { needsUpdate: false },
     matrices: [],
     colors: [],
@@ -71,7 +71,7 @@ test("InstancedPool tracks cursor, clamps capacity, commits flags, clears, and d
   const dummy = makeFakeDummy();
   const scratchColor = makeFakeColor();
   const horizon = makeFakeColor("#101010");
-  const pool = createInstancedPool(mesh, 2, { dummy, scratchColor });
+  const pool = createInstancedPool(mesh, 3, { dummy, scratchColor });
 
   assert.equal(pool.count, 0);
   assert.equal(pool.capacity, 2);
@@ -179,6 +179,18 @@ test("LandmarkSiteController caches anchors per (theme, seed, arch), computes cu
   });
   assert.equal(stOther.anchor, null);
   assert.equal(stOther.cut, false);
+
+  // Only the camera ray crosses the site. Re-entering must re-resolve it.
+  const frame = { cutawayEnabled: true, game: baseGame, camera, cx: 0, cz: 0, storyInWindow: inWin };
+  baseGame.worm[0].y = 0;
+  camera.position.x = 10;
+  assert.equal(ctrl.frameState(frame).cut, true);
+  baseGame.sandbox = false;
+  assert.equal(ctrl.frameState(frame).anchor, null);
+  baseGame.sandbox = true;
+  assert.equal(ctrl.frameState(frame).cut, true);
+  assert.equal(calls, 4);
+  assert.equal(ctrl.frameState({ ...frame, storyInWindow: () => false }).cut, false);
 });
 
 test("extracted kit writers emit deterministic instances and clean up on inactive themes", () => {
@@ -208,8 +220,8 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     glowPool,
     christmasAnchors: xmasAnchors,
   });
-  assert.ok(gardenMesh.count > 15, `expected chalet+greatfir solid boxes, got ${gardenMesh.count}`);
-  assert.ok(glowMesh.count >= 15, `expected chalet windows + greatfir lights/star, got ${glowMesh.count}`);
+  assert.deepEqual([gardenMesh.count, glowMesh.count], [29, 15]);
+  assert.equal(xmasAnchors.firs[0].starY, 5.16);
   assert.equal(xmasAnchors.firs.n, 1);
   assert.equal(xmasAnchors.firs[0].star, 1);
 
@@ -254,8 +266,8 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     glowPool,
     gardenAnchors,
   });
-  assert.ok(gardenMesh.count > 15);
-  assert.ok(glowMesh.count >= 3);
+  assert.deepEqual([gardenMesh.count, glowMesh.count], [22, 3]);
+  assert.equal(gardenAnchors.lanterns[0].capY, 1.56);
   assert.equal(gardenAnchors.lanterns.n, 1);
 
   // Tower kit emits tower + strip + cap + window instances without throwing
@@ -296,7 +308,7 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     arcticKitFacades: new Set(["stilt-cabin"]),
     pools: { towers: towersPool, towerCut: towerCutPool, caps: capsPool, strips: stripsPool, windows: windowsPool, cables: cablesPool },
   });
-  assert.ok(towersPool.mesh.count >= 3, "expected tower + 2-tier struct");
-  assert.ok(capsPool.mesh.count >= 1, "expected rooftop cap");
-  assert.ok(stripsPool.mesh.count >= 2, "expected window strips / beacon");
+  assert.deepEqual([towersPool, capsPool, stripsPool, windowsPool, cablesPool].map(p => p.mesh.count), [3, 1, 3, 84, 0]);
+  assert.deepEqual(towersPool.mesh.matrices[0], { p: [2, 1.98, 2], r: [0, 0, 0], s: [1, 4, 1] });
+  assert.deepEqual(capsPool.mesh.matrices[0].p, [2, 4.035, 2]);
 });
