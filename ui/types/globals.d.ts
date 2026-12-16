@@ -15,6 +15,13 @@ interface Window {
   __hurricanePlace?: (i: number, x: number, z: number) => boolean;
   __xmasFolkDebug?: () => any;
   __castCharactersDebug?: () => any;
+  // worm#330: per-resident occupancy audit (QA hook; inert unless called).
+  __residentAudit?: () => {
+    hasWorld: boolean;
+    count: number;
+    violations: any[];
+    list: any[];
+  };
   __xmasTrainDebug?: () => any;
   __arcticDebug?: () => any;
   __arcticDay?: (phase?: number | null) => void;

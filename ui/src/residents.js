@@ -369,6 +369,7 @@ export function castResidents(seed, themeId, focus) {
       fx: h.x, fy: h.y,
       yaw: 0, lastYaw: 0, lastFx: h.x, lastFy: h.y,
       moving: false,
+      evacuating: false, // true only while walking off ground that turned blocked
       stepTarget: null, // cell the current move-step committed to
       dirIdx: Math.floor(rng() * 4) % 4,
       state: "IDLE",
@@ -521,76 +522,106 @@ function angleDelta(a, b) {
 }
 
 /**
+ * Resolve a destination to a cell the cast may actually stand on. A target
+ * that is off-limits (live construction, the worm's body) becomes the nearest
+ * free cell *touching* the blocked region, so the resident stops beside the
+ * work and looks at it instead of standing on it. Deterministic: fixed ring
+ * scan order, consumes no rng.
+ * @param {{ blocked?: (x: number, y: number) => boolean } | null} occ
+ * @param {{ x: number, y: number }} cell
+ */
+function resolveTarget(occ, cell) {
+  if (!occ || !cell) return cell;
+  const cx = Math.floor(+cell.x);
+  const cy = Math.floor(+cell.y);
+  if (!occ.blocked(cx, cy)) return { x: cx, y: cy };
+  for (let r = 1; r <= 8; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dy = -r; dy <= r; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const x = cx + dx;
+        const y = cy + dy;
+        if (occ.blocked(x, y)) continue;
+        // Prefer a real vantage point: a free cell that touches the region.
+        if (DIRS.some(([ux, uy]) => occ.blocked(x + ux, y + uy))) return { x, y };
+      }
+    }
+  }
+  return { x: cx, y: cy }; // nowhere free nearby: leave it (the audit surfaces it)
+}
+
+/**
  * One greedy axis step toward the resident's target (or a wander step when
  * there is no target). The INTEGER cell is the decision unit; the continuous
  * position is only re-anchored when a step actually lands. Returns true when
  * the target was reached this step.
  * @param {Record<string, any>} r @param {() => number} rng
- * @param {{ blocked?: (x: number, y: number) => boolean } | null} occ
+ * @param {{ blocked?: (x: number, y: number) => boolean,
+ *           nearestFreeStep?: (x: number, y: number) => { x: number, y: number } | null } | null} occ
  */
 function stepToward(r, rng, occ = null) {
-  // A resident standing on a cell that just became blocked (a tower rose
-  // under them) evacuates toward the nearest free neighbour instead of
-  // sitting or floating on the work site.
+  // A resident standing on a cell that just became blocked (a tower rose under
+  // them) walks out along the shortest path to free ground. This is the one
+  // case where being on blocked ground is legitimate: they are leaving it.
   if (occ && occ.blocked(r.pos.x, r.pos.y)) {
-    let best = null;
-    let bestDist = Infinity;
-    for (let i = 0; i < 4; i++) {
-      const nx = r.pos.x + DIRS[i][0];
-      const ny = r.pos.y + DIRS[i][1];
-      if (occ.blocked(nx, ny)) continue;
-      const d = Math.abs(nx - r.pos.x) + Math.abs(ny - r.pos.y);
-      if (d < bestDist) { bestDist = d; best = i; }
-    }
-    if (best === null) { r.pos.x = r.fx; r.pos.y = r.fy; return false; } // boxed in: hold
-    r.dirIdx = best;
+    const from = { x: r.pos.x, y: r.pos.y };
+    const out = occ.nearestFreeStep ? occ.nearestFreeStep(from.x, from.y) : null;
+    if (!out) return false; // no free ground reachable inside the bound: hold
+    r.pos.x = out.x;
+    r.pos.y = out.y;
+    const di = DIRS.findIndex(([dx, dy]) => from.x + dx === out.x && from.y + dy === out.y);
+    if (di >= 0) r.dirIdx = di;
+    r.evacuating = true;
+    r.stepTarget = { x: out.x, y: out.y };
+    return false;
   }
+  r.evacuating = false;
   if (!r.target) {
     // Wander: keep the heading most of the time, turn sometimes — seeded.
-    // A blocked direction is re-rolled (up to 4 tries) instead of entered.
+    // A blocked direction is rotated past (up to 4 tries) instead of entered.
     const roll = rng();
     if (roll < 0.35) r.dirIdx = (r.dirIdx + (roll < 0.175 ? 1 : 3)) % 4;
     if (occ) {
-      for (let tries = 0; tries < 4 && occ.blocked(r.pos.x + DIRS[r.dirIdx][0], r.pos.y + DIRS[r.dirIdx][1]); tries++) {
+      let tries = 0;
+      while (tries++ < 4
+          && occ.blocked(r.pos.x + DIRS[r.dirIdx % 4][0], r.pos.y + DIRS[r.dirIdx % 4][1])) {
         r.dirIdx = (r.dirIdx + 1) % 4;
       }
-      if (occ.blocked(r.pos.x + DIRS[r.dirIdx][0], r.pos.y + DIRS[r.dirIdx][1])) {
+      if (occ.blocked(r.pos.x + DIRS[r.dirIdx % 4][0], r.pos.y + DIRS[r.dirIdx % 4][1])) {
         return false; // all four sides blocked: stay put this step
       }
     }
-    const d = DIRS[r.dirIdx];
+    const d = DIRS[r.dirIdx % 4];
     r.pos.x += d[0];
     r.pos.y += d[1];
     return false;
   }
+  // A destination that went off-limits since it was chosen (work appeared, the
+  // worm slid across it) is re-resolved to a free vantage cell beside it.
+  if (occ && occ.blocked(r.target.x, r.target.y)) {
+    const post = resolveTarget(occ, r.target);
+    if (post) {
+      r.target = post;
+      r.stepTarget = { x: post.x, y: post.y };
+    }
+  }
   const dx = r.target.x - r.pos.x;
   const dy = r.target.y - r.pos.y;
   if (dx === 0 && dy === 0) return true;
-  let nx = r.pos.x;
-  let ny = r.pos.y;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    nx += dx > 0 ? 1 : -1;
-    r.dirIdx = dx > 0 ? 0 : 2;
-  } else {
-    ny += dy > 0 ? 1 : -1;
-    r.dirIdx = dy > 0 ? 1 : 3;
-  }
-  // Rejection: never step into a blocked cell. Fall back to the other axis
-  // toward the target; if both are blocked, hold (the evacuation check above
-  // keeps the resident from ever BEING on a blocked cell).
-  if (occ && occ.blocked(nx, ny)) {
-    const altX = dx !== 0 ? r.pos.x + (dx > 0 ? 1 : -1) : null;
-    const altY = dy !== 0 ? r.pos.y + (dy > 0 ? 1 : -1) : null;
-    if (altX !== null && !occ.blocked(altX, r.pos.y)) {
-      r.pos.x = altX;
-      r.dirIdx = dx > 0 ? 0 : 2;
-    } else if (altY !== null && !occ.blocked(r.pos.x, altY)) {
-      r.pos.y = altY;
-      r.dirIdx = dy > 0 ? 1 : 3;
-    } else {
-      return r.pos.x === r.target.x && r.pos.y === r.target.y;
-    }
-  }
+  const stepX = dx > 0 ? 1 : -1;
+  const stepY = dy > 0 ? 1 : -1;
+  const preferX = Math.abs(dx) >= Math.abs(dy);
+  const take = (useX) => {
+    const nx = useX ? r.pos.x + stepX : r.pos.x;
+    const ny = useX ? r.pos.y : r.pos.y + stepY;
+    if (occ && occ.blocked(nx, ny)) return false;
+    r.pos.x = nx;
+    r.pos.y = ny;
+    r.dirIdx = useX ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+    return true;
+  };
+  // Preferred axis first; if it is blocked, slide along the other one.
+  if (!take(preferX)) take(!preferX);
   return r.pos.x === r.target.x && r.pos.y === r.target.y;
 }
 
@@ -603,7 +634,13 @@ function stepToward(r, rng, occ = null) {
  * test pins — the accumulator (× speedMul) fires it once per cell.
  */
 function integrateMotion(r, dtSec) {
-  const goal = r.stepTarget || { x: r.pos.x, y: r.pos.y };
+  // Aim at the COMMITTED logical cell, never at the distant destination. The
+  // walker validates one cell at a time before committing it, so chasing
+  // `pos` means the render position only ever traverses ground that was
+  // checked. Aiming at `r.target` instead would fly the rig in a straight line
+  // over cells nobody validated.
+  const goal = { x: r.pos.x, y: r.pos.y };
+  r.stepTarget = goal;
   const dx = goal.x - r.fx;
   const dy = goal.y - r.fy;
   const dist = Math.hypot(dx, dy);
@@ -619,9 +656,12 @@ function integrateMotion(r, dtSec) {
   } else {
     r.moving = false;
   }
-  // Re-anchor safety: never drift more than half a cell from the logical cell
-  // (e.g. after a re-cast or a clamped pause) — the jump is ≤ 0.5 cells.
-  if (Math.abs(r.fx - r.pos.x) > 0.5 || Math.abs(r.fy - r.pos.y) > 0.5) {
+  // No snap-to-cell here. The accumulator advances the logical cell one whole
+  // cell per fire, and this integrator closes that gap at exactly the walk rate,
+  // so the render position chases the cell smoothly and the lag oscillates
+  // between one cell and zero inside a single step period. Snapping (the old
+  // >0.5-cell re-anchor) fired on every step and WAS the blink the owner saw.
+  if (!Number.isFinite(r.fx) || !Number.isFinite(r.fy)) {
     r.fx = r.pos.x;
     r.fy = r.pos.y;
   }
@@ -730,6 +770,11 @@ export function stepResidents(res, ctx = {}) {
     const def = ARCHETYPE_REGISTRY[r.archetype] || ARCHETYPE_REGISTRY.HERO;
     let arrivedKind = null;
 
+    // Evacuation status is evaluated every call, not only when a move-step
+    // fires: construction can land on a settled resident, and the flag must be
+    // true from that instant rather than up to a step period later.
+    r.evacuating = !!(occ && (occ.blocked(r.pos.x, r.pos.y) || occ.blocked(r.fx, r.fy)));
+
     // -- worm building-contact alarm (worm#204): nearby residents panic /
     //    show concern when the main worm scrapes or damages a building.
     if (wormHit && Math.max(Math.abs(r.pos.x - wormHit.x), Math.abs(r.pos.y - wormHit.y)) <= WORM_ALARM_RADIUS) {
@@ -765,6 +810,10 @@ export function stepResidents(res, ctx = {}) {
     //    Runs every call regardless of accumulator fires so the render position
     //    moves smoothly between logical steps.
     integrateMotion(r, dtSec);
+    // Re-evaluate after the walk settles: the render position may have arrived
+    // on ground that changed underneath it during this step, and the flag must
+    // describe the state the caller observes, not the state at entry.
+    r.evacuating = !!(occ && (occ.blocked(r.pos.x, r.pos.y) || occ.blocked(r.fx, r.fy)));
     // The accumulator fired ⇒ a move-step committed a new cell; the next
     // stepTarget is set inside decideAndStep (wander) or on arrival (target).
 

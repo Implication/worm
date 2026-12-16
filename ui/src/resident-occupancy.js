@@ -81,5 +81,49 @@ export function createOccupancy(ctx = {}) {
     return cellBlocked(seed, cx, cy, chron, obstacles, arch, ledger);
   }
 
-  return { blocked, seed, arch, obstacles, sandbox, hasWorld };
+  /**
+   * Next cell along the shortest walk out of a blocked region. BFS over the
+   * 4-neighbourhood to the nearest free cell, bounded so a pathological world
+   * cannot stall the step. Returns null when already free or when no free cell
+   * is reachable inside the bound.
+   *
+   * Evacuation is the one case where a resident may be standing on a blocked
+   * cell: they are leaving it, not living on it. Callers flag that so the
+   * "never rests on blocked ground" invariant stays precise.
+   * @param {number} x @param {number} y
+   */
+  function nearestFreeStep(x, y) {
+    const sx = Math.floor(+x);
+    const sy = Math.floor(+y);
+    if (!blocked(sx, sy)) return null;
+    const MAX_R = 24;
+    const prev = new Map([[sx + "," + sy, null]]);
+    const queue = [[sx, sy]];
+    let found = null;
+    for (let head = 0; head < queue.length && !found; head++) {
+      const [cx, cy] = queue[head];
+      if (Math.max(Math.abs(cx - sx), Math.abs(cy - sy)) > MAX_R) continue;
+      for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const key = nx + "," + ny;
+        if (prev.has(key)) continue;
+        prev.set(key, [cx, cy]);
+        if (!blocked(nx, ny)) { found = key; break; }
+        queue.push([nx, ny]);
+      }
+    }
+    if (!found) return null;
+    // Walk the parent chain back to the first step out of the current cell.
+    let cur = prev.get(found);
+    let step = found;
+    while (cur && cur.join(",") !== sx + "," + sy) {
+      step = cur.join(",");
+      cur = prev.get(step);
+    }
+    const [px, py] = step.split(",").map(Number);
+    return { x: px, y: py };
+  }
+
+  return { blocked, nearestFreeStep, seed, arch, obstacles, sandbox, hasWorld };
 }

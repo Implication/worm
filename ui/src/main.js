@@ -16,6 +16,7 @@ import { corpusJSONL, clearCorpus } from './stuck-guard.js';
 import { storageKey } from './preview-base.js';
 import { ecosystemSummary, ecosystemTelemetry } from './ecosystem.js';
 import { residentSummary } from './residents.js';
+import { createOccupancy } from './resident-occupancy.js';
 import { createServerWorldSync } from './server-world.js';
 import { SPECIES_BY_ID, SPECIES_IDS } from './species.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
@@ -1430,6 +1431,36 @@ window.__ecoState = () => ({
 // Named NPC Residents (worm#110): the full cast snapshot — names, archetypes,
 // species/brains, home slots, routine states, moods, milestone counters.
 window.__residents = () => residentSummary(game.residents);
+// worm#330 QA: per-resident occupancy audit — proves a pedestrian is never
+// found on solid terrain, a prop, a structure or an active work cell, in
+// either its logical cell or its continuous render position.
+window.__residentAudit = () => {
+  const occ = createOccupancy({
+    seed: game.seed, chron: game.chron, obstacles: game.env.obstacles,
+    arch: game.arch, ledger: game.ledger, sandbox: game.sandbox,
+    wormBody: game.sandbox ? null : game.worm,
+  });
+  const list = (game.residents ? game.residents.residents : []).map((r) => ({
+    id: r.id, name: r.name,
+    cell: [r.pos.x, r.pos.y],
+    cont: [Number.isFinite(r.fx) ? +r.fx.toFixed(2) : r.pos.x,
+           Number.isFinite(r.fy) ? +r.fy.toFixed(2) : r.pos.y],
+    cellBlocked: occ.blocked(r.pos.x, r.pos.y),
+    contBlocked: occ.blocked(r.fx, r.fy),
+    moving: !!r.moving,
+    evacuating: !!r.evacuating,
+  }));
+  return {
+    hasWorld: occ.hasWorld,
+    count: list.length,
+    // QA probe so a harness can prove the predicate is seeing a dense world
+    // rather than an empty one (otherwise "zero violations" proves nothing).
+    probe: (x, y) => occ.blocked(x, y),
+    // Resting on blocked ground is the violation; walking off it is not.
+    violations: list.filter((e) => (e.cellBlocked || e.contBlocked) && !e.evacuating),
+    list,
+  };
+};
 
 // Event-motivated camera follow (worm#125, A6): inject a live story event
 window.__storyOffer = (evt) => (voxel3D && voxel3D.storyEvent ? voxel3D.storyEvent(evt) : false);
