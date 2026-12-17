@@ -44,12 +44,18 @@ import { observeFrameOpts } from './observe-framing.js';
 import { collectSignatureCandidates } from './signature-shots.js';
 import { createSiteWatch, SITE_ARENA_CENTER, SITE_SANDBOX_Y_LIFT } from './site-watch.js';
 import { createStoryFollow } from './story-follow.js';
+import { createCastCharacters } from './characters/rig.js';
 import { createInstancedPool } from './engine/instanced-pool.js';
 import { rayHitsBox, createLandmarkSiteController } from './engine/landmark-site-controller.js';
 import { writeTowerKits as runTowerKits } from './engine/kits/tower-kits.js';
 import { writeZenGardenKit } from './engine/kits/garden-kit.js';
 import { writeChristmasKit as runChristmasKit, XMAS_KIT_FACADES } from './engine/kits/christmas-kit.js';
 import { resolveGpuBudget } from './gpu-guard.js';
+
+// Named cast in the arena: 0.8x the sandbox rig — roughly 3x the generic
+// instanced pedestrians (~0.26u), so the named NPCs read as the important
+// figures they are while staying under building scale.
+const ARENA_CAST_SCALE = 0.8;
 
     const VOXEL_CDN_SOURCES = [
       "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -3714,6 +3720,16 @@ import { resolveGpuBudget } from './gpu-guard.js';
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
       const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
+      // issue #320: per-theme resident characters (CYBER HERO first).
+      const castCharacters = createCastCharacters(THREE, { box, scene, game, cx, cz,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+        scaleFor: () => (game.sandbox ? 1 : ARENA_CAST_SCALE),
+        groundAt: (x, y) => {
+          if (game.sandbox) return 0.06;
+          const strata = sandboxSkin(game.env.theme).groundY;
+          return strata ? groundYAt(game.seed, x, y, strata) + 0.02 : 0.06;
+        },
+      });
       // issue #251: gingerbread residents walk the Christmas village.
       // Constructed once; self-gates to CHRISTMAS the same way fireworks
       // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
@@ -3781,6 +3797,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
       window.__hurricaneDebug = () => hurricane.debug();
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       window.__xmasFolkDebug = () => xmasFolk.debug();
+      window.__castCharactersDebug = () => castCharacters.debug();
       window.__xmasTrainDebug = () => xmasTrain.debug();
       window.__arcticDebug = () => arcticRig.debug();
       window.__arcticDay = (phase) => setArcticDayPhase(phase);
@@ -4399,15 +4416,20 @@ import { resolveGpuBudget } from './gpu-guard.js';
             }
           }
         }
-        // Named NPC Residents (worm#110, sandbox only): the named cast rides
-        if (game.sandbox && game.residents && game.residents.residents) {
+        // Named NPC Residents (worm#110, both profiles): the named cast rides
+        if (game.residents && game.residents.residents) {
           for (const r of game.residents.residents) {
+            if (castCharacters.claim(r)) continue; // issue #320: character rig draws this resident
             if (npcCount >= NPC_MAX) break;
             const sheltering = r.state === "SHELTER";
             const busy = r.state === "VISIT" || r.state === "INVESTIGATE";
-            const s = sheltering ? 0.62 : 0.8;
-            dummy.position.set(r.pos.x - cx, s * 0.5 + (sheltering ? 0.02 : 0.06), r.pos.y - cz);
+            const s = (sheltering ? 0.62 : 0.8) * (game.sandbox ? 1 : ARENA_CAST_SCALE);
+            // worm#330: render from the continuous position, never the cell.
+            const fx = Number.isFinite(r.fx) ? r.fx : r.pos.x;
+            const fy = Number.isFinite(r.fy) ? r.fy : r.pos.y;
+            dummy.position.set(fx - cx, s * 0.5 + (sheltering ? 0.02 : 0.06), fy - cz);
             dummy.rotation.set(0, 0, 0);
+            if (Number.isFinite(r.yaw)) dummy.rotation.y = r.yaw;
             dummy.scale.set(s, sheltering ? s * 0.7 : s * 1.25, s);
             dummy.updateMatrix();
             npcBody.setMatrixAt(npcCount, dummy.matrix);
@@ -4428,6 +4450,7 @@ import { resolveGpuBudget } from './gpu-guard.js';
         npcBody.count = npcCount;
         npcBody.instanceMatrix.needsUpdate = true;
         if (npcBody.instanceColor) npcBody.instanceColor.needsUpdate = true;
+        castCharacters.update();
 
         // Neural-link spine: pulsing energy strip along the worm's back.
         if (isCyber && bodyCount > 0) {

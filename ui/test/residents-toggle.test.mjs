@@ -130,15 +130,48 @@ test("disabling drops the cast; stepping emits zero resident events", () => {
   setEcoEnabled(false);
 });
 
-test("enabling in the arena stores the pref but spawns nothing until sandbox", () => {
+test("arena never hosts the cast; enabling records intent for the sandbox (worm#330)", () => {
   reseed(SEED);
   setSandbox(false, SEED);
-  setResidentsEnabled(true);
-  assert.equal(game.residentsEnabled, true);
-  assert.equal(game.residents, null, "residents are sandbox-only — arena stays clean");
+  const r = setResidentsEnabled(true);
+  assert.equal(r.on, true, "intent is recorded");
+  assert.equal(r.active, false, "the lane is not live in the arena");
+  assert.equal(game.residents, null, "the arena spawns no cast");
+  steps(240);
+  assert.equal(game.residents, null, "stepping the arena never materialises the cast");
+  assert.equal(store.get(RES_KEY), "1", "intent persisted for the sandbox");
+  // Entering the sandbox honours the retained intent.
   setSandbox(true, SEED);
-  assert.ok(game.residents, "entering sandbox honors the stored pref");
+  assert.ok(game.residents, "entering the sandbox restores the cast from the stored pref");
   assert.equal(game.residents.residents.length, ARCHETYPE_IDS.length);
+});
+
+test("default OFF: arena spawns nothing, and never does (worm#330 supersedes #327)", () => {
+  // Clear stored preference to simulate fresh state.
+  store.delete(RES_KEY);
+  reseed(SEED);
+  setSandbox(false, SEED);
+
+  // Manually reset residentsEnabled (it's cached from a prior test).
+  game.residentsEnabled = false;
+  game.residents = null;
+
+  // Verify default is OFF: no cast spawned.
+  assert.equal(game.residentsEnabled, false, "default is OFF");
+  assert.equal(game.residents, null, "no cast spawned when OFF");
+  steps(240);
+  assert.equal(game.residents, null, "arena stays cast-free while OFF");
+
+  // Explicitly turning it ON in the arena still spawns nothing: the fixed
+  // walled board was never designed to host pedestrian NPCs.
+  const r = setResidentsEnabled(true);
+  assert.equal(r.on, true, "the intent is accepted");
+  assert.equal(game.residents, null, "but the arena spawns no cast");
+  steps(240);
+  assert.equal(game.residents, null, "and stepping does not either");
+
+  setResidentsEnabled(false);
+  assert.equal(store.get(RES_KEY), "0", "off state persisted");
 });
 
 test("eco toggle is independent of the resident cast (no re-cast, no clear)", () => {
