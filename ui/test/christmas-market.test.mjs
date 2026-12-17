@@ -150,12 +150,13 @@ function buildVillage() {
 }
 
 // ---- Draw-call budget ---------------------------------------------------
-test("the village draws exactly three named instanced batches", () => {
+test("the village draws exactly four named instanced batches", () => {
   const { batches, ctx } = buildVillage();
-  assert.deepEqual(batches.map((b) => b.name), ["xmas-structure", "xmas-glow", "xmas-ice"]);
+  assert.deepEqual(batches.map((b) => b.name),
+    ["xmas-structure", "xmas-glow", "xmas-ice", "xmas-fairy"]);
   assert.ok(batches.every((b) => b.isInstancedMesh), "every batch must be instanced");
   assert.equal(dbCalls.length, 0, "village must not fall back to per-box db() meshes");
-  assert.equal(ctx.decorMats.length, 3, "each batch registers one material for decorFog");
+  assert.equal(ctx.decorMats.length, 4, "each batch registers one material for decorFog");
 });
 
 test("instance count stays in the flagship band", () => {
@@ -215,6 +216,60 @@ test("the glow batch is warm hearth light only — zero cyan/magenta bleed", () 
     assert.ok(c.r > c.b, `glow is blue-led, not warm: ${JSON.stringify(c)}`);
     assert.ok(c.g >= 0.35, `glow has a teal/cyan cast: ${JSON.stringify(c)}`);
   }
+});
+
+// ---- Fairy string lights -------------------------------------------------
+function fairyParts() {
+  const { batches } = buildVillage();
+  const fairy = batches.find((b) => b.name === "xmas-fairy");
+  assert.ok(fairy, "xmas-fairy batch must exist");
+  const bulbs = [], wires = [];
+  for (let i = 0; i < fairy.count; i++) {
+    const { p, r, s } = fairy._instances[i];
+    // Wires run along whichever horizontal axis is long: local +x or +z,
+    // rotated by the placement yaw.
+    const alongZ = s.z > s.x;
+    const dir = alongZ
+      ? { x: Math.sin(r.y), y: 0, z: Math.cos(r.y) }
+      : { x: Math.cos(r.y), y: 0, z: -Math.sin(r.y) };
+    const rec = {
+      x: p.x, y: p.y, z: p.z, sx: s.x, sy: s.y, sz: s.z,
+      hx: (alongZ ? s.z : s.x) / 2, dir,
+      c: fairy._colors[i],
+    };
+    const maxD = Math.max(s.x, s.y, s.z), minD = Math.min(s.x, s.y, s.z);
+    if (maxD <= 0.2 && minD >= 0.1) bulbs.push(rec);
+    else if (maxD >= 0.5 && minD <= 0.06) wires.push(rec);
+  }
+  return { fairy, bulbs, wires };
+}
+
+test("fairy batch carries a real colour mix: red, gold, green and blue bulbs", () => {
+  const { bulbs } = fairyParts();
+  const reds = bulbs.filter((b) => b.c.r > 0.85 && b.c.g < 0.45 && b.c.b < 0.45).length;
+  const golds = bulbs.filter((b) => b.c.r > 0.9 && b.c.g > 0.6 && b.c.b < 0.3).length;
+  const greens = bulbs.filter((b) => b.c.g > 0.7 && b.c.r < 0.3).length;
+  const blues = bulbs.filter((b) => b.c.b > 0.9 && b.c.g < 0.6).length;
+  assert.ok(bulbs.length >= 60, `expected a real string of bulbs, got ${bulbs.length}`);
+  assert.ok(reds >= 8 && golds >= 8 && greens >= 8 && blues >= 8,
+    `bulb mix too thin: red=${reds} gold=${golds} green=${greens} blue=${blues}`);
+});
+
+test("every fairy bulb hangs on a wire (no floating bulbs)", () => {
+  const { bulbs, wires } = fairyParts();
+  assert.ok(wires.length >= 30, `expected wire runs, got ${wires.length}`);
+  const orphans = bulbs.filter((b) => wires.every((w) => {
+    const dx = b.x - w.x, dy = b.y - w.y, dz = b.z - w.z;
+    const t = Math.max(-w.hx, Math.min(w.hx, dx * w.dir.x + dz * w.dir.z));
+    return Math.hypot(dx - w.dir.x * t, dy, dz - w.dir.z * t) > 0.35;
+  }));
+  assert.equal(orphans.length, 0, `${orphans.length} bulbs float free of any wire`);
+});
+
+test("fairy batch is always-lit: unlit material, tone-mapping off", () => {
+  const { fairy } = fairyParts();
+  assert.equal(fairy.material.toneMapped, false);
+  assert.equal(fairy.material.fog, false);
 });
 
 // ---- Art contract -----------------------------------------------------
@@ -446,7 +501,7 @@ test("rebuilding disposes the previous village instead of stacking it", () => {
   const prevMeshes = christmasMarket.meshes.slice();
   const second = buildVillage();
   assert.ok(prevMeshes.every((m) => m.disposed), "previous batches must be disposed");
-  assert.equal(second.batches.length, 3, "exactly three batches after a rebuild");
+  assert.equal(second.batches.length, 4, "exactly four batches after a rebuild");
   assert.equal(second.batches.reduce((n, b) => n + b.count, 0), christmasMarket.instances,
     "reported instance count matches what the second build actually drew");
 });
@@ -488,13 +543,13 @@ test("CHRISTMAS → CYBER → CHRISTMAS cleans up fully and rebuilds identically
   const first = ctx.decorGroup.children.slice();
   const snap = batchSnapshot(first);
   const counts = anchorCounts(anchors);
-  assert.equal(first.length, 3, "the village starts as three batches");
+  assert.equal(first.length, 4, "the village starts as four batches");
   assert.equal(counts.station, 1, "and the station berth is live");
 
   // Away to CYBER.
   const awayMats = rendererSwitch(ctx, "CYBER");
-  assert.ok(awayMats.length === 3 && awayMats.every((m) => m.disposed),
-    "the village's three materials are disposed on the switch");
+  assert.ok(awayMats.length === 4 && awayMats.every((m) => m.disposed),
+    "the village's four materials are disposed on the switch");
   const cyber = ctx.decorGroup.children.slice();
   assert.ok(cyber.length > 0, "CYBER actually draws, or the round trip proves nothing");
   assert.equal(cyber.filter((c) => String(c.name).startsWith("xmas-")).length, 0,
@@ -505,8 +560,8 @@ test("CHRISTMAS → CYBER → CHRISTMAS cleans up fully and rebuilds identically
   // And back to CHRISTMAS.
   rendererSwitch(ctx, "CHRISTMAS");
   const back = ctx.decorGroup.children.slice();
-  assert.equal(back.length, 3, "exactly three batches after the round trip");
-  assert.deepEqual(back.map((m) => m.name), ["xmas-structure", "xmas-glow", "xmas-ice"]);
+  assert.equal(back.length, 4, "exactly four batches after the round trip");
+  assert.deepEqual(back.map((m) => m.name), ["xmas-structure", "xmas-glow", "xmas-ice", "xmas-fairy"]);
   assert.ok(first.every((m) => m.disposed), "the first village's meshes are disposed, not parked");
   assert.ok(back.every((m) => !first.includes(m)), "batches are fresh objects, not resurrected");
   assert.deepEqual(batchSnapshot(back), snap, "the village comes back identical");

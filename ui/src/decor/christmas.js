@@ -17,6 +17,7 @@ const {
   SNOW, SNOW_D, SPRUCE, SPRUCE_D, SPRUCE_L, PINE_FAR, PINE_FART,
   TIMBER, TIMBER_D, TIMBER_L, PLASTER, STONE, STONE_D,
   AMBER, GOLD, CRIMSON, PINE_GREEN, CREAM, ICE, ICE_D,
+  FAIRY_RED, FAIRY_GREEN, FAIRY_BLUE, WIRE,
   GINGER, GINGER_D, ICING,
 } = xmasData.palette;
 
@@ -1840,13 +1841,14 @@ export function build(ctx) {
   christmasMarket.meshes.length = 0;
   christmasMarket.batches.length = 0;
 
-  const std = [], glow = [], ice = [];
+  const std = [], glow = [], ice = [], fairy = [];
 
   // Place a template box through a (scale, yaw, translate) transform.
   const emit = (rel, px, pz, ry, s) => {
     const out = placeBox(rel, px, pz, ry, s);
     if (rel.k === "g") glow.push(out);
     else if (rel.k === "i") ice.push(out);
+    else if (rel.k === "f") fairy.push(out);
     else if (rel.k === "s") std.push(out);
     else throw new Error("christmas: unknown batch kind '" + rel.k + "'");
   };
@@ -1863,6 +1865,40 @@ export function build(ctx) {
     if (!tmpl) throw new Error("christmas: unknown prop '" + name + "'");
     const ry = (deg * Math.PI) / 180;
     for (const rel of tmpl) emit(rel, x, z, ry, s);
+  }
+
+  // Fairy strands across the square: the north lantern-walk is strung
+  // lantern-top to lantern-top with a gentle sag. Derived from the plan, so
+  // relocating a lantern moves its strand with it instead of stranding it.
+  const walk = allPlacements()
+    .filter(([name, , z]) => name === "lantern" && z < -5)
+    .sort((a, b) => a[1] - b[1]);
+  const BULB_CYCLE = [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE];
+  for (let i = 0; i + 1 < walk.length; i++) {
+    const [, x1, z1] = walk[i];
+    const [, x2, z2] = walk[i + 1];
+    const dist = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(7, Math.round(dist / 0.55));
+    let prev = null;
+    for (let t = 0; t <= steps; t++) {
+      const f = t / steps;
+      const px = x1 + (x2 - x1) * f;
+      const pz = z1 + (z2 - z1) * f;
+      const py = 2.3 - 0.32 * Math.sin(Math.PI * f);
+      if (prev) {
+        const dx = px - prev.x, dz = pz - prev.z;
+        fairy.push({
+          x: (prev.x + px) / 2, y: (prev.y + py) / 2, z: (prev.z + pz) / 2,
+          sx: Math.hypot(dx, dz) + 0.02, sy: 0.05, sz: 0.05,
+          c: WIRE, ry: Math.atan2(-dz, dx),
+        });
+      }
+      if (t > 0 && t < steps) {
+        fairy.push({ x: px, y: py, z: pz, sx: 0.15, sy: 0.15, sz: 0.15,
+          c: BULB_CYCLE[(t + i) % BULB_CYCLE.length] });
+      }
+      prev = { x: px, y: py, z: pz };
+    }
   }
 
   const addBatch = (list, name, material) => {
@@ -1893,8 +1929,10 @@ export function build(ctx) {
     new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
   addBatch(ice, "xmas-ice",
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.08, fog: false }));
+  addBatch(fairy, "xmas-fairy",
+    new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
 
-  christmasMarket.instances = std.length + glow.length + ice.length;
+  christmasMarket.instances = std.length + glow.length + ice.length + fairy.length;
   christmasMarket.built = true;
   writeAnchors(ctx);
 }

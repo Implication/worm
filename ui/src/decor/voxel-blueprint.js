@@ -2,7 +2,9 @@
 // Compiles compact JSON box tuples (`[x, y, z, sx, sy, sz, colorKey, kind?]`)
 // into typed box arrays with palette resolution and strict batch-kind checks.
 
-export const VALID_BATCH_KINDS = new Set(["s", "g", "i"]);
+// "f" = fairy/string lights: always-lit emissive strands kept in their own
+// batch so a theme's hearth-glow contract stays independent of bulb colours.
+export const VALID_BATCH_KINDS = new Set(["s", "g", "i", "f"]);
 
 /**
  * @typedef {{ x: number, y: number, z: number, sx: number, sy: number, sz: number, c: string, k: string }} VoxelBox
