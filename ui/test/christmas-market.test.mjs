@@ -244,15 +244,33 @@ function fairyParts() {
   return { fairy, bulbs, wires };
 }
 
-test("fairy batch carries a real colour mix: red, gold, green and blue bulbs", () => {
+test("fairy batch shows multiple decorating personalities, not one uniform string", () => {
   const { bulbs } = fairyParts();
+  const SCHEME_HEX = [
+    ["#fef3c7", "#fde68a", "#fbbf24", "#fcd34d"], // warm-white purists
+    ["#ef4444", "#fbbf24", "#22c55e", "#b91c1c"], // red-and-gold traditionalists
+    ["#dbeafe", "#93c5fd", "#f0f9ff", "#60a5fa"], // blue-white showoffs
+    ["#ef4444", "#fbbf24", "#22c55e", "#3b82f6"], // full rainbow chaos
+  ];
+  const toHex = (c) => "#" + [c.r, c.g, c.b]
+    .map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  const schemeHits = new Set();
+  for (const b of bulbs) {
+    const h = toHex(b.c);
+    const si = SCHEME_HEX.findIndex((s) => s.includes(h));
+    assert.ok(si >= 0, `bulb ${h} belongs to no decorating scheme`);
+    schemeHits.add(si);
+  }
+  assert.ok(schemeHits.size >= 3,
+    `expected >=3 decorating personalities on the street, got ${[...schemeHits]}`);
+  // The street still spans the classic colours overall.
   const reds = bulbs.filter((b) => b.c.r > 0.85 && b.c.g < 0.45 && b.c.b < 0.45).length;
-  const golds = bulbs.filter((b) => b.c.r > 0.9 && b.c.g > 0.6 && b.c.b < 0.3).length;
   const greens = bulbs.filter((b) => b.c.g > 0.7 && b.c.r < 0.3).length;
   const blues = bulbs.filter((b) => b.c.b > 0.9 && b.c.g < 0.6).length;
+  const warms = bulbs.filter((b) => b.c.r > 0.9 && b.c.g > 0.6).length;
   assert.ok(bulbs.length >= 60, `expected a real string of bulbs, got ${bulbs.length}`);
-  assert.ok(reds >= 8 && golds >= 8 && greens >= 8 && blues >= 8,
-    `bulb mix too thin: red=${reds} gold=${golds} green=${greens} blue=${blues}`);
+  assert.ok(reds >= 2 && greens >= 2 && blues >= 1 && warms >= 8,
+    `colour span too thin: red=${reds} green=${greens} blue=${blues} warm=${warms}`);
 });
 
 test("every fairy bulb hangs on a wire (no floating bulbs)", () => {

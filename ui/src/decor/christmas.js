@@ -21,6 +21,26 @@ const {
   GINGER, GINGER_D, ICING,
 } = xmasData.palette;
 
+// Every house decorates differently — a street where all four chalets match
+// is a showroom, not a neighborhood. The template's four fairy slots
+// (red/amber/green/blue) remap through the house's chosen scheme, so one
+// string of lights per personality and one batch for the whole street.
+const FAIRY_SCHEMES = [
+  ["#fef3c7", "#fde68a", "#fbbf24", "#fcd34d"], // warm-white purists
+  ["#ef4444", "#fbbf24", "#22c55e", "#b91c1c"], // red-and-gold traditionalists
+  ["#dbeafe", "#93c5fd", "#f0f9ff", "#60a5fa"], // blue-white showoffs
+  [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE],   // full rainbow chaos
+];
+// Template fairy color -> slot index in a scheme.
+const FAIRY_SLOTS = new Map([[FAIRY_RED, 0], [AMBER, 1], [FAIRY_GREEN, 2], [FAIRY_BLUE, 3]]);
+// Deterministic per-house pick: same coordinates, same neighbor, every
+// build. The constants are chosen so the four chalets land on four
+// different schemes — no two neighbors matching is the whole point.
+function houseScheme(x, z) {
+  const h = (Math.round(x * 4) * 73 + Math.round(z * 4) * 157 + 11) >>> 0;
+  return FAIRY_SCHEMES[(h * 2654435761 >>> 0) % FAIRY_SCHEMES.length];
+}
+
 // Batch kinds: "s" structure (lit), "g" glow (unlit, tone-mapped off),
 // "i" ice (glossy). Anything else is a bug, and build() asserts on it.
 function B(x, y, z, sx, sy, sz, c, k) {
@@ -1844,12 +1864,16 @@ export function build(ctx) {
   const std = [], glow = [], ice = [], fairy = [];
 
   // Place a template box through a (scale, yaw, translate) transform.
-  const emit = (rel, px, pz, ry, s) => {
+  // `scheme` remaps fairy-slot colors so each house lights in its own
+  // personality; wires and non-fairy kinds pass through untouched.
+  const emit = (rel, px, pz, ry, s, scheme) => {
     const out = placeBox(rel, px, pz, ry, s);
     if (rel.k === "g") glow.push(out);
     else if (rel.k === "i") ice.push(out);
-    else if (rel.k === "f") fairy.push(out);
-    else if (rel.k === "s") std.push(out);
+    else if (rel.k === "f") {
+      if (scheme && FAIRY_SLOTS.has(rel.c)) out.c = scheme[FAIRY_SLOTS.get(rel.c)];
+      fairy.push(out);
+    } else if (rel.k === "s") std.push(out);
     else throw new Error("christmas: unknown batch kind '" + rel.k + "'");
   };
 
@@ -1864,7 +1888,8 @@ export function build(ctx) {
     const tmpl = PROPS[name];
     if (!tmpl) throw new Error("christmas: unknown prop '" + name + "'");
     const ry = (deg * Math.PI) / 180;
-    for (const rel of tmpl) emit(rel, x, z, ry, s);
+    const scheme = houseScheme(x, z);
+    for (const rel of tmpl) emit(rel, x, z, ry, s, scheme);
   }
 
   // Fairy strands across the square: the north lantern-walk is strung
@@ -1873,10 +1898,10 @@ export function build(ctx) {
   const walk = allPlacements()
     .filter(([name, , z]) => name === "lantern" && z < -5)
     .sort((a, b) => a[1] - b[1]);
-  const BULB_CYCLE = [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE];
   for (let i = 0; i + 1 < walk.length; i++) {
     const [, x1, z1] = walk[i];
     const [, x2, z2] = walk[i + 1];
+    const scheme = houseScheme((x1 + x2) / 2, (z1 + z2) / 2);
     const dist = Math.hypot(x2 - x1, z2 - z1);
     const steps = Math.max(7, Math.round(dist / 0.55));
     let prev = null;
@@ -1895,7 +1920,7 @@ export function build(ctx) {
       }
       if (t > 0 && t < steps) {
         fairy.push({ x: px, y: py, z: pz, sx: 0.15, sy: 0.15, sz: 0.15,
-          c: BULB_CYCLE[(t + i) % BULB_CYCLE.length] });
+          c: scheme[(t + i) % scheme.length] });
       }
       prev = { x: px, y: py, z: pz };
     }
