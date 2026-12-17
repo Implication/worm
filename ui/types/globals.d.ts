@@ -9,6 +9,7 @@ interface Window {
   __perfStats?: () => any;
   __sceneCensus?: () => any;
   __decorBatches?: () => any;
+  __fairyTwinkle?: () => { bulbs: number; icicles: number; sampleDelta: number } | null;
   __perfQuiesceDreams?: () => { quiesced: boolean; had: boolean };
   __cloudDebug?: () => any;
   __forceBolt?: () => void;

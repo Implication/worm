@@ -223,7 +223,7 @@ function fairyParts() {
   const { batches } = buildVillage();
   const fairy = batches.find((b) => b.name === "xmas-fairy");
   assert.ok(fairy, "xmas-fairy batch must exist");
-  const bulbs = [], wires = [];
+  const bulbs = [], wires = [], icicles = [];
   for (let i = 0; i < fairy.count; i++) {
     const { p, r, s } = fairy._instances[i];
     // Wires run along whichever horizontal axis is long: local +x or +z,
@@ -239,9 +239,10 @@ function fairyParts() {
     };
     const maxD = Math.max(s.x, s.y, s.z), minD = Math.min(s.x, s.y, s.z);
     if (maxD <= 0.2 && minD >= 0.1) bulbs.push(rec);
-    else if (maxD >= 0.5 && minD <= 0.06) wires.push(rec);
+    else if (s.x <= 0.06 && s.z <= 0.06 && s.y >= 0.2) icicles.push(rec);
+    else if (maxD >= 0.5 && s.y <= 0.06) wires.push(rec);
   }
-  return { fairy, bulbs, wires };
+  return { fairy, bulbs, wires, icicles };
 }
 
 test("fairy batch shows multiple decorating personalities, not one uniform string", () => {
@@ -282,6 +283,42 @@ test("every fairy bulb hangs on a wire (no floating bulbs)", () => {
     return Math.hypot(dx - w.dir.x * t, dy, dz - w.dir.z * t) > 0.35;
   }));
   assert.equal(orphans.length, 0, `${orphans.length} bulbs float free of any wire`);
+});
+
+test("icicle strands hang from the decorated eaves", () => {
+  const { icicles } = fairyParts();
+  assert.ok(icicles.length >= 20, `expected icicles on chalets/stalls/station, got ${icicles.length}`);
+  assert.ok(icicles.every((r) => r.sx <= 0.06 && r.sz <= 0.06 && r.sy >= 0.2),
+    "icicles must be thin vertical drops");
+  // Cool-white: every icicle is blue-dominant or white, never warm red.
+  assert.ok(icicles.every((r) => r.c.b >= 0.85 && r.c.r < 0.9),
+    "icicles stay cool-white/icy blue");
+});
+
+test("twinkle pulses bulbs and drips icicles; wires stay put", () => {
+  const { batches } = buildVillage();
+  const fairy = batches.find((b) => b.name === "xmas-fairy");
+  assert.ok(christmasMarket.updateTwinkle, "build must expose the twinkle update");
+  const before = fairy._colors.map((c) => ({ r: c.r, g: c.g, b: c.b }));
+  christmasMarket.updateTwinkle(0.7);
+  let bulbTotal = 0, bulbMoved = 0, icicleTotal = 0, icicleMoved = 0, wireMoved = 0;
+  for (let i = 0; i < fairy.count; i++) {
+    const s = fairy._instances[i].s;
+    const maxD = Math.max(s.x, s.y, s.z), minD = Math.min(s.x, s.y, s.z);
+    const delta = Math.abs(fairy._colors[i].r - before[i].r)
+      + Math.abs(fairy._colors[i].g - before[i].g)
+      + Math.abs(fairy._colors[i].b - before[i].b);
+    if (maxD <= 0.2 && minD >= 0.1) { bulbTotal++; if (delta > 1e-4) bulbMoved++; }
+    else if (s.x <= 0.06 && s.z <= 0.06 && s.y >= 0.2) { icicleTotal++; if (delta > 1e-4) icicleMoved++; }
+    else if (maxD >= 0.5 && s.y <= 0.06) { if (delta > 1e-4) wireMoved++; }
+  }
+  assert.ok(bulbTotal >= 60 && icicleTotal >= 20,
+    `expected animated bulbs+icicles, got bulbs=${bulbTotal} icicles=${icicleTotal}`);
+  assert.ok(bulbMoved >= bulbTotal * 0.8, `bulbs barely twinkle: ${bulbMoved}/${bulbTotal}`);
+  assert.ok(icicleMoved >= icicleTotal * 0.8, `icicles barely drip: ${icicleMoved}/${icicleTotal}`);
+  assert.equal(wireMoved, 0, "wires must never change colour");
+  const dbg = christmasMarket.twinkleDebug();
+  assert.ok(dbg.bulbs === bulbTotal && dbg.icicles === icicleTotal, "debug counts must match");
 });
 
 test("fairy batch is always-lit: unlit material, tone-mapping off", () => {

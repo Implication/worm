@@ -24,6 +24,7 @@ import { findVolcanoHeadland, isVolcanoHeadlandArch, VOLCANO_HEADLAND_FOOTPRINT,
 import { createCityLife } from './rigs/citylife.js';
 import { createFireworks } from './rigs/fireworks.js';
 import { createChristmasFolk } from './rigs/christmas-folk.js';
+import { christmasMarket } from './decor/christmas.js';
 import { createChristmasTrain } from './rigs/christmas-train.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
@@ -3797,6 +3798,7 @@ const ARENA_CAST_SCALE = 0.8;
       window.__hurricaneDebug = () => hurricane.debug();
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       window.__xmasFolkDebug = () => xmasFolk.debug();
+      window.__fairyTwinkle = () => (christmasMarket.twinkleDebug ? christmasMarket.twinkleDebug() : null);
       window.__castCharactersDebug = () => castCharacters.debug();
       window.__xmasTrainDebug = () => xmasTrain.debug();
       window.__arcticDebug = () => arcticRig.debug();
@@ -4635,6 +4637,7 @@ const ARENA_CAST_SCALE = 0.8;
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
         xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
+        if (game.env.theme === "CHRISTMAS" && christmasMarket.updateTwinkle) christmasMarket.updateTwinkle(ts);
         arcticRig.update(dt, ts);  // issue #254: living arctic outpost (self-gating)
         xmasTrain.update(dt, ts);  // issue #250: the through train runs (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);

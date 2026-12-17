@@ -1957,6 +1957,61 @@ export function build(ctx) {
   addBatch(fairy, "xmas-fairy",
     new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
 
+  // Twinkle + icicle drip: the street breathes. Bulbs pulse gently on a
+  // per-bulb phase with rare sparkle pops; icicles ride a slow wave that
+  // travels along the roofline. Pure function of t — deterministic,
+  // replay-safe, no RNG.
+  const fairyMesh = christmasMarket.meshes.find((m) => m.name === "xmas-fairy");
+  if (fairyMesh) {
+    const anim = [];
+    for (let i = 0; i < fairy.length; i++) {
+      const b = fairy[i];
+      const maxD = Math.max(b.sx, b.sy, b.sz), minD = Math.min(b.sx, b.sy, b.sz);
+      const kind = (maxD <= 0.2 && minD >= 0.1) ? "bulb"
+        : (b.sx <= 0.06 && b.sz <= 0.06 && b.sy >= 0.2) ? "icicle" : null;
+      if (!kind) continue;
+      tmpColor.set(b.c);
+      anim.push({
+        i, kind,
+        base: { r: tmpColor.r, g: tmpColor.g, b: tmpColor.b },
+        phase: (Math.round(b.x * 10) * 7 + Math.round(b.z * 10) * 13 + Math.round(b.y * 10) * 3) * 0.37,
+        drip: (b.x + b.z) * 0.9,
+      });
+    }
+    let bulbCount = 0, icicleCount = 0;
+    for (const a of anim) { if (a.kind === "bulb") bulbCount++; else icicleCount++; }
+    let last = null, prev = null;
+    christmasMarket.updateTwinkle = (t) => {
+      for (const a of anim) {
+        let mul;
+        if (a.kind === "bulb") {
+          mul = 0.78 + 0.22 * Math.sin(t * 1.1 + a.phase);
+          const sp = Math.sin(t * 2.3 + a.phase * 3.1);
+          if (sp > 0.965) mul += 0.5 * (sp - 0.965) / 0.035;
+          mul = Math.min(1.5, Math.max(0.35, mul));
+        } else {
+          mul = Math.min(1.15, Math.max(0.1, 0.45 + 0.55 * Math.sin(t * 1.6 - a.drip)));
+        }
+        tmpColor.r = a.base.r * mul;
+        tmpColor.g = a.base.g * mul;
+        tmpColor.b = a.base.b * mul;
+        fairyMesh.setColorAt(a.i, tmpColor);
+        if (a === anim[0]) { prev = last; last = { r: tmpColor.r, g: tmpColor.g, b: tmpColor.b }; }
+      }
+      if (fairyMesh.instanceColor) fairyMesh.instanceColor.needsUpdate = true;
+    };
+    christmasMarket.twinkleDebug = () => ({
+      bulbs: bulbCount,
+      icicles: icicleCount,
+      sampleDelta: last && prev
+        ? Math.abs(last.r - prev.r) + Math.abs(last.g - prev.g) + Math.abs(last.b - prev.b)
+        : 0,
+    });
+  } else {
+    christmasMarket.updateTwinkle = null;
+    christmasMarket.twinkleDebug = null;
+  }
+
   christmasMarket.instances = std.length + glow.length + ice.length + fairy.length;
   christmasMarket.built = true;
   writeAnchors(ctx);
