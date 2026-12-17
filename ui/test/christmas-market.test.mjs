@@ -240,7 +240,7 @@ function fairyParts() {
     const maxD = Math.max(s.x, s.y, s.z), minD = Math.min(s.x, s.y, s.z);
     if (maxD <= 0.2 && minD >= 0.1) bulbs.push(rec);
     else if (s.x <= 0.06 && s.z <= 0.06 && s.y >= 0.2) icicles.push(rec);
-    else if (maxD >= 0.5 && s.y <= 0.06) wires.push(rec);
+    else if (maxD >= 0.4 && s.y <= 0.06) wires.push(rec);
   }
   return { fairy, bulbs, wires, icicles };
 }
@@ -293,6 +293,20 @@ test("icicle strands hang from the decorated eaves", () => {
   // Cool-white: every icicle is blue-dominant or white, never warm red.
   assert.ok(icicles.every((r) => r.c.b >= 0.85 && r.c.r < 0.9),
     "icicles stay cool-white/icy blue");
+});
+
+test("overhead crossings span the gaps between neighbours", () => {
+  const { bulbs } = fairyParts();
+  // The big crossing between the two chalet pairs runs over the open
+  // street between x=-4.95 and x=4.25 at z=-12.75, dipping below the
+  // eave line mid-span.
+  const over = bulbs.filter((b) =>
+    b.x > -4.9 && b.x < 4.2 && b.z < -11 && b.y < 2.3 && b.y > 1.5);
+  assert.ok(over.length >= 8, `expected bulbs over the street gap, got ${over.length}`);
+  // And the corner drops to the street lanterns carry bulbs too.
+  const toLantern = bulbs.filter((b) =>
+    b.z > -11 && b.z < -9.5 && b.y < 2.35 && b.y > 1.5);
+  assert.ok(toLantern.length >= 6, `expected bulbs on lantern drops, got ${toLantern.length}`);
 });
 
 test("twinkle pulses bulbs and drips icicles; wires stay put", () => {

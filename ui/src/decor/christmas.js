@@ -1926,6 +1926,52 @@ export function build(ctx) {
     }
   }
 
+  // Overhead crossings: the classic strings that run between neighbours'
+  // eaves and down to the street lanterns. Chalets are all yaw 0, so the
+  // eave corners are plain offsets; lantern tops attach at 2.35.
+  const EAVE_Y = 2.38, EAVE_Z = 2.05, EAVE_X = 2.25;
+  const eaveCorners = (x, z) => [
+    { x: x - EAVE_X, y: EAVE_Y, z: z + EAVE_Z },
+    { x: x + EAVE_X, y: EAVE_Y, z: z + EAVE_Z },
+  ];
+  const [c1L, c1R] = eaveCorners(-13.6, -13);
+  const [c2L, c2R] = eaveCorners(-7.2, -14.8);
+  const [c3L, c3R] = eaveCorners(6.5, -14.8);
+  const [c4L, c4R] = eaveCorners(12.15, -13);
+  const lanternTop = (x, z) => ({ x, y: 2.35, z });
+  const crossings = [
+    [c1R, c2L], [c2R, c3L], [c3R, c4L],
+    [c1L, lanternTop(-11.4, -9.6)],
+    [c4R, lanternTop(10.83, -9.03)],
+  ];
+  crossings.forEach(([a, b], ci) => {
+    const scheme = houseScheme((a.x + b.x) / 2, (a.z + b.z) / 2);
+    const dist = Math.hypot(b.x - a.x, b.z - a.z);
+    const sag = Math.min(0.55, dist * 0.09);
+    const steps = Math.max(5, Math.round(dist / 0.55));
+    let prev = null;
+    for (let t = 0; t <= steps; t++) {
+      const f = t / steps;
+      const px = a.x + (b.x - a.x) * f;
+      const pz = a.z + (b.z - a.z) * f;
+      const py = a.y + (b.y - a.y) * f - sag * Math.sin(Math.PI * f);
+      if (prev) {
+        const dx = px - prev.x, dy = py - prev.y, dz = pz - prev.z;
+        const lh = Math.hypot(dx, dz);
+        fairy.push({
+          x: (prev.x + px) / 2, y: (prev.y + py) / 2, z: (prev.z + pz) / 2,
+          sx: Math.hypot(dx, dy, dz) + 0.02, sy: 0.05, sz: 0.05,
+          c: WIRE, ry: Math.atan2(-dz, dx), rz: Math.atan2(dy, lh),
+        });
+      }
+      if (t > 0 && t < steps) {
+        fairy.push({ x: px, y: py, z: pz, sx: 0.15, sy: 0.15, sz: 0.15,
+          c: scheme[(t + ci) % scheme.length] });
+      }
+      prev = { x: px, y: py, z: pz };
+    }
+  });
+
   const addBatch = (list, name, material) => {
     if (!list.length) return;
     const mesh = new THREE.InstancedMesh(box, material, list.length);
@@ -1933,7 +1979,7 @@ export function build(ctx) {
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
       dummy.position.set(b.x, b.y + b.sy / 2, b.z);
-      dummy.rotation.set(0, b.ry, 0);
+      dummy.rotation.set(0, b.ry || 0, b.rz || 0);
       dummy.scale.set(b.sx, b.sy, b.sz);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
