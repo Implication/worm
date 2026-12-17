@@ -80,6 +80,10 @@ export const WEATHER_RESPONSES = Object.freeze({
     note: "jade meteor night — the theme-native styling stays with weatherfx; no cedar response here",
   },
   // --- NOT in the GARDEN roster (parity: weatherSupport gates these off) ----
+  NIGHT: {
+    supported: false, local: [], server: null,
+    note: "outside GARDEN's roster — no response; the theme never runs it",
+  },
   HURRICANE: {
     supported: false, local: [], server: null,
     note: "outside GARDEN's roster (weatherSupport gates it off) — no response; the theme never runs it",

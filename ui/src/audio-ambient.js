@@ -24,6 +24,9 @@ export const AMBIENT_BEDS = {
     weather: {
       CLEAR: { gain: 0.010, cutoff: 620 },
       AURORA: { gain: 0.009, cutoff: 680 },
+      // NIGHT: the still hours — quieter than a clear night, low cutoff,
+      // the hearth idling while the string lights carry the village.
+      NIGHT: { gain: 0.008, cutoff: 560 },
       SNOW: { gain: 0.020, cutoff: 480 },
       SNOWSTORM: { gain: 0.034, cutoff: 400 },
       FOG: { gain: 0.016, cutoff: 380 },

@@ -36,6 +36,7 @@ export const WEATHER_RESPONSES = Object.freeze({
   PETALS: { local: ["quiet_sweep"], server: "harmless front — no bounded impact (server parity: identical progress to a calm control)", note: "petals are a harmless deposit — a quiet sweep settles them; never damage" },
   FIREFLIES: { local: [], server: null, note: "ambient glow is atmosphere (weatherfx) — documented neutral fallback" },
   AURORA: { local: [], server: null, note: "sky spectacle is atmosphere (weatherfx) — documented neutral fallback" },
+  NIGHT: { local: [], server: null, note: "night is a light-level atmosphere (registry/weatherfx) — documented neutral fallback, no bay response" },
   METEORS: { local: [], server: null, note: "meteor spectacle + scorch residue are atmosphere (weatherfx) — documented neutral fallback" },
   ASHFALL: { local: ["hot_cover"], server: "shield then CLEAN prep (30 s sweep)", note: "ashfall lays a hot cover; the server shields exposed work then runs the bounded CLEAN sweep" },
 });
