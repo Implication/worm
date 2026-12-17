@@ -4424,8 +4424,12 @@ const ARENA_CAST_SCALE = 0.8;
             const sheltering = r.state === "SHELTER";
             const busy = r.state === "VISIT" || r.state === "INVESTIGATE";
             const s = (sheltering ? 0.62 : 0.8) * (game.sandbox ? 1 : ARENA_CAST_SCALE);
-            dummy.position.set(r.pos.x - cx, s * 0.5 + (sheltering ? 0.02 : 0.06), r.pos.y - cz);
+            // worm#330: render from the continuous position, never the cell.
+            const fx = Number.isFinite(r.fx) ? r.fx : r.pos.x;
+            const fy = Number.isFinite(r.fy) ? r.fy : r.pos.y;
+            dummy.position.set(fx - cx, s * 0.5 + (sheltering ? 0.02 : 0.06), fy - cz);
             dummy.rotation.set(0, 0, 0);
+            if (Number.isFinite(r.yaw)) dummy.rotation.y = r.yaw;
             dummy.scale.set(s, sheltering ? s * 0.7 : s * 1.25, s);
             dummy.updateMatrix();
             npcBody.setMatrixAt(npcCount, dummy.matrix);

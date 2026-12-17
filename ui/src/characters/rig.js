@@ -1,5 +1,11 @@
 // Runtime for per-theme resident characters (issue #320): builds a THREE
-// group from a blueprint and animates it from the resident's existing state.
+// group from a blueprint and animates it from the resident's state.
+//
+// worm#330: the rig renders from the resident's CONTINUOUS position (r.fx/r.fy)
+// — never the integer cell — and the walk cycle is driven by real displacement:
+// the pose clock advances in proportion to distance travelled, so stride
+// matches ground speed (no moonwalking/skating) and stopped residents do not
+// leg-cycle. Yaw interpolates toward the heading at a bounded rate.
 import { characterBlueprintFor, characterVariation } from "./blueprints.js";
 import { castPose } from "./pose.js";
 
@@ -7,6 +13,14 @@ const GROUND_Y = 0.06;
 // Per-frame cap on the character clock; a stall or tab resume must not skip
 // animation phases. The clock never runs faster than real time.
 const MAX_STEP_S = 0.1;
+// Walk cycle: radians of phase per cell travelled. ~1 stride per 1.4 cells at
+// the 1.2 cells/s base pace — a human-ish cadence that scales with speedMul
+// automatically because phase tracks distance, not time.
+const WALK_PHASE_PER_CELL = Math.PI * 1.4;
+// Idle-blend time (s): how fast a walking resident settles into idle.
+const IDLE_BLEND_S = 0.35;
+// Minimum per-second displacement (cells/s) that counts as "walking".
+const MOVE_EPS_CELLS_PER_SEC = 0.05;
 
 /**
  * @param {any} THREE
@@ -27,6 +41,8 @@ export function createCastCharacters(THREE, ctx) {
   const slots = new Map();
   /** blueprint id → { blueprint, resident } for the frame being rendered */
   const claimed = new Map();
+  /** resident id → { phase, blend, lastFx, lastFy, lastYaw } motion memory */
+  const motion = new Map();
 
   function ensureSlot(blueprint) {
     const existing = slots.get(blueprint.id);
@@ -141,17 +157,44 @@ export function createCastCharacters(THREE, ctx) {
       for (const { blueprint, resident } of claimed.values()) {
         const slot = ensureSlot(blueprint);
         const variation = applyVariation(slot, seed, resident.id);
+
+        // -- motion memory: displacement between frames (worm#330) ----------
+        const fx = Number.isFinite(resident.fx) ? resident.fx : resident.pos.x;
+        const fy = Number.isFinite(resident.fy) ? resident.fy : resident.pos.y;
+        let mem = motion.get(resident.id);
+        if (!mem) {
+          mem = { phase: 0, blend: 0, lastFx: fx, lastFy: fy, lastYaw: null };
+          motion.set(resident.id, mem);
+        }
+        const moved = Math.hypot(fx - mem.lastFx, fy - mem.lastFy);
+        const dt = Number.isFinite(lastNow) && lastNow !== null ? Math.min((t - lastNow) / 1000 || 0, MAX_STEP_S) : 0;
+        const cellsPerSec = dt > 1e-6 ? moved / dt : 0;
+        const walking = cellsPerSec > MOVE_EPS_CELLS_PER_SEC;
+
+        // Walk phase advances in proportion to DISTANCE travelled: stride
+        // length matches ground speed exactly, whatever the frame rate.
+        if (walking) mem.phase += moved * WALK_PHASE_PER_CELL;
+        mem.lastFx = fx;
+        mem.lastFy = fy;
+
+        // Idle blend: walking → idle decays quickly; idle → walking is instant.
+        mem.blend += ((walking ? 1 : 0) - mem.blend) * Math.min(1, dt / IDLE_BLEND_S + (walking ? 0.5 : 0));
+        const blend = Math.max(0, Math.min(1, mem.blend));
+
         const pose = castPose({
           state: resident.state, mood: resident.mood,
           dirIdx: resident.dirIdx, t: tSec + variation.spark, reducedMotion: reduced,
+          walkPhase: mem.phase, walkBlend: blend, moving: walking,
         });
 
         slot.group.visible = true;
         const scale = scaleFor ? scaleFor() : 1;
-        const ground = groundAt ? groundAt(resident.pos.x, resident.pos.y) : GROUND_Y;
-        slot.group.position.set(resident.pos.x - cx, ground + pose.lift * scale, resident.pos.y - cz);
+        const ground = groundAt ? groundAt(fx, fy) : GROUND_Y;
+        slot.group.position.set(fx - cx, ground + pose.lift * scale, fy - cz);
         slot.group.scale.setScalar(scale);
-        slot.group.rotation.y = pose.yaw;
+        // Yaw: the sim interpolates at a bounded rate; the rig never snaps.
+        const yaw = Number.isFinite(resident.yaw) ? resident.yaw : pose.yaw;
+        slot.group.rotation.y = yaw;
 
         const body = slot.nodes.get("body");
         if (body) {

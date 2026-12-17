@@ -4,7 +4,8 @@
 import { DIRS } from "../data.js";
 
 function finiteOr(v, fallback) {
-  return Number.isFinite(v) ? v : fallback;
+  const n = +v;
+  return Number.isFinite(n) ? n : fallback;
 }
 
 /**
@@ -37,7 +38,12 @@ export function castYawForDir(dirIdx) {
 
 /**
  * @param {{ state?: string, mood?: string, dirIdx?: number, t?: number,
- *           reducedMotion?: boolean }} input  `t` in seconds
+ *           reducedMotion?: boolean,
+ *           walkPhase?: number, walkBlend?: number, moving?: boolean }} input
+ *   `t` in seconds; `walkPhase` (worm#330) is the distance-driven walk-cycle
+ *   phase in radians — when provided it REPLACES the time-based WANDER swing
+ *   so stride matches ground speed, and `walkBlend` (0..1) crossfades the
+ *   walk cycle into idle when the resident stops.
  * @returns {CastPose}
  */
 export function castPose(input) {
@@ -46,6 +52,9 @@ export function castPose(input) {
   const mood = typeof src.mood === "string" ? src.mood : "CALM";
   const reduced = !!src.reducedMotion;
   const t = reduced ? 0 : finiteOr(+src.t, 0);
+  const walkPhase = finiteOr(+src.walkPhase, null);
+  const walkBlend = walkPhase === null ? 1 : Math.max(0, Math.min(1, finiteOr(+src.walkBlend, 1)));
+  const moving = src.moving === undefined ? state === "WANDER" : !!src.moving;
 
   /** @type {CastPose} */
   const pose = {
@@ -55,17 +64,44 @@ export function castPose(input) {
     legLX: 0, legRX: 0, glow: 1,
   };
 
+  // Walk cycle (worm#330): when the rig supplies a distance-driven phase,
+  // use it for every state that moves — stride matches ground speed in any
+  // state, and the walk/idle crossfade is driven by real displacement.
+  const walkSwing = walkPhase !== null && !reduced ? Math.sin(walkPhase) : null;
+  const idlePose = () => {
+    pose.bodyY = Math.sin(t * 1.8) * 0.012;
+    pose.headYaw = Math.sin(t * 0.7) * 0.08;
+    pose.headPitch = -0.03;
+    pose.armLX = Math.sin(t * 1.8) * 0.035;
+    pose.armRX = -pose.armLX;
+    pose.armLZ = -0.14; // heroic sentai stance: arms clear of the suit
+    pose.armRZ = 0.14;
+    pose.glow = 1 + 0.1 * Math.sin(t * 2.2);
+  };
+
   if (state === "WANDER") {
-    const phase = t * 9;
-    const swing = Math.sin(phase);
-    pose.legLX = swing * 0.6;
-    pose.legRX = -swing * 0.6;
-    pose.armLX = -swing * 0.45;
-    pose.armRX = swing * 0.45;
-    pose.bodyY = Math.abs(Math.cos(phase)) * 0.035;
-    pose.bodyPitch = 0.06;
-    pose.headPitch = 0.04;
-    pose.glow = 1.05;
+    if (walkSwing !== null) {
+      const swing = walkSwing * walkBlend;
+      pose.legLX = swing * 0.6;
+      pose.legRX = -swing * 0.6;
+      pose.armLX = -swing * 0.45;
+      pose.armRX = swing * 0.45;
+      pose.bodyY = Math.abs(Math.cos(walkPhase)) * 0.035 * walkBlend;
+      pose.bodyPitch = 0.06 * walkBlend;
+      pose.headPitch = 0.04 * walkBlend;
+      pose.glow = 1 + 0.05 * walkBlend;
+    } else {
+      const phase = t * 9;
+      const swing = Math.sin(phase);
+      pose.legLX = swing * 0.6;
+      pose.legRX = -swing * 0.6;
+      pose.armLX = -swing * 0.45;
+      pose.armRX = swing * 0.45;
+      pose.bodyY = Math.abs(Math.cos(phase)) * 0.035;
+      pose.bodyPitch = 0.06;
+      pose.headPitch = 0.04;
+      pose.glow = 1.05;
+    }
   } else if (state === "SHELTER") {
     pose.bodyY = -0.2 + Math.sin(t * 24) * 0.008;
     pose.bodyPitch = -0.06;
@@ -90,14 +126,19 @@ export function castPose(input) {
     pose.bodyPitch = 0.02;
     pose.glow = 1.15;
   } else { // IDLE — and the safe default for an unknown state
-    pose.bodyY = Math.sin(t * 1.8) * 0.012;
-    pose.headYaw = Math.sin(t * 0.7) * 0.08;
-    pose.headPitch = -0.03;
-    pose.armLX = Math.sin(t * 1.8) * 0.035;
-    pose.armRX = -pose.armLX;
-    pose.armLZ = -0.14; // heroic sentai stance: arms clear of the suit
-    pose.armRZ = 0.14;
-    pose.glow = 1 + 0.1 * Math.sin(t * 2.2);
+    idlePose();
+  }
+
+  // Worm#330: a resident that is MOVING (real displacement) but in a
+  // non-walk state (SHELTER/INVESTIGATE/VISIT while walking home, say) still
+  // shows the distance-driven leg cycle, crossfaded by walkBlend.
+  if (walkSwing !== null && state !== "WANDER") {
+    const swing = walkSwing * walkBlend;
+    pose.legLX += swing * 0.6;
+    pose.legRX -= swing * 0.6;
+    pose.armLX -= swing * 0.3;
+    pose.armRX += swing * 0.3;
+    pose.bodyY += Math.abs(Math.cos(walkPhase)) * 0.02 * walkBlend;
   }
 
   // Mood overlay (display only, deterministic from the same clock).
