@@ -897,7 +897,17 @@ function syncNpcControls() {
   // Named NPC Residents (worm#198): own toggle, default off until the cast's
   // visuals are reworked. Independent of the Ecosystem toggle.
   const residentsBtn = document.getElementById("btn-residents");
-  if (residentsBtn) residentsBtn.textContent = `Residents: ${game.residentsEnabled ? "On" : "Off"}`;
+  if (residentsBtn) {
+    // Sandbox-only (worm#330): the arena board can't host the cast, so the
+    // control says so instead of toggling a lane that will never appear.
+    if (!game.sandbox) {
+      residentsBtn.textContent = "Residents: sandbox only";
+      /** @type {HTMLButtonElement} */ (residentsBtn).disabled = true;
+    } else {
+      residentsBtn.textContent = `Residents: ${game.residentsEnabled ? "On" : "Off"}`;
+      /** @type {HTMLButtonElement} */ (residentsBtn).disabled = false;
+    }
+  }
   const phaseBtn = document.getElementById("btn-phase");
   if (phaseBtn) phaseBtn.textContent = `Building Phase: ${game.phaseThrough ? "On" : "Off"}`;
   updateEcoStats();
@@ -1419,6 +1429,10 @@ window.__ecoState = () => ({
   enabled: game.ecoEnabled,
   dreamsEnabled: game.dreamsEnabled,
   residentsEnabled: game.residentsEnabled,
+  // The lane only exists in the sandbox (worm#330); `residentsActive` is what
+  // the world actually contains right now, as opposed to the stored intent.
+  residentsActive: !!game.residents,
+  sandbox: !!game.sandbox,
   species: game.species,
   override: game.speciesOverride,
   npcs: game.eco ? game.eco.worms.filter((w) => w.alive).length : 0,

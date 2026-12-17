@@ -366,7 +366,11 @@ function spawnSandboxNpcs() {
   game.eco = game.sandbox && game.ecoEnabled
     ? createEcosystem({ seed: game.seed, focus })
     : null;
-  game.residents = game.residentsEnabled
+  // The named cast is sandbox-only (worm#330): the fixed arena board was never
+  // designed to host pedestrian NPCs, so the lane does not exist there at all
+  // regardless of the stored pref. The pref keeps the user's intent so
+  // switching back into the sandbox restores the cast.
+  game.residents = game.sandbox && game.residentsEnabled
     ? createResidents({ seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger })
     : null;
   return game.residents ? residentArrivals(game.residents) : [];
@@ -683,13 +687,19 @@ function setEcoEnabled(on) {
  *  game.residents, and server-hydrated RESIDENT_MILESTONE rows are skipped
  *  while off — see server-world.js). On: a fresh deterministic cast for
  *  the current world with one arrival milestone per resident. Independent
- *  of the eco toggle: flipping either lane leaves the other untouched. */
+ *  of the eco toggle: flipping either lane leaves the other untouched.
+ *
+ *  Sandbox-only (worm#330): the arena board was never designed for pedestrian
+ *  NPCs, so `on` records the intent but the cast materialises only in the
+ *  sandbox. `active` reports whether the lane is live right now, so callers
+ *  never claim a cast that isn't there. */
 function setResidentsEnabled(on) {
   const next = !!on;
-  if (game.residentsEnabled === next) return { on: next };
+  const active = next && !!game.sandbox;
+  if (game.residentsEnabled === next) return { on: next, active: !!game.residents };
   game.residentsEnabled = next;
   saveResidentsPref(next);
-  if (next) {
+  if (active) {
     const focus = game.worm[0] || { x: 0, y: 0 };
     game.residents = createResidents({
       seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger,
@@ -698,7 +708,7 @@ function setResidentsEnabled(on) {
   } else {
     game.residents = null;
   }
-  return { on: next };
+  return { on: next, active };
 }
 
 /** Toggle sandbox building phase-through (worm#204; persisted, DEFAULT ON).
