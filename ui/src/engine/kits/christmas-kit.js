@@ -60,10 +60,14 @@ export function writeChristmasKit(ctx) {
     put(px + 0.08, gy + 0.74, pz, 0.18, 0.10, 0.10, SNOW, 0, tp);
     put(px + 0.16, gy + 0.68, pz, 0.10, 0.12, 0.10, CRIMSON, 0, tp);
   };
+  // Colourful fairy eaves, mirroring the walkable village strings: red /
+  // gold / green / blue bulbs on a dark wire.
+  const FAIRY_CYCLE = ["#ef4444", AMBER, "#22c55e", "#3b82f6"];
   const putEaveLights = (cx0, y, z, span, n, tp) => {
+    put(cx0, y + 0.07, z, span * 0.92, 0.03, 0.03, "#2b2118", 0, tp);
     for (let i = 0; i < n; i++) {
       const lx = cx0 - span * 0.44 + (span * 0.88 * i) / Math.max(1, n - 1);
-      putGlow(lx, y, z, 0.09, 0.09, 0.09, (i & 1) ? GOLD : AMBER, tp);
+      putGlow(lx, y, z, 0.09, 0.09, 0.09, FAIRY_CYCLE[i % FAIRY_CYCLE.length], tp);
     }
   };
   const putMiniReindeer = (rx, gy, rz, tp) => {
