@@ -1965,7 +1965,9 @@ export function build(ctx) {
         });
       }
       if (t > 0 && t < steps) {
-        fairy.push({ x: px, y: py, z: pz, sx: 0.15, sy: 0.15, sz: 0.15,
+        // Crossing bulbs run bigger than eave bulbs: these spans are long
+        // and seen from far, like real outdoor crossing bulbs.
+        fairy.push({ x: px, y: py, z: pz, sx: 0.22, sy: 0.22, sz: 0.22,
           c: scheme[(t + ci) % scheme.length] });
       }
       prev = { x: px, y: py, z: pz };
@@ -2013,7 +2015,7 @@ export function build(ctx) {
     for (let i = 0; i < fairy.length; i++) {
       const b = fairy[i];
       const maxD = Math.max(b.sx, b.sy, b.sz), minD = Math.min(b.sx, b.sy, b.sz);
-      const kind = (maxD <= 0.2 && minD >= 0.1) ? "bulb"
+      const kind = (maxD <= 0.25 && minD >= 0.1) ? "bulb"
         : (b.sx <= 0.06 && b.sz <= 0.06 && b.sy >= 0.2) ? "icicle" : null;
       if (!kind) continue;
       tmpColor.set(b.c);

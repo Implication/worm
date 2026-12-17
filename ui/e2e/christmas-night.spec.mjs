@@ -38,6 +38,16 @@ test("CHRISTMAS renders the fairy batch and NIGHT lands the night look", async (
   expect(parseFloat(vig)).toBeCloseTo(0.28, 2);
   await page.waitForTimeout(900);
   await page.screenshot({ path: "visual-out/xmas-night.png" });
+
+  // The street breathes: twinkle must be live under NIGHT.
+  const tw = await page.evaluate(() => window.__fairyTwinkle());
+  expect(tw, "twinkle probe must exist for CHRISTMAS").toBeTruthy();
+  expect(tw.bulbs, "twinkling bulbs").toBeGreaterThanOrEqual(60);
+  expect(tw.icicles, "dripping icicles").toBeGreaterThanOrEqual(20);
+  await page.waitForTimeout(500);
+  const tw2 = await page.evaluate(() => window.__fairyTwinkle());
+  expect(tw2.sampleDelta, "fairy lights must animate frame-to-frame").toBeGreaterThan(0.001);
+  await page.screenshot({ path: "visual-out/xmas-night-twinkle.png" });
 });
 
 test("NIGHT drives the hearth bed to its still-hours shaping", async ({ bootWorm, page }) => {

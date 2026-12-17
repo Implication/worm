@@ -238,7 +238,7 @@ function fairyParts() {
       c: fairy._colors[i],
     };
     const maxD = Math.max(s.x, s.y, s.z), minD = Math.min(s.x, s.y, s.z);
-    if (maxD <= 0.2 && minD >= 0.1) bulbs.push(rec);
+    if (maxD <= 0.25 && minD >= 0.1) bulbs.push(rec);
     else if (s.x <= 0.06 && s.z <= 0.06 && s.y >= 0.2) icicles.push(rec);
     else if (maxD >= 0.4 && s.y <= 0.06) wires.push(rec);
   }
@@ -322,9 +322,9 @@ test("twinkle pulses bulbs and drips icicles; wires stay put", () => {
     const delta = Math.abs(fairy._colors[i].r - before[i].r)
       + Math.abs(fairy._colors[i].g - before[i].g)
       + Math.abs(fairy._colors[i].b - before[i].b);
-    if (maxD <= 0.2 && minD >= 0.1) { bulbTotal++; if (delta > 1e-4) bulbMoved++; }
+    if (maxD <= 0.25 && minD >= 0.1) { bulbTotal++; if (delta > 1e-4) bulbMoved++; }
     else if (s.x <= 0.06 && s.z <= 0.06 && s.y >= 0.2) { icicleTotal++; if (delta > 1e-4) icicleMoved++; }
-    else if (maxD >= 0.5 && s.y <= 0.06) { if (delta > 1e-4) wireMoved++; }
+    else if (maxD >= 0.4 && s.y <= 0.06) { if (delta > 1e-4) wireMoved++; }
   }
   assert.ok(bulbTotal >= 60 && icicleTotal >= 20,
     `expected animated bulbs+icicles, got bulbs=${bulbTotal} icicles=${icicleTotal}`);
