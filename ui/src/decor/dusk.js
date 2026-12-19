@@ -1,6 +1,6 @@
 import xmasData from "./blueprints/christmas.json" with { type: "json" };
 import {
-  P, MOON, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, LANTERNS, RANGE_BANDS,
+  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, LANTERNS, RANGE_BANDS,
 } from "./dusk-tables.js";
 import { writeDuskAnchors } from "./dusk-anchors.js";
 import {
@@ -242,15 +242,6 @@ function cottageTemplate(variant) {
   return t;
 }
 
-function moonTemplate() {
-  const points = [
-    [-1.1, -1.4], [-1.35, -0.7], [-1.35, 0], [-1.1, 0.7],
-    [-0.7, 1.35], [-0.2, 1.8], [0.35, 2.0],
-  ];
-  return points.map(([x, y], i) =>
-    b(x, y, 0, 0.7, 0.7, 0.25, i % 3 ? P.CREAM : P.ROSE, { glow: true }));
-}
-
 export function mountainTemplate(seed, band = 0, heightScale = 1, verticalScale = 1) {
   const vertical = [0.55, 0.92, 1.12][band] * verticalScale * (0.78 + (seed % 11) * 0.04);
   const horizontal = 1.15 + (seed % 5) * 0.10;
@@ -484,8 +475,6 @@ export function build(ctx) {
     emitTemplate(template, { ...mountain, y: mountain.baseY ?? mountain.y }, standard, glow);
     mark("mountains");
   }
-  emitTemplate(moonTemplate(), MOON, standard, glow);
-  mark("moon");
   for (const [x, z, y] of LANTERNS) addLantern(x, y, z);
 
   const addBatch = (list, name, material) => {

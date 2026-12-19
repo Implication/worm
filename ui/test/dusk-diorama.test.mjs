@@ -273,7 +273,8 @@ test("DUSK builds the complete landmark families around the playable arena", () 
   assert.ok(duskDiorama.features.trees >= 12);
   assert.ok(duskDiorama.features.mountains >= 16);
   assert.ok(duskDiorama.features.lanterns >= 8);
-  assert.ok(duskDiorama.features.moon >= 1);
+  assert.equal(duskDiorama.features.moon, undefined,
+    "the block-stack moon must not be emitted into the sky");
   assert.ok(duskDiorama.features.valley >= 4);
   assert.ok(DUSK_ART.worldReach >= 160, "outer landscape must reach the horizon");
 });
