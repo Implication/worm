@@ -156,11 +156,10 @@ export function createFairyAnimator({
       let mul;
       if (a.kind === "bulb") {
         mul = 0.78 + 0.22 * Math.sin(t * 1.1 + a.phase);
-        const sp = Math.sin(t * 2.3 + a.phase * 3.1);
-        if (sp > 0.965) mul += 0.5 * (sp - 0.965) / 0.035;
+        mul += 0.05 * Math.sin(t * 2.3 + a.phase * 3.1);
         mul = Math.min(1.5, Math.max(0.35, mul));
       } else {
-        mul = Math.min(1.15, Math.max(0.1, 0.45 + 0.55 * Math.sin(t * 1.6 - a.drip)));
+        mul = Math.min(1.15, Math.max(0.1, 0.45 + 0.55 * Math.sin(t * 0.7 - a.drip)));
       }
       scratchColor.r = a.base.r * mul;
       scratchColor.g = a.base.g * mul;

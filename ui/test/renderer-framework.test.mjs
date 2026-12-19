@@ -403,3 +403,54 @@ test("fairy lights use the renderer millisecond clock without strobing", () => {
   assert.ok(frameDelta < 0.02,
     `one 16.7 ms frame changed the bulb by ${frameDelta}; lights are strobing`);
 });
+
+test("fairy sparkle stays continuous through its former threshold", () => {
+  const mesh = makeFakeMesh(1);
+  const phase = (Math.PI / 2 - 2.3) / 3.1;
+  const animator = createFairyAnimator({
+    mesh,
+    parts: [{ kind: "bulb", instance: 0, color: "#ffffff", x: 0, y: 0, z: 0, phase }],
+    scratchColor: makeFakeColor(),
+  });
+
+  let previous = null;
+  let maxDelta = 0;
+  for (let frame = 0; frame <= 240; frame++) {
+    animator.update(1000 + frame * (1000 / 60));
+    const color = mesh.colors[0];
+    if (previous) {
+      const delta = Math.abs(color.r - previous.r) + Math.abs(color.g - previous.g)
+        + Math.abs(color.b - previous.b);
+      maxDelta = Math.max(maxDelta, delta);
+    }
+    previous = { ...color };
+  }
+
+  assert.ok(maxDelta < 0.02,
+    `sparkle crossed a threshold with a ${maxDelta} RGB frame delta`);
+});
+
+test("fairy icicles keep a gentle per-frame cadence", () => {
+  const mesh = makeFakeMesh(1);
+  const animator = createFairyAnimator({
+    mesh,
+    parts: [{ kind: "icicle", instance: 0, color: "#ffffff", x: 0, y: 0, z: 0, drip: 0 }],
+    scratchColor: makeFakeColor(),
+  });
+
+  let previous = null;
+  let maxDelta = 0;
+  for (let frame = 0; frame <= 240; frame++) {
+    animator.update(1000 + frame * (1000 / 60));
+    const color = mesh.colors[0];
+    if (previous) {
+      const delta = Math.abs(color.r - previous.r) + Math.abs(color.g - previous.g)
+        + Math.abs(color.b - previous.b);
+      maxDelta = Math.max(maxDelta, delta);
+    }
+    previous = { ...color };
+  }
+
+  assert.ok(maxDelta < 0.02,
+    `icicle changed by ${maxDelta} RGB units in one frame`);
+});
