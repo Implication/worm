@@ -19,9 +19,9 @@
     "evidence:preview": "node scripts/ci-preview-evidence.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "esbuild": "^0.28.0",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "typescript": "^7.0.0"
   }
 }
