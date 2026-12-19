@@ -30,7 +30,7 @@ Recheck current `main` before branching. Read `AGENTS.md` and the scoped `AGENTS
 ### 2. Real Chromium visual & perf proof (required for UI/visual/browser changes; mark `N/A` for pure Rust/doc tasks)
 - [ ] **Deliverable capture:** <!-- Exact HUD-free still(s) or clip(s) on a fixed camera. Label `live` vs `staged` input. -->
 - [ ] **Fresh build + parity:** Rebuild UI then wasm (`src/lib.rs` embeds `ui/dist/bundle.js`), verify served `/bundle.js` SHA-256 == built `ui/dist/bundle.js`, **0 console/page errors** (seed `1337`, HUD off, ready 3D).
-- [ ] **Relevant regressions:** Verify affected viewports/themes (e.g., `prefers-reduced-motion`, theme round-trip, unrelated theme isolation, perf delta via `#129` if draw calls/instances changed).
+- [ ] **Relevant regressions:** Use the single `arena-cyber` happy-path capture for routine UI changes. Add the full theme matrix, round-trip, or perf comparison only when those paths are affected or explicitly requested.
 - [ ] **Attachment rule:** Link stills/clips in the PR description or comment (GitHub upload or Gist) — **never commit screenshots, `ui/visual-out/`, or `ui/dist/` to git**.
 
 ## Delivery

@@ -17,7 +17,8 @@
 //   npm --prefix ui run build                              # ui/dist/bundle.js
 //   cargo build --target wasm32-wasip2 --release           # embeds the bundle
 //   spin up --listen 127.0.0.1:3000 &                      # loopback Spin
-//   npm --prefix ui run smoke:visual                       # this harness
+//   npm --prefix ui run smoke:visual                       # one happy-path capture
+//   npm --prefix ui run smoke:visual -- --full             # complete matrix + diagnostics
 //   npm --prefix ui run smoke:visual -- --out visual-out/run2
 //   npm --prefix ui run smoke:visual -- --compare visual-out/run1 visual-out/run2
 //
@@ -36,7 +37,8 @@
 //   C3 world      pinned theme/weather/mode/seed took effect; no game-over
 //   C4 blank      captured canvas PNG has >= BLANK_MAX_UNIQUE_COLORS colors
 //   C5 errors     zero page errors and zero unwhitelisted console errors
-// Plus the theme round trip (A→B→A): terrain parity + state restoration are
+// The default run captures only arena-cyber. The optional --full matrix also
+// includes the theme round trip (A→B→A): terrain parity + state restoration are
 // HARD contracts; its A-vs-A2 pixel diff is reported as evidence against the
 // in-session noise floor (the live scene keeps spawning ambient particles, so
 // byte-identity within one session is not a valid contract — see the
@@ -61,6 +63,7 @@ import { cpus, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePNG, pngStats, pngDiff } from "./visual-png.mjs";
+import { selectCapturePlan } from "./visual-smoke-plan.mjs";
 import {
   BROWSER_ARGS,
   CONSOLE_ALLOWLIST,
@@ -126,7 +129,7 @@ const CASES = [
 // (chunk origin re-centering, LRU eviction, city-life agent generations —
 // measured at ~72% pixel drift / meanΔ~31 across the excursion), which would
 // conflate streaming evolution with theme-switch restoration. Arena isolates
-// the theme-switch effect; the six per-case captures already cover the
+// the theme-switch effect; the eight per-case captures already cover the
 // streamed sandbox lane.
 const ROUNDTRIP = {
   name: "roundtrip",
@@ -163,6 +166,7 @@ function parseArgs(argv) {
     baseUrl: process.env.WORM_SMOKE_BASE_URL || "http://127.0.0.1:3000",
     out: null,
     cases: null,
+    full: false,
     compare: null,
     concurrency: Number(process.env.WORM_SMOKE_CONCURRENCY || defaultConc),
     forceFallback: process.env.WORM_SMOKE_FORCE_FALLBACK === "1",
@@ -174,6 +178,7 @@ function parseArgs(argv) {
     if (a === "--base-url") opts.baseUrl = argv[++i];
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--cases") opts.cases = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--full") opts.full = true;
     else if (a === "--compare") { opts.compare = [argv[++i], argv[++i]]; }
     else if (a === "--concurrency") opts.concurrency = Number(argv[++i]);
     else if (a === "--force-fallback") opts.forceFallback = true;
@@ -195,7 +200,8 @@ function printUsage() {
   console.log(`usage: node scripts/visual-smoke.mjs [options]
   --base-url <url>    loopback Spin base URL (default http://127.0.0.1:3000)
   --out <dir>         output directory (default visual-out/run-<UTC stamp>)
-  --cases <csv>       comma-separated subset of case names
+  --cases <csv>       comma-separated subset of case names (default: arena-cyber)
+  --full              run every case plus round-trip and noise-floor diagnostics
   --compare <a> <b>   read-only per-case pixel-noise diff of two output dirs
   --force-fallback    FAILURE PROOF: load /?renderer=2d (must fail loudly)
   --blank             FAILURE PROOF: skip the render pump (must fail loudly)
@@ -721,6 +727,13 @@ async function main() {
     throw e;
   }
   if (opts.compare) process.exit(runCompare(opts.compare[0], opts.compare[1]));
+  const capturePlan = selectCapturePlan({
+    requested: opts.cases,
+    full: opts.full,
+    caseSpecs: CASES,
+    roundTrip: ROUNDTRIP.name,
+    noiseFloor: NOISE_FLOOR.name,
+  });
 
   // playwright-core is a pinned devDependency (no browser auto-download — the
   // binary is resolved explicitly below, keeping `npm ci` in CI lightweight).
@@ -751,20 +764,15 @@ async function main() {
     throw new SetupError(`could not launch ${browserInfo.path}: ${e.message}`);
   }
 
-  const wanted = opts.cases && opts.cases.length ? new Set(opts.cases) : null;
-  const cases = CASES.filter((c) => !wanted || wanted.has(c.name));
-  if (wanted) {
-    const missing = [...wanted].filter((n) => !CASES.some((c) => c.name === n));
-    if (missing.length) throw new SetupError(`unknown case(s): ${missing.join(", ")}`);
-  }
+  const cases = capturePlan.cases;
 
   console.log(`worm#128 visual smoke — ${opts.baseUrl} → ${outDir}`);
   console.log(`browser: ${browserInfo.path} (${browserInfo.source})`);
   console.log(`bundle sha256: ${bundle.localSha256.slice(0, 16)}… (served == built)`);
 
   const started = Date.now();
-  const wantRoundTrip = !opts.blank && (!wanted || wanted.has(ROUNDTRIP.name));
-  const wantNoiseFloor = !opts.blank && (!wanted || wanted.has(NOISE_FLOOR.name));
+  const wantRoundTrip = !opts.blank && capturePlan.roundTrip;
+  const wantNoiseFloor = !opts.blank && capturePlan.noiseFloor;
 
   /** @type {{ label: string, run: () => Promise<any> }[]} */
   const tasks = cases.map((spec) => {

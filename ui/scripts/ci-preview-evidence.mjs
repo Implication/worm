@@ -16,9 +16,9 @@
 //      A native failure is deterministic and cheap: the pipeline fails fast
 //      (artifacts + summary are still curated).
 //   2. HEAD VISUAL — serve the PR head's wasm on loopback with the pinned Spin
-//      CLI and run the B1 contact-sheet harness (ui/scripts/visual-smoke.mjs)
-//      against it. The harness's exit semantics ARE the classification:
-//        exit 0 = every capture contract held (C1–C5, round trip)
+//      CLI and run the B1 happy-path contact-sheet harness against it. The
+//      harness's exit semantics ARE the classification:
+//        exit 0 = every selected capture contract held (C1–C5; round trip only in --full)
 //        exit 1 = contract failure(s)  -> "render-contract" (a BROKEN RENDER)
 //        exit 2 = setup error          -> "prerequisite" (missing browser,
 //                 unreachable Spin, stale bundle, …) — reported DISTINCTLY
@@ -72,6 +72,7 @@ import {
   stopSpin as stopSharedSpin,
   waitForHealth as waitSharedHealth,
 } from "../e2e/lib/spin-harness.mjs";
+import { HAPPY_PATH_CASE } from "./visual-smoke-plan.mjs";
 
 const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const UI_DIR = resolve(SCRIPT_DIR, "..");
@@ -241,7 +242,7 @@ function runNativeTests(outDir) {
   };
 }
 
-// Phase 2 — head visual run against loopback Spin (B1 harness, unchanged).
+// Phase 2 — head visual run against loopback Spin (B1 happy-path harness).
 async function runHeadVisual(opts, outDir, headUrl) {
   const headRunDir = join(outDir, "head-run");
   const spinLog = join(outDir, "spin-head.log");
@@ -251,6 +252,7 @@ async function runHeadVisual(opts, outDir, headUrl) {
     const res = run("node", [
       join(UI_DIR, "scripts", "visual-smoke.mjs"),
       "--base-url", headUrl,
+      "--cases", HAPPY_PATH_CASE,
       "--out", headRunDir,
     ], { logLabel: `visual-smoke (head) → ${headRunDir}` });
     return { exitCode: res.status, headRunDir, spinLog };
@@ -346,6 +348,7 @@ async function runBaseComparison(opts, outDir, headRunDir, headUrl) {
       const res = run("node", [
         join(baseWtUi, "scripts", "visual-smoke.mjs"),
         "--base-url", baseUrl,
+        "--cases", HAPPY_PATH_CASE,
         "--out", baseRunDir,
       ], { cwd: baseWt, logLabel: `visual-smoke (base ${baseSha.slice(0, 12)}) → ${baseRunDir}` });
       baseExit = res.status;
@@ -461,7 +464,7 @@ function buildSummary(ctx) {
     const cls = classifyHeadVisual(headVisual.exitCode);
     lines.push(`- harness exit code: ${headVisual.exitCode} → **${cls.kind}**`);
     if (cls.kind === "clean") {
-      lines.push("- all capture contracts held (C1–C5 + theme round trip); manifest: `head-run/manifest.json`, contact sheet: `head-run/contact-sheet.png`");
+      lines.push("- all selected capture contracts held (C1–C5; full diagnostics require --full); manifest: `head-run/manifest.json`, contact sheet: `head-run/contact-sheet.png`");
     } else if (cls.kind === "render-contract") {
       lines.push("- CAPTURE CONTRACT FAILURE(S) — a broken render, NOT a prerequisite problem. Inspect `head-run/manifest.json` (per-case `failures`) and `head-run/contact-sheet.png`.");
     } else {
@@ -526,7 +529,7 @@ function curatePublish(outDir, { native, headVisual, base, summaryText, statuses
 
 // Paths whose changes can affect browser visuals (server-only Rust / docs PRs
 // skip the Chromium SwiftShader render pass and finish in ~1 min).
-const VISUAL_PATH_RE = /^(ui\/src\/|ui\/index\.html$|ui\/package(-lock)?\.json$|ui\/scripts\/(visual-smoke|visual-png|ci-preview-evidence)\.mjs$)/;
+const VISUAL_PATH_RE = /^(ui\/src\/|ui\/index\.html$|ui\/package(-lock)?\.json$|ui\/scripts\/(visual-smoke|visual-smoke-plan|visual-png|ci-preview-evidence)\.mjs$)/;
 
 function checkVisualPathsChanged(baseSha, headSha) {
   if (!baseSha || !headSha) return { runVisual: true, reason: "no base/head SHA range" };
@@ -625,7 +628,7 @@ async function main() {
 
     // Phase 2 — head visual run.
     if (exitCode === 0 && !opts.skipVisual) {
-      console.log("phase 2/3: head visual run (B1 harness vs loopback Spin)");
+      console.log("phase 2/3: head happy-path visual run (B1 harness vs loopback Spin)");
       const headUrl = `http://127.0.0.1:${opts.headPort}`;
       try {
         headVisual = await runHeadVisual(opts, opts.out, headUrl);

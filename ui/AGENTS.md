@@ -34,3 +34,16 @@ npm --prefix ui run typecheck        # tsc --noEmit
 npm --prefix ui run build            # esbuild -> ui/dist/bundle.js
 npm --prefix ui test                 # node --test test/*.test.mjs
 ```
+
+### Browser smoke budget
+
+With the UI bundle and WASI build already in place and loopback Spin running:
+
+```bash
+npm --prefix ui run smoke:visual       # one arena-cyber happy-path capture
+npm --prefix ui run smoke:visual -- --full  # explicit full matrix + diagnostics
+```
+
+Run the happy path once for routine verification. Reserve `--full`, base comparison,
+`perf:baseline`, and `observe-soak` for visual diagnosis or release evidence; do not
+run them as repeated model iteration loops.
