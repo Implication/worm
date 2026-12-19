@@ -46,6 +46,7 @@ cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
 - **Skip generated blobs:** `.rgignore` excludes generated weights (`src/weights*.rs`, `src/autopilot_selftest.rs`, `ui/src/autopilot-weights.js`, `ui/test/hash-parity.json`) from default search. Do not read them unless verifying generation.
 - **Whole-repo snapshots (`repomix.config.json`):** Use `repomix` (defaults to Tree-sitter `--compress` and mirrors `.rgignore`) for architectural reviews, planning snapshots, remote repo inspection, or packing context for secondary models (e.g., local Qwen4). Write CLI packs to `/tmp/` (never commit `repomix-output.*`) and stick to targeted search/read for routine localized edits.
 - **Avoid verbose full-suite loops:** Use targeted test commands during iteration and run full `npm --prefix ui run check` / `cargo t` once before pushing.
+- **Browser happy path:** `npm --prefix ui run smoke:visual` runs one deterministic `arena-cyber` capture against the built Spin client. Use `--full`, base comparison, `perf:baseline`, or `observe-soak` only for explicit visual diagnosis or release evidence; never loop them as routine pre-push checks.
 
 ## Cross-cutting invariants
 
