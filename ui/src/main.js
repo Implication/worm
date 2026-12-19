@@ -1133,6 +1133,7 @@ window.__voxelDebug = () => ({
   xmas: voxel3D && voxel3D.xmasDebug ? voxel3D.xmasDebug() : null,
   // issue #256: streamed arctic anchor pool probe (live counts vs capacity).
   arctic: voxel3D && voxel3D.arcticDebug ? voxel3D.arcticDebug() : null,
+  dusk: voxel3D && voxel3D.duskDebug ? voxel3D.duskDebug() : null,
   // worm#192 (H7): read-only loaded-site watch probe — stable site identity,
   // generation, live-change counters and the last published bounded candidate.
   // Null-safe when the renderer is not ready. (Distinct from `site` below,
@@ -1243,6 +1244,25 @@ window.__sceneCensus = () => {
 };
 // Read-only census of named instanced decor batches (per-theme kits), e.g.
 // xmas-fairy / xmas-glow — proves a batch rendered without pixel diffing.
+window.__duskBackdropDebug = () => {
+  if (!(voxel3D && voxel3D.scene)) return null;
+  const bg = voxel3D.scene.background;
+  const horizon = voxel3D.scene.children.find((o) => o.geometry?.parameters?.width === 600);
+  return {
+    background: bg ? { texture: !!bg.isTexture, width: bg.image?.width || 0, height: bg.image?.height || 0, color: bg.color ? bg.color.getHexString() : null } : null,
+    fog: { density: voxel3D.scene.fog?.density, color: voxel3D.scene.fog?.color.getHexString() },
+    horizon: horizon ? { y: horizon.position.y, visible: horizon.visible, color: horizon.material.color.getHexString(), emissive: horizon.material.emissive?.getHexString(), intensity: horizon.material.emissiveIntensity } : null,
+    surfaces: (() => {
+      const out = [];
+      voxel3D.scene.traverse((o) => {
+        if (!o.isMesh || !o.visible) return;
+        out.push({ name: o.name, instanced: !!o.isInstancedMesh, geometry: o.geometry?.type,
+          color: o.material?.color?.getHexString?.() || null, position: o.position.toArray?.() || null });
+      });
+      return out;
+    })(),
+  };
+};
 window.__decorBatches = () => {
   if (!(voxel3D && voxel3D.scene)) return null;
   const out = [];

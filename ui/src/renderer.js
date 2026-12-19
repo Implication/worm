@@ -10,6 +10,10 @@ import { game, resetGame, resizeCanvas } from './game.js';
 import { sfx } from './audio.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
+import { duskDiorama, disposeDuskDiorama } from './decor/dusk.js';
+import { makeDuskAnchors, resetDuskAnchors } from './decor/dusk-anchors.js';
+import { createDuskSkyTexture } from './decor/dusk-sky.js';
+import { ISLAND, duskWideFogScale } from './decor/dusk-composition.js';
 import { VOLCANO_SEASONS, DEFAULT_VOLCANO_SEASON, volcanoSeasonFromSearch } from './volcano-seasons.js';
 import { createCyberRig } from './rigs/cyber.js';
 import { createCyberWorksRig } from './rigs/cyber-works.js';
@@ -37,7 +41,7 @@ import { createArcticRig } from './rigs/arctic.js';
 import { arcticDayNow, resetArcticDay, setArcticDayPhase } from './arctic-day.js';
 import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
-import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from './camera-owner.js';
+import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON, cameraDistanceLimit } from './camera-owner.js';
 import { createCameraShake, SHAKE } from './camera-shake.js';
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
@@ -212,6 +216,35 @@ const ARENA_CAST_SCALE = 0.8;
       horizon.position.y = -0.52;
       horizon.receiveShadow = true;
       scene.add(horizon);
+
+      let duskSkyTexture = null;
+      let duskBackdropActive = false;
+      function syncDuskBackdrop() {
+        const active = game.env.theme === "DUSK" && !game.sandbox;
+        if (active) {
+          if (!duskSkyTexture && typeof document !== "undefined") {
+            duskSkyTexture = createDuskSkyTexture(THREE);
+          }
+          scene.background = duskSkyTexture;
+          horizon.visible = false;
+          horizon.position.y = ISLAND.valleyY;
+          matHorizon.color.set("#3f4a44");
+          if (matHorizon.emissive) {
+            matHorizon.emissive.set(0x000000);
+            matHorizon.emissiveIntensity = 0;
+          }
+          duskBackdropActive = true;
+        } else if (duskBackdropActive || game.env.theme === "DUSK") {
+          scene.background = null;
+          horizon.visible = true;
+          horizon.position.y = -0.52;
+          if (matHorizon.emissive) {
+            matHorizon.emissive.set(0x000000);
+            matHorizon.emissiveIntensity = 0;
+          }
+          duskBackdropActive = false;
+        }
+      }
 
       // Boundary wall ring (SOLID walls only), half a cell outside the grid.
       const wallSlots = [];
@@ -512,6 +545,7 @@ const ARENA_CAST_SCALE = 0.8;
         };
       }
       const arenaArcticAnchors = makeArcticAnchors();
+      const arenaDuskAnchors = makeDuskAnchors();
       const arcticAnchors = makeArcticAnchors();
       function resetArcticAnchors(a) {
         const pools = /** @type {Record<string, any>} */ (a);
@@ -3242,12 +3276,27 @@ const ARENA_CAST_SCALE = 0.8;
       // never sees it; reduced motion is gated per frame in applyCameraPose.
       const camShake = createCameraShake();
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
+      const DUSK_CAMERA = Object.freeze({
+        az: 0.66, el: 0.45, dist: 100, target: Object.freeze({ x: 0, y: -4, z: -12 }),
+      });
+      function applyCameraPreset(theme, sandbox) {
+        const dusk = theme === "DUSK" && !sandbox;
+        camera.far = dusk ? 600 : 220;
+        camera.updateProjectionMatrix();
+        cam.az = dusk ? DUSK_CAMERA.az : DEFAULT_AZ;
+        cam.el = dusk ? DUSK_CAMERA.el : DEFAULT_EL;
+        cam.dist = dusk ? DUSK_CAMERA.dist : DEFAULT_DIST;
+        cam.target.set(...(dusk
+          ? [DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z]
+          : [0, 0.4, 0]));
+      }
       // User orbit elevation band (rad). One source of truth: the pointer
       const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
       // Camera ownership (worm#120): one owner per frame, tracked by the
       const camOwner = createCameraOwner();
-      let lastCamTheme = game.env.theme;
+      let lastCamTheme = null;
+      let lastSandbox = !!game.sandbox;
       const focusActive = () => camOwner.focusActive(performance.now());
 
       // Observe session (worm#122): one fresh seeded shot-planner session per
@@ -3477,7 +3526,7 @@ const ARENA_CAST_SCALE = 0.8;
           const [a, b] = [...pointers.values()];
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           if (d > 10 && pinchDist > 10) {
-            cam.dist = Math.max(9, Math.min(60, pinchCamDist * pinchDist / d));
+            cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), pinchCamDist * pinchDist / d));
           }
           return;
         }
@@ -3497,11 +3546,16 @@ const ARENA_CAST_SCALE = 0.8;
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
         camOwner.userInput(CAMERA_REASON.USER_ZOOM, performance.now()); // zoom is user input — end any feed focus (worm#109/#120)
-        cam.dist = Math.max(9, Math.min(60, cam.dist * Math.exp(e.deltaY * 0.0012)));
+        cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), cam.dist * Math.exp(e.deltaY * 0.0012)));
       }, { passive: false });
       canvas.addEventListener("dblclick", () => {
         camOwner.userInput(CAMERA_REASON.RESET, performance.now()); // reset is user input — end any feed focus (worm#120)
-        cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
+        if (game.env.theme === "DUSK" && !game.sandbox) {
+          cam.az = DUSK_CAMERA.az; cam.el = DUSK_CAMERA.el; cam.dist = DUSK_CAMERA.dist;
+          cam.target.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
+        } else {
+          cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
+        }
       });
 
       // Single final pose application (worm#120): follow/focus lerps, the pan
@@ -3516,6 +3570,11 @@ const ARENA_CAST_SCALE = 0.8;
           cam.target.y + Math.sin(cam.el) * dist + sh.y,
           cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + sh.z);
         camera.lookAt(cam.target.x + sh.x * 0.5, cam.target.y + sh.y * 0.5, cam.target.z + sh.z * 0.5);
+        if (game.env.theme === "DUSK" && !game.sandbox) {
+          const weather = effectiveWeather(game.env.theme, game.env.weather);
+          const density = tune.fogDensity != null ? tune.fogDensity : baseFog * (weather.fogMul || 1);
+          scene.fog.density = density * duskWideFogScale(dist);
+        }
       }
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
@@ -3559,7 +3618,7 @@ const ARENA_CAST_SCALE = 0.8;
         const w = effectiveWeather(game.env.theme, game.env.weather);
         const kb = w.colorBlend || 0;
         clearColor.set(pal.bg);
-        scene.fog.color.set(pal.bg);
+        scene.fog.color.set(atm.fogColor || pal.bg);
         if (kb > 0 && w.fogColor) {
           wTint.copy(tintOf(w.fogColor));
           clearColor.lerp(wTint, kb);
@@ -3858,6 +3917,7 @@ const ARENA_CAST_SCALE = 0.8;
       function buildDecor(themeId) {
         const key = decorKeyFor(themeId);
         if (key === builtDecor) return;
+        disposeDuskDiorama();
         releaseIslandBatches();
         builtDecor = key;
         for (const m of decorMats) m.dispose();
@@ -3875,11 +3935,12 @@ const ARENA_CAST_SCALE = 0.8;
         arenaGardenAnchors.bamboos.n = 0; arenaGardenAnchors.trees.n = 0; arenaGardenAnchors.pagodas.n = 0;
         for (const list of Object.values(arenaChristmasAnchors)) list.n = 0;
         resetArcticAnchors(arenaArcticAnchors);
+        resetDuskAnchors(arenaDuskAnchors);
         // worm#124: the arena anchor pools were just reset — stamp the new
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, arcticAnchors: arenaArcticAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
+        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, arcticAnchors: arenaArcticAnchors, duskAnchors: arenaDuskAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
       }
 
       function applyWorldLook() {
@@ -4149,13 +4210,21 @@ const ARENA_CAST_SCALE = 0.8;
         // (thin binding — the season resolution lives with the bake key).
         else if (game.env.theme === "VOLCANO" && !game.sandbox && decorKeyFor("VOLCANO") !== builtDecor) buildDecor("VOLCANO");
         if (game.env.theme !== lastCamTheme) {
+          const previousTheme = lastCamTheme;
           lastCamTheme = game.env.theme;
-          // A hop drops any live feed focus — the focused cell belonged to
-          // the previous world's framing and is never restored (worm#120).
-          camOwner.themeHop(performance.now());
-          // worm#122: trace the world change (the cinematic continues — a
-          // hop swaps presentation, not the observed subject).
-          observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
+          if (previousTheme !== null) {
+            // A hop drops any live feed focus — the focused cell belonged to
+            // the previous world's framing and is never restored (worm#120).
+            camOwner.themeHop(performance.now());
+            // worm#122: trace the world change (the cinematic continues — a
+            // hop swaps presentation, not the observed subject).
+            observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
+          }
+          applyCameraPreset(game.env.theme, game.sandbox);
+        }
+        if (game.sandbox !== lastSandbox) {
+          lastSandbox = game.sandbox;
+          applyCameraPreset(game.env.theme, game.sandbox);
         }
         if (game.env.weather !== appliedWeather) applyWeatherLook();
         // Sandbox mode: flip arena<->sandbox visibility on toggle, stream the
@@ -4553,6 +4622,10 @@ const ARENA_CAST_SCALE = 0.8;
         // roaming worm in sandbox; plain-skin themes stay unlit. EERIE dims
         // the far boost (chiaroscuro) but the sandbox pool still applies.
         headLight.intensity = glowBase.light + far * (wormEerie ? 2.5 : 9) + (game.sandbox ? sandboxSkin(game.env.theme).headLight : 0);
+        if (game.env.theme === "DUSK" && !game.sandbox) {
+          headLight.color.set("#d8e0e0");
+          headLight.intensity = Math.min(headLight.intensity, 1.5);
+        }
 
         // Fruit: registry-shaped voxel clusters (bob + spin + halo) rendered
         // through the per-role InstancedMeshes.
@@ -4907,7 +4980,9 @@ const ARENA_CAST_SCALE = 0.8;
           }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 4.2));
         } else if (camOwnerNow === CAMERA_OWNER.FOLLOW && n > 0 && segPos[0]) {
-          if (sandOn) {
+          if (game.env.theme === "DUSK" && !game.sandbox) {
+            tmpVec.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
+          } else if (sandOn) {
             // Infinite world: follow the head anywhere — no board clamp.
             tmpVec.set(segPos[0].x, 0.4, segPos[0].z);
           } else {
@@ -5019,6 +5094,7 @@ const ARENA_CAST_SCALE = 0.8;
         applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE,
           camOwnerNow === CAMERA_OWNER.OBSERVE ? 0.5 : 1);
 
+        syncDuskBackdrop();
         // Post-processing (worm#60): weather/mood grading sync + composed
         // render. Bypasses to a plain renderer.render under software GL /
         // missing WebGL2 / ?postfx=0 / runtime pipeline failure.
@@ -5030,6 +5106,11 @@ const ARENA_CAST_SCALE = 0.8;
         canvas.removeEventListener("webglcontextlost", onContextLost, false);
         canvas.removeEventListener("webglcontextrestored", onContextRestored, false);
         postfx.dispose();
+        if (duskSkyTexture) {
+          duskSkyTexture.dispose();
+          duskSkyTexture = null;
+        }
+        if (duskBackdropActive) scene.background = null;
         renderer.dispose();
         for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();
@@ -5189,6 +5270,7 @@ const ARENA_CAST_SCALE = 0.8;
         // worm#120: synchronous theme-hop hook. applyWorld() calls this the
         onThemeHop() {
           lastCamTheme = game.env.theme;
+          applyCameraPreset(game.env.theme, game.sandbox);
           camOwner.themeHop(performance.now());
           // worm#122: trace the world change for the observe probe.
           observeSession.onWorldEvent(OBSERVE_EVENT.HOP, performance.now());
@@ -5214,6 +5296,18 @@ const ARENA_CAST_SCALE = 0.8;
             free: camOwner.free,
             target: Object.freeze({ x: cam.target.x, y: cam.target.y, z: cam.target.z }),
             az: cam.az, el: cam.el, dist: cam.dist,
+            position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+            far: camera.far,
+            fog: scene.fog.density,
+            skySamples: (() => {
+              const image = scene.background && scene.background.image;
+              if (!image || !image.getContext) return null;
+              const ctx = image.getContext("2d");
+              return [0, 0.1, 0.18, 0.3, 0.4, 0.47, 0.56, 0.78, 1].map((v) => {
+                const p = ctx.getImageData(Math.floor(image.width * 0.9), Math.min(image.height - 1, Math.floor(image.height * v)), 1, 1).data;
+                return [v, p[0], p[1], p[2]];
+              });
+            })(),
           });
         },
         get cameraOwnerState() { return camOwner.snapshot(); },
@@ -5223,7 +5317,7 @@ const ARENA_CAST_SCALE = 0.8;
           const p = pose || {};
           if (Number.isFinite(p.az)) cam.az = p.az;
           if (Number.isFinite(p.el)) cam.el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, p.el));
-          if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(60, p.dist));
+          if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), p.dist));
           if (Array.isArray(p.target) && p.target.length === 3 && p.target.every(Number.isFinite)) {
             // QA beauty-shot seam: hold free cam on an authored world point so
             // close-ups of a specific landmark are not pulled back to the worm.
@@ -5332,6 +5426,43 @@ const ARENA_CAST_SCALE = 0.8;
             floes: pool(arcticAnchors.floes),
             chimneys: pool(arcticAnchors.chimneys),
             beacon: pool(arcticAnchors.beacon),
+          };
+        },
+        duskDebug: () => {
+          if (game.env.theme !== "DUSK") return null;
+          const snapshot = (pool) => ({
+            n: pool.n, len: pool.length,
+            records: pool.slice(0, pool.n).map((record) => ({ ...record })),
+          });
+          return {
+            built: duskDiorama.built,
+            instances: duskDiorama.instances,
+            batches: duskDiorama.batches.slice(),
+            features: { ...duskDiorama.features },
+            look: {
+              theme: game.env.theme,
+              paletteGrid: THEME_PALETTES[game.env.theme]?.grid,
+              gridA: "#" + gridA.getHexString(),
+              gridB: "#" + gridB.getHexString(),
+              ground0: (() => { ground.getColorAt(0, tmpColor); return "#" + tmpColor.getHexString(); })(),
+              ground1: (() => { ground.getColorAt(1, tmpColor); return "#" + tmpColor.getHexString(); })(),
+              groundCenter: (() => { ground.getColorAt(Math.floor(ROWS / 2) * COLS + Math.floor(COLS / 2), tmpColor); return "#" + tmpColor.getHexString(); })(),
+              horizon: "#" + matHorizon.color.getHexString(),
+              ambient: "#" + ambient.color.getHexString(),
+              fill: "#" + fillLight.color.getHexString(),
+              sun: "#" + sun.color.getHexString(),
+            },
+            meshes: duskDiorama.meshes.map((mesh) => ({ name: mesh.name, count: mesh.count })),
+            anchors: {
+              gen: arenaDuskAnchors.gen,
+              gate: snapshot(arenaDuskAnchors.gate),
+              chapel: snapshot(arenaDuskAnchors.chapel),
+              lanterns: snapshot(arenaDuskAnchors.lanterns),
+              roosts: snapshot(arenaDuskAnchors.roosts),
+              willows: snapshot(arenaDuskAnchors.willows),
+              surfaces: snapshot(arenaDuskAnchors.surfaces),
+              mist: snapshot(arenaDuskAnchors.mist),
+            },
           };
         },
         // EERIE animatronic-worm probe: pass state + light/material swaps.

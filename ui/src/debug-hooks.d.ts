@@ -9,6 +9,7 @@ interface Window {
   __llmEngine?: (id: string) => any;
   __llmState?: () => any;
   __wormHead?: () => { x: number, y: number };
+  __duskBackdropDebug?: () => any;
   __stepWorm?: (n?: number) => void;
   __stepWeather?: (n?: number, dt?: number) => void;
   __sandboxToggle?: (on?: boolean) => any;

@@ -17,7 +17,7 @@
  *   sin(0.8378)·38 ≈ 28 units above the target, reading the skyline as depth.
  *   Still under the planner's finalDistMax (60); portrait widening caps at
  *   60 exactly as before.
- * @type {Readonly<{ elMin: number, defaultEl: number, wideDist: number }>}
+ * @type {Readonly<{ elMin: number, defaultEl: number, wideDist: number, finalDistMax?: number }>}
  */
 export const CYBER_OBSERVE_FRAME = Object.freeze({
   elMin: 0.45,
@@ -25,14 +25,23 @@ export const CYBER_OBSERVE_FRAME = Object.freeze({
   wideDist: 38,
 });
 
+/** DUSK's full-canvas arena needs the same wide framing at a longer reach. */
+export const DUSK_OBSERVE_FRAME = Object.freeze({
+  defaultEl: 0.62,
+  wideDist: 46,
+  finalDistMax: 160,
+});
+
 /**
  * The Observe framing profile for a theme, or null when the theme keeps the
- * shared framing (every theme but CYBER today). Pure lookup — callers spread
- * the result over their shared bounds; `{ ...null }` is `{}`, so a null
- * profile leaves the session byte-identical to the pre-#203 planner.
+ * shared framing. Pure lookup — callers spread the result over their shared
+ * bounds; `{ ...null }` is `{}`, so a null profile leaves the session
+ * byte-identical to the pre-#203 planner.
  * @param {string | null | undefined} theme game.env.theme value
- * @returns {Readonly<{ elMin: number, defaultEl: number, wideDist: number }> | null}
+ * @returns {Readonly<{ elMin?: number, defaultEl: number, wideDist: number, finalDistMax?: number }> | null}
  */
 export function observeFrameOpts(theme) {
-  return theme === "CYBER" ? CYBER_OBSERVE_FRAME : null;
+  if (theme === "CYBER") return CYBER_OBSERVE_FRAME;
+  if (theme === "DUSK") return DUSK_OBSERVE_FRAME;
+  return null;
 }
