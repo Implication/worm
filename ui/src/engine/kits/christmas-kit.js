@@ -2,6 +2,7 @@
 // station, pine/fir/greatfir, woodshed, fence) consuming InstancedPool.
 
 import { hashCell } from "../../sandbox.js";
+import { createFairyAnimator } from "../fairy-lights.js";
 
 const SNOW = "#f1f5f9";
 const SPRUCE = "#166534";
@@ -38,12 +39,13 @@ export const XMAS_KIT_FACADES = new Set([
  *   glowPool: any,
  *   fairyPool: any,
  *   fairyHalo: any,
+ *   scratchColor: any,
  *   christmasAnchors: any,
  * }} ctx
  */
 export function writeChristmasKit(ctx) {
   const { game, structSlots, structSlotCount, cx, cz, horizonColor, solidPool, glowPool,
-    fairyPool, fairyHalo, christmasAnchors } = ctx;
+    fairyPool, fairyHalo, scratchColor, christmasAnchors } = ctx;
   const xmasKitOn = game.env.theme === "CHRISTMAS" &&
     !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
   // The shared garden pools also carry the ARCTIC kit; writeGardenKit owns
@@ -65,7 +67,10 @@ export function writeChristmasKit(ctx) {
   const putFairy = (px, py, pz, sx, sy, sz, col, yaw = 0, pitch = 0, kind = "bulb") => {
     if (!fairyPool || !fairyPool.pushBox(px, py, pz, sx, sy, sz, col, 0, yaw, pitch)) return;
     const haloIndex = kind !== "wire" && fairyHalo ? fairyHalo.add(px, py, pz, col) : -1;
-    fairyParts.push({ kind, instance: fairyPool.count - 1, color: col, haloIndex });
+    fairyParts.push({
+      kind, instance: fairyPool.count - 1, color: col, haloIndex,
+      x: px, y: py, z: pz,
+    });
   };
   const putFairyWire = (a, b) => {
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
@@ -398,6 +403,7 @@ export function writeChristmasKit(ctx) {
 
   solidPool.commit();
   glowPool.commit();
+  let fairyAnimator = null;
   if (fairyPool) {
     fairyPool.commit();
     if (fairyPool.mesh) {
@@ -405,5 +411,15 @@ export function writeChristmasKit(ctx) {
       fairyPool.mesh.userData.fairyParts = fairyParts;
     }
     if (fairyHalo) fairyHalo.commit();
+    if (fairyPool.mesh) {
+      fairyAnimator = createFairyAnimator({
+        mesh: fairyPool.mesh,
+        halo: fairyHalo,
+        scratchColor,
+        parts: fairyParts,
+      });
+      fairyPool.mesh.userData.fairyAnimator = fairyAnimator;
+    }
   }
+  return fairyAnimator;
 }

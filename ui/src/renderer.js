@@ -414,6 +414,7 @@ const ARENA_CAST_SCALE = 0.8;
       sandFairy.visible = false;
       sandFairy.count = 0;
       const sandFairyHalo = createFairyHalo(THREE, SAND_FAIRY_HALO_MAX, "xmas-sand-fairy-halo");
+      const sandFairyC = new THREE.Color();
       sandFairy.add(sandFairyHalo.points);
       // Garden facade vocabulary owned by writeGardenKit (the generic
       // tower-tier writer must not stack these as buildings). "pagoda"
@@ -622,6 +623,7 @@ const ARENA_CAST_SCALE = 0.8;
         sandCars.count = 0; sandPeople.count = 0; sandCarLights.count = 0; sandLamps.count = 0; sandMarks.count = 0; sandTraffic.count = 0; sandCables.count = 0; sandTrains.count = 0;
         sandPlumes.count = 0;
         sandFairy.count = 0;
+        sandFairy.userData.fairyAnimator = null;
         sandFairyHalo.clear();
       }
 
@@ -1893,6 +1895,7 @@ const ARENA_CAST_SCALE = 0.8;
       // worm#55: the static Zen-garden kit — torii gates, ishidoro stone
       function writeGardenKit() {
         sandKitPools.fairy.clear();
+        sandFairy.userData.fairyAnimator = null;
         sandFairyHalo.clear();
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
@@ -2015,6 +2018,7 @@ const ARENA_CAST_SCALE = 0.8;
           glowPool: sandKitPools.gardenGlow,
           fairyPool: sandKitPools.fairy,
           fairyHalo: sandFairyHalo,
+          scratchColor: sandFairyC,
           christmasAnchors,
         });
       }
@@ -3816,7 +3820,13 @@ const ARENA_CAST_SCALE = 0.8;
       window.__hurricaneDebug = () => hurricane.debug();
       window.__hurricanePlace = (i, x, z) => hurricane.placeTwister(i, x, z);
       window.__xmasFolkDebug = () => xmasFolk.debug();
-      window.__fairyTwinkle = () => (christmasMarket.twinkleDebug ? christmasMarket.twinkleDebug() : null);
+      window.__fairyTwinkle = () => {
+        if (game.sandbox) {
+          const animator = sandKitPools.fairy.mesh.userData.fairyAnimator;
+          return animator ? animator.debug() : null;
+        }
+        return christmasMarket.twinkleDebug ? christmasMarket.twinkleDebug() : null;
+      };
       window.__castCharactersDebug = () => castCharacters.debug();
       window.__xmasTrainDebug = () => xmasTrain.debug();
       window.__arcticDebug = () => arcticRig.debug();
@@ -4655,7 +4665,13 @@ const ARENA_CAST_SCALE = 0.8;
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
         fireworks.update(dt);
         xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
-        if (game.env.theme === "CHRISTMAS" && christmasMarket.updateTwinkle) christmasMarket.updateTwinkle(ts);
+        if (game.env.theme === "CHRISTMAS") {
+          if (christmasMarket.updateTwinkle) christmasMarket.updateTwinkle(ts);
+          if (game.sandbox) {
+            const fairyAnimator = sandKitPools.fairy.mesh.userData.fairyAnimator;
+            if (fairyAnimator) fairyAnimator.update(ts);
+          }
+        }
         arcticRig.update(dt, ts);  // issue #254: living arctic outpost (self-gating)
         xmasTrain.update(dt, ts);  // issue #250: the through train runs (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);

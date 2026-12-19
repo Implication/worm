@@ -1,6 +1,8 @@
 // ui/src/decor/christmas.js
 import { compileBlueprint, placeBox } from "./voxel-blueprint.js";
-import { createFairyGeometry, createFairyHalo, fairyPart } from "../engine/fairy-lights.js";
+import {
+  createFairyGeometry, createFairyHalo, fairyPart, createFairyAnimator,
+} from "../engine/fairy-lights.js";
 import xmasData from "./blueprints/christmas.json" with { type: "json" };
 
 // Snow surface. Ground tiles are centred at y=-0.25 with height 0.5, so the
@@ -2117,56 +2119,28 @@ export function build(ctx) {
     christmasMarket.fairyHalo = fairyHalo;
   }
 
-  // Twinkle + icicle drip: the street breathes. Bulbs pulse gently on a
-  // per-bulb phase with rare sparkle pops; icicles ride a slow wave that
-  // travels along the roofline. Pure function of t — deterministic,
-  // replay-safe, no RNG.
+  // Twinkle + icicle drip: the shared controller keeps the arena and streamed
+  // sandbox on the same deterministic animation contract.
   if (fairyMesh) {
-    const anim = [];
-    for (let i = 0; i < fairy.length; i++) {
-      const b = fairy[i];
-      const kind = fairyPart(b);
-      if (kind === "wire") continue;
-      const haloIndex = fairyHalo.add(b.x, b.y + b.sy / 2, b.z, b.c);
-      tmpColor.set(b.c);
-      anim.push({
-        i, kind, haloIndex,
-        base: { r: tmpColor.r, g: tmpColor.g, b: tmpColor.b },
-        phase: (Math.round(b.x * 10) * 7 + Math.round(b.z * 10) * 13 + Math.round(b.y * 10) * 3) * 0.37,
+    const fairyAnimator = createFairyAnimator({
+      mesh: fairyMesh,
+      halo: fairyHalo,
+      scratchColor: tmpColor,
+      addHalos: true,
+      parts: fairy.map((b, i) => ({
+        instance: i,
+        kind: fairyPart(b),
+        color: b.c,
+        x: b.x,
+        y: b.y + b.sy / 2,
+        z: b.z,
+        phase: (Math.round(b.x * 10) * 7 + Math.round(b.z * 10) * 13
+          + Math.round(b.y * 10) * 3) * 0.37,
         drip: (b.x + b.z) * 0.9,
-      });
-    }
-    fairyHalo.commit();
-    let bulbCount = 0, icicleCount = 0;
-    for (const a of anim) { if (a.kind === "bulb") bulbCount++; else icicleCount++; }
-    let last = null, prev = null;
-    christmasMarket.updateTwinkle = (t) => {
-      for (const a of anim) {
-        let mul;
-        if (a.kind === "bulb") {
-          mul = 0.78 + 0.22 * Math.sin(t * 1.1 + a.phase);
-          const sp = Math.sin(t * 2.3 + a.phase * 3.1);
-          if (sp > 0.965) mul += 0.5 * (sp - 0.965) / 0.035;
-          mul = Math.min(1.5, Math.max(0.35, mul));
-        } else {
-          mul = Math.min(1.15, Math.max(0.1, 0.45 + 0.55 * Math.sin(t * 1.6 - a.drip)));
-        }
-        tmpColor.r = a.base.r * mul;
-        tmpColor.g = a.base.g * mul;
-        tmpColor.b = a.base.b * mul;
-        fairyMesh.setColorAt(a.i, tmpColor);
-        if (a.haloIndex >= 0) fairyHalo.setColor(a.haloIndex, tmpColor);
-        if (a === anim[0]) { prev = last; last = { r: tmpColor.r, g: tmpColor.g, b: tmpColor.b }; }
-      }
-      if (fairyMesh.instanceColor) fairyMesh.instanceColor.needsUpdate = true;
-    };
-    christmasMarket.twinkleDebug = () => ({
-      bulbs: bulbCount,
-      icicles: icicleCount,
-      sampleDelta: last && prev
-        ? Math.abs(last.r - prev.r) + Math.abs(last.g - prev.g) + Math.abs(last.b - prev.b)
-        : 0,
+      })),
     });
+    christmasMarket.updateTwinkle = fairyAnimator.update;
+    christmasMarket.twinkleDebug = fairyAnimator.debug;
   } else {
     christmasMarket.updateTwinkle = null;
     christmasMarket.twinkleDebug = null;

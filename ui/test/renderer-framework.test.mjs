@@ -326,13 +326,15 @@ test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () 
   const fairyPool = createInstancedPool(fairyMesh, 256, { dummy, scratchColor });
   const halo = {
     items: [],
+    colors: [],
     begin() { this.items = []; },
     add(x, y, z, color) { this.items.push({ x, y, z, color }); return this.items.length - 1; },
+    setColor(index, color) { this.colors[index] = { r: color.r, g: color.g, b: color.b }; },
     commit() { this.committed = true; },
   };
   const anchors = { firs: Object.assign(Array.from({ length: 2 }, () => ({})), { n: 0 }) };
 
-  writeChristmasKit({
+  const fairyAnimator = writeChristmasKit({
     game: { seed: 1337, env: { theme: "CHRISTMAS" }, arch: { christmas: { style: "alpine-market" } } },
     structSlots: [
       { facade: "chalet", ax: 4, ay: 4, fw: 3, fh: 3, height: 4, gy: 0, taper: 1 },
@@ -346,6 +348,7 @@ test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () 
     glowPool,
     fairyPool,
     fairyHalo: halo,
+    scratchColor,
     christmasAnchors: anchors,
   });
 
@@ -356,4 +359,27 @@ test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () 
   assert.ok(fairyMesh.matrices.some((m) => m && (m.r[1] !== 0 || m.r[2] !== 0)),
     "tree cable segments need real 3D orientation");
   assert.equal(anchors.firs[0].lights, 24);
+
+  assert.ok(fairyAnimator, "fairy kit must return its shared animator");
+  const before = fairyMesh.colors.map((c) => ({ r: c.r, g: c.g, b: c.b }));
+  const haloBefore = halo.items.map((item) => {
+    const c = scratchColor.set(item.color);
+    return { r: c.r, g: c.g, b: c.b };
+  });
+  fairyAnimator.update(0.7);
+  let litMoved = 0;
+  let wireMoved = 0;
+  for (const part of fairyMesh.userData.fairyParts) {
+    const c = fairyMesh.colors[part.instance];
+    const b = before[part.instance];
+    const delta = Math.abs(c.r - b.r) + Math.abs(c.g - b.g) + Math.abs(c.b - b.b);
+    if (part.kind === "wire") wireMoved += delta > 1e-4 ? 1 : 0;
+    else if (delta > 1e-4) litMoved++;
+  }
+  assert.ok(litMoved > 0, "sandbox bulbs and icicles must twinkle");
+  assert.equal(wireMoved, 0, "sandbox cables must stay fixed");
+  assert.ok(halo.colors.some((c, i) => {
+    const b = haloBefore[i];
+    return b && (Math.abs(c.r - b.r) + Math.abs(c.g - b.g) + Math.abs(c.b - b.b) > 1e-4);
+  }), "sandbox halos must follow the fairy animation");
 });

@@ -100,3 +100,88 @@ export function createFairyHalo(THREE, capacity = 2048, name = "xmas-fairy-halo"
     },
   };
 }
+
+/**
+ * Animate a batch of fairy parts through one shared, deterministic controller.
+ * `parts` may come from either the arena blueprint list or the sandbox pool;
+ * both provide instance, kind, color and world position records.
+ * @param {{
+ *   mesh: any,
+ *   halo?: any,
+ *   parts: any[],
+ *   scratchColor: any,
+ *   addHalos?: boolean,
+ * }} ctx
+ */
+export function createFairyAnimator({
+  mesh, halo = null, parts, scratchColor, addHalos = false,
+}) {
+  const anim = [];
+  let bulbCount = 0;
+  let icicleCount = 0;
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const kind = part.kind || "bulb";
+    if (kind === "wire") continue;
+    let haloIndex = part.haloIndex ?? -1;
+    if (addHalos && halo && haloIndex < 0) {
+      haloIndex = halo.add(part.x, part.y, part.z, part.color);
+    }
+    const base = scratchColor.set(part.color);
+    anim.push({
+      instance: part.instance ?? i,
+      kind,
+      haloIndex,
+      base: { r: base.r, g: base.g, b: base.b },
+      phase: part.phase ?? (Math.round((part.x || 0) * 10) * 7
+        + Math.round((part.z || 0) * 10) * 13
+        + Math.round((part.y || 0) * 10) * 3) * 0.37,
+      drip: part.drip ?? ((part.x || 0) + (part.z || 0)) * 0.9,
+    });
+    if (kind === "icicle") icicleCount++;
+    else bulbCount++;
+  }
+  if (addHalos && halo) halo.commit();
+
+  /** @type {{r:number,g:number,b:number}|null} */
+  let last = null;
+  /** @type {{r:number,g:number,b:number}|null} */
+  let prev = null;
+
+  const update = (t) => {
+    for (const a of anim) {
+      let mul;
+      if (a.kind === "bulb") {
+        mul = 0.78 + 0.22 * Math.sin(t * 1.1 + a.phase);
+        const sp = Math.sin(t * 2.3 + a.phase * 3.1);
+        if (sp > 0.965) mul += 0.5 * (sp - 0.965) / 0.035;
+        mul = Math.min(1.5, Math.max(0.35, mul));
+      } else {
+        mul = Math.min(1.15, Math.max(0.1, 0.45 + 0.55 * Math.sin(t * 1.6 - a.drip)));
+      }
+      scratchColor.r = a.base.r * mul;
+      scratchColor.g = a.base.g * mul;
+      scratchColor.b = a.base.b * mul;
+      mesh.setColorAt(a.instance, scratchColor);
+      if (a.haloIndex >= 0 && halo && typeof halo.setColor === "function") {
+        halo.setColor(a.haloIndex, scratchColor);
+      }
+      if (a === anim[0]) {
+        prev = last;
+        last = { r: scratchColor.r, g: scratchColor.g, b: scratchColor.b };
+      }
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  };
+
+  const debug = () => ({
+    bulbs: bulbCount,
+    icicles: icicleCount,
+    sampleDelta: last && prev
+      ? Math.abs(last.r - prev.r) + Math.abs(last.g - prev.g) + Math.abs(last.b - prev.b)
+      : 0,
+  });
+
+  return { update, debug, count: anim.length };
+}
