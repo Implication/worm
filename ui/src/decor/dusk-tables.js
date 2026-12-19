@@ -19,8 +19,6 @@ export const DUSK_SKY_STOPS = Object.freeze([
   [0.42, "#1a0d26"], [1.0, "#1a0d26"],
 ]);
 
-export const MOON = Object.freeze({ x: -20, y: 12, z: -32, ry: 0, s: 1.35 });
-
 export const CHAPEL = Object.freeze({ x: 6, z: -20, y: 3.8, ry: 0, s: 1.8 });
 export const GATE = Object.freeze({ x: -4, z: -13, y: 2.4, ry: 0.08, s: 1 });
 
