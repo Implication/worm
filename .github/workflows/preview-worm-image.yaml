@@ -157,6 +157,7 @@ jobs:
           HEAD_SHA: ${{ steps.pr.outputs.sha }}
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
           WORM_SPIN_BIN: spin
+          WORM_SMOKE_CONCURRENCY: 1
         run: node scripts/ci-preview-evidence.mjs --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --pr-num "$PR_NUM"
         working-directory: ui
 
