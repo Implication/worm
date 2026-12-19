@@ -2,6 +2,16 @@
 
 WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2` and served as a [Spin](https://spinframework.dev) HTTP component on Kubernetes via SpinKube (`containerd-shim-spin`). Scoped `AGENTS.md` files live inside each major subsystem.
 
+## Agent safety contract — read first
+
+- Read root/scoped rules before edits and after compaction. Public app contributions use these public rules. Platform/deployment work also requires the [platform governance contract](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/governance/documentation-contract.mdx) and affected guide; a missing or inaccessible reference blocks that affected work, not all public app work.
+- Use an isolated worktree from fresh `origin/main`; branch → PR → human merge. Do not switch shared checkouts, self-merge, push `main`, bypass hooks/checks, or discard other workers' files.
+- Deployment manifests are reconciled through GitOps. App/UI work does not authorize live cluster writes, Helm installs, manual syncs, service changes, or destructive operations; those need separate exact owner authorization.
+- Admission, RBAC, authentication, or approval denial means stop the denied operation and report the actor, target, denial, and next owner decision. A request to fix the problem is not permission to bypass a control.
+- Agents have no break-glass. Never retry via another credential, impersonation, privileged kubeconfig, alternate API/client, weakened policy/RBAC/webhook, removed finalizer, or disabled validation.
+- Use offline admission tests or explicitly authorized non-persistent server-side dry-run probes. Never create/delete real resources to test a guard or turn a dry-run grant into permission for the live equivalent. Skips, `NotFound`, and RBAC failures are not proof that admission ran.
+- Run required checks on the current head, verify they executed, and report blockers/untested behavior honestly. Never expose credentials or decrypted payloads in Git, logs, or chat.
+
 ## Repository layout
 
 - `src/` — Rust Spin HTTP component (`worm-lab-spin`): HTTP routes, embedded static assets, autopilot & director MLPs, headless KV-persisted world sim. See [`src/AGENTS.md`](src/AGENTS.md).
@@ -48,7 +58,7 @@ cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
 ## Contribution rules
 
 1. **Branch → PR → human merge.** Never push directly to `main`.
-2. **Start from fresh `main`:** `git fetch origin && git checkout main && git merge --ff-only origin/main` before branching.
+2. **Start from fresh `main`:** Fetch `origin`, then create an isolated worktree/branch from `origin/main`; never switch or reset a shared checkout.
 3. **Verify before pushing:** Run the full build/test commands above plus `cargo check --target wasm32-wasip2`.
 4. **Keep working trees clean:** Never commit `ui/dist/`, `ui/visual-out/`, screenshots, or secrets.
 5. **Issue template & native dependencies:** Follow [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md). Wire blockers/epics via GitHub's native API (not prose-only) and verify with `gh api repos/Implication/worm/issues/<N> --jq .issue_dependencies_summary`. Never label an epic tracker `ready`:
