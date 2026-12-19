@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { build, christmasMarket, XMAS_ART, PROPS, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, doorFrontage, obbOverlap, TRAIN } from "../src/decor/christmas.js";
+import { build, christmasMarket, XMAS_ART, PROPS, RENDER_PROPS, groundCoverageGaps, trainCorridorViolations, doorFrontageViolations, allPlacements, buildingFootprints, doorFrontage, obbOverlap, TRAIN } from "../src/decor/christmas.js";
 import { buildThemeDecor } from "../src/decor/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,6 +22,11 @@ const SRC = readFileSync(join(HERE, "../src/decor/christmas.js"), "utf8");
 function fakeColor(initial) {
   const c = { r: 1, g: 1, b: 1, hex: initial };
   c.set = (v) => {
+    if (v && typeof v === "object" && "r" in v) {
+      c.r = v.r; c.g = v.g; c.b = v.b;
+      c.hex = (Math.round(c.r * 255) << 16) | (Math.round(c.g * 255) << 8) | Math.round(c.b * 255);
+      return c;
+    }
     if (typeof v === "number") { c.hex = v; }
     else if (typeof v === "string") { c.hex = parseInt(v.replace("#", ""), 16); }
     else throw new Error("Color.set: unsupported value " + String(v));
@@ -37,6 +42,20 @@ class FakeMaterial {
   dispose() { this.disposed = true; }
 }
 class FakeBoxGeometry { constructor() { this.isBoxGeometry = true; } }
+class FakeSphereGeometry {
+  constructor() { this.isSphereGeometry = true; }
+  dispose() { this.disposed = true; }
+}
+class FakeBufferAttribute {
+  constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; this.needsUpdate = false; }
+  setUsage(usage) { this.usage = usage; }
+}
+class FakeBufferGeometry {
+  constructor() { this.attributes = {}; this.drawRange = { start: 0, count: Infinity }; }
+  setAttribute(name, attribute) { this.attributes[name] = attribute; }
+  setDrawRange(start, count) { this.drawRange = { start, count }; }
+  dispose() { this.disposed = true; }
+}
 class FakeObject3D {
   constructor() {
     this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, setScalar(v) { this.x = v; this.y = v; this.z = v; } };
@@ -62,6 +81,13 @@ class FakeInstancedMesh {
     this.instanceColor = null;
     this._instances = [];
     this._colors = [];
+    this.children = [];
+  }
+  add(child) { this.children.push(child); child.parent = this; }
+  remove(child) {
+    const index = this.children.indexOf(child);
+    if (index >= 0) this.children.splice(index, 1);
+    child.parent = null;
   }
   setMatrixAt(i, m) { this._instances[i] = m; }
   setColorAt(i, c) {
@@ -75,15 +101,32 @@ class FakeInstancedMesh {
 }
 class FakeGroup {
   constructor() { this.children = []; this.isGroup = true; }
-  add(c) { this.children.push(c); }
+  add(c) { this.children.push(c); c.parent = this; }
+  remove(c) {
+    const index = this.children.indexOf(c);
+    if (index >= 0) this.children.splice(index, 1);
+    c.parent = null;
+  }
   clear() { this.children.length = 0; }
+}
+class FakePoints extends FakeInstancedMesh {
+  constructor(geometry, material) {
+    super(geometry, material, 0);
+    this.isPoints = true;
+  }
 }
 const THREE_STUB = {
   Color: fakeColor,
   MeshStandardMaterial: FakeMaterial,
   MeshBasicMaterial: FakeMaterial,
+  ShaderMaterial: FakeMaterial,
   InstancedMesh: FakeInstancedMesh,
+  Points: FakePoints,
   BoxGeometry: FakeBoxGeometry,
+  SphereGeometry: FakeSphereGeometry,
+  BufferGeometry: FakeBufferGeometry,
+  BufferAttribute: FakeBufferAttribute,
+  AdditiveBlending: 2,
   Object3D: FakeObject3D,
   Group: FakeGroup,
   DynamicDrawUsage: 35048,
@@ -150,12 +193,50 @@ function buildVillage() {
 }
 
 // ---- Draw-call budget ---------------------------------------------------
-test("the village draws exactly three named instanced batches", () => {
+test("the village draws exactly four named instanced batches", () => {
   const { batches, ctx } = buildVillage();
-  assert.deepEqual(batches.map((b) => b.name), ["xmas-structure", "xmas-glow", "xmas-ice"]);
+  assert.deepEqual(batches.map((b) => b.name),
+    ["xmas-structure", "xmas-glow", "xmas-ice", "xmas-fairy"]);
   assert.ok(batches.every((b) => b.isInstancedMesh), "every batch must be instanced");
   assert.equal(dbCalls.length, 0, "village must not fall back to per-box db() meshes");
-  assert.equal(ctx.decorMats.length, 3, "each batch registers one material for decorFog");
+  assert.equal(ctx.decorMats.length, 4, "each batch registers one material for decorFog");
+});
+
+test("fairy strands use rounded bulbs and a separate batched halo", () => {
+  const { batches } = buildVillage();
+  const fairy = batches.find((b) => b.name === "xmas-fairy");
+  assert.ok(fairy, "fairy batch exists");
+  assert.ok(fairy.geometry.isSphereGeometry, "close-up lights must use rounded geometry, not boxes");
+  const halo = fairy.children.find((c) => c.isPoints && c.name === "xmas-fairy-halo");
+  assert.ok(halo, "bulbs have a batched additive halo");
+  assert.ok(halo.geometry.attributes.position.count > 0, "halo contains actual bulbs");
+  assert.equal(halo.material.blending, THREE_STUB.AdditiveBlending);
+});
+
+test("compact fir garlands stay outside the authored foliage", () => {
+  const foliage = PROPS.fir.slice(1, 5);
+  const parts = RENDER_PROPS.fir.slice(PROPS.fir.length);
+  const bulbs = parts.filter((p) => p.fairyKind === "bulb");
+  const wires = parts.filter((p) => p.fairyKind === "wire");
+  assert.equal(bulbs.length, 6);
+  assert.equal(wires.length, 5);
+  const buried = (p) => foliage.some((b) =>
+    Math.abs(p.x - b.x) <= b.sx / 2 && Math.abs(p.z - b.z) <= b.sz / 2
+    && p.y >= b.y && p.y <= b.y + b.sy);
+  for (const b of bulbs) {
+    assert.ok(!buried({ ...b, y: b.y + b.sy / 2 }),
+      `bulb buried in foliage at ${b.x}, ${b.y}, ${b.z}`);
+  }
+  for (const w of wires) {
+    const yaw = w.ry || 0, pitch = w.rz || 0;
+    const dir = { x: Math.cos(yaw) * Math.cos(pitch), y: Math.sin(pitch),
+      z: -Math.sin(yaw) * Math.cos(pitch) };
+    for (let i = 0; i <= 8; i++) {
+      const d = (i / 8 - 0.5) * w.sx;
+      const p = { x: w.x + dir.x * d, y: w.y + dir.y * d, z: w.z + dir.z * d };
+      assert.ok(!buried(p), `wire buried in foliage at ${p.x}, ${p.y}, ${p.z}`);
+    }
+  }
 });
 
 test("instance count stays in the flagship band", () => {
@@ -183,23 +264,23 @@ test("glow batch is unlit and tone-mapping-immune, ice batch is glossy", () => {
 });
 
 // ---- The decorated great fir ------------------------------------------
-test("the great fir carries its golden lights and star in the glow batch", () => {
+test("fir lights and star use rounded fairy bulbs, not glow boxes", () => {
   const { batches } = buildVillage();
-  const glow = batches[1];
+  const fairy = batches.find((b) => b.name === "xmas-fairy");
+  const glow = batches.find((b) => b.name === "xmas-glow");
   const f = XMAS_ART.fir;
-  const onTree = [];
-  glow._instances.forEach((m, i) => {
-    if (m && Math.hypot(m.p.x - f.x, m.p.z - f.z) <= 3.0) onTree.push(i);
+  const fairyOnTree = [];
+  const glowOnTree = [];
+  fairy._instances.forEach((m, i) => {
+    if (m && Math.hypot(m.p.x - f.x, m.p.z - f.z) <= 3.0) fairyOnTree.push(i);
   });
-  assert.equal(onTree.length, f.lights + f.star,
-    `expected ${f.lights} baubles + ${f.star} star boxes on the fir, got ${onTree.length}`);
-  // Warm light only: gold and hearth amber, nothing cool on the tree.
-  const warm = (c) => c.r > 0.85 && c.g > 0.65 && c.b < 0.45;
-  for (const i of onTree) {
-    assert.ok(warm(glow._colors[i]), `fir glow #${i} is not a warm colour: ${JSON.stringify(glow._colors[i])}`);
-  }
-  // The star cap clears the tree tip; the baubles do not float above it.
-  const aboveTip = onTree.filter((i) => glow._instances[i].p.y > f.tip - 0.1);
+  glow._instances.forEach((m, i) => {
+    if (m && Math.hypot(m.p.x - f.x, m.p.z - f.z) <= 3.0) glowOnTree.push(i);
+  });
+  assert.ok(fairyOnTree.length >= 24, "the great fir needs a dense, wrapped light string");
+  assert.equal(glowOnTree.length, 0, "tree lights must not remain as voxel glow boxes");
+  assert.ok(fairy.geometry.isSphereGeometry);
+  const aboveTip = fairyOnTree.filter((i) => fairy._instances[i].p.y > f.tip - 0.1);
   assert.equal(aboveTip.length, f.star, "only the star cap sits above the tree tip");
 });
 
@@ -215,6 +296,135 @@ test("the glow batch is warm hearth light only — zero cyan/magenta bleed", () 
     assert.ok(c.r > c.b, `glow is blue-led, not warm: ${JSON.stringify(c)}`);
     assert.ok(c.g >= 0.35, `glow has a teal/cyan cast: ${JSON.stringify(c)}`);
   }
+});
+
+// ---- Fairy string lights -------------------------------------------------
+function fairyParts() {
+  const { batches } = buildVillage();
+  const fairy = batches.find((b) => b.name === "xmas-fairy");
+  assert.ok(fairy, "xmas-fairy batch must exist");
+  const bulbs = [], wires = [], icicles = [];
+  const kinds = fairy.userData.fairyParts || [];
+  for (let i = 0; i < fairy.count; i++) {
+    const { p, r, s } = fairy._instances[i];
+    const kind = kinds[i];
+    const alongZ = s.z > s.x && s.z >= s.y;
+    const alongY = !alongZ && s.y > s.x && s.y > s.z;
+    const yaw = r.y || 0, pitch = r.z || 0;
+    let dir;
+    if (alongZ) dir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+    else if (alongY) dir = { x: -Math.cos(yaw) * Math.sin(pitch), y: Math.cos(pitch), z: Math.sin(yaw) * Math.sin(pitch) };
+    else dir = { x: Math.cos(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.sin(yaw) * Math.cos(pitch) };
+    const half = (alongZ ? s.z : alongY ? s.y : s.x) / 2;
+    const rec = {
+      x: p.x, y: p.y, z: p.z, sx: s.x, sy: s.y, sz: s.z,
+      hx: half, dir, kind, c: fairy._colors[i],
+    };
+    if (kind === "bulb") bulbs.push(rec);
+    else if (kind === "icicle") icicles.push(rec);
+    else if (kind === "wire") wires.push(rec);
+  }
+  return { fairy, bulbs, wires, icicles };
+}
+
+test("fairy batch shows multiple decorating personalities, not one uniform string", () => {
+  const { bulbs } = fairyParts();
+  const SCHEME_HEX = [
+    ["#fef3c7", "#fde68a", "#fbbf24", "#fcd34d"], // warm-white purists
+    ["#ef4444", "#fbbf24", "#22c55e", "#b91c1c"], // red-and-gold traditionalists
+    ["#dbeafe", "#93c5fd", "#f0f9ff", "#60a5fa"], // blue-white showoffs
+    ["#ef4444", "#fbbf24", "#22c55e", "#3b82f6"], // full rainbow chaos
+  ];
+  const toHex = (c) => "#" + [c.r, c.g, c.b]
+    .map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  const schemeHits = new Set();
+  for (const b of bulbs) {
+    const h = toHex(b.c);
+    const si = SCHEME_HEX.findIndex((s) => s.includes(h));
+    assert.ok(si >= 0, `bulb ${h} belongs to no decorating scheme`);
+    schemeHits.add(si);
+  }
+  assert.ok(schemeHits.size >= 3,
+    `expected >=3 decorating personalities on the street, got ${[...schemeHits]}`);
+  // The street still spans the classic colours overall.
+  const reds = bulbs.filter((b) => b.c.r > 0.85 && b.c.g < 0.45 && b.c.b < 0.45).length;
+  const greens = bulbs.filter((b) => b.c.g > 0.7 && b.c.r < 0.3).length;
+  const blues = bulbs.filter((b) => b.c.b > 0.9 && b.c.g < 0.6).length;
+  const warms = bulbs.filter((b) => b.c.r > 0.9 && b.c.g > 0.6).length;
+  assert.ok(bulbs.length >= 60, `expected a real string of bulbs, got ${bulbs.length}`);
+  assert.ok(reds >= 2 && greens >= 2 && blues >= 1 && warms >= 8,
+    `colour span too thin: red=${reds} green=${greens} blue=${blues} warm=${warms}`);
+});
+
+test("every fairy bulb hangs on a wire (no floating bulbs)", () => {
+  const { bulbs, wires } = fairyParts();
+  assert.ok(wires.length >= 30, `expected wire runs, got ${wires.length}`);
+  // The three star-cap parts are mounted on the great fir's tip, not hung from
+  // a cable; every other fairy bulb must belong to a string.
+  const hangingBulbs = bulbs.filter((b) => b.y <= XMAS_ART.fir.tip);
+  const orphans = hangingBulbs.filter((b) => wires.every((w) => {
+    const dx = b.x - w.x, dy = b.y - w.y, dz = b.z - w.z;
+    const along = dx * w.dir.x + dy * w.dir.y + dz * w.dir.z;
+    const t = Math.max(-w.hx, Math.min(w.hx, along));
+    return Math.hypot(dx - w.dir.x * t, dy - w.dir.y * t, dz - w.dir.z * t) > 0.35;
+  }));
+  assert.equal(orphans.length, 0, `${orphans.length} bulbs float free of any wire`);
+});
+
+test("icicle strands hang from the decorated eaves", () => {
+  const { icicles } = fairyParts();
+  assert.ok(icicles.length >= 20, `expected icicles on chalets/stalls/station, got ${icicles.length}`);
+  assert.ok(icicles.every((r) => r.sx <= 0.06 && r.sz <= 0.06 && r.sy >= 0.2),
+    "icicles must be thin vertical drops");
+  // Cool-white: every icicle is blue-dominant or white, never warm red.
+  assert.ok(icicles.every((r) => r.c.b >= 0.85 && r.c.r < 0.9),
+    "icicles stay cool-white/icy blue");
+});
+
+test("overhead crossings span the gaps between neighbours", () => {
+  const { bulbs } = fairyParts();
+  // The big crossing between the two chalet pairs runs over the open
+  // street between x=-4.95 and x=4.25 at z=-12.75, dipping below the
+  // eave line mid-span.
+  const over = bulbs.filter((b) =>
+    b.x > -4.9 && b.x < 4.2 && b.z < -11 && b.y < 2.3 && b.y > 1.5);
+  assert.ok(over.length >= 8, `expected bulbs over the street gap, got ${over.length}`);
+  // And the corner drops to the street lanterns carry bulbs too.
+  const toLantern = bulbs.filter((b) =>
+    b.z > -11 && b.z < -9.5 && b.y < 2.35 && b.y > 1.5);
+  assert.ok(toLantern.length >= 6, `expected bulbs on lantern drops, got ${toLantern.length}`);
+});
+
+test("twinkle pulses bulbs and drips icicles; wires stay put", () => {
+  const { batches } = buildVillage();
+  const fairy = batches.find((b) => b.name === "xmas-fairy");
+  assert.ok(christmasMarket.updateTwinkle, "build must expose the twinkle update");
+  const before = fairy._colors.map((c) => ({ r: c.r, g: c.g, b: c.b }));
+  christmasMarket.updateTwinkle(700);
+  let bulbTotal = 0, bulbMoved = 0, icicleTotal = 0, icicleMoved = 0, wireMoved = 0;
+  const kinds = fairy.userData.fairyParts || [];
+  for (let i = 0; i < fairy.count; i++) {
+    const kind = kinds[i];
+    const delta = Math.abs(fairy._colors[i].r - before[i].r)
+      + Math.abs(fairy._colors[i].g - before[i].g)
+      + Math.abs(fairy._colors[i].b - before[i].b);
+    if (kind === "bulb") { bulbTotal++; if (delta > 1e-4) bulbMoved++; }
+    else if (kind === "icicle") { icicleTotal++; if (delta > 1e-4) icicleMoved++; }
+    else if (kind === "wire") { if (delta > 1e-4) wireMoved++; }
+  }
+  assert.ok(bulbTotal >= 60 && icicleTotal >= 20,
+    `expected animated bulbs+icicles, got bulbs=${bulbTotal} icicles=${icicleTotal}`);
+  assert.ok(bulbMoved >= bulbTotal * 0.8, `bulbs barely twinkle: ${bulbMoved}/${bulbTotal}`);
+  assert.ok(icicleMoved >= icicleTotal * 0.8, `icicles barely drip: ${icicleMoved}/${icicleTotal}`);
+  assert.equal(wireMoved, 0, "wires must never change colour");
+  const dbg = christmasMarket.twinkleDebug();
+  assert.ok(dbg.bulbs === bulbTotal && dbg.icicles === icicleTotal, "debug counts must match");
+});
+
+test("fairy batch is always-lit: unlit material, tone-mapping off", () => {
+  const { fairy } = fairyParts();
+  assert.equal(fairy.material.toneMapped, false);
+  assert.equal(fairy.material.fog, false);
 });
 
 // ---- Art contract -----------------------------------------------------
@@ -446,7 +656,7 @@ test("rebuilding disposes the previous village instead of stacking it", () => {
   const prevMeshes = christmasMarket.meshes.slice();
   const second = buildVillage();
   assert.ok(prevMeshes.every((m) => m.disposed), "previous batches must be disposed");
-  assert.equal(second.batches.length, 3, "exactly three batches after a rebuild");
+  assert.equal(second.batches.length, 4, "exactly four batches after a rebuild");
   assert.equal(second.batches.reduce((n, b) => n + b.count, 0), christmasMarket.instances,
     "reported instance count matches what the second build actually drew");
 });
@@ -488,13 +698,13 @@ test("CHRISTMAS → CYBER → CHRISTMAS cleans up fully and rebuilds identically
   const first = ctx.decorGroup.children.slice();
   const snap = batchSnapshot(first);
   const counts = anchorCounts(anchors);
-  assert.equal(first.length, 3, "the village starts as three batches");
+  assert.equal(first.length, 4, "the village starts as four batches");
   assert.equal(counts.station, 1, "and the station berth is live");
 
   // Away to CYBER.
   const awayMats = rendererSwitch(ctx, "CYBER");
-  assert.ok(awayMats.length === 3 && awayMats.every((m) => m.disposed),
-    "the village's three materials are disposed on the switch");
+  assert.ok(awayMats.length === 4 && awayMats.every((m) => m.disposed),
+    "the village's four materials are disposed on the switch");
   const cyber = ctx.decorGroup.children.slice();
   assert.ok(cyber.length > 0, "CYBER actually draws, or the round trip proves nothing");
   assert.equal(cyber.filter((c) => String(c.name).startsWith("xmas-")).length, 0,
@@ -505,8 +715,8 @@ test("CHRISTMAS → CYBER → CHRISTMAS cleans up fully and rebuilds identically
   // And back to CHRISTMAS.
   rendererSwitch(ctx, "CHRISTMAS");
   const back = ctx.decorGroup.children.slice();
-  assert.equal(back.length, 3, "exactly three batches after the round trip");
-  assert.deepEqual(back.map((m) => m.name), ["xmas-structure", "xmas-glow", "xmas-ice"]);
+  assert.equal(back.length, 4, "exactly four batches after the round trip");
+  assert.deepEqual(back.map((m) => m.name), ["xmas-structure", "xmas-glow", "xmas-ice", "xmas-fairy"]);
   assert.ok(first.every((m) => m.disposed), "the first village's meshes are disposed, not parked");
   assert.ok(back.every((m) => !first.includes(m)), "batches are fresh objects, not resurrected");
   assert.deepEqual(batchSnapshot(back), snap, "the village comes back identical");

@@ -137,7 +137,9 @@ const THEME_REGISTRY = {
     audio: { synth: "lofiHearth", scale: [0, 2, 4, 7, 9], base: "A3", fx: { rev: 0.52, del: 0.16 }, death: "bellDown" },
     weatherHint: "SNOW",
     // issue #250: the village is a winter night, so the roster is the cold
-    weatherSupport: ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA"],
+    // NIGHT added for the day/night contrast: CLEAR reads as winter day,
+    // NIGHT crushes the rig so the string lights carry the village.
+    weatherSupport: ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA", "NIGHT"],
     // Theme-scoped overrides so the shared cold weathers keep the village's
     weatherOverrides: {
       SNOW:      { fogColor: "#16222c", colorBlend: 0.45, lightTint: "#f2f7ff", lightBlend: 0.55, fillTint: "#fbbf24", fillBlend: 0.28, lightMul: 1.18 },
@@ -146,6 +148,9 @@ const THEME_REGISTRY = {
       FOG:       { fogColor: "#1c2724", colorBlend: 0.62, lightTint: "#dbe7e2", lightBlend: 0.40, fillTint: "#fbbf24", fillBlend: 0.34, lightMul: 0.70, decorFog: true },
       WETFOG:    { fogColor: "#182428", colorBlend: 0.58, lightTint: "#cfe0e4", lightBlend: 0.38, fillTint: "#f59e0b", fillBlend: 0.32, lightMul: 0.76, decorFog: true, sheenKey: "wet" },
       AURORA:    { fogColor: "#0b1a1c", colorBlend: 0.50, lightTint: "#b9f5e0", lightBlend: 0.42, fillTint: "#34d399", fillBlend: 0.50, lightMul: 0.85, rainColor: "#a7f3d0" },
+      // Deep blue winter night with a warm amber fill: the fill reads as the
+      // village's own hearth/string-light glow against the cold sky.
+      NIGHT:     { fogColor: "#071022", colorBlend: 0.55, lightTint: "#47669f", lightBlend: 0.50, fillTint: "#fbbf24", fillBlend: 0.45, lightMul: 0.36 },
     },
   },
   HALLOWEEN: { headStyle: "pumpkin",
@@ -427,6 +432,16 @@ const WEATHER_REGISTRY = {
     fogColor: "#140e24", colorBlend: 0.48, lightTint: "#67e8f9", lightBlend: 0.44, fillTint: "#ec4899", fillBlend: 0.56, lightMul: 0.72,
     sound: "swell", rainColor: "#22d3ee", speed: 12.5, glow: true, meteor: true, residue: "scorch", splash: true },
   ASHFALL: { rain: 0.8, fogMul: 1.3, vignette: 0.18, snow: true, sound: "air", rainColor: "#9ca3af", speed: 0.8, residue: "ash", splash: true },
+  // NIGHT: a time-of-day presentation state, not a front — no residue, no
+  // coat, no damage. It crushes the light rig so a theme's own lights (fairy
+  // strings, hearth windows, fir stars) become the scene. Paired with CLEAR
+  // it gives themes a day/night contrast without any gameplay coupling.
+  // noFront: the world director never rolls it as a weather front — night
+  // arrives by the player's hand (world controls / LLM cue), not a storm.
+  NIGHT: { rain: 0, fogMul: 1.12, vignette: 0.28, dark: true, lightMul: 0.32, sound: "shimmer",
+    noFront: true,
+    fogColor: "#050b1a", colorBlend: 0.60, lightTint: "#3d5a92", lightBlend: 0.55,
+    fillTint: "#fbbf24", fillBlend: 0.34 },
 };
 
 // Theme-native meteor styling (worm#220). The METEORS spectacle (weatherfx.js
@@ -576,6 +591,7 @@ const WORLD_CUES = [
   // specific genera before generic ones so "snowstorm" reads SNOWSTORM
   // and not plain SNOW.
   [/no rain|no storm|no snow|clear skies|sunshine|dry(?: out)?/i, "weather", "CLEAR"],
+  [/\bnight\b|night ?time|midnight|after ?dark|moonlit|starry night/i, "weather", "NIGHT"],
   [/hurricane|cyclone|typhoon|tropical storm|category ?5/i, "weather", "HURRICANE"],
   [/snow ?storm|blizzard|whiteout|avalanche/i, "weather", "SNOWSTORM"],
   [/lava rain|molten rain|erupting rain/i, "weather", "LAVARAIN"],

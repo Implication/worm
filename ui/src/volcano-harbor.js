@@ -38,6 +38,7 @@ export const HARBOR_WEATHER_RESPONSES = Object.freeze({
   PETALS: Object.freeze({ wet: 0, hot: 0, ash: 0, storm: 0, warn: 0, note: "a petal fall is benign; it changes no harbor surface" }),
   FIREFLIES: Object.freeze({ wet: 0, hot: 0, ash: 0, storm: 0, warn: 0, note: "fireflies are benign harbor-night light; no surface response" }),
   AURORA: Object.freeze({ wet: 0, hot: 0, ash: 0, storm: 0, warn: 0, note: "an aurora is benign sky light; it changes no harbor surface" }),
+  NIGHT: Object.freeze({ wet: 0, hot: 0, ash: 0, storm: 0, warn: 0, note: "night is benign darkness; the harbor surfaces are untouched and the lookout stays open" }),
   METEORS: Object.freeze({ wet: 0, hot: 1, ash: 0, storm: 0, warn: 0, note: "meteor streaks sheen a brief LOCAL hot cover; this is never an eruption claim" }),
   ASHFALL: Object.freeze({ wet: 0, hot: 0, ash: 1, storm: 0, warn: 1, note: "ashfall loads the steps and awnings and lights the warning beacons; it recedes on clear without undoing the crust" }),
 });

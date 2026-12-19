@@ -1241,6 +1241,16 @@ window.__sceneCensus = () => {
   });
   return c;
 };
+// Read-only census of named instanced decor batches (per-theme kits), e.g.
+// xmas-fairy / xmas-glow — proves a batch rendered without pixel diffing.
+window.__decorBatches = () => {
+  if (!(voxel3D && voxel3D.scene)) return null;
+  const out = [];
+  voxel3D.scene.traverse((o) => {
+    if (o.isInstancedMesh && o.name) out.push({ name: o.name, count: o.count });
+  });
+  return out;
+};
 // The fixed-step perf lanes pin the sim to the seeded core; the dream
 window.__perfQuiesceDreams = () => {
   // #200: land any active sweep FIRST — nulling the scheduler underneath an

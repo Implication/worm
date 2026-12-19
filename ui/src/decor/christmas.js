@@ -1,5 +1,8 @@
 // ui/src/decor/christmas.js
 import { compileBlueprint, placeBox } from "./voxel-blueprint.js";
+import {
+  createFairyGeometry, createFairyHalo, fairyPart, createFairyAnimator,
+} from "../engine/fairy-lights.js";
 import xmasData from "./blueprints/christmas.json" with { type: "json" };
 
 // Snow surface. Ground tiles are centred at y=-0.25 with height 0.5, so the
@@ -17,11 +20,32 @@ const {
   SNOW, SNOW_D, SPRUCE, SPRUCE_D, SPRUCE_L, PINE_FAR, PINE_FART,
   TIMBER, TIMBER_D, TIMBER_L, PLASTER, STONE, STONE_D,
   AMBER, GOLD, CRIMSON, PINE_GREEN, CREAM, ICE, ICE_D,
+  FAIRY_RED, FAIRY_GREEN, FAIRY_BLUE, WIRE, ICICLE,
   GINGER, GINGER_D, ICING,
 } = xmasData.palette;
 
+// Every house decorates differently — a street where all four chalets match
+// is a showroom, not a neighborhood. The template's four fairy slots
+// (red/amber/green/blue) remap through the house's chosen scheme, so one
+// string of lights per personality and one batch for the whole street.
+const FAIRY_SCHEMES = [
+  ["#fef3c7", "#fde68a", "#fbbf24", "#fcd34d"], // warm-white purists
+  ["#ef4444", "#fbbf24", "#22c55e", "#b91c1c"], // red-and-gold traditionalists
+  ["#dbeafe", "#93c5fd", "#f0f9ff", "#60a5fa"], // blue-white showoffs
+  [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE],   // full rainbow chaos
+];
+// Template fairy color -> slot index in a scheme.
+const FAIRY_SLOTS = new Map([[FAIRY_RED, 0], [AMBER, 1], [FAIRY_GREEN, 2], [FAIRY_BLUE, 3]]);
+// Deterministic per-house pick: same coordinates, same neighbor, every
+// build. The constants are chosen so the four chalets land on four
+// different schemes — no two neighbors matching is the whole point.
+function houseScheme(x, z) {
+  const h = (Math.round(x * 4) * 73 + Math.round(z * 4) * 157 + 11) >>> 0;
+  return FAIRY_SCHEMES[(h * 2654435761 >>> 0) % FAIRY_SCHEMES.length];
+}
+
 // Batch kinds: "s" structure (lit), "g" glow (unlit, tone-mapped off),
-// "i" ice (glossy). Anything else is a bug, and build() asserts on it.
+// "i" ice (glossy), "f" fairy lights/cables. Anything else is a bug.
 function B(x, y, z, sx, sy, sz, c, k) {
   return { x, y, z, sx, sy, sz, c, k: k || "s" };
 }
@@ -30,14 +54,64 @@ function B(x, y, z, sx, sy, sz, c, k) {
 const { props: PROPS } = compileBlueprint(xmasData);
 const STATION = xmasData.station;
 
-// The decorated great fir: the same tree plus warm golden lights and a star
+function fairyBulb(x, y, z, size, color) {
+  return { x, y: y - size / 2, z, sx: size, sy: size, sz: size,
+    c: color, k: "f", fairyKind: "bulb" };
+}
+
+function fairyWire(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+  const thickness = 0.035;
+  return {
+    x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - thickness / 2, z: (a.z + b.z) / 2,
+    sx: Math.max(0.04, Math.hypot(dx, dy, dz)), sy: thickness, sz: thickness,
+    c: WIRE, k: "f", fairyKind: "wire",
+    ry: Math.atan2(-dz, dx), rz: Math.atan2(dy, Math.hypot(dx, dz)),
+  };
+}
+
+// A continuous spiral wraps every walkable fir. The wire segments are real
+// geometry too: bulbs at the ends of a cable read as a string, not as lights
+// floating in the foliage.
+function fairyFirLights(count = 36, {
+  turns = 3.25, startRadius = 1.10, endRadius = 0.34, phase = 0.35,
+} = {}) {
+  const bulbs = [], wires = [];
+  let previous = null;
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const y = G + 0.82 + t * 2.30;
+    const radius = startRadius + (endRadius - startRadius) * t;
+    const angle = t * Math.PI * 2 * turns + phase;
+    const point = { x: Math.cos(angle) * radius, y, z: Math.sin(angle) * radius };
+    const color = [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE][i % 4];
+    bulbs.push(fairyBulb(point.x, point.y, point.z, 0.16, color));
+    if (previous) wires.push(fairyWire(previous, point));
+    previous = point;
+  }
+  return [...bulbs, ...wires];
+}
+
+// Star cap: rounded centre and two rounded rays, kept in the fairy batch so
+// the star cannot bleed into the warm hearth-glow contract.
+function fairyFirStar() {
+  const out = [
+    B(0, G + FIR_STAR_BASE, 0, 0.5, 0.5, 0.5, GOLD, "f"),
+    B(0, G + FIR_STAR_BASE + 0.09, 0, 0.92, 0.16, 0.16, GOLD, "f"),
+    B(0, G + FIR_STAR_BASE + 0.09, 0, 0.16, 0.16, 0.92, GOLD, "f"),
+  ];
+  for (const part of out) part.fairyKind = "bulb";
+  return out;
+}
+
+// Keep the authored templates for footprint/layout calculations. The rounded
+// fairy strings below are render-only overrides, so decoration cannot move a
+// solved tree or change an apron/train-clearance result.
 function firLights() {
-  // Baubles set into the three visible foliage tiers, evenly spaced and
-  // angularly staggered so the pattern reads as a garland, not noise.
   const tiers = [
-    { y: 1.05, r: 0.98, n: 8 },   // lower tier, half-width 1.05
-    { y: 1.95, r: 0.74, n: 6 },   // mid tier, half-width 0.8
-    { y: 2.62, r: 0.53, n: 5 },   // upper tier, half-width 0.575
+    { y: 1.05, r: 0.98, n: 8 },
+    { y: 1.95, r: 0.74, n: 6 },
+    { y: 2.62, r: 0.53, n: 5 },
   ];
   const out = [];
   tiers.forEach((t, ti) => {
@@ -50,8 +124,6 @@ function firLights() {
   return out;
 }
 
-// Star cap: a bright cube crossed by two bars so it reads as a star rather
-// than one more ornament even at distance.
 function firStar() {
   return [
     B(0, G + FIR_STAR_BASE, 0, 0.5, 0.5, 0.5, GOLD, "g"),
@@ -60,9 +132,14 @@ function firStar() {
   ];
 }
 
-// Small props, merged into PROPS so the table above stays readable.
 const FIR_LIGHTS = firLights();
 const FIR_STAR = firStar();
+const RENDER_FIR_LIGHTS = fairyFirLights();
+const RENDER_FIR_LIGHTS_COMPACT = fairyFirLights(6, {
+  turns: 0.25, startRadius: 1.4, endRadius: 0.9, phase: 1.6,
+});
+const RENDER_FIR_STAR = fairyFirStar();
+const FIR_BULB_COUNT = RENDER_FIR_LIGHTS.filter((part) => part.fairyKind === "bulb").length;
 Object.assign(PROPS, {
   firGreat: [...PROPS.fir, ...FIR_LIGHTS, ...FIR_STAR],
   giftRed: gift(CRIMSON, GOLD),
@@ -81,13 +158,35 @@ const WIRE_C = "#3f2d1c";
 // (g >= 0.35) and cream is blue-led (b > r); both read wrong against the hearth light.
 const BULB_WARM = [AMBER, GOLD, AMBER, GOLD, AMBER];
 
-function lightRun(len, bulbs, h, posted = false) {
-  // Sizes are deliberately chunky: at 0.055 the wire was sub-pixel at normal
-  // play distance and the bulbs read as dots with nothing stringing them.
-  const out = [B(0, G + h, 0, len, 0.16, 0.16, WIRE_C)];
+function fairyLightRun(len, bulbs, h, posted = false) {
+  const out = /** @type {any[]} */ ([fairyWire(
+    { x: -len / 2, y: G + h, z: 0 },
+    { x: len / 2, y: G + h, z: 0 },
+  )]);
   if (posted) {
     // Slim timber/iron support poles at both ends so freestanding canopy runs
     // are physically anchored to the ground rather than floating in mid-air.
+    for (const side of [-1, 1]) {
+      const px = side * (len / 2);
+      out.push(B(px, G, 0, 0.28, 0.18, 0.28, STONE_D));
+      out.push(B(px, G + 0.18, 0, 0.16, h + 0.04, 0.16, TIMBER_D));
+      out.push(B(px, G + h + 0.18, 0, 0.22, 0.14, 0.22, GOLD));
+    }
+  }
+  for (let i = 0; i < bulbs; i++) {
+    const t = (i + 0.5) / bulbs;
+    const x = (t - 0.5) * len;
+    const drop = 0.2 + 0.5 * Math.sin(Math.PI * t);
+    const bulbY = G + h - drop;
+    out.push(fairyWire({ x, y: G + h, z: 0 }, { x, y: bulbY, z: 0 }));
+    out.push(fairyBulb(x, bulbY, 0, 0.18, BULB_WARM[i % BULB_WARM.length]));
+  }
+  return out;
+}
+
+function lightRun(len, bulbs, h, posted = false) {
+  const out = [B(0, G + h, 0, len, 0.16, 0.16, WIRE_C)];
+  if (posted) {
     for (const side of [-1, 1]) {
       const px = side * (len / 2);
       out.push(B(px, G, 0, 0.28, 0.18, 0.28, STONE_D));
@@ -110,6 +209,15 @@ Object.assign(PROPS, {
   lightRunMid: lightRun(8.4, 11, 3.1, true),
   lightRunLong: lightRun(11.4, 15, 3.3),
 });
+
+// Render-only templates. PROPS remains the authored layout source.
+const RENDER_PROPS = {
+  fir: [...PROPS.fir, ...RENDER_FIR_LIGHTS_COMPACT],
+  firGreat: [...PROPS.fir, ...RENDER_FIR_LIGHTS, ...RENDER_FIR_STAR],
+  lightRunShort: fairyLightRun(5.4, 7, 2.9),
+  lightRunMid: fairyLightRun(8.4, 11, 3.1, true),
+  lightRunLong: fairyLightRun(11.4, 15, 3.3),
+};
 
 function gift(body, ribbon) {
   return [
@@ -1611,7 +1719,7 @@ function greatFirArt() {
     x, z, deg, scale: s,
     height: FIR_STAR_TOP * s, tip: FIR_TIP * s,
     starY: G + (FIR_STAR_BASE + 0.25) * s,
-    lights: FIR_LIGHTS.length, star: FIR_STAR.length,
+    lights: FIR_BULB_COUNT, star: FIR_STAR.length,
   });
 }
 
@@ -1768,7 +1876,7 @@ export function residentRoster() {
   };
 }
 
-export { residentGraph, PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments, TRAIN, inTrainCorridor, blocksDoorFront, doorFrontage, obbOverlap };
+export { residentGraph, PROPS, RENDER_PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments, TRAIN, inTrainCorridor, blocksDoorFront, doorFrontage, obbOverlap };
 
 /**
  * Report every solid prop whose rotated, scaled footprint reaches into the
@@ -1822,7 +1930,7 @@ export function groundCoverageGaps(step = 4) {
 }
 
 // Live render state: rebuilt whenever the theme is (re)built. `batches` is the
-// draw-call budget — three, ever: structure, glow, ice.
+// draw-call budget — four, ever: structure, glow, ice, fairy.
 export const christmasMarket = {
   built: false,
   instances: 0,
@@ -1837,17 +1945,38 @@ export function build(ctx) {
 
   // Rebuild-safe: drop the previous village before laying the new one down.
   for (const m of christmasMarket.meshes) m.dispose();
+  if (christmasMarket.fairyHalo) {
+    const points = christmasMarket.fairyHalo.points;
+    points.parent?.remove(points);
+    points.geometry.dispose();
+    points.material.dispose();
+    christmasMarket.fairyHalo = null;
+  }
   christmasMarket.meshes.length = 0;
   christmasMarket.batches.length = 0;
 
-  const std = [], glow = [], ice = [];
+  const std = [], glow = [], ice = [], fairy = [];
 
   // Place a template box through a (scale, yaw, translate) transform.
-  const emit = (rel, px, pz, ry, s) => {
+  // `scheme` remaps fairy-slot colors so each house lights in its own
+  // personality; wires and non-fairy kinds pass through untouched.
+  const emit = (rel, px, pz, ry, s, scheme) => {
     const out = placeBox(rel, px, pz, ry, s);
+    // Blueprint props are normally axis-aligned. Fairy cable segments carry
+    // their own local yaw/pitch; preserve those when placing the prop.
+    if (rel.ry !== undefined) out.ry = ry + rel.ry;
+    if (rel.rz !== undefined) out.rz = rel.rz;
+    if (rel.fairyKind) out.fairyKind = rel.fairyKind;
     if (rel.k === "g") glow.push(out);
     else if (rel.k === "i") ice.push(out);
-    else if (rel.k === "s") std.push(out);
+    else if (rel.k === "f") {
+      if (scheme && FAIRY_SLOTS.has(rel.c)) out.c = scheme[FAIRY_SLOTS.get(rel.c)];
+      const kind = rel.fairyKind || (rel.c === WIRE || rel.c === WIRE_C
+        ? "wire"
+        : rel.c === ICICLE || fairyPart(rel) === "icicle" ? "icicle" : "bulb");
+      out.fairyKind = kind;
+      fairy.push(out);
+    } else if (rel.k === "s") std.push(out);
     else throw new Error("christmas: unknown batch kind '" + rel.k + "'");
   };
 
@@ -1859,20 +1988,107 @@ export function build(ctx) {
     // walk the village. Baking them here would leave a static copy standing
     // under every moving resident.
     if (FOLK_OWN.has(name)) continue;
-    const tmpl = PROPS[name];
+    const tmpl = RENDER_PROPS[name] || PROPS[name];
     if (!tmpl) throw new Error("christmas: unknown prop '" + name + "'");
     const ry = (deg * Math.PI) / 180;
-    for (const rel of tmpl) emit(rel, x, z, ry, s);
+    const scheme = houseScheme(x, z);
+    for (const rel of tmpl) emit(rel, x, z, ry, s, scheme);
   }
+
+  // Fairy strands across the square: the north lantern-walk is strung
+  // lantern-top to lantern-top with a gentle sag. Derived from the plan, so
+  // relocating a lantern moves its strand with it instead of stranding it.
+  const walk = allPlacements()
+    .filter(([name, , z]) => name === "lantern" && z < -5)
+    .sort((a, b) => a[1] - b[1]);
+  for (let i = 0; i + 1 < walk.length; i++) {
+    const [, x1, z1] = walk[i];
+    const [, x2, z2] = walk[i + 1];
+    const scheme = houseScheme((x1 + x2) / 2, (z1 + z2) / 2);
+    const dist = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(7, Math.round(dist / 0.55));
+    let prev = null;
+    for (let t = 0; t <= steps; t++) {
+      const f = t / steps;
+      const px = x1 + (x2 - x1) * f;
+      const pz = z1 + (z2 - z1) * f;
+      const py = 2.3 - 0.32 * Math.sin(Math.PI * f);
+      if (prev) {
+        const dx = px - prev.x, dz = pz - prev.z;
+        fairy.push({
+          x: (prev.x + px) / 2, y: (prev.y + py) / 2, z: (prev.z + pz) / 2,
+          sx: Math.hypot(dx, dz) + 0.02, sy: 0.05, sz: 0.05,
+          c: WIRE, ry: Math.atan2(-dz, dx),
+        });
+      }
+      if (t > 0 && t < steps) {
+        fairy.push({ x: px, y: py, z: pz, sx: 0.15, sy: 0.15, sz: 0.15,
+          c: scheme[(t + i) % scheme.length] });
+      }
+      prev = { x: px, y: py, z: pz };
+    }
+  }
+
+  // Overhead crossings: the classic strings that run between neighbours'
+  // eaves and down to the street lanterns. Chalets are all yaw 0, so the
+  // eave corners are plain offsets; lantern tops attach at 2.35.
+  const EAVE_Y = 2.38, EAVE_Z = 2.05, EAVE_X = 2.25;
+  const eaveCorners = (x, z) => [
+    { x: x - EAVE_X, y: EAVE_Y, z: z + EAVE_Z },
+    { x: x + EAVE_X, y: EAVE_Y, z: z + EAVE_Z },
+  ];
+  const [c1L, c1R] = eaveCorners(-13.6, -13);
+  const [c2L, c2R] = eaveCorners(-7.2, -14.8);
+  const [c3L, c3R] = eaveCorners(6.5, -14.8);
+  const [c4L, c4R] = eaveCorners(12.15, -13);
+  const lanternTop = (x, z) => ({ x, y: 2.35, z });
+  const crossings = [
+    [c1R, c2L], [c2R, c3L], [c3R, c4L],
+    [c1L, lanternTop(-11.4, -9.6)],
+    [c4R, lanternTop(10.83, -9.03)],
+  ];
+  crossings.forEach(([a, b], ci) => {
+    const scheme = houseScheme((a.x + b.x) / 2, (a.z + b.z) / 2);
+    const dist = Math.hypot(b.x - a.x, b.z - a.z);
+    const sag = Math.min(0.55, dist * 0.09);
+    const steps = Math.max(5, Math.round(dist / 0.55));
+    let prev = null;
+    for (let t = 0; t <= steps; t++) {
+      const f = t / steps;
+      const px = a.x + (b.x - a.x) * f;
+      const pz = a.z + (b.z - a.z) * f;
+      const py = a.y + (b.y - a.y) * f - sag * Math.sin(Math.PI * f);
+      if (prev) {
+        const dx = px - prev.x, dy = py - prev.y, dz = pz - prev.z;
+        const lh = Math.hypot(dx, dz);
+        fairy.push({
+          x: (prev.x + px) / 2, y: (prev.y + py) / 2, z: (prev.z + pz) / 2,
+          sx: Math.hypot(dx, dy, dz) + 0.02, sy: 0.05, sz: 0.05,
+          c: WIRE, ry: Math.atan2(-dz, dx), rz: Math.atan2(dy, lh),
+        });
+      }
+      if (t > 0 && t < steps) {
+        // Crossing bulbs run bigger than eave bulbs: these spans are long
+        // and seen from far, like real outdoor crossing bulbs.
+        fairy.push({ x: px, y: py, z: pz, sx: 0.22, sy: 0.22, sz: 0.22,
+          c: scheme[(t + ci) % scheme.length] });
+      }
+      prev = { x: px, y: py, z: pz };
+    }
+  });
 
   const addBatch = (list, name, material) => {
     if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(box, material, list.length);
+    const geometry = name === "xmas-fairy" ? createFairyGeometry(THREE) : box;
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
     mesh.frustumCulled = false;
+    mesh.userData = mesh.userData || {};
+    mesh.userData.disposeGeometry = name === "xmas-fairy";
+    if (name === "xmas-fairy") mesh.userData.fairyParts = list.map((b) => fairyPart(b));
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
       dummy.position.set(b.x, b.y + b.sy / 2, b.z);
-      dummy.rotation.set(0, b.ry, 0);
+      dummy.rotation.set(0, b.ry || 0, b.rz || 0);
       dummy.scale.set(b.sx, b.sy, b.sz);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
@@ -1885,6 +2101,7 @@ export function build(ctx) {
     decorMats.push(material);   // so the theme's decorFog contract reaches it
     christmasMarket.meshes.push(mesh);
     christmasMarket.batches.push(name);
+    return mesh;
   };
 
   addBatch(std, "xmas-structure",
@@ -1893,8 +2110,43 @@ export function build(ctx) {
     new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
   addBatch(ice, "xmas-ice",
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.08, fog: false }));
+  const fairyMesh = addBatch(fairy, "xmas-fairy",
+    new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
+  let fairyHalo = null;
+  if (fairyMesh) {
+    fairyHalo = createFairyHalo(THREE, Math.max(2048, fairy.length * 2));
+    fairyMesh.add(fairyHalo.points);
+    christmasMarket.fairyHalo = fairyHalo;
+  }
 
-  christmasMarket.instances = std.length + glow.length + ice.length;
+  // Twinkle + icicle drip: the shared controller keeps the arena and streamed
+  // sandbox on the same deterministic animation contract.
+  if (fairyMesh) {
+    const fairyAnimator = createFairyAnimator({
+      mesh: fairyMesh,
+      halo: fairyHalo,
+      scratchColor: tmpColor,
+      addHalos: true,
+      parts: fairy.map((b, i) => ({
+        instance: i,
+        kind: fairyPart(b),
+        color: b.c,
+        x: b.x,
+        y: b.y + b.sy / 2,
+        z: b.z,
+        phase: (Math.round(b.x * 10) * 7 + Math.round(b.z * 10) * 13
+          + Math.round(b.y * 10) * 3) * 0.37,
+        drip: (b.x + b.z) * 0.9,
+      })),
+    });
+    christmasMarket.updateTwinkle = fairyAnimator.update;
+    christmasMarket.twinkleDebug = fairyAnimator.debug;
+  } else {
+    christmasMarket.updateTwinkle = null;
+    christmasMarket.twinkleDebug = null;
+  }
+
+  christmasMarket.instances = std.length + glow.length + ice.length + fairy.length;
   christmasMarket.built = true;
   writeAnchors(ctx);
 }
@@ -1929,7 +2181,7 @@ function writeAnchors(ctx) {
       // address the star by starY, the garland by the tier lights.
       put(a.firs, {
         x, z, gy: G, h: FIR_STAR_TOP * s, crownY: G + 3.1 * s,
-        star: 1, starY: G + (FIR_STAR_BASE + 0.25) * s, lights: FIR_LIGHTS.length,
+        star: 1, starY: G + (FIR_STAR_BASE + 0.25) * s, lights: FIR_BULB_COUNT,
       });
     } else if (name === "lantern") {
       put(a.lanterns, {

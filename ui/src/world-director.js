@@ -395,7 +395,9 @@ export function createWorldDirector(opts = {}) {
     const damaged = d ? d.damaged : 0;
     const theme = themeId || "";
     const current = resolveThemeWeather(theme, ctxRef.weather);
-    let candidates = Object.keys(WEATHER_REGISTRY).filter((w) => w !== current && isWeatherSupported(theme, w));
+    let candidates = Object.keys(WEATHER_REGISTRY).filter(
+      (w) => w !== current && isWeatherSupported(theme, w) && !WEATHER_REGISTRY[w].noFront,
+    );
     let gate = null;
     if (coated >= MAX_DISTRICT_COATED) {
       gate = "district at coating cap";

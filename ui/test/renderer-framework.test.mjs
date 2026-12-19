@@ -6,6 +6,7 @@ import { rayHitsBox, createLandmarkSiteController } from "../src/engine/landmark
 import { writeZenGardenKit } from "../src/engine/kits/garden-kit.js";
 import { writeChristmasKit } from "../src/engine/kits/christmas-kit.js";
 import { writeTowerKits } from "../src/engine/kits/tower-kits.js";
+import { createFairyAnimator } from "../src/engine/fairy-lights.js";
 
 function makeFakeColor(initial = "#ffffff") {
   const c = { r: 1, g: 1, b: 1, hex: 0xffffff };
@@ -220,7 +221,7 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     glowPool,
     christmasAnchors: xmasAnchors,
   });
-  assert.deepEqual([gardenMesh.count, glowMesh.count], [29, 19]);
+  assert.deepEqual([gardenMesh.count, glowMesh.count], [30, 19]);
   assert.equal(xmasAnchors.firs[0].starY, 5.16);
   assert.equal(xmasAnchors.firs.n, 1);
   assert.equal(xmasAnchors.firs[0].star, 1);
@@ -311,4 +312,145 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
   assert.deepEqual([towersPool, capsPool, stripsPool, windowsPool, cablesPool].map(p => p.mesh.count), [3, 1, 3, 84, 0]);
   assert.deepEqual(towersPool.mesh.matrices[0], { p: [2, 1.98, 2], r: [0, 0, 0], s: [1, 4, 1] });
   assert.deepEqual(capsPool.mesh.matrices[0].p, [2, 4.035, 2]);
+});
+
+test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () => {
+  const dummy = makeFakeDummy();
+  const scratchColor = makeFakeColor();
+  const horizon = makeFakeColor("#101420");
+  const solidMesh = makeFakeMesh(256);
+  const glowMesh = makeFakeMesh(128);
+  const fairyMesh = makeFakeMesh(256);
+  fairyMesh.geometry = { isSphereGeometry: true };
+  const solidPool = createInstancedPool(solidMesh, 256, { dummy, scratchColor });
+  const glowPool = createInstancedPool(glowMesh, 128, { dummy, scratchColor });
+  const fairyPool = createInstancedPool(fairyMesh, 256, { dummy, scratchColor });
+  const halo = {
+    items: [],
+    colors: [],
+    begin() { this.items = []; },
+    add(x, y, z, color) { this.items.push({ x, y, z, color }); return this.items.length - 1; },
+    setColor(index, color) { this.colors[index] = { r: color.r, g: color.g, b: color.b }; },
+    commit() { this.committed = true; },
+  };
+  const anchors = { firs: Object.assign(Array.from({ length: 2 }, () => ({})), { n: 0 }) };
+
+  const fairyAnimator = writeChristmasKit({
+    game: { seed: 1337, env: { theme: "CHRISTMAS" }, arch: { christmas: { style: "alpine-market" } } },
+    structSlots: [
+      { facade: "chalet", ax: 4, ay: 4, fw: 3, fh: 3, height: 4, gy: 0, taper: 1 },
+      { facade: "greatfir", ax: 12, ay: 12, fw: 3, fh: 3, height: 5, gy: 0, taper: 1 },
+    ],
+    structSlotCount: 2,
+    cx: 0,
+    cz: 0,
+    horizonColor: horizon,
+    solidPool,
+    glowPool,
+    fairyPool,
+    fairyHalo: halo,
+    scratchColor,
+    christmasAnchors: anchors,
+  });
+
+  assert.ok(fairyMesh.count >= 40, `expected rounded bulbs and cables, got ${fairyMesh.count}`);
+  assert.equal(glowMesh.count, 4, "only warm window glow should remain in the glow pool");
+  assert.ok(halo.items.length >= 25, "bulbs need a soft halo");
+  assert.equal(halo.committed, true);
+  assert.ok(fairyMesh.matrices.some((m) => m && (m.r[1] !== 0 || m.r[2] !== 0)),
+    "tree cable segments need real 3D orientation");
+  assert.equal(anchors.firs[0].lights, 24);
+
+  assert.ok(fairyAnimator, "fairy kit must return its shared animator");
+  const before = fairyMesh.colors.map((c) => ({ r: c.r, g: c.g, b: c.b }));
+  const haloBefore = halo.items.map((item) => {
+    const c = scratchColor.set(item.color);
+    return { r: c.r, g: c.g, b: c.b };
+  });
+  fairyAnimator.update(700);
+  let litMoved = 0;
+  let wireMoved = 0;
+  for (const part of fairyMesh.userData.fairyParts) {
+    const c = fairyMesh.colors[part.instance];
+    const b = before[part.instance];
+    const delta = Math.abs(c.r - b.r) + Math.abs(c.g - b.g) + Math.abs(c.b - b.b);
+    if (part.kind === "wire") wireMoved += delta > 1e-4 ? 1 : 0;
+    else if (delta > 1e-4) litMoved++;
+  }
+  assert.ok(litMoved > 0, "sandbox bulbs and icicles must twinkle");
+  assert.equal(wireMoved, 0, "sandbox cables must stay fixed");
+  assert.ok(halo.colors.some((c, i) => {
+    const b = haloBefore[i];
+    return b && (Math.abs(c.r - b.r) + Math.abs(c.g - b.g) + Math.abs(c.b - b.b) > 1e-4);
+  }), "sandbox halos must follow the fairy animation");
+});
+
+test("fairy lights use the renderer millisecond clock without strobing", () => {
+  const mesh = makeFakeMesh(1);
+  const animator = createFairyAnimator({
+    mesh,
+    parts: [{ kind: "bulb", instance: 0, color: "#ffffff", x: 0, y: 0, z: 0, phase: 0 }],
+    scratchColor: makeFakeColor(),
+  });
+
+  animator.update(1000);
+  const first = { ...mesh.colors[0] };
+  animator.update(1016.7);
+  const next = { ...mesh.colors[0] };
+  const frameDelta = Math.abs(first.r - next.r) + Math.abs(first.g - next.g)
+    + Math.abs(first.b - next.b);
+
+  assert.ok(frameDelta < 0.02,
+    `one 16.7 ms frame changed the bulb by ${frameDelta}; lights are strobing`);
+});
+
+test("fairy sparkle stays continuous through its former threshold", () => {
+  const mesh = makeFakeMesh(1);
+  const phase = (Math.PI / 2 - 2.3) / 3.1;
+  const animator = createFairyAnimator({
+    mesh,
+    parts: [{ kind: "bulb", instance: 0, color: "#ffffff", x: 0, y: 0, z: 0, phase }],
+    scratchColor: makeFakeColor(),
+  });
+
+  let previous = null;
+  let maxDelta = 0;
+  for (let frame = 0; frame <= 240; frame++) {
+    animator.update(1000 + frame * (1000 / 60));
+    const color = mesh.colors[0];
+    if (previous) {
+      const delta = Math.abs(color.r - previous.r) + Math.abs(color.g - previous.g)
+        + Math.abs(color.b - previous.b);
+      maxDelta = Math.max(maxDelta, delta);
+    }
+    previous = { ...color };
+  }
+
+  assert.ok(maxDelta < 0.02,
+    `sparkle crossed a threshold with a ${maxDelta} RGB frame delta`);
+});
+
+test("fairy icicles keep a gentle per-frame cadence", () => {
+  const mesh = makeFakeMesh(1);
+  const animator = createFairyAnimator({
+    mesh,
+    parts: [{ kind: "icicle", instance: 0, color: "#ffffff", x: 0, y: 0, z: 0, drip: 0 }],
+    scratchColor: makeFakeColor(),
+  });
+
+  let previous = null;
+  let maxDelta = 0;
+  for (let frame = 0; frame <= 240; frame++) {
+    animator.update(1000 + frame * (1000 / 60));
+    const color = mesh.colors[0];
+    if (previous) {
+      const delta = Math.abs(color.r - previous.r) + Math.abs(color.g - previous.g)
+        + Math.abs(color.b - previous.b);
+      maxDelta = Math.max(maxDelta, delta);
+    }
+    previous = { ...color };
+  }
+
+  assert.ok(maxDelta < 0.02,
+    `icicle changed by ${maxDelta} RGB units in one frame`);
 });
