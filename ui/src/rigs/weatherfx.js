@@ -570,7 +570,7 @@ export function createWeatherFx(THREE, ctx) {
     else if (weatherId === "STORM") n = 7;
     sheetActive = n;
     matSheet.color.set(
-      weatherId === "PETALS" ? "#fbcfe8"
+      weatherId === "PETALS" ? (w.petalColor || "#fbcfe8")
       : weatherId === "EMBERFALL" ? "#ff6a2a"
       : weatherId === "METEORS" ? meteorStyle(game.env.theme).sheet
       : (w.blizzard || w.gust ? "#d9e8f8" : (w.rainColor || "#b8c8da")));
@@ -659,6 +659,8 @@ export function createWeatherFx(THREE, ctx) {
   let flashPower = 1;
   function rebuildColors(w) {
     lastW = w;
+    cPetal.set(w.petalColor || "#f9a8d4");
+    cPetalHi.set(w.petalHiColor || "#fdf2f8");
     const t = TYPE_BY_NAME[w.residue] || 0;
     // worm#220: meteor flash tint rides the theme's meteor style (CYBER neon
     // cyan, GARDEN jade mint, everything else molten orange — the molten
@@ -1167,7 +1169,10 @@ export function createWeatherFx(THREE, ctx) {
   // silhouette plus a CYBER-unique visual twist when game.env.theme === "CYBER".
   function updateSpectacles(dt, ts) {
     const wid = game.env.weather;
+    const w = effectiveWeather(game.env.theme, wid);
+    const petalPal = w.petalPalette || PETAL_PAL;
     const isCyber = game.env.theme === "CYBER";
+    const fireflyPal = w.fireflyPalette || (isCyber ? CYBER_FIREFLY_PAL : FIREFLY_PAL);
     const t = ts * 0.001;
     const rcx = cam.target.x, rcz = cam.target.z;
     const halfX = game.sandbox ? SAND_HALF * 0.85 : COLS / 2 + 12;
@@ -1338,7 +1343,7 @@ export function createWeatherFx(THREE, ctx) {
           hpi++;
         } else if (pi < PETAL_MAX) {
           petalMesh.setMatrixAt(pi, dummy.matrix);
-          SPEC_COL_C.set(PETAL_PAL[i % PETAL_PAL.length]);
+          SPEC_COL_C.set(petalPal[i % petalPal.length]);
           petalMesh.setColorAt(pi, SPEC_COL_C);
           pi++;
         }
@@ -1388,9 +1393,7 @@ export function createWeatherFx(THREE, ctx) {
         const wave = 0.5 + 0.5 * Math.sin(t * 0.9 + wx * 0.14 + wz * 0.14);
         const rawPulse = 0.5 + 0.5 * Math.sin(t * fq * 1.65 + ph);
         const pulse = 0.18 + 0.82 * Math.pow(rawPulse, isDrone ? 2 : 3) * (0.65 + 0.35 * wave);
-        const colHex = isCyber
-          ? CYBER_FIREFLY_PAL[i % CYBER_FIREFLY_PAL.length]
-          : FIREFLY_PAL[i % FIREFLY_PAL.length];
+        const colHex = fireflyPal[i % fireflyPal.length];
 
         // Bright floating firefly core
         const coreS = 0.135 * (0.7 + 0.7 * pulse);

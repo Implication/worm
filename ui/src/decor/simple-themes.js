@@ -20,20 +20,6 @@ function buildDesert({ db }) {
   for (const [x, z, w, d] of [[-20, -8, 7, 4], [19, -6, 6, 3.5], [-8, -16, 8, 4], [6, 14, 7, 3.5]]) db(x, -0.55, z, w, 0.5, d, "#e9d7ae");
 }
 
-function buildDusk({ db }) {
-  for (const [x, z] of [[-15.5, -12.5], [14.5, -13], [-16, 10.5]]) {
-    db(x, -0.5, z, 2.2, 1.5, 1.8, "#6b4a35");
-    db(x, 1, z, 2.6, 0.4, 2.2, "#9f1239");
-    db(x, 1.4, z, 1.6, 0.35, 1.4, "#be123c");
-    db(x, 0.15, z + 0.92, 0.5, 0.5, 0.08, "#fbbf24", "#fbbf24", 2.0);
-    db(x + 0.7, -0.5, z + 0.92, 0.16, 1.1, 0.16, "#4a3325");
-  }
-  for (const [x, z] of [[-12.5, -10], [12.5, -10.5]]) {
-    db(x, -0.5, z, 0.14, 1.8, 0.14, "#3f3352");
-    db(x, 1.3, z, 0.34, 0.34, 0.34, "#fde68a", "#fde68a", 2.2);
-  }
-}
-
 function buildHalloween({ db }) {
   const pillars = [[-14.5, -11.5, 4.6], [-17.5, -14, 5.6], [-12.5, -15.5, 3.4], [-20, -11, 4], [14, -12.5, 4.2], [17, -15, 5], [-15.5, 10.5, 3.2], [15.5, 10.5, 3.8]];
   for (const [x, z, h] of pillars) {
@@ -159,7 +145,6 @@ function buildMatrix({ db }) {
 
 export const SIMPLE_THEME_BUILDERS = {
   DESERT: { build: buildDesert },
-  DUSK: { build: buildDusk },
   HALLOWEEN: { build: buildHalloween },
   THANKSGIVING: { build: buildThanksgiving },
   LUNAR: { build: buildLunar },

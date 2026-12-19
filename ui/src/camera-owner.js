@@ -24,6 +24,11 @@ export const CAMERA_REASON = Object.freeze({
   EXPIRED: "expired",           // feed-focus TTL reached
 });
 
+/** DUSK's authored landscape needs a wider free-camera range than the board. */
+export function cameraDistanceLimit(theme) {
+  return theme === "DUSK" ? 160 : 60;
+}
+
 /**
  * @typedef {Object} CameraFocus
  * @property {number} x focused world-cell x

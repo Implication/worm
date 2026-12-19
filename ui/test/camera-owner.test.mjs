@@ -13,9 +13,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON } from "../src/camera-owner.js";
+import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON, cameraDistanceLimit } from "../src/camera-owner.js";
 
 const T0 = 1000; // synthetic clock origin
+
+test("DUSK can frame its authored landscape without widening other themes", () => {
+  assert.equal(cameraDistanceLimit("DUSK"), 160);
+  assert.equal(cameraDistanceLimit("CYBER"), 60);
+  assert.equal(cameraDistanceLimit(undefined), 60);
+});
 
 test("owner and reason vocabularies are frozen and complete", () => {
   assert.ok(Object.isFrozen(CAMERA_OWNER));

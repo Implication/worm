@@ -118,6 +118,18 @@ const CASES = [
   { name: "sandbox-volcano", theme: "VOLCANO", mode: "sandbox", weather: "EMBERFALL", steps: SIM_STEPS },
   { name: "arena-arctic", theme: "ARCTIC", mode: "arena", weather: "AURORA", steps: SIM_STEPS },
   { name: "sandbox-arctic", theme: "ARCTIC", mode: "sandbox", weather: "AURORA", steps: SIM_STEPS },
+  { name: "dusk-wide", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
+    viewport: { width: 1280, height: 800 }, camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
+  { name: "dusk-close", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
+    camera: { az: 0.66, el: 0.55, dist: 22, target: [6, 4, -20] } },
+  { name: "dusk-low", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
+    camera: { az: 0.66, el: 0.32, dist: 32, target: [0, 3, -10] } },
+  { name: "dusk-portrait", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
+    viewport: { width: 720, height: 1280 }, camera: { az: 0.66, el: 0.62, dist: 42, target: [0, 2, -8] } },
+  { name: "dusk-fog", theme: "DUSK", mode: "arena", weather: "FOG", steps: SIM_STEPS,
+    camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
+  { name: "dusk-petals", theme: "DUSK", mode: "arena", weather: "PETALS", steps: SIM_STEPS,
+    camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
 ];
 // Theme round trip: CYBER → GARDEN → CYBER inside one context, zero sim steps.
 // No stepping means no milestone events, so the ledger/chronicle stay empty and
@@ -131,7 +143,7 @@ const CASES = [
 // conflate streaming evolution with theme-switch restoration. Arena isolates
 // the theme-switch effect; the eight per-case captures already cover the
 // streamed sandbox lane.
-const ROUNDTRIP = {
+const DEFAULT_ROUNDTRIP = {
   name: "roundtrip",
   mode: "arena",
   phases: [
@@ -143,6 +155,18 @@ const ROUNDTRIP = {
   probeCells: [
     [0, 0], [12, -7], [-20, 33], [40, 40], [7, 7],
   ],
+};
+
+const ROUNDTRIP = DEFAULT_ROUNDTRIP;
+const DUSK_ROUNDTRIP = {
+  name: "dusk-roundtrip",
+  mode: "arena",
+  phases: [
+    { theme: "DUSK", weather: "CLEAR" },
+    { theme: "CYBER", weather: "CLEAR" },
+    { theme: "DUSK", weather: "CLEAR" },
+  ],
+  probeCells: [[0, 0], [12, -7], [-20, 33], [40, 40], [7, 7]],
 };
 
 // In-session noise floor (the meter, not a contract): two captures 60 render
@@ -172,6 +196,7 @@ function parseArgs(argv) {
     forceFallback: process.env.WORM_SMOKE_FORCE_FALLBACK === "1",
     blank: process.env.WORM_SMOKE_BLANK === "1",
     injectError: process.env.WORM_SMOKE_INJECT_ERROR === "1",
+    duskRoundTrip: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -184,6 +209,7 @@ function parseArgs(argv) {
     else if (a === "--force-fallback") opts.forceFallback = true;
     else if (a === "--blank") opts.blank = true;
     else if (a === "--inject-error") opts.injectError = true;
+    else if (a === "--dusk-roundtrip") opts.duskRoundTrip = true;
     else if (a === "--help" || a === "-h") { printUsage(); process.exit(0); }
     else throw new UsageError(`unknown argument: ${a}`);
   }
@@ -205,7 +231,8 @@ function printUsage() {
   --compare <a> <b>   read-only per-case pixel-noise diff of two output dirs
   --force-fallback    FAILURE PROOF: load /?renderer=2d (must fail loudly)
   --blank             FAILURE PROOF: skip the render pump (must fail loudly)
-  --inject-error      FAILURE PROOF: inject a console error (must fail loudly)`);
+  --inject-error      FAILURE PROOF: inject a console error (must fail loudly)
+  --dusk-roundtrip    run DUSK → CYBER → DUSK cleanup and restoration checks`);
 }
 
 // Browser resolution, Spin preflight, and gitCommit live in ../e2e/lib/spin-harness.mjs.
@@ -308,26 +335,39 @@ function sha256File(p) {
   return createHash("sha256").update(readFileSync(p)).digest("hex");
 }
 
+async function domClick(page, selector) {
+  await page.evaluate((selector) => {
+    const element = document.querySelector(selector);
+    if (!element) throw new Error(`missing control: ${selector}`);
+    element.click();
+  }, selector);
+}
+
 async function applyCaseSetup(page, spec) {
   // Rewind the seeded-random stream so setup + pump consume from a fixed
   // position (no-op drift protection for multi-phase sessions).
   await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
   // 1. Pin the seed through the production control, then rebuild the world.
-  await page.fill("#sandbox-seed", String(spec.seed ?? WORLD_SEED));
+  await page.evaluate((seed) => {
+    document.getElementById("sandbox-seed").value = seed;
+  }, String(spec.seed ?? WORLD_SEED));
   // 2. Mode through the real buttons (clicks count as user gestures for audio;
   //    __sandboxToggle is the same applySandbox path but hook-only).
   const st = await page.evaluate(() => window.__sandboxState());
   const wantSandbox = spec.mode === "sandbox";
   if (wantSandbox !== st.on) {
-    await page.click("#btn-sandbox");
+    await domClick(page, "#btn-sandbox");
   } else if (!wantSandbox) {
     // Arena at boot already: re-apply the pinned seed via Rebuild (resetGame).
-    await page.click("#btn-sandbox-seed");
+    await domClick(page, "#btn-sandbox-seed");
   }
   // 3. Theme + weather through the real registry buttons (delegated applyWorld).
-  await page.click(`[data-attr="theme"] [data-val="${spec.theme}"]`);
-  await page.click(`[data-attr="weather"] [data-val="${spec.weather}"]`);
+  await domClick(page, `[data-attr="theme"] [data-val="${spec.theme}"]`);
+  await domClick(page, `[data-attr="weather"] [data-val="${spec.weather}"]`);
   await settleUi(page);
+  if (spec.camera) {
+    await page.evaluate((pose) => window.__setCamPose(pose), spec.camera);
+  }
 }
 
 async function pumpAndProbe(page, spec) {
@@ -342,12 +382,20 @@ async function pumpAndProbe(page, spec) {
       [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
     );
   }
-  return page.evaluate(() => ({
-    dbg: window.__voxelDebug(),
-    sandbox: window.__sandboxState(),
-    badge: (document.getElementById("renderer-badge") || {}).textContent || "",
-    gameoverVisible: !document.getElementById("gameover-overlay").classList.contains("hidden"),
-  }));
+  return page.evaluate(() => {
+    const dbg = window.__voxelDebug();
+    return {
+      dbg,
+      cameraPose: dbg.cameraPose,
+      scene: window.__sceneCensus(),
+      decorBatches: window.__decorBatches(),
+      weatherFx: dbg.weatherFx,
+      dusk: dbg.dusk,
+      sandbox: window.__sandboxState(),
+      badge: (document.getElementById("renderer-badge") || {}).textContent || "",
+      gameoverVisible: !document.getElementById("gameover-overlay").classList.contains("hidden"),
+    };
+  });
 }
 
 /**
@@ -361,6 +409,8 @@ async function runCase(browser, spec, opts, outDir) {
     theme: spec.theme,
     mode: spec.mode,
     weather: spec.weather,
+    viewport: spec.viewport || VIEWPORT,
+    camera: spec.camera || null,
     seed: spec.seed ?? WORLD_SEED,
     simSteps: spec.steps,
     renderFrames: spec.skipRenderPump ? 0 : RENDER_FRAMES,
@@ -369,7 +419,7 @@ async function runCase(browser, spec, opts, outDir) {
     errors: [],
     consoleErrors: [],
   };
-  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
+  const context = await browser.newContext({ viewport: spec.viewport || VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
   // Test-only isolation: block the server-world bridge so a capture is a pure
   // function of the pinned case parameters — no server checkpoint state.
   await context.route("**/api/world/**", (route) => route.abort());
@@ -401,6 +451,11 @@ async function runCase(browser, spec, opts, outDir) {
         : null,
       gameoverVisible: probe.gameoverVisible,
       badge: probe.badge,
+      cameraPose: probe.cameraPose,
+      scene: probe.scene,
+      decorBatches: probe.decorBatches,
+      weatherFx: probe.weatherFx,
+      dusk: probe.dusk,
     };
     // C1 — real WebGL, not the 2D fallback.
     if (probe.dbg.mode !== "3d" || probe.dbg.ready !== true) {
@@ -457,7 +512,7 @@ async function runCase(browser, spec, opts, outDir) {
 }
 
 // ---- Theme round trip (A → B → A) ------------------------------------------
-async function runRoundTrip(browser, opts, outDir) {
+async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP) {
   const entry = {
     name: ROUNDTRIP.name,
     mode: ROUNDTRIP.mode,
@@ -482,7 +537,7 @@ async function runRoundTrip(browser, opts, outDir) {
     await bootCase(page, opts);
     await page.fill("#sandbox-seed", String(WORLD_SEED));
     const st = await page.evaluate(() => window.__sandboxState());
-    if (ROUNDTRIP.mode === "sandbox" && !st.on) await page.click("#btn-sandbox");
+    if (ROUNDTRIP.mode === "sandbox" && !st.on) await domClick(page, "#btn-sandbox");
     await settleUi(page);
     /** @type {Array<{ theme: string, weather: string, state: any, caps: any, probes: any }>} */
     const phases = [];
@@ -491,8 +546,8 @@ async function runRoundTrip(browser, opts, outDir) {
       // Rewind the stream per phase: decor/city rebuilds on theme entry draw
       // from Math.random, so each phase starts from the same stream position.
       await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
-      await page.click(`[data-attr="theme"] [data-val="${ph.theme}"]`);
-      await page.click(`[data-attr="weather"] [data-val="${ph.weather}"]`);
+      await domClick(page, `[data-attr="theme"] [data-val="${ph.theme}"]`);
+      await domClick(page, `[data-attr="weather"] [data-val="${ph.weather}"]`);
       await settleUi(page);
       // Zero sim steps: no milestone events, so the ledger stays empty and the
       // world must come back identical. Render pump only.
@@ -500,10 +555,18 @@ async function runRoundTrip(browser, opts, outDir) {
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
         [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
       );
-      const state = await page.evaluate(() => ({
-        dbg: window.__voxelDebug(),
-        sandbox: window.__sandboxState(),
-      }));
+      const state = await page.evaluate(() => {
+        const dbg = window.__voxelDebug();
+        return {
+          dbg,
+          sandbox: window.__sandboxState(),
+          cameraPose: dbg.cameraPose,
+          scene: window.__sceneCensus(),
+          decorBatches: window.__decorBatches(),
+          weatherFx: dbg.weatherFx,
+          dusk: dbg.dusk,
+        };
+      });
       const probes = await page.evaluate(
         (cells) => cells.map(([x, y]) => window.__chronicleWorld(x, y).base),
         ROUNDTRIP.probeCells
@@ -517,6 +580,9 @@ async function runRoundTrip(browser, opts, outDir) {
         screenshot: caps.pagePath, canvasScreenshot: caps.canvasPath,
         stats: caps.stats,
         headPos: state.dbg.headPos, score: state.dbg.score,
+        drawCalls: state.dbg.drawCalls, triangles: state.dbg.triangles,
+        scene: state.scene, decorBatches: state.decorBatches,
+        cameraPose: state.cameraPose,
       });
     }
     const [a1, , a2] = phases;
@@ -525,6 +591,43 @@ async function runRoundTrip(browser, opts, outDir) {
     const terrainEqual = JSON.stringify(a1.probes) === JSON.stringify(a2.probes);
     if (!terrainEqual) {
       entry.failures.push(`terrain parity: base cells differ across round trip ${JSON.stringify(a1.probes)} vs ${JSON.stringify(a2.probes)}`);
+    }
+    if (ROUNDTRIP.name === DUSK_ROUNDTRIP.name) {
+      const signature = (phase) => {
+        const dusk = phase.state.dusk;
+        const anchors = Object.fromEntries(Object.entries(dusk?.anchors || {})
+          .filter(([name]) => name !== "gen")
+          .map(([name, pool]) => [name, {
+            n: pool.n, len: pool.len,
+            records: (pool.records || []).map(({ gen, ...record }) => record),
+          }]));
+        return {
+          meshes: dusk?.meshes || null,
+          batches: dusk?.batches || null,
+          features: dusk?.features || null,
+          anchors,
+        };
+      };
+      const before = signature(a1);
+      const after = signature(a2);
+      const restored = JSON.stringify(before) === JSON.stringify(after);
+      const outgoingBatches = (phases[1].state.decorBatches || [])
+        .filter((batch) => String(batch.name).startsWith("dusk-"));
+      entry.duskCleanup = {
+        restored,
+        before, after,
+        generations: [a1.state.dusk?.anchors?.gen, a2.state.dusk?.anchors?.gen],
+        drawCalls: [a1.state.dbg.drawCalls, a2.state.dbg.drawCalls],
+        triangles: [a1.state.dbg.triangles, a2.state.dbg.triangles],
+        sceneInstances: [a1.state.scene?.instances, a2.state.scene?.instances],
+        cyberDuskBatches: outgoingBatches,
+      };
+      if (!a1.state.dusk || !a2.state.dusk || !restored) {
+        entry.failures.push("DUSK cleanup: DUSK → CYBER → DUSK did not restore identical owned diorama content");
+      }
+      if (phases[1].state.dusk !== null || outgoingBatches.length) {
+        entry.failures.push(`DUSK cleanup: outgoing DUSK state remained during CYBER (${outgoingBatches.length} batches)`);
+      }
     }
     if (a2.state.dbg.theme !== ROUNDTRIP.phases[0].theme) {
       entry.failures.push(`round trip did not restore theme: ${a2.state.dbg.theme}`);
@@ -590,8 +693,8 @@ async function runNoiseFloor(browser, opts, outDir) {
   try {
     await bootCase(page, opts);
     await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
-    await page.click(`[data-attr="theme"] [data-val="${NOISE_FLOOR.theme}"]`);
-    await page.click(`[data-attr="weather"] [data-val="${NOISE_FLOOR.weather}"]`);
+    await domClick(page, `[data-attr="theme"] [data-val="${NOISE_FLOOR.theme}"]`);
+    await domClick(page, `[data-attr="weather"] [data-val="${NOISE_FLOOR.weather}"]`);
     await settleUi(page);
     const shots = [];
     for (const stem of ["noise-floor-a", "noise-floor-b"]) {
@@ -772,6 +875,7 @@ async function main() {
 
   const started = Date.now();
   const wantRoundTrip = !opts.blank && capturePlan.roundTrip;
+  const wantDuskRoundTrip = !opts.blank && (opts.duskRoundTrip || opts.full);
   const wantNoiseFloor = !opts.blank && capturePlan.noiseFloor;
 
   /** @type {{ label: string, run: () => Promise<any> }[]} */
@@ -783,6 +887,9 @@ async function main() {
     tasks.push({ label: `${ROUNDTRIP.name} (A→B→A)`, run: () => runRoundTrip(browser, opts, outDir) });
   } else if (opts.blank) {
     console.log(`  case ${ROUNDTRIP.name} (A→B→A) … skipped (blank-proof mode)`);
+  }
+  if (wantDuskRoundTrip) {
+    tasks.push({ label: `${DUSK_ROUNDTRIP.name} (A→B→A)`, run: () => runRoundTrip(browser, opts, outDir, DUSK_ROUNDTRIP) });
   }
   if (wantNoiseFloor) {
     tasks.push({ label: `${NOISE_FLOOR.name} (in-session drift meter)`, run: () => runNoiseFloor(browser, opts, outDir) });

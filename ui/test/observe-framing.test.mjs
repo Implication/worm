@@ -1,4 +1,4 @@
-// worm#203 contract tests: Cyber Observe framing bounds + theme isolation.
+// worm#203 contract tests: per-theme Observe framing bounds + theme isolation.
 //
 // The issue asks for two things under test:
 //  1. "Unit/contract tests verifying Cyber Observe framing bounds" — the
@@ -7,10 +7,10 @@
 //     (including a sub-floor user drag, which the planner adopts clamped into
 //     its own bounds — the same precedent as its distance cap).
 //  2. "confirming Garden and other unrelated themes remain unchanged" — for
-//     every non-CYBER theme the session opts spread `null`, so the seeded
+//     every unprofiled theme the session opts spread `null`, so the seeded
 //     schedule is BYTE-IDENTICAL to the pre-#203 planner (same seed, same
 //     inputs, deep-equal shots), and the GARDEN/VOLCANO signature compositions
-//     keep their exact authored frame values.
+//     keep their exact authored frame values. DUSK has its own wide profile.
 //
 // Plus the wiring contracts: the session resolves the profile per watch
 // (function opts at enter()), the object form still works, and the CYBER
@@ -22,7 +22,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CYBER_OBSERVE_FRAME, observeFrameOpts } from "../src/observe-framing.js";
+import { CYBER_OBSERVE_FRAME, DUSK_OBSERVE_FRAME, observeFrameOpts } from "../src/observe-framing.js";
 import { SHOT_DEFAULTS, createShotPlanner } from "../src/shot-planner.js";
 import { createObserveSession } from "../src/observe.js";
 import { collectSignatureCandidates } from "../src/signature-shots.js";
@@ -103,10 +103,11 @@ test("CYBER profile: frozen, finite, strictly above the shared sightline floor",
   assert.ok(CYBER_OBSERVE_FRAME.wideDist <= SHOT_DEFAULTS.finalDistMax);
 });
 
-// ---- 2. theme gating: CYBER only ---------------------------------------------
+// ---- 2. theme gating: CYBER + DUSK profiles ----------------------------------
 
-test("observeFrameOpts: only CYBER gets a profile; every other theme keeps null", () => {
+test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null", () => {
   assert.equal(observeFrameOpts("CYBER"), CYBER_OBSERVE_FRAME);
+  assert.equal(observeFrameOpts("DUSK"), DUSK_OBSERVE_FRAME);
   // The spectator roster, the arch-registry contrast themes, holiday themes
   // and anything unknown all spread `null` — the shared framing.
   const others = [
@@ -120,9 +121,9 @@ test("observeFrameOpts: only CYBER gets a profile; every other theme keeps null"
   assert.equal(observeFrameOpts(null), null);
 });
 
-// ---- 3. byte-identity for unrelated themes ------------------------------------
+// ---- 3. unprofiled themes stay byte-identical --------------------------------
 
-test("non-CYBER schedules are byte-identical to the pre-#203 planner", () => {
+test("unprofiled schedules are byte-identical to the pre-#203 planner", () => {
   const shared = { ...BASE };
   const themes = ["GARDEN", "VOLCANO", "HALLOWEEN", "ARCADE", "MATRIX", undefined];
   for (const theme of themes) {
@@ -213,6 +214,20 @@ test("CYBER: the opening wide lands on the profile distance and elevation", () =
   // The shared defaults are untouched underneath.
   assert.equal(SHOT_DEFAULTS.wideDist, 32);
   assert.ok(Math.abs(SHOT_DEFAULTS.defaultEl - (41 * Math.PI) / 180) < 1e-12);
+});
+
+test("DUSK: Observe opens at the authored full-canvas wide", () => {
+  const planner = createShotPlanner({ ...BASE, ...DUSK_OBSERVE_FRAME });
+  const shot = planner.plan({ t: 1 / 60, aspect: 16 / 9, motion: "full", candidates: [] });
+  assert.ok(Math.abs(shot.distance - DUSK_OBSERVE_FRAME.wideDist) < 1e-9);
+  assert.ok(Math.abs(shot.elevation - DUSK_OBSERVE_FRAME.defaultEl) < 1e-9);
+});
+
+test("DUSK: portrait reduced motion can reach the extended distance ceiling", () => {
+  const planner = createShotPlanner({ ...BASE, ...DUSK_OBSERVE_FRAME });
+  const shot = planner.plan({ t: 1 / 60, aspect: 0.2, motion: "reduced", candidates: [] });
+  assert.ok(shot.distance > SHOT_DEFAULTS.finalDistMax);
+  assert.ok(Math.abs(shot.distance - DUSK_OBSERVE_FRAME.finalDistMax) < 1e-9);
 });
 
 // ---- 6. signature compositions: CYBER lifted, GARDEN/VOLCANO golden -------------

@@ -4,6 +4,7 @@ import * as garden from './garden.js';
 import * as volcano from './volcano.js';
 import * as christmas from './christmas.js';
 import * as arctic from './arctic.js';
+import { build as buildDusk } from './dusk.js';
 import { SIMPLE_THEME_BUILDERS } from './simple-themes.js';
 import * as volcanoSeasons from '../volcano-seasons.js';
 
@@ -13,6 +14,7 @@ const BUILDERS = {
   VOLCANO: volcano,
   CHRISTMAS: christmas,
   ARCTIC: arctic,
+  DUSK: { build: buildDusk },
   ...SIMPLE_THEME_BUILDERS,
 };
 
