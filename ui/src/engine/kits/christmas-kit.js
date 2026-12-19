@@ -19,6 +19,8 @@ const STONE_D = "#39434c";
 const STONE = "#4a5560";
 const GINGER = "#9c5a2c";
 const GINGER_D = "#7a421e";
+const FAIRY_CYCLE = ["#ef4444", "#fbbf24", "#22c55e", "#3b82f6"];
+const FAIRY_WIRE = "#2b2118";
 
 export const XMAS_KIT_FACADES = new Set([
   "chalet", "gingerhouse", "workshop", "stall", "station", "pine", "greatfir", "fir", "woodshed", "fence",
@@ -34,11 +36,14 @@ export const XMAS_KIT_FACADES = new Set([
  *   horizonColor: any,
  *   solidPool: any,
  *   glowPool: any,
+ *   fairyPool: any,
+ *   fairyHalo: any,
  *   christmasAnchors: any,
  * }} ctx
  */
 export function writeChristmasKit(ctx) {
-  const { game, structSlots, structSlotCount, cx, cz, horizonColor, solidPool, glowPool, christmasAnchors } = ctx;
+  const { game, structSlots, structSlotCount, cx, cz, horizonColor, solidPool, glowPool,
+    fairyPool, fairyHalo, christmasAnchors } = ctx;
   const xmasKitOn = game.env.theme === "CHRISTMAS" &&
     !!(game.arch && game.arch.christmas && game.arch.christmas.style === "alpine-market");
   // The shared garden pools also carry the ARCTIC kit; writeGardenKit owns
@@ -47,11 +52,28 @@ export function writeChristmasKit(ctx) {
 
   solidPool.begin();
   glowPool.begin();
+  if (fairyPool) {
+    fairyPool.begin();
+    if (fairyHalo) fairyHalo.begin();
+  }
 
   const put = (px, py, pz, sx, sy, sz, col, yaw, taper) =>
     solidPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor);
   const putGlow = (px, py, pz, sx, sy, sz, col, taper) =>
     glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, true);
+  const fairyParts = [];
+  const putFairy = (px, py, pz, sx, sy, sz, col, yaw = 0, pitch = 0, kind = "bulb") => {
+    if (!fairyPool || !fairyPool.pushBox(px, py, pz, sx, sy, sz, col, 0, yaw, pitch)) return;
+    const haloIndex = kind !== "wire" && fairyHalo ? fairyHalo.add(px, py, pz, col) : -1;
+    fairyParts.push({ kind, instance: fairyPool.count - 1, color: col, haloIndex });
+  };
+  const putFairyWire = (a, b) => {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const length = Math.max(0.04, Math.hypot(dx, dy, dz));
+    putFairy((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2,
+      length, 0.035, 0.035, FAIRY_WIRE,
+      Math.atan2(-dz, dx), Math.atan2(dy, Math.hypot(dx, dz)), "wire");
+  };
   const snowCap = (px, py, pz, sx, sz, taper) => put(px, py, pz, sx, 0.10, sz, SNOW, 0, taper);
   const putCandyCane = (px, gy, pz, tp) => {
     put(px, gy + 0.12, pz, 0.10, 0.24, 0.10, CRIMSON, 0, tp);
@@ -60,15 +82,43 @@ export function writeChristmasKit(ctx) {
     put(px + 0.08, gy + 0.74, pz, 0.18, 0.10, 0.10, SNOW, 0, tp);
     put(px + 0.16, gy + 0.68, pz, 0.10, 0.12, 0.10, CRIMSON, 0, tp);
   };
-  // Colourful fairy eaves, mirroring the walkable village strings: red /
-  // gold / green / blue bulbs on a dark wire.
-  const FAIRY_CYCLE = ["#ef4444", AMBER, "#22c55e", "#3b82f6"];
   const putEaveLights = (cx0, y, z, span, n, tp) => {
-    put(cx0, y + 0.07, z, span * 0.92, 0.03, 0.03, "#2b2118", 0, tp);
+    if (!fairyPool) {
+      put(cx0, y + 0.07, z, span * 0.92, 0.03, 0.03, FAIRY_WIRE, 0, tp);
+      for (let i = 0; i < n; i++) {
+        const lx = cx0 - span * 0.44 + (span * 0.88 * i) / Math.max(1, n - 1);
+        putGlow(lx, y, z, 0.09, 0.09, 0.09, FAIRY_CYCLE[i % FAIRY_CYCLE.length], tp);
+      }
+      return;
+    }
+    putFairy(cx0, y + 0.07, z, span * 0.92, 0.035, 0.035, FAIRY_WIRE, 0, 0, "wire");
     for (let i = 0; i < n; i++) {
       const lx = cx0 - span * 0.44 + (span * 0.88 * i) / Math.max(1, n - 1);
-      putGlow(lx, y, z, 0.09, 0.09, 0.09, FAIRY_CYCLE[i % FAIRY_CYCLE.length], tp);
+      putFairy(lx, y, z, 0.11, 0.11, 0.11, FAIRY_CYCLE[i % FAIRY_CYCLE.length]);
     }
+  };
+  const putFairyTreeLights = (ccx, ccz, s, treeW, trunkH, crownH, isGreat) => {
+    const count = isGreat ? 24 : 12;
+    let previous = null;
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const angle = t * Math.PI * 2 * (isGreat ? 3.25 : 2.25) + 0.35;
+      const radius = treeW * (0.46 - t * 0.27);
+      const point = {
+        x: ccx + Math.cos(angle) * radius,
+        y: s.gy + trunkH + crownH * (0.14 + t * 0.72),
+        z: ccz + Math.sin(angle) * radius,
+      };
+      const size = isGreat ? 0.15 : 0.11;
+      putFairy(point.x, point.y, point.z, size, size, size, FAIRY_CYCLE[i % FAIRY_CYCLE.length]);
+      if (previous) putFairyWire(previous, point);
+      previous = point;
+    }
+    if (!isGreat) return;
+    const starY = s.gy + s.height + 0.08;
+    putFairy(ccx, starY, ccz, 0.30, 0.30, 0.30, GOLD);
+    putFairy(ccx, starY + 0.06, ccz, 0.62, 0.12, 0.12, GOLD);
+    putFairy(ccx, starY + 0.06, ccz, 0.12, 0.12, 0.62, GOLD);
   };
   const putMiniReindeer = (rx, gy, rz, tp) => {
     put(rx - 0.10, gy + 0.14, rz + 0.16, 0.07, 0.28, 0.07, TIMBER_D, 0, tp);
@@ -288,7 +338,9 @@ export function writeChristmasKit(ctx) {
           put(ccx, tierY + tierH + 0.06, ccz, tierW * 0.50, 0.10, tierW * 0.50, SNOW, 0, tp);
         }
       }
-      if (isGreat) {
+      if (fairyPool) {
+        putFairyTreeLights(ccx, ccz, s, treeW, trunkH, crownH, isGreat);
+      } else if (isGreat) {
         const lightY = s.gy + trunkH + crownH * 0.40;
         const lightR = treeW * 0.38;
         for (let li = 0; li < 8; li++) {
@@ -299,12 +351,12 @@ export function writeChristmasKit(ctx) {
         putGlow(ccx, starY, ccz, 0.18, 0.18, 0.18, GOLD, tp);
         putGlow(ccx, starY + 0.06, ccz, 0.40, 0.08, 0.08, GOLD, tp);
         putGlow(ccx, starY + 0.06, ccz, 0.08, 0.08, 0.40, GOLD, tp);
-        if (christmasAnchors.firs.n < christmasAnchors.firs.length) {
-          const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
-          fa.x = ccx; fa.z = ccz; fa.gy = s.gy;
-          fa.h = H; fa.crownY = s.gy + H * 0.7;
-          fa.star = 1; fa.starY = s.gy + H + 0.16; fa.lights = 8;
-        }
+      }
+      if (isGreat && christmasAnchors.firs.n < christmasAnchors.firs.length) {
+        const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
+        fa.x = ccx; fa.z = ccz; fa.gy = s.gy;
+        fa.h = H; fa.crownY = s.gy + H * 0.7;
+        fa.star = 1; fa.starY = s.gy + H + 0.16; fa.lights = fairyPool ? 24 : 8;
       }
       if (isFir && (hs & 3) === 0) {
         put(ccx + 0.30, s.gy + 0.10, ccz + 0.24, 0.18, 0.18, 0.18, ((hs >>> 2) & 1) ? CRIMSON : SPRUCE_L, 0, tp);
@@ -346,4 +398,12 @@ export function writeChristmasKit(ctx) {
 
   solidPool.commit();
   glowPool.commit();
+  if (fairyPool) {
+    fairyPool.commit();
+    if (fairyPool.mesh) {
+      fairyPool.mesh.userData = fairyPool.mesh.userData || {};
+      fairyPool.mesh.userData.fairyParts = fairyParts;
+    }
+    if (fairyHalo) fairyHalo.commit();
+  }
 }

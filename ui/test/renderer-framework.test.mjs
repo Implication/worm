@@ -312,3 +312,48 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
   assert.deepEqual(towersPool.mesh.matrices[0], { p: [2, 1.98, 2], r: [0, 0, 0], s: [1, 4, 1] });
   assert.deepEqual(capsPool.mesh.matrices[0].p, [2, 4.035, 2]);
 });
+
+test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () => {
+  const dummy = makeFakeDummy();
+  const scratchColor = makeFakeColor();
+  const horizon = makeFakeColor("#101420");
+  const solidMesh = makeFakeMesh(256);
+  const glowMesh = makeFakeMesh(128);
+  const fairyMesh = makeFakeMesh(256);
+  fairyMesh.geometry = { isSphereGeometry: true };
+  const solidPool = createInstancedPool(solidMesh, 256, { dummy, scratchColor });
+  const glowPool = createInstancedPool(glowMesh, 128, { dummy, scratchColor });
+  const fairyPool = createInstancedPool(fairyMesh, 256, { dummy, scratchColor });
+  const halo = {
+    items: [],
+    begin() { this.items = []; },
+    add(x, y, z, color) { this.items.push({ x, y, z, color }); return this.items.length - 1; },
+    commit() { this.committed = true; },
+  };
+  const anchors = { firs: Object.assign(Array.from({ length: 2 }, () => ({})), { n: 0 }) };
+
+  writeChristmasKit({
+    game: { seed: 1337, env: { theme: "CHRISTMAS" }, arch: { christmas: { style: "alpine-market" } } },
+    structSlots: [
+      { facade: "chalet", ax: 4, ay: 4, fw: 3, fh: 3, height: 4, gy: 0, taper: 1 },
+      { facade: "greatfir", ax: 12, ay: 12, fw: 3, fh: 3, height: 5, gy: 0, taper: 1 },
+    ],
+    structSlotCount: 2,
+    cx: 0,
+    cz: 0,
+    horizonColor: horizon,
+    solidPool,
+    glowPool,
+    fairyPool,
+    fairyHalo: halo,
+    christmasAnchors: anchors,
+  });
+
+  assert.ok(fairyMesh.count >= 40, `expected rounded bulbs and cables, got ${fairyMesh.count}`);
+  assert.equal(glowMesh.count, 4, "only warm window glow should remain in the glow pool");
+  assert.ok(halo.items.length >= 25, "bulbs need a soft halo");
+  assert.equal(halo.committed, true);
+  assert.ok(fairyMesh.matrices.some((m) => m && (m.r[1] !== 0 || m.r[2] !== 0)),
+    "tree cable segments need real 3D orientation");
+  assert.equal(anchors.firs[0].lights, 24);
+});
