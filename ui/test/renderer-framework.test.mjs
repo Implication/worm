@@ -6,6 +6,7 @@ import { rayHitsBox, createLandmarkSiteController } from "../src/engine/landmark
 import { writeZenGardenKit } from "../src/engine/kits/garden-kit.js";
 import { writeChristmasKit } from "../src/engine/kits/christmas-kit.js";
 import { writeTowerKits } from "../src/engine/kits/tower-kits.js";
+import { createFairyAnimator } from "../src/engine/fairy-lights.js";
 
 function makeFakeColor(initial = "#ffffff") {
   const c = { r: 1, g: 1, b: 1, hex: 0xffffff };
@@ -366,7 +367,7 @@ test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () 
     const c = scratchColor.set(item.color);
     return { r: c.r, g: c.g, b: c.b };
   });
-  fairyAnimator.update(0.7);
+  fairyAnimator.update(700);
   let litMoved = 0;
   let wireMoved = 0;
   for (const part of fairyMesh.userData.fairyParts) {
@@ -382,4 +383,23 @@ test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () 
     const b = haloBefore[i];
     return b && (Math.abs(c.r - b.r) + Math.abs(c.g - b.g) + Math.abs(c.b - b.b) > 1e-4);
   }), "sandbox halos must follow the fairy animation");
+});
+
+test("fairy lights use the renderer millisecond clock without strobing", () => {
+  const mesh = makeFakeMesh(1);
+  const animator = createFairyAnimator({
+    mesh,
+    parts: [{ kind: "bulb", instance: 0, color: "#ffffff", x: 0, y: 0, z: 0, phase: 0 }],
+    scratchColor: makeFakeColor(),
+  });
+
+  animator.update(1000);
+  const first = { ...mesh.colors[0] };
+  animator.update(1016.7);
+  const next = { ...mesh.colors[0] };
+  const frameDelta = Math.abs(first.r - next.r) + Math.abs(first.g - next.g)
+    + Math.abs(first.b - next.b);
+
+  assert.ok(frameDelta < 0.02,
+    `one 16.7 ms frame changed the bulb by ${frameDelta}; lights are strobing`);
 });

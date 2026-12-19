@@ -400,7 +400,7 @@ test("twinkle pulses bulbs and drips icicles; wires stay put", () => {
   const fairy = batches.find((b) => b.name === "xmas-fairy");
   assert.ok(christmasMarket.updateTwinkle, "build must expose the twinkle update");
   const before = fairy._colors.map((c) => ({ r: c.r, g: c.g, b: c.b }));
-  christmasMarket.updateTwinkle(0.7);
+  christmasMarket.updateTwinkle(700);
   let bulbTotal = 0, bulbMoved = 0, icicleTotal = 0, icicleMoved = 0, wireMoved = 0;
   const kinds = fairy.userData.fairyParts || [];
   for (let i = 0; i < fairy.count; i++) {

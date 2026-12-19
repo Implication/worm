@@ -149,7 +149,9 @@ export function createFairyAnimator({
   /** @type {{r:number,g:number,b:number}|null} */
   let prev = null;
 
-  const update = (t) => {
+  // Renderer timestamps are milliseconds; these frequencies are per second.
+  const update = (ts) => {
+    const t = ts * 0.001;
     for (const a of anim) {
       let mul;
       if (a.kind === "bulb") {
