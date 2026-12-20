@@ -5,10 +5,10 @@ import * as dusk from "../src/decor/dusk.js";
 import * as tables from "../src/decor/dusk-tables.js";
 import { duskWideFogScale, insideIsland, terraceCourseRecords, innerDetailRecords, ISLAND } from "../src/decor/dusk-composition.js";
 
-test("DUSK wide framing clears fog without changing the gameplay baseline", () => {
+test("DUSK wide framing retains fog without changing the gameplay baseline", () => {
   assert.equal(duskWideFogScale(23), 1);
   assert.equal(duskWideFogScale(60), 1);
-  assert.ok(duskWideFogScale(100) < 0.4, "distant ranges must remain visible at the wide preset");
+  assert.ok(duskWideFogScale(100) > 0.4, "wide framing must retain valley fog");
   assert.ok(Math.abs(duskWideFogScale(145) - 0.08) < 1e-9);
   assert.equal(duskWideFogScale(500), 0.08);
 });
