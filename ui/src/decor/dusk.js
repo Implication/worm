@@ -299,18 +299,20 @@ export function terrainTemplate(record) {
     return parts;
   }
   const parts = [];
-  const tiers = 8;
+  const tiers = 7;
   let cursor = record.y;
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
-    const taper = 1 - t * 0.62;
-    const sy = record.sy / tiers * 1.28;
-    const offset = i === 0 ? 0 : (((h >>> (i % 6 + 4)) % 5) - 2) * record.sx * 0.045 * (0.3 + 0.7 * t);
-    const color = i < 2 ? record.c : i < 5 ? P.MOSS_D : i % 2 ? P.MOSS : P.MOSS_L;
+    const taper = 1 - t * 0.68;
+    const sy = record.sy / tiers * 1.52;
+    const widthPulse = 0.98 + ((h >>> (i + 3)) % 3) * 0.015;
+    const depthPulse = 0.94 + ((h >>> (i + 8)) % 3) * 0.04;
+    const offset = i === 0 ? 0 : (((h >>> (i % 6 + 4)) % 5) - 2) * record.sx * 0.075 * (0.25 + 0.75 * t);
+    const color = i < 2 ? "#3f4650" : i < 4 ? P.MOSS_D : i % 2 ? P.MOSS : P.MOSS_L;
     parts.push(b(record.x + offset, cursor, record.z - offset * 0.5,
-      record.sx * taper, sy, record.sz * taper, color,
-      { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.018) }));
-    cursor += sy * 0.78;
+      record.sx * taper * widthPulse, sy, record.sz * taper * depthPulse, color,
+      { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.045) }));
+    cursor += sy * 0.64;
   }
   parts.push(b(record.x, cursor - 0.08, record.z,
     record.sx * 0.20, 0.08, record.sz * 0.16, h % 4 === 0 ? P.MOSS : P.MOSS_D, { ry: record.ry }));

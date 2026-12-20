@@ -13,26 +13,27 @@ function hash(seed, salt) {
 export function hillTemplate(seed, band = 0, heightScale = 1, verticalScale = 1) {
   const h = hash(seed, band + 17);
   const height = [3.8, 6.0, 8.2][band] * verticalScale * heightScale * (0.85 + (h % 7) * 0.04);
-  const width = 11.5 + (h % 5) * 0.50;
+  const width = 12.0 + (h % 5) * 0.50;
   const depth = 8.8 + ((h >>> 4) % 5) * 0.45;
   const rock = band === 2 ? "#62576a" : P.ROCK;
   const rockDark = band === 2 ? "#4b4654" : P.ROCK_D;
-  const rockLight = band === 2 ? "#756579" : P.ROCK_L;
-  const tiers = 11;
+  const tiers = 8;
   const parts = [];
   let cursor = 0;
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
-    const taper = 1 - t * 0.58;
-    const tierHeight = height / tiers * 1.28;
-    const driftX = Math.sin(i * 1.7 + (h % 11)) * width * 0.08 * (0.2 + 0.8 * t);
-    const driftZ = Math.cos(i * 1.3 + (h % 7)) * depth * 0.10 * (0.2 + 0.8 * t);
-    const color = i < 3 ? [rockDark, rock, rockLight][i % 3]
-      : i < 7 ? [P.MOSS_D, rock, P.MOSS_D][i % 3]
+    const taper = 1 - t * 0.68;
+    const tierHeight = height / tiers * 1.52;
+    const widthPulse = 0.97 + ((h >>> (i + 3)) % 3) * 0.02;
+    const depthPulse = 0.94 + ((h >>> (i + 8)) % 3) * 0.04;
+    const driftX = Math.sin(i * 1.7 + (h % 11)) * width * 0.13 * (0.25 + 0.75 * t);
+    const driftZ = Math.cos(i * 1.3 + (h % 7)) * depth * 0.15 * (0.25 + 0.75 * t);
+    const color = i < 2 ? "#3f4650"
+      : i < 4 ? [rockDark, rock, P.MOSS_D][i % 3]
         : [P.MOSS, P.MOSS_L, P.MOSS_D][i % 3];
-    parts.push(part(driftX, cursor, driftZ, width * taper, tierHeight, depth * taper, color,
-      { ry: (i % 3 - 1) * 0.025 }));
-    cursor += tierHeight * 0.78;
+    parts.push(part(driftX, cursor, driftZ, width * taper * widthPulse, tierHeight, depth * taper * depthPulse, color,
+      { ry: (i % 3 - 1) * 0.055 + (((h >>> i) % 5) - 2) * 0.018 }));
+    cursor += tierHeight * 0.64;
   }
   return parts;
 }
