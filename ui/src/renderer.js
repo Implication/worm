@@ -4924,10 +4924,10 @@ const ARENA_CAST_SCALE = 0.8;
             const breathB = 0.92 + 0.08 * Math.sin(tSecD * 2.1 + 1.3);
             const breathC = 0.93 + 0.07 * Math.cos(tSecD * 1.7 + 0.7);
             duskChapelPool.intensity = 21 * duskGlowBoost * breathA;
-            duskGatePool.intensity = 14 * duskGlowBoost * breathB;
+            duskGatePool.intensity = 12 * duskGlowBoost * breathB;
             duskCourtyardPool.intensity = 13 * duskGlowBoost * breathC;
-            duskValleyPoolL.intensity = 40 * duskGlowBoost * breathA;
-            duskValleyPoolR.intensity = 40 * duskGlowBoost * breathC;
+            duskValleyPoolL.intensity = 48 * duskGlowBoost * breathA;
+            duskValleyPoolR.intensity = 48 * duskGlowBoost * breathC;
           } else {
             // EERIE / CYBER weather blackout: the district fill sags with the grid crush.
             if (fillMul !== 1 || gridDim !== 1) fillLight.intensity = fillBase * fillMul * gridDim;

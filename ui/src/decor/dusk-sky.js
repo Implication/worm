@@ -25,26 +25,30 @@ export function createDuskSkyTexture(THREE) {
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, W, H);
 
-  // Smooth twilight vertical wash blending seamlessly down into the fogged mauve horizon.
-  const hazeWash = ctx.createLinearGradient(0, 0, 0, H * 0.34);
-  hazeWash.addColorStop(0, "rgba(26, 15, 42, 0.24)");
-  hazeWash.addColorStop(0.24, "rgba(48, 34, 68, 0.14)");
-  hazeWash.addColorStop(0.42, "rgba(182, 146, 162, 0.18)");
-  hazeWash.addColorStop(0.56, "rgba(170, 144, 160, 0.56)");
-  hazeWash.addColorStop(0.74, "rgba(150, 128, 146, 0.86)");
-  hazeWash.addColorStop(1, "rgba(139, 114, 136, 0.98)");
+  // Smooth twilight vertical wash blending seamlessly into exact blended DUSK CLEAR fogColor (#957c91)
+  // before the r=170 far-ground plane edge (~y=0.18) so zero horizontal seam appears at low angles.
+  const hazeWash = ctx.createLinearGradient(0, 0, 0, H * 0.24);
+  hazeWash.addColorStop(0, "rgba(26, 15, 42, 0.22)");
+  hazeWash.addColorStop(0.28, "rgba(48, 34, 68, 0.14)");
+  hazeWash.addColorStop(0.46, "rgba(149, 124, 145, 0.10)");
+  hazeWash.addColorStop(0.58, "rgba(149, 124, 145, 0.42)");
+  hazeWash.addColorStop(0.68, "rgba(149, 124, 145, 0.84)");
+  hazeWash.addColorStop(0.75, "rgba(149, 124, 145, 1.0)");
+  hazeWash.addColorStop(1, "rgba(149, 124, 145, 1.0)");
   ctx.fillStyle = hazeWash;
-  ctx.fillRect(0, 0, W, H * 0.34);
+  ctx.fillRect(0, 0, W, H * 0.24);
+  ctx.fillStyle = "#957c91";
+  ctx.fillRect(0, H * 0.23, W, H * 0.77);
 
   // Subtle cool-indigo deepening on the upper-left sky so the crescent moon sits in calm twilight.
-  const coolSide = ctx.createLinearGradient(0, 0, W * 0.72, H * 0.18);
-  coolSide.addColorStop(0, "rgba(20, 14, 38, 0.44)");
-  coolSide.addColorStop(0.55, "rgba(38, 28, 58, 0.16)");
+  const coolSide = ctx.createLinearGradient(0, 0, W * 0.72, H * 0.17);
+  coolSide.addColorStop(0, "rgba(20, 14, 38, 0.40)");
+  coolSide.addColorStop(0.55, "rgba(38, 28, 58, 0.14)");
   coolSide.addColorStop(1, "rgba(38, 28, 58, 0)");
   ctx.fillStyle = coolSide;
-  ctx.fillRect(0, 0, W, H * 0.24);
+  ctx.fillRect(0, 0, W, H * 0.18);
 
-  // Warm dusty rose-peach sunset bloom along the right horizon band (softly feathered into mauve haze).
+  // Warm dusty rose-peach sunset bloom along the right horizon band (fades strictly to 0 by y=0.172).
   const sunset = document.createElement("canvas");
   sunset.width = W;
   sunset.height = H;
@@ -53,19 +57,19 @@ export function createDuskSkyTexture(THREE) {
   const horizontal = sctx.createLinearGradient(0, 0, W, 0);
   horizontal.addColorStop(0, "rgba(26, 13, 38, 0)");
   horizontal.addColorStop(0.38, "rgba(216, 143, 159, 0.04)");
-  horizontal.addColorStop(0.68, "rgba(236, 156, 162, 0.24)");
-  horizontal.addColorStop(0.88, "rgba(234, 174, 148, 0.40)");
-  horizontal.addColorStop(1, "rgba(240, 184, 152, 0.50)");
+  horizontal.addColorStop(0.68, "rgba(234, 156, 162, 0.24)");
+  horizontal.addColorStop(0.88, "rgba(232, 174, 148, 0.38)");
+  horizontal.addColorStop(1, "rgba(238, 184, 152, 0.46)");
   sctx.fillStyle = horizontal;
   sctx.fillRect(0, 0, W, H);
   sctx.globalCompositeOperation = "destination-in";
   const mask = sctx.createLinearGradient(0, 0, 0, H);
   mask.addColorStop(0, "rgba(0,0,0,0)");
-  mask.addColorStop(0.05, "rgba(0,0,0,0.08)");
-  mask.addColorStop(0.10, "rgba(0,0,0,0.52)");
-  mask.addColorStop(0.135, "rgba(0,0,0,0.88)");
-  mask.addColorStop(0.165, "rgba(0,0,0,0.34)");
-  mask.addColorStop(0.21, "rgba(0,0,0,0)");
+  mask.addColorStop(0.05, "rgba(0,0,0,0.06)");
+  mask.addColorStop(0.095, "rgba(0,0,0,0.48)");
+  mask.addColorStop(0.125, "rgba(0,0,0,0.82)");
+  mask.addColorStop(0.148, "rgba(0,0,0,0.34)");
+  mask.addColorStop(0.172, "rgba(0,0,0,0)");
   mask.addColorStop(1, "rgba(0,0,0,0)");
   sctx.fillStyle = mask;
   sctx.fillRect(0, 0, W, H);
@@ -123,13 +127,13 @@ export function createDuskSkyTexture(THREE) {
   }
 
   // Soft atmospheric glow centered behind the lit crescent limb (avoids dark-hole contrast).
-  const outerHalo = ctx.createRadialGradient(moonCX - 3, moonCY + 3, 2, moonCX - 1, moonCY + 1, 66);
-  outerHalo.addColorStop(0, "rgba(255, 246, 232, 0.20)");
-  outerHalo.addColorStop(0.28, "rgba(232, 212, 218, 0.10)");
-  outerHalo.addColorStop(0.62, "rgba(176, 154, 196, 0.04)");
+  const outerHalo = ctx.createRadialGradient(moonCX - 5, moonCY + 4, 1, moonCX - 3, moonCY + 2, 62);
+  outerHalo.addColorStop(0, "rgba(255, 246, 232, 0.14)");
+  outerHalo.addColorStop(0.30, "rgba(232, 212, 218, 0.07)");
+  outerHalo.addColorStop(0.65, "rgba(176, 154, 196, 0.03)");
   outerHalo.addColorStop(1, "rgba(176, 154, 196, 0)");
   ctx.fillStyle = outerHalo;
-  ctx.fillRect(moonCX - 70, moonCY - 70, 140, 140);
+  ctx.fillRect(moonCX - 66, moonCY - 66, 132, 132);
 
   // Separate high-res moon canvas for a crisp, feathered crescent cutout (no flat sticker edges).
   const moon = document.createElement("canvas");

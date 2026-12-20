@@ -238,12 +238,17 @@ export function valleyTownLifeParts(valleyRecords) {
     const lx = home.x + nx * 2.8 * home.s;
     const lz = home.z + nz * 2.8 * home.s;
     const ly = home.y;
-    // Warm valley street-lamp speck showing life through the low mist.
+    // Warm valley street-lamp speck raised slightly so golden light reads softly through cliff-base mist.
     parts.push(
-      b(lx, ly, lz, 0.14, 1.55, 0.14, P.IRON, { group: "valleyLamps" }),
-      b(lx, ly + 1.55, lz, 0.34, 0.10, 0.34, P.IRON_L, { group: "valleyLamps" }),
-      b(lx, ly + 1.65, lz, 0.28, 0.30, 0.28, i % 3 === 0 ? P.GOLD : P.AMBER, { glow: true, group: "valleyLamps" }),
+      b(lx, ly, lz, 0.16, 2.05, 0.16, P.IRON, { group: "valleyLamps" }),
+      b(lx, ly + 2.05, lz, 0.38, 0.10, 0.38, P.IRON_L, { group: "valleyLamps" }),
+      b(lx, ly + 2.15, lz, 0.34, 0.36, 0.34, i % 3 === 0 ? P.GOLD : P.AMBER, { glow: true, group: "valleyLamps" }),
     );
+    // Warm cottage porch lantern speck on alternating homes to cluster village lights in the mist.
+    if (i % 2 === 1) {
+      parts.push(b(home.x + nx * 1.15 * home.s, ly + 1.15, home.z + nz * 1.15 * home.s,
+        0.26, 0.28, 0.26, P.GOLD, { glow: true, group: "valleyLamps" }));
+    }
     // Subtle cloaked townsfolk silhouette near alternating cottages carrying a tiny warm lantern.
     if (i % 2 === 0) {
       const px = home.x - nx * 2.2 * home.s;
