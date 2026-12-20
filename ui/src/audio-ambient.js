@@ -48,6 +48,24 @@ export const AMBIENT_BEDS = {
       METEORS: { gain: 0.018, cutoff: 1250 },
     },
   },
+  // DUSK: low evening wind and twilight mist, with only a gentle weather swell.
+  DUSK: {
+    noise: "brown",
+    filter: { type: "lowpass", frequency: 900, rolloff: -12 },
+    base: { gain: 0.012, cutoff: 640 },
+    weather: {
+      CLEAR: { gain: 0.009, cutoff: 760 },
+      FOG: { gain: 0.016, cutoff: 520 },
+      WETFOG: { gain: 0.018, cutoff: 480 },
+      RAIN: { gain: 0.020, cutoff: 600 },
+      STORM: { gain: 0.026, cutoff: 420 },
+      PETALS: { gain: 0.011, cutoff: 700 },
+      FIREFLIES: { gain: 0.011, cutoff: 680 },
+      SNOW: { gain: 0.012, cutoff: 620 },
+      EERIE: { gain: 0.022, cutoff: 460 },
+      METEORS: { gain: 0.014, cutoff: 650 },
+    },
+  },
 };
 
 /**

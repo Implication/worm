@@ -127,7 +127,7 @@ const THEME_REGISTRY = {
     atmosphere: { fog: 0.010, fogColor: "#8b7288", sun: "#ffdcc4", sunI: 1.48, amb: "#7c7291", ambI: 0.74, fill: "#df9fa0", fillI: 0.44, motes: "twilight" },
     chrome: { bg: "#1a0d26", panel: "rgba(34,20,46,0.76)", inset: "rgba(12,6,18,0.58)", border: "rgba(218,164,178,0.22)", text: "#efe3ef", dim: "#a992ae", strong: "#fdf7fb", accent: "#fbbf24", accent2: "#fda4af", onAccent: "#241418", overlay: "rgba(12,6,18,0.74)" },
     fruits: ["star", "cherry"],
-    audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.35, del: 0.25 }, death: "warmDown" },
+    audio: { synth: "lofiVesper", scale: [0, 2, 3, 5, 7, 9, 10], base: "D3", fx: { rev: 0.52, del: 0.18 }, death: "bellDown" },
     weatherHint: "CLEAR",
     weatherSupport: ["CLEAR", "FOG", "WETFOG", "RAIN", "STORM", "PETALS", "FIREFLIES", "SNOW", "EERIE", "METEORS"],
     weatherOverrides: {
