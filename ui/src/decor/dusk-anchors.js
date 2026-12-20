@@ -1,5 +1,6 @@
 import {
-  CHAPEL, GATE, GRAVES, LANTERNS, MIST_CORRIDORS, ROOSTS, TREES, VALLEY, VILLAGE,
+  CHAPEL, GATE, GRAVES, LANTERNS, MIST_CORRIDORS, ROOSTS, TREES,
+  VALLEY, VALLEY_GRAVEYARDS, VALLEY_PATHS, VILLAGE,
 } from "./dusk-tables.js";
 import { duskGroundRise } from "./dusk-composition.js";
 
@@ -19,6 +20,10 @@ import { duskGroundRise } from "./dusk-composition.js";
  * @property {number} [glassX]
  * @property {number} [glassY]
  * @property {number} [glassZ]
+ * @property {number} [chimneyX]
+ * @property {number} [chimneyY]
+ * @property {number} [chimneyZ]
+ * @property {number} [lanternY]
  * @property {number} [perchY]
  * @property {number} [canopyY]
  * @property {number} [radius]
@@ -44,6 +49,8 @@ import { duskGroundRise } from "./dusk-composition.js";
  * @property {DuskAnchorPool} surfaces
  * @property {DuskAnchorPool} mist
  * @property {DuskAnchorPool} valley
+ * @property {DuskAnchorPool} valleyGraveyards
+ * @property {DuskAnchorPool} valleyPaths
  */
 
 /** @param {number} capacity @returns {DuskAnchorPool} */
@@ -67,12 +74,17 @@ export function makeDuskAnchors() {
     surfaces: makePool(64),
     mist: makePool(8),
     valley: makePool(20),
+    valleyGraveyards: makePool(6),
+    valleyPaths: makePool(24),
   };
 }
 
 /** @param {DuskAnchors} a @returns {DuskAnchorPool[]} */
 function pools(a) {
-  return [a.gate, a.chapel, a.lanterns, a.roosts, a.willows, a.surfaces, a.mist, a.valley];
+  return [
+    a.gate, a.chapel, a.lanterns, a.roosts, a.willows, a.surfaces, a.mist,
+    a.valley, a.valleyGraveyards, a.valleyPaths,
+  ];
 }
 
 /** @param {DuskAnchorPool} pool @param {number} gen */
@@ -216,9 +228,30 @@ export function writeDuskAnchors(a) {
   VALLEY.forEach(([x, z, y, ry, scale], index) => {
     const gy = y + duskGroundRise(x, z);
     const win = place({ x, y: gy, z, ry, s: scale }, 0, 1.35, 1.61);
+    const chim = place({ x, y: gy, z, ry, s: scale }, 1.1, 4.0, -0.6);
     put(a.valley, "valley", {
       id: `dusk:valley:${String(index).padStart(2, "0")}`, kind: "cottage-window",
-      x: win.x, y: gy, z: win.z, ry, scale, glassX: win.x, glassY: win.y, glassZ: win.z,
+      x: win.x, y: gy, z: win.z, ry, scale,
+      glassX: win.x, glassY: win.y, glassZ: win.z,
+      chimneyX: chim.x, chimneyY: chim.y, chimneyZ: chim.z,
+    }, a.gen);
+  });
+
+  VALLEY_GRAVEYARDS.forEach((plot, index) => {
+    const gy = plot.y + duskGroundRise(plot.x, plot.z);
+    put(a.valleyGraveyards, "valleyGraveyards", {
+      id: `dusk:valley-grave:${String(index).padStart(2, "0")}`, kind: "satellite-graveyard",
+      x: plot.x, y: gy, z: plot.z, ry: plot.ry, w: plot.w, d: plot.d, lanternY: gy + 1.85,
+    }, a.gen);
+  });
+
+  VALLEY_PATHS.forEach((wp, waypoint) => {
+    const gy = wp.y + duskGroundRise(wp.x, wp.z);
+    const nextId = waypoint + 1 < VALLEY_PATHS.length
+      ? `dusk:valley-path:${String(waypoint + 1).padStart(2, "0")}` : "";
+    put(a.valleyPaths, "valleyPaths", {
+      id: `dusk:valley-path:${String(waypoint).padStart(2, "0")}`, kind: "hamlet-waypoint",
+      x: wp.x, y: gy, z: wp.z, ry: wp.ry, waypoint, nextId,
     }, a.gen);
   });
 }

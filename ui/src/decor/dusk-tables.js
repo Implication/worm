@@ -129,3 +129,26 @@ export const MIST_CORRIDORS = Object.freeze([
   { x: 0, z: 18, w: 24, d: 5, axis: "x" },
   { x: 0, z: -24, w: 18, d: 5, axis: "x" },
 ]);
+
+/** Lower-valley satellite graveyard pockets emerging through the twilight fog. */
+export const VALLEY_GRAVEYARDS = Object.freeze([
+  { id: "west", x: -46, z: -8, y: -14, w: 9, d: 7, ry: 0.28 },
+  { id: "east", x: 46, z: -6, y: -14, w: 9, d: 7, ry: -0.24 },
+  { id: "north", x: -24, z: -43, y: -14, w: 10, d: 7, ry: 0.15 },
+]);
+
+/** Ordered hamlet lane waypoints (y = -14) linking cottages, lower graveyards, and cliff-stair foot. */
+export const VALLEY_PATHS = Object.freeze([
+  { x: -50, z: 14, y: -14, ry: 0.05 },
+  { x: -46, z: -2, y: -14, ry: 0.18 },
+  { x: -43, z: -18, y: -14, ry: 0.35 },
+  { x: -34, z: -34, y: -14, ry: 0.65 },
+  { x: -20, z: -42, y: -14, ry: 1.35 },
+  { x: 0, z: -46, y: -14, ry: 1.57 },
+  { x: 22, z: -42, y: -14, ry: 1.95 },
+  { x: 38, z: -28, y: -14, ry: 2.38 },
+  { x: 45, z: -12, y: -14, ry: 2.85 },
+  { x: 48, z: 6, y: -14, ry: 3.12 },
+  { x: 45, z: 24, y: -14, ry: -2.72 },
+  { x: 36, z: 44, y: -14, ry: -2.35 },
+]);

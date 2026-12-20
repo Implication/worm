@@ -13,16 +13,17 @@ const MAX_GLOW = 160;
 const MAX_CORE = 32;
 const MAX_WILLOW = 192;
 const MAX_LIFE = 128;
-const MAX_MIST = 96;
+const MAX_MIST = 128;
 const MAX_CAP = 128;
 const MAX_LEAF = 128;
 const MAX_SHEEN = 64;
 const MAX_ROUTE = 64;
 
 const PROCESSION_COUNT = 6;
+const VALLEY_WALKERS = 6;
 const GLIDING_RAVENS = 4;
 const WILLOW_FRONDS = 8;
-const MIST_BASE_CLEAR = 0.28;
+const MIST_BASE_CLEAR = 0.34;
 
 const AMBER = 0xfbbf24;
 const GOLD = 0xfde68a;
@@ -92,7 +93,7 @@ export function createDuskRig(THREE, ctx) {
   const matCore = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const matWillow = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02 });
   const matLife = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.1 });
-  const matMist = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, fog: true });
+  const matMist = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.14, depthWrite: false, fog: true });
   const matCap = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
   const matLeaf = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.76, metalness: 0.02 });
   const matSheen = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false, ...addBlend });
@@ -139,14 +140,14 @@ export function createDuskRig(THREE, ctx) {
 
   // Rig clock, anchor cache, and smooth eased weather state (reused per frame).
   let tSec = 0, lastGen = -1, lastActiveRef = null, currentWeather = "";
-  let statActive = false, statProcession = 0, statLanternGlow = 0, statGlassGlow = 0;
+  let statActive = false, statProcession = 0, statValleyWalkers = 0, statLanternGlow = 0, statGlassGlow = 0;
   let statCottageGlow = 0, statRavens = 0, statFronds = 0;
   const wState = {
     tSec: 0, motion: 1, reduced: false,
     fogAmt: 0, wetAmt: 0, stormAmt: 0, petalAmt: 0, snowAmt: 0, fireflyAmt: 0, eerieAmt: 0,
     hasBell: false, bellX: 0, bellZ: -20,
   };
-  const wOut = { mist: 0, leaves: 0, caps: 0, fireflies: 0, sheen: 0, lightning: 0, stormFlash: 0 };
+  const wOut = { mist: 0, valleyMist: 0, smoke: 0, leaves: 0, caps: 0, fireflies: 0, sheen: 0, lightning: 0, stormFlash: 0 };
 
   function put(mesh, x, y, z, sx, sy, sz, hex, yaw = 0, pitch = 0, roll = 0, gain = 1) {
     const limit = mesh.limit != null ? mesh.limit : mesh.instanceMatrix.count;
@@ -168,14 +169,14 @@ export function createDuskRig(THREE, ctx) {
     }
     wState.fogAmt = wState.wetAmt = wState.stormAmt = 0;
     wState.petalAmt = wState.snowAmt = wState.fireflyAmt = wState.eerieAmt = 0;
-    wOut.mist = wOut.leaves = wOut.caps = wOut.fireflies = wOut.sheen = wOut.lightning = wOut.stormFlash = 0;
+    wOut.mist = wOut.valleyMist = wOut.smoke = wOut.leaves = wOut.caps = wOut.fireflies = wOut.sheen = wOut.lightning = wOut.stormFlash = 0;
     currentWeather = "";
     lastGen = -1;
     lastActiveRef = null;
     routeN = routeLen = gravePerchN = 0;
     hasBell = false;
     statActive = false;
-    statProcession = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
+    statProcession = statValleyWalkers = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
   }
 
   function reset() {
@@ -324,6 +325,49 @@ export function createDuskRig(THREE, ctx) {
     }
   }
 
+  function drawValleyWalkers(active, motion) {
+    // Slow-moving lantern-bearers gliding along lower valley paths/cottages toward the cliff foot.
+    const vp = active.valleyPaths;
+    const vl = active.valley;
+    const usePaths = !!(vp && vp.n >= 2);
+    const useCottages = !usePaths && !!(vl && vl.n >= 2);
+    const gain = 0.72 + wState.fogAmt * 0.22 + wState.eerieAmt * 0.24;
+    for (let i = 0; i < VALLEY_WALKERS; i++) {
+      let x = 0, y = -13.2, z = 0, yaw = 0;
+      if (usePaths) {
+        const idx = i % vp.n;
+        const nxt = (idx + 1) % vp.n;
+        const u = 0.5 + 0.5 * sin(tSec * (0.09 + (i % 3) * 0.02) * motion + i * 1.3);
+        const a = vp[idx], b = vp[nxt];
+        x = a.x + (b.x - a.x) * u;
+        y = (a.y != null ? a.y : -14) + 0.8 + (b.y != null ? b.y - (a.y != null ? a.y : -14) : 0) * u;
+        z = a.z + (b.z - a.z) * u;
+        yaw = atan2(b.x - a.x, b.z - a.z);
+      } else if (useCottages) {
+        const idx = (i * 2) % vl.n;
+        const nxt = (idx + 1) % vl.n;
+        const u = 0.5 + 0.5 * sin(tSec * (0.08 + (i % 3) * 0.018) * motion + i * 1.7);
+        const a = vl[idx], b = vl[nxt];
+        x = a.x + (b.x - a.x) * u;
+        y = (a.y != null ? a.y : -14) + 0.8;
+        z = a.z + (b.z - a.z) * u;
+        yaw = atan2(b.x - a.x, b.z - a.z);
+      } else {
+        const ang = (i / VALLEY_WALKERS) * TAU + tSec * 0.022 * motion;
+        const r = 45 + (i % 3) * 3.5;
+        x = cos(ang) * r;
+        z = sin(ang) * r;
+        yaw = atan2(-sin(ang), cos(ang));
+      }
+      const bob = sin(tSec * 1.7 + i * 2.4) * 0.06 * motion;
+      const flick = 0.84 + 0.16 * sin(tSec * 3.9 + i * 2.7);
+      put(lifePool, x, y + bob * 0.4, z, 0.3, 0.72, 0.26, CLOAK_DARK, yaw);
+      put(corePool, x + sin(yaw) * 0.2, y + 0.34 + bob, z + cos(yaw) * 0.2, 0.18, 0.22, 0.18, GOLD, yaw, 0, 0, gain * flick);
+      put(glowPool, x + sin(yaw) * 0.2, y + 0.34 + bob, z + cos(yaw) * 0.2, 0.4, 0.44, 0.4, AMBER, 0, 0, 0, 0.62 * gain * flick);
+      statValleyWalkers++;
+    }
+  }
+
   function drawBreathingLights(active) {
     const breathe = 0.78 + 0.22 * sin(tSec * 1.35);
     const stormDip = 1 - wState.stormAmt * 0.22;
@@ -337,6 +381,14 @@ export function createDuskRig(THREE, ctx) {
         // Compact halo nested inside the iron lantern cage (avoids blocky yellow dice up close).
         const s = 0.24 + 0.05 * flick;
         put(glowPool, l.x, l.y + 1.86, l.z, s, s * 1.08, s, AMBER, 0, 0, 0, 0.36 * flick * nightBoost * stormDip);
+        statLanternGlow++;
+      }
+    }
+    if (active.valleyGraveyards) {
+      for (let i = 0; i < active.valleyGraveyards.n; i++) {
+        const vg = active.valleyGraveyards[i];
+        const flick = 0.78 + 0.22 * sin(tSec * 2.8 + i * 2.1);
+        put(glowPool, vg.x, vg.lanternY != null ? vg.lanternY : vg.y + 1.9, vg.z, 0.34, 0.38, 0.34, AMBER, 0, 0, 0, 0.52 * flick * nightBoost);
         statLanternGlow++;
       }
     }
@@ -489,9 +541,10 @@ export function createDuskRig(THREE, ctx) {
     wState.eerieAmt = easeLinear(wState.eerieAmt, isEerie ? 1 : 0, safeDt * (isEerie ? 1.0 : 1.8));
 
     for (let i = 0; i < pools.length; i++) pools[i].count = 0;
-    statProcession = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
+    statProcession = statValleyWalkers = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
 
     drawProcession(motion);
+    drawValleyWalkers(active, motion);
     drawBreathingLights(active);
     drawRavens(active, motion);
     drawWillows(active, motion);
@@ -528,9 +581,9 @@ export function createDuskRig(THREE, ctx) {
     debug: () => ({
       active: statActive, gen: lastGen, weather: currentWeather, clock: tSec,
       routePoints: routeN, routeLength: routeLen,
-      procession: statProcession, lanternGlow: statLanternGlow, glassGlow: statGlassGlow,
+      procession: statProcession, valleyWalkers: statValleyWalkers, lanternGlow: statLanternGlow, glassGlow: statGlassGlow,
       cottageGlow: statCottageGlow, ravens: statRavens, fronds: statFronds,
-      mist: wOut.mist, leaves: wOut.leaves, caps: wOut.caps, fireflies: wOut.fireflies,
+      mist: wOut.mist, valleyMist: wOut.valleyMist, smoke: wOut.smoke, leaves: wOut.leaves, caps: wOut.caps, fireflies: wOut.fireflies,
       sheen: wOut.sheen, lightning: wOut.lightning, stormFlash: wOut.stormFlash,
       fogAmt: wState.fogAmt, wetAmt: wState.wetAmt, stormAmt: wState.stormAmt,
       petalAmt: wState.petalAmt, snowAmt: wState.snowAmt, fireflyAmt: wState.fireflyAmt, eerieAmt: wState.eerieAmt,

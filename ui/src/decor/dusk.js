@@ -1,5 +1,5 @@
 import {
-  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, VALLEY, LANTERNS, RANGE_BANDS, DUSK_HERO_RANGES,
+  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, VALLEY, VALLEY_GRAVEYARDS, VALLEY_PATHS, LANTERNS, RANGE_BANDS, DUSK_HERO_RANGES,
   DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE,
 } from "./dusk-tables.js";
 import { hillTemplate, collapseHillTemplate, fogApproachParts, fogBankParts } from "./dusk-hills.js";
@@ -8,9 +8,13 @@ import {
   crookedGateTemplate, courtyardPerimeterParts, upperTerraceFenceParts,
   lanternPostParts, valleyTownLifeParts,
 } from "./dusk-gates.js";
+import {
+  DEFAULT_VALLEY_GRAVEYARDS, cliffDressingParts,
+  valleySatelliteGraveyardParts, valleyHamletClusterParts, valleyPathParts,
+} from "./dusk-valley.js";
 import { writeDuskAnchors } from "./dusk-anchors.js";
 import {
-  ISLAND, DUSK_WORLD_REACH, duskGroundRise, islandSlabs, cliffRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords, terraceCourseRecords, innerDetailRecords,
+  ISLAND, DUSK_WORLD_REACH, duskGroundRise, islandSlabs, cliffRecords, cliffTalusRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords, terraceCourseRecords, innerDetailRecords,
 } from "./dusk-composition.js";
 
 export { cliffRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords };
@@ -457,9 +461,9 @@ export function build(ctx) {
     mark("lanterns");
   };
 
-  const nearColors = ["#59605f", "#626865", "#515856", "#686d68"];
-  const pathColors = ["#737873", "#7d817b", "#878a83", "#6d726d"];
-  const farColors = ["#29372f", "#2d3d33", "#34443a", "#29372f"];
+  const nearColors = ["#4a6354", "#556158", "#46534b", "#5e665f", "#3d354b"];
+  const pathColors = ["#6e716d", "#787974", "#66686a", "#7f7b75"];
+  const farColors = ["#2e4236", "#35473c", "#3e4e41", "#2c3d34"];
   for (const slab of groundSlabs()) {
     if (slab.underlay) {
       standard.push(b(slab.x, slab.y, slab.z, slab.size, slab.height, slab.size, farColors[1]));
@@ -499,7 +503,8 @@ export function build(ctx) {
     }
   }
 
-  for (const part of cliffRecords()) {
+  const cliffs = cliffRecords();
+  for (const part of cliffs) {
     const horizontal = part.side === "N" || part.side === "S";
     const dx = part.side === "E" ? 1 : part.side === "W" ? -1 : 0;
     const dz = part.side === "S" ? 1 : part.side === "N" ? -1 : 0;
@@ -526,12 +531,16 @@ export function build(ctx) {
     if (part.level === 0) {
       standard.push(b(part.x + dx * outward, -0.12, part.z + dz * outward,
         part.sx + 0.42, 0.28, part.sz + 0.42, P.MOSS));
-      if (hash2(part.x + 41, part.z - 17) % 4 === 0) {
-        standard.push(b(part.x + dx * (outward + 0.3), part.y - 2.0,
-          part.z + dz * (outward + 0.3), 0.20, 4.4, 0.20, P.MOSS_D));
-      }
     }
   }
+  const cliffDress = cliffDressingParts(cliffs);
+  standard.push(...cliffDress);
+  mark("cliffDressing", cliffDress.length);
+  const talus = cliffTalusRecords();
+  for (const t of talus) {
+    standard.push(b(t.x, t.y, t.z, t.sx, t.sy, t.sz, t.c, { ry: t.ry || 0 }));
+  }
+  mark("cliffTalus", talus.length);
 
   for (const terrace of TERRACES) emitTerrace(terrace, standard);
   emitTemplate(chapelTemplate(), CHAPEL, standard, glow);
@@ -582,6 +591,17 @@ export function build(ctx) {
   const valleyLife = valleyTownLifeParts(valleyItems);
   for (const part of valleyLife) (part.glow ? glow : standard).push(part);
   mark("valleyLife", valleyLife.length);
+  const valleyHamlet = valleyHamletClusterParts(valleyItems);
+  for (const part of valleyHamlet) (part.glow ? glow : standard).push(part);
+  mark("valleyHamlet", valleyHamlet.length);
+  const satPlots = ctx.duskValleyGraveyards || VALLEY_GRAVEYARDS || DEFAULT_VALLEY_GRAVEYARDS;
+  const valleyGround = (x, z) => ISLAND.valleyY + duskGroundRise(x, z);
+  const satGraves = valleySatelliteGraveyardParts(satPlots, valleyGround, graveTemplate);
+  for (const part of satGraves) (part.glow ? glow : standard).push(part);
+  mark("valleyGraveyards", satPlots.length);
+  const laneParts = valleyPathParts(VALLEY_PATHS, valleyGround);
+  for (const part of laneParts) (part.glow ? glow : standard).push(part);
+  mark("valleyPaths", VALLEY_PATHS.length);
   const mountains = rangeRecords();
   for (const mountain of mountains) {
     const template = collapseHillTemplate(

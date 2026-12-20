@@ -102,9 +102,14 @@ export function surfaceDetailParts() {
     }
     if (h % 9 === 0) addShrub(parts, slab.x, 0, slab.z, h, 1.0);
     if (h % 13 === 0) {
-      const p = part(slab.x + 0.4, 0.08, slab.z - 0.3, 0.16, 0.22, 0.16,
-        h % 2 ? P.ROSE : P.CRIMSON, { kind: "flower" });
+      const p = part(slab.x + 0.4, 0.08, slab.z - 0.3, 0.22, 0.26, 0.22,
+        h % 3 === 0 ? "#8f5c3e" : h % 2 ? P.ROSE : P.CRIMSON, { kind: "flower" });
       if (clearOfBoard(p)) parts.push(p);
+    }
+    if (h % 11 === 0) {
+      const brush = part(slab.x - 0.55, 0.06, slab.z + 0.42, 0.48, 0.34, 0.44,
+        h % 2 ? "#7a4d3b" : "#9c6844", { kind: "shrub", ry: (h % 7) * 0.25 });
+      if (clearOfBoard(brush)) parts.push(brush);
     }
   }
 

@@ -9,6 +9,7 @@ const MIST_FOG = 0xc4b5c9;
 const MIST_WET = 0x9ea5ba;
 const MIST_EERIE = 0xb8b6d4;
 const MIST_CLEAR = 0xb69db0;
+const SMOKE_COL = 0x8d849a;
 const SHEEN_WET = 0x7a88a8;
 const LIGHTNING_COL = 0xb9b2e8;
 const LEAF_COLS = [0x9a3412, 0xc2410c, 0xdc2626, 0xfda4af, 0xfbbf24, 0x7f1d1d];
@@ -27,13 +28,13 @@ const { sin, cos, abs, min, max, floor } = Math;
  *   petalAmt: number, snowAmt: number, fireflyAmt: number, eerieAmt: number,
  *   hasBell: boolean, bellX: number, bellZ: number,
  * }} st
- * @param {{ mist: number, leaves: number, caps: number, fireflies: number, sheen: number, lightning: number, stormFlash: number }} out
+ * @param {{ mist: number, valleyMist: number, smoke: number, leaves: number, caps: number, fireflies: number, sheen: number, lightning: number, stormFlash: number }} out
  */
 export function drawDuskWeather(put, pools, active, st, out) {
   const { tSec, motion, reduced, fogAmt, wetAmt, stormAmt, petalAmt, snowAmt, fireflyAmt, eerieAmt } = st;
   const { mist: mistPool, leaves: leafPool, caps: capPool, glow: glowPool, sheen: sheenPool } = pools;
 
-  out.mist = out.leaves = out.caps = out.fireflies = out.sheen = out.lightning = 0;
+  out.mist = out.valleyMist = out.smoke = out.leaves = out.caps = out.fireflies = out.sheen = out.lightning = 0;
   out.stormFlash = 0;
 
   // Ground-mist ribbons curling & parting along stone paths + persistent cliff-base ring.
@@ -51,10 +52,12 @@ export function drawDuskWeather(put, pools, active, st, out) {
           const part = (r % 2 === 0 ? 1 : -1) * (0.45 + 0.55 * abs(sin(tSec * 0.14 * motion + ph)));
           const ox = across ? drift : part * m.width * 0.26;
           const oz = across ? part * m.depth * 0.26 : drift;
+          const px = m.x + ox, pz = m.z + oz;
+          if (abs(px) < 11.4 && abs(pz) < 8.4) continue;
           const sx = across ? 4.8 + density * 2.4 : 2.6 + density * 1.5;
           const sz = across ? 2.2 + density * 1.4 : 4.8 + density * 2.2;
           const y = 0.32 + r * 0.18 + sin(tSec * 0.35 * motion + ph) * 0.08;
-          put(mistPool, m.x + ox, y, m.z + oz, sx, 0.22 + density * 0.36, sz, mistCol, 0, 0, 0, 0.55 + density * 0.45);
+          put(mistPool, px, y, pz, sx, 0.22 + density * 0.36, sz, mistCol, 0, 0, 0, 0.55 + density * 0.45);
           out.mist++;
         }
       }
@@ -67,6 +70,104 @@ export function drawDuskWeather(put, pools, active, st, out) {
       put(mistPool, cos(ang) * ringR * breath, ry, sin(ang) * ringR * breath,
         10.5 + density * 4.5, 0.55 + density * 0.55, 6.2 + density * 2.5, mistCol, -ang, 0, 0, 0.48 + density * 0.42);
       out.mist++;
+    }
+    // Haunted graveyard tendrils hugging upper crypts/headstones outside the playable board.
+    const surfaces = active.surfaces;
+    if (surfaces) {
+      let gc = 0;
+      for (let i = 0; i < surfaces.n && gc < 8; i++) {
+        const s = surfaces[i];
+        if (abs(s.x) < 11.8 && abs(s.z) < 8.8) continue;
+        if (s.kind !== "grave-crypt" && !(s.kind === "grave-headstone" && i % 4 === 0)) continue;
+        const ph = i * 1.7;
+        put(mistPool,
+          s.x + sin(tSec * 0.24 * motion + ph) * 0.9,
+          s.y + 0.28 + 0.12 * sin(tSec * 0.4 + ph),
+          s.z + cos(tSec * 0.2 * motion + ph) * 0.9,
+          2.8 + density * 1.6, 0.22 + density * 0.2, 2.2 + density * 1.2,
+          mistCol, ph * 0.25, 0, 0, 0.44 + density * 0.36);
+        out.mist++;
+        out.valleyMist++;
+        gc++;
+      }
+    }
+    // Low haunted mist pooling around lower-valley satellite graveyards.
+    const vGraves = active.valleyGraveyards;
+    if (vGraves && vGraves.n > 0) {
+      const n = min(vGraves.n, 12);
+      for (let i = 0; i < n; i++) {
+        const vg = vGraves[i];
+        const ph = i * 2.15;
+        const w = vg.w != null ? vg.w : 6.8;
+        const d = vg.d != null ? vg.d : 5.4;
+        for (let t = 0; t < 2; t++) {
+          const tp = ph + t * 2.6;
+          put(mistPool,
+            vg.x + sin(tSec * 0.18 * motion + tp) * (w * 0.24),
+            vg.y + 0.45 + t * 0.28 + sin(tSec * 0.3 * motion + tp) * 0.16,
+            vg.z + cos(tSec * 0.16 * motion + tp) * (d * 0.24),
+            max(5.8, w * 0.85) + density * 2.4, 0.44 + density * 0.34, max(4.8, d * 0.85) + density * 2.0,
+            mistCol, (vg.ry || 0) + tp * 0.2, 0, 0, 0.48 + density * 0.38);
+          out.mist++;
+          out.valleyMist++;
+        }
+      }
+    } else if (active.valley && active.valley.n > 0) {
+      const step = max(1, floor(active.valley.n / 6));
+      for (let i = 0; i < active.valley.n && out.valleyMist < 16; i += step) {
+        const v = active.valley[i];
+        const ph = i * 1.9;
+        put(mistPool,
+          v.x + cos(ph) * 4.5 + sin(tSec * 0.18 * motion + ph) * 1.4,
+          v.y + 0.6 + sin(tSec * 0.26 * motion + ph) * 0.16,
+          v.z + sin(ph) * 4.5 + cos(tSec * 0.15 * motion + ph) * 1.4,
+          6.5 + density * 2.4, 0.45 + density * 0.36, 5.2 + density * 2.0,
+          mistCol, ph, 0, 0, 0.46 + density * 0.36);
+        out.mist++;
+        out.valleyMist++;
+      }
+    }
+  }
+
+  // Subtle drifting chimney-smoke wisps rising from valley & village cottage roofs.
+  const windDrift = 0.55 + stormAmt * 1.35 + wetAmt * 0.25;
+  const smokeFade = 1 - stormAmt * 0.32;
+  if (active.valley && active.valley.n > 0) {
+    const cCount = min(active.valley.n, 8);
+    for (let i = 0; i < cCount; i++) {
+      const v = active.valley[i];
+      const ry = v.ry || 0;
+      const cx = v.chimneyX != null ? v.chimneyX : v.x + cos(ry) * 0.65 - sin(ry) * 0.4;
+      const cz = v.chimneyZ != null ? v.chimneyZ : v.z - sin(ry) * 0.65 - cos(ry) * 0.4;
+      const baseY = v.chimneyY != null ? v.chimneyY + 0.25 : v.y + 3.1;
+      for (let p = 0; p < 2; p++) {
+        const life = (tSec * (0.14 + (i % 3) * 0.025) * motion + i * 0.37 + p * 0.5) % 1;
+        const size = 0.38 + life * 0.85;
+        const gain = (1 - life * 0.72) * 0.62 * smokeFade;
+        put(mistPool,
+          cx + life * (1.8 * windDrift) + sin(tSec * 0.55 + i + p * 2.1) * 0.28,
+          baseY + life * 4.2,
+          cz + life * (0.9 * windDrift) + cos(tSec * 0.48 + i + p * 1.7) * 0.22,
+          size, size * 0.68, size, SMOKE_COL, ry + life * 0.8, 0, 0, gain);
+        out.smoke++;
+      }
+    }
+  }
+  if (active.surfaces) {
+    let vs = 0;
+    for (let i = 0; i < active.surfaces.n && vs < 2; i++) {
+      const s = active.surfaces[i];
+      if (s.kind !== "cottage-roof") continue;
+      const ry = s.ry || 0;
+      const life = (tSec * 0.16 * motion + i * 0.41) % 1;
+      const size = 0.36 + life * 0.78;
+      put(mistPool,
+        s.x + cos(ry) * 0.8 + life * 1.6 * windDrift,
+        s.surfaceY + 0.7 + life * 3.4,
+        s.z - sin(ry) * 0.5 + life * 0.8 * windDrift,
+        size, size * 0.66, size, SMOKE_COL, ry + life * 0.7, 0, 0, (1 - life * 0.7) * 0.58 * smokeFade);
+      out.smoke++;
+      vs++;
     }
   }
 

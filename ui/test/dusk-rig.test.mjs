@@ -124,12 +124,15 @@ test("preallocates pools once and runs allocation-free finite updates", () => {
   const first = step("CLEAR", 0.1, 1);
   assert.equal(first.active, true);
   assert.ok(first.procession >= 4);
+  assert.ok(first.valleyWalkers >= 4, "slow-moving valley lantern-bearers active in CLEAR");
   assert.ok(first.lanternGlow >= 10);
   assert.ok(first.glassGlow >= 4);
   assert.ok(first.cottageGlow >= 4);
   assert.ok(first.ravens >= 6);
   assert.ok(first.fronds >= 32);
   assert.ok(first.mist > 0, "persistent twilight base mist active even in CLEAR");
+  assert.ok(first.valleyMist > 0, "haunted graveyard ground-mist tendrils active in CLEAR");
+  assert.ok(first.smoke > 0, "subtle chimney smoke wisps rising from valley cottages");
 
   // Run 200 updates across weather states; no new meshes or materials may be created.
   for (let i = 0; i < 200; i++) rig.update(0.05, i * 50);
@@ -198,9 +201,18 @@ test("weather cycle CLEAR -> FOG -> PETALS -> STORM -> SNOW -> EERIE -> CLEAR re
   }
   assert.ok(pitchedCaps >= 12, `expected pitched snow slabs on chapel + cottages, got ${pitchedCaps}`);
 
-  // Verify stationary lantern glow halos stay compact inside the iron lantern cages.
+  // Verify stationary/procession lantern glow halos stay compact inside cages,
+  // and distant valley walker halos stay soft and restrained.
   const glow = rig.meshes.glow;
-  for (let g = 0; g < snow.lanternGlow; g++) {
+  const vStart = snow.procession;
+  const lStart = vStart + snow.valleyWalkers;
+  for (let g = 0; g < vStart; g++) {
+    assert.ok(glow.poses[g][6] <= 0.35, `procession halo too wide: ${glow.poses[g][6]}`);
+  }
+  for (let g = vStart; g < lStart; g++) {
+    assert.ok(glow.poses[g][6] <= 0.45, `valley walker halo too wide: ${glow.poses[g][6]}`);
+  }
+  for (let g = lStart; g < lStart + snow.lanternGlow; g++) {
     assert.ok(glow.poses[g][6] <= 0.35, `lantern halo cube too wide: ${glow.poses[g][6]}`);
   }
 
@@ -227,7 +239,7 @@ test("weather cycle CLEAR -> FOG -> PETALS -> STORM -> SNOW -> EERIE -> CLEAR re
   assert.equal(recovered.sheen, 0);
   assert.equal(recovered.lightning, 0);
   assert.equal(recovered.fireflies, 0);
-  assert.equal(recovered.fogAmt, 0.28);
+  assert.equal(recovered.fogAmt, 0.34);
 
   let maxWillowTiltClear = 0;
   const willows = rig.meshes.willows;
@@ -259,6 +271,9 @@ test("theme gating, anchor generation rebuild, re-entry, and dispose cleanly res
   rig.update(0.1, 2000);
   assert.equal(rig.debug().active, false);
   assert.equal(rig.debug().snowAmt, 0);
+  assert.equal(rig.debug().valleyWalkers, 0);
+  assert.equal(rig.debug().smoke, 0);
+  assert.equal(rig.debug().valleyMist, 0);
   assert.ok(sceneMeshes.every((m) => m.count === 0 && !m.visible));
 
   // Re-entry with bumped anchor generation rebuilds cleanly without stale snow caps.

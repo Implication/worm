@@ -29,9 +29,9 @@ export function hillTemplate(seed, band = 0, heightScale = 1, verticalScale = 1)
     const driftX = Math.sin(i * 1.7 + (h % 11)) * width * 0.28 * (0.35 + 0.65 * t)
       + (((h >>> (i + 5)) % 3) - 1) * width * 0.08;
     const driftZ = Math.cos(i * 1.3 + (h % 7)) * depth * 0.30 * (0.35 + 0.65 * t);
-    const color = i < 2 ? "#3f4650"
-      : i < 4 ? [rockDark, rock, P.MOSS_D][i % 3]
-        : [P.MOSS, P.MOSS_L, P.MOSS_D][i % 3];
+    const color = i < 2 ? "#353c48"
+      : i < 4 ? [rockDark, "#463d52", P.MOSS_D][i % 3]
+        : [P.MOSS_D, P.MOSS, "#3d4d44"][i % 3];
     parts.push(part(driftX, cursor, driftZ, width * taper * widthPulse, tierHeight, depth * taper * depthPulse, color,
       { shape: "hill", ry: (i % 2 ? 0.14 : -0.14) + (((h >>> i) % 5) - 2) * 0.09 }));
     cursor += tierHeight * 0.64;
@@ -43,12 +43,21 @@ export function createDuskHillGeometry(THREE) {
   const geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 10, 6);
   const position = geometry.attributes.position;
   for (let i = 0; i < position.count; i++) {
-    const t = Math.max(0, Math.min(1, position.getY(i) + 0.5));
+    const px = position.getX(i);
+    const py = position.getY(i);
+    const pz = position.getZ(i);
+    const t = Math.max(0, Math.min(1, py + 0.5));
+    const theta = Math.atan2(pz, px);
+    // Asymmetric multi-ridge shoulders break up smooth gumdrop domes into craggy gothic silhouettes.
     const dome = 0.10 + 0.90 * Math.sqrt(Math.max(0, 1 - t * t));
-    const profile = dome
-      * (1 + Math.sin(t * 9 + position.getX(i) * 13 + position.getZ(i) * 17) * 0.035);
-    position.setX(i, position.getX(i) * profile);
-    position.setZ(i, position.getZ(i) * profile);
+    const shoulder = 1
+      + Math.sin(theta * 3 - 0.8) * 0.11 * Math.sin(t * Math.PI)
+      + Math.cos(theta * 5 + 1.1) * 0.065 * (1 - t * 0.4)
+      + Math.sin(t * 9 + px * 13 + pz * 17) * 0.045;
+    const ridgePull = t > 0.25 ? Math.cos(theta * 2 + 0.5) * 0.08 * Math.min(1, (t - 0.25) * 1.4) : 0;
+    const profile = dome * shoulder * (1 + ridgePull);
+    position.setX(i, px * profile);
+    position.setZ(i, pz * profile);
   }
   position.needsUpdate = true;
   geometry.computeVertexNormals();
