@@ -22,17 +22,18 @@ export function hillTemplate(seed, band = 0, heightScale = 1, verticalScale = 1)
   let cursor = 0;
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
-    const taper = 1 - t * 0.68;
-    const tierHeight = height / tiers * 1.52;
-    const widthPulse = 0.97 + ((h >>> (i + 3)) % 3) * 0.02;
-    const depthPulse = 0.94 + ((h >>> (i + 8)) % 3) * 0.04;
-    const driftX = Math.sin(i * 1.7 + (h % 11)) * width * 0.13 * (0.25 + 0.75 * t);
-    const driftZ = Math.cos(i * 1.3 + (h % 7)) * depth * 0.15 * (0.25 + 0.75 * t);
+    const taper = 1 - t * 0.62;
+    const tierHeight = height / tiers * 1.42;
+    const widthPulse = 0.90 + ((h >>> (i + 3)) % 3) * 0.10;
+    const depthPulse = 0.88 + ((h >>> (i + 8)) % 3) * 0.12;
+    const driftX = Math.sin(i * 1.7 + (h % 11)) * width * 0.28 * (0.35 + 0.65 * t)
+      + (((h >>> (i + 5)) % 3) - 1) * width * 0.08;
+    const driftZ = Math.cos(i * 1.3 + (h % 7)) * depth * 0.30 * (0.35 + 0.65 * t);
     const color = i < 2 ? "#3f4650"
       : i < 4 ? [rockDark, rock, P.MOSS_D][i % 3]
         : [P.MOSS, P.MOSS_L, P.MOSS_D][i % 3];
     parts.push(part(driftX, cursor, driftZ, width * taper * widthPulse, tierHeight, depth * taper * depthPulse, color,
-      { ry: (i % 3 - 1) * 0.055 + (((h >>> i) % 5) - 2) * 0.018 }));
+      { ry: (i % 2 ? 0.14 : -0.14) + (((h >>> i) % 5) - 2) * 0.09 }));
     cursor += tierHeight * 0.64;
   }
   return parts;
