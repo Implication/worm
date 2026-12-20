@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { build, disposeDuskDiorama, duskDiorama, groundSlabs, rangeRecords, mountainTemplate, DUSK_ART } from "../src/decor/dusk.js";
+import { build, disposeDuskDiorama, duskDiorama, groundSlabs, rangeRecords, terrainRecords, mountainTemplate, DUSK_ART } from "../src/decor/dusk.js";
 import { makeDuskAnchors } from "../src/decor/dusk-anchors.js";
 import { ISLAND, duskGroundRise, valleyFloorSlabs } from "../src/decor/dusk-composition.js";
 import { CHAPEL, P } from "../src/decor/dusk-tables.js";
@@ -107,6 +107,20 @@ test("DUSK distant skyline leaves headroom above the chapel tower", () => {
     "distant peaks must stay below the chapel silhouette with visible sky headroom");
 });
 
+test("DUSK side peaks frame the saddle without filling the camera corridor", () => {
+  const far = rangeRecords().filter((record) => record.band === 2);
+  const summit = (record) => (record.baseY ?? record.y) + Math.max(...mountainTemplate(
+    record.seed, record.band, record.heightScale, record.verticalScale,
+  ).map((part) => (part.y + part.sy) * record.s));
+  const side = far.filter((record) => record.hero);
+  assert.equal(side.length, 4);
+  assert.ok(Math.max(...side.map(summit)) > 10,
+    "outer side peaks must give the wide canvas a layered horizon");
+  assert.ok(far.filter((record) => record.pass > 0.85)
+    .every((record) => record.verticalScale === 1.35),
+  "the camera-facing saddle must remain low");
+});
+
 test("DUSK range bands separate low foothills from the high alpine horizon", () => {
   const records = rangeRecords();
   const near = records.filter((record) => record.band === 0);
@@ -202,19 +216,35 @@ test("DUSK hills render as tapered overlapping tiers", async () => {
   }
 });
 
-test("DUSK build emits the tapered terrain templates", () => {
-  build(makeCtx());
-  assert.ok(duskDiorama.features.terrainParts >= duskDiorama.features.terrain * 2,
-    "the live batch must use multi-course hills, not single flat cards");
+test("DUSK build emits one solid landform per terrain hill", () => {
+  const ctx = makeCtx();
+  build(ctx);
+  const hills = ctx.decorGroup.children.find((mesh) => mesh.name === "dusk-hills");
+  const records = terrainRecords();
+  const expected = records.filter((record) => record.kind === "hill").length
+    + records.filter((record) => record.kind === "outcrop").length
+    + rangeRecords().length;
+  assert.equal(hills.count, expected,
+    "stacked courses and rectangular cap slabs must not reach the live hill batch");
+});
+
+test("DUSK build emits a separate faceted hill batch", () => {
+  const ctx = makeCtx();
+  ctx.hillGeometry = { kind: "faceted-hill" };
+  build(ctx);
+  const hills = ctx.decorGroup.children.find((mesh) => mesh.name === "dusk-hills");
+  assert.ok(hills, "faceted hill batch is missing");
+  assert.equal(hills.geometry, ctx.hillGeometry);
+  assert.ok(hills.count > 0);
 });
 
 test("DUSK builds continuous ground in bounded instanced batches", () => {
   const ctx = makeCtx();
   build(ctx);
   assert.equal(duskDiorama.built, true);
-  assert.deepEqual(duskDiorama.batches, ["dusk-structure", "dusk-glow", "dusk-fog"]);
+  assert.deepEqual(duskDiorama.batches, ["dusk-structure", "dusk-hills", "dusk-glow", "dusk-fog"]);
   assert.ok(duskDiorama.instances >= 100);
-  assert.equal(ctx.decorGroup.children.length, 3);
+  assert.equal(ctx.decorGroup.children.length, 4);
   for (const mesh of ctx.decorGroup.children) {
     assert.equal(mesh.isInstancedMesh, true);
     assert.notEqual(mesh.material.fog, false);
@@ -276,7 +306,7 @@ test("DUSK rebuild disposes outgoing instance buffers and owned materials", () =
   build(ctx);
   assert.ok(first.every((mesh) => mesh.disposed));
   assert.ok(materials.every((material) => material.disposed));
-  assert.equal(duskDiorama.meshes.length, 3);
+  assert.equal(duskDiorama.meshes.length, 4);
   assert.equal(duskDiorama.instances,
     duskDiorama.meshes.reduce((total, mesh) => total + mesh.count, 0));
 });
@@ -330,5 +360,5 @@ test("DUSK teardown releases outgoing meshes and resets the live census", () => 
   assert.equal(duskDiorama.built, false);
   build(ctx);
   assert.equal(duskDiorama.built, true);
-  assert.equal(duskDiorama.meshes.length, 3);
+  assert.equal(duskDiorama.meshes.length, 4);
 });

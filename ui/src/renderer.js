@@ -13,6 +13,7 @@ import { buildThemeDecor } from './decor/index.js';
 import { duskDiorama, disposeDuskDiorama } from './decor/dusk.js';
 import { makeDuskAnchors, resetDuskAnchors } from './decor/dusk-anchors.js';
 import { createDuskSkyTexture } from './decor/dusk-sky.js';
+import { createDuskHillGeometry } from './decor/dusk-hills.js';
 import { ISLAND, duskWideFogScale } from './decor/dusk-composition.js';
 import { VOLCANO_SEASONS, DEFAULT_VOLCANO_SEASON, volcanoSeasonFromSearch } from './volcano-seasons.js';
 import { createCyberRig } from './rigs/cyber.js';
@@ -175,6 +176,7 @@ const ARENA_CAST_SCALE = 0.8;
       // white where per-instance colors carry the palette (ground/rocks/body/
       // dust/motes); uniform materials carry it elsewhere (walls/head/apples).
       const box = new THREE.BoxGeometry(1, 1, 1);
+      const hillGeometry = createDuskHillGeometry(THREE);
       const matGround = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
       const matWall   = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.05 });
       const matRock   = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.03 });
@@ -3940,7 +3942,7 @@ const ARENA_CAST_SCALE = 0.8;
         // identity so signature candidates collected before this rebuild are
         // provably stale (generation mismatch suppresses them).
         sigGeneration += 1;
-        buildThemeDecor(themeId, { db, THREE, box, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, arcticAnchors: arenaArcticAnchors, duskAnchors: arenaDuskAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
+        buildThemeDecor(themeId, { db, THREE, box, hillGeometry, dummy, decorGroup, decorMats, tmpColor, gardenAnchors: arenaGardenAnchors, volcanoAnchors: arenaVolcanoAnchors, christmasAnchors: arenaChristmasAnchors, arcticAnchors: arenaArcticAnchors, duskAnchors: arenaDuskAnchors, volcanoSeason: themeId === "VOLCANO" ? volcanoSeasonConfirmed() : null });
       }
 
       function applyWorldLook() {

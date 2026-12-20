@@ -1,4 +1,4 @@
-import { P, VALLEY, TERRACES, DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE } from "./dusk-tables.js";
+import { P, VALLEY, TERRACES, GRAVES, TREES, DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE } from "./dusk-tables.js";
 
 export const ISLAND = Object.freeze({
   half: 35,
@@ -22,7 +22,7 @@ const FAR_PLAIN = Object.freeze({ step: 16, size: 16.4 });
 /** Retain valley haze as the free camera pulls back. */
 export function duskWideFogScale(distance) {
   const wide = Math.max(0, Math.min(1, (distance - 60) / 85));
-  return 0.08 + 0.92 * Math.sqrt(1 - wide);
+  return 0.08 + 0.92 * Math.pow(1 - wide, 1.5);
 }
 
 const BOARD_X = 10.5;
@@ -84,6 +84,8 @@ export function innerDetailRecords() {
     if (!insideIsland(x, z)) continue;
     if (TERRACES.some((t) => Math.abs(x - t.x) <= t.w / 2 + 0.8
       && Math.abs(z - t.z) <= t.d / 2 + 0.8)) continue;
+    if (GRAVES.some(([gx, gz]) => Math.hypot(x - gx, z - gz) < 2.0)) continue;
+    if (TREES.some(([tx, tz]) => Math.hypot(x - tx, z - tz) < 2.8)) continue;
     const tree = h % 17 === 0;
     out.push({
       type: tree ? "tree" : "grave", x, y: 0, z,

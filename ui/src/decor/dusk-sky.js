@@ -38,6 +38,29 @@ export function createDuskSkyTexture(THREE) {
   sctx.fillRect(0, 0, sunset.width, sunset.height);
   ctx.drawImage(sunset, 0, 0);
 
+  const moon = document.createElement("canvas");
+  moon.width = 64;
+  moon.height = 64;
+  const mctx = moon.getContext("2d");
+  if (!mctx) return null;
+  const halo = mctx.createRadialGradient(32, 32, 8, 32, 32, 31);
+  halo.addColorStop(0, "rgba(253,244,214,0.24)");
+  halo.addColorStop(1, "rgba(253,244,214,0)");
+  mctx.fillStyle = halo;
+  mctx.fillRect(0, 0, 64, 64);
+  mctx.fillStyle = "#fff4d6";
+  mctx.beginPath();
+  mctx.arc(30, 32, 21, 0, Math.PI * 2);
+  mctx.fill();
+  mctx.globalCompositeOperation = "destination-out";
+  mctx.beginPath();
+  mctx.arc(40, 25, 20, 0, Math.PI * 2);
+  mctx.fill();
+  ctx.save();
+  ctx.globalAlpha = 0.92;
+  ctx.drawImage(moon, 38, 50, 54, 54);
+  ctx.restore();
+
   const texture = new THREE.CanvasTexture(canvas);
   if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
   texture.minFilter = THREE.LinearFilter;

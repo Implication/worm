@@ -8,6 +8,7 @@ import { duskWideFogScale, insideIsland, terraceCourseRecords, innerDetailRecord
 test("DUSK wide framing retains fog without changing the gameplay baseline", () => {
   assert.equal(duskWideFogScale(23), 1);
   assert.equal(duskWideFogScale(60), 1);
+  assert.ok(duskWideFogScale(82) < 0.7, "the default diorama camera must reveal the mountain layers");
   assert.ok(duskWideFogScale(100) > 0.4, "wide framing must retain valley fog");
   assert.ok(Math.abs(duskWideFogScale(145) - 0.08) < 1e-9);
   assert.equal(duskWideFogScale(500), 0.08);
@@ -70,6 +71,16 @@ test("DUSK inner detail is deterministic, grounded, and clear of the arena", () 
   }
 });
 
+test("DUSK foreground graveyard stays inside the headland and clear of the arena", () => {
+  const rows = tables.GRAVES.filter(([, z]) => z >= 25);
+  assert.ok(rows.length >= 6, "foreground graveyard rows must be present");
+  for (const [x, z] of rows) {
+    assert.ok(insideIsland(x, z), `foreground grave escapes the headland at ${x},${z}`);
+    assert.ok(Math.abs(x) > 10.5 || Math.abs(z) > 7.5,
+      `foreground grave overlaps the playable board at ${x},${z}`);
+  }
+});
+
 test("DUSK terraces step outward without crossing the playable board", () => {
   for (const terrace of tables.TERRACES) {
     const courses = terraceCourseRecords(terrace);
@@ -123,6 +134,8 @@ test("DUSK valley cottages and mountains are rooted below the island", () => {
 test("DUSK valley homes occupy the visible inner valley band", () => {
   const valley = dusk.valleyRecords();
   assert.ok(valley.length >= 8);
+  assert.ok(valley.some((record) => record.z > 0 && Math.abs(record.x) >= 45),
+    "low valley homes must flank the visible foreground, not hide behind the island");
   for (const record of valley) {
     const radius = Math.hypot(record.x, record.z);
     assert.ok(radius >= 48 && radius <= 70, `valley home is outside the inner band at ${record.x},${record.z}`);

@@ -1104,6 +1104,8 @@ window.addEventListener("resize", resizeCanvas);
 
 
 
+window.__voxelScene = () => voxel3D && voxel3D.scene;
+
 window.__voxelDebug = () => ({
   mode: rendererMode,
   ready: !!(voxel3D && voxel3D.ready),

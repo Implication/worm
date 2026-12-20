@@ -16,6 +16,14 @@ test("DUSK static detail adds paving, planted edges, and cairns clear of the boa
   assert.deepEqual(parts, surfaceDetailParts());
 });
 
+test("DUSK foreground graves include planted brambles and grass clear of the board", () => {
+  const parts = surfaceDetailParts();
+  assert.ok(parts.filter((part) => part.kind === "bramble").length >= 4);
+  assert.ok(parts.filter((part) => part.kind === "grass" && part.z >= 25).length >= 12);
+  assert.ok(parts.every(clearOfBoard), "foreground planting must not cover the playable tile field");
+  assert.deepEqual(parts, surfaceDetailParts());
+});
+
 test("DUSK roosts include visible raven silhouettes", () => {
   const parts = roostParts();
   assert.ok(parts.filter((part) => part.kind === "raven").length >= 6);

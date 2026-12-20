@@ -120,6 +120,7 @@ const CASES = [
   { name: "sandbox-arctic", theme: "ARCTIC", mode: "sandbox", weather: "AURORA", steps: SIM_STEPS },
   { name: "dusk-wide", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
     viewport: { width: 1280, height: 800 }, camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
+  { name: "dusk-default", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
   { name: "dusk-close", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
     camera: { az: 0.66, el: 0.55, dist: 22, target: [6, 4, -20] } },
   { name: "dusk-low", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,

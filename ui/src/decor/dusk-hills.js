@@ -33,10 +33,48 @@ export function hillTemplate(seed, band = 0, heightScale = 1, verticalScale = 1)
       : i < 4 ? [rockDark, rock, P.MOSS_D][i % 3]
         : [P.MOSS, P.MOSS_L, P.MOSS_D][i % 3];
     parts.push(part(driftX, cursor, driftZ, width * taper * widthPulse, tierHeight, depth * taper * depthPulse, color,
-      { ry: (i % 2 ? 0.14 : -0.14) + (((h >>> i) % 5) - 2) * 0.09 }));
+      { shape: "hill", ry: (i % 2 ? 0.14 : -0.14) + (((h >>> i) % 5) - 2) * 0.09 }));
     cursor += tierHeight * 0.64;
   }
   return parts;
+}
+
+export function createDuskHillGeometry(THREE) {
+  const geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 10, 6);
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const t = Math.max(0, Math.min(1, position.getY(i) + 0.5));
+    const dome = 0.10 + 0.90 * Math.sqrt(Math.max(0, 1 - t * t));
+    const profile = dome
+      * (1 + Math.sin(t * 9 + position.getX(i) * 13 + position.getZ(i) * 17) * 0.035);
+    position.setX(i, position.getX(i) * profile);
+    position.setZ(i, position.getZ(i) * profile);
+  }
+  position.needsUpdate = true;
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Keep the authored courses for placement tests, but render one solid mound. */
+export function collapseHillTemplate(parts) {
+  const courses = parts.filter((part) => part.shape === "hill");
+  if (!courses.length) return [];
+  const base = courses[0];
+  let bottom = Infinity;
+  let top = -Infinity;
+  for (const course of courses) {
+    bottom = Math.min(bottom, course.y);
+    top = Math.max(top, course.y + course.sy);
+  }
+  const moss = courses.find((course) => course.c === P.MOSS)
+    || courses[courses.length - 2] || base;
+  return [{
+    ...base,
+    y: bottom,
+    sy: Math.max(0.5, top - bottom),
+    c: moss.c,
+    shape: "hill",
+  }];
 }
 
 const approachGround = (radius) => {
