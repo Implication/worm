@@ -234,18 +234,19 @@ export function outerForestRecords() {
 export function terrainRecords() {
   const out = [];
   const bands = [
-    { r: 50, n: 34, hMin: 0.25, hMax: 0.65, wMin: 4, wMax: 7, kind: "outcrop" },
-    { r: 72, n: 38, hMin: 1.8, hMax: 4.5, wMin: 7, wMax: 11, kind: "hill" },
-    { r: 102, n: 42, hMin: 3.5, hMax: 8.0, wMin: 10, wMax: 15, kind: "hill" },
-    { r: 132, n: 42, hMin: 5.0, hMax: 12.0, wMin: 12, wMax: 18, kind: "hill" },
+    { r: 50, n: 34, hMin: 0.25, hMax: 0.65, wMin: 4, wMax: 7, kind: "outcrop", spread: 5 },
+    { r: 72, n: 38, hMin: 1.8, hMax: 4.5, wMin: 7, wMax: 11, kind: "hill", spread: 9 },
+    { r: 102, n: 42, hMin: 3.5, hMax: 8.0, wMin: 10, wMax: 15, kind: "hill", spread: 14 },
+    { r: 132, n: 42, hMin: 5.0, hMax: 12.0, wMin: 12, wMax: 18, kind: "hill", spread: 20 },
   ];
   const homes = VALLEY;
   const forest = outerForestRecords();
   bands.forEach((band, bandIndex) => {
     for (let i = 0; i < band.n; i++) {
       const h = hash2(i + bandIndex * 211, 1700 + bandIndex);
-      const angle = (i / band.n) * Math.PI * 2 + bandIndex * 0.17 + ((h % 15) - 7) * 0.008;
-      const radius = band.r + ((h >>> 8) % 13 - 6) * 0.65;
+      const angle = (i / band.n) * Math.PI * 2 + bandIndex * 0.17 + ((h % 15) - 7) * 0.018;
+      const radius = band.r + Math.sin(angle * 3 + bandIndex * 1.3) * band.spread
+        + ((h >>> 8) % 13 - 6) * band.spread * 0.45;
       const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));
       const approach = approachDelta < 0.65 ? 1 - approachDelta / 0.65 : 0;
       if (band.kind === "outcrop" && approachDelta < 0.72) continue;

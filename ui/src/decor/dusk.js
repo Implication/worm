@@ -54,9 +54,10 @@ export function rangeRecords() {
   RANGE_BANDS.forEach((band, bandIndex) => {
     for (let i = 0; i < band.n; i++) {
       const h = hash2(i + bandIndex * 101, band.r);
-      const angle = (i / band.n) * Math.PI * 2 + (((h % 17) / 17) - 0.5) * 0.07;
+      const angle = (i / band.n) * Math.PI * 2 + (((h % 17) / 17) - 0.5) * 0.20;
       const northness = Math.max(0, -Math.sin(angle));
-      const radius = band.r + ((h % 23) / 23 - 0.5) * band.jit;
+      const radius = band.r + Math.sin(angle * 3 + bandIndex * 1.7) * band.jit * 0.65
+        + ((h % 23) / 23 - 0.5) * band.jit;
       let scale = band.sMin + ((h >>> 8) % 1000) / 1000 * (band.sMax - band.sMin) + northness * band.northBoost;
       const northDelta = Math.atan2(Math.sin(angle - DUSK_BACKDROP_ANGLE), Math.cos(angle - DUSK_BACKDROP_ANGLE));
       const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));

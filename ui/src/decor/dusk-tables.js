@@ -92,9 +92,9 @@ export const LANTERNS = Object.freeze([
 ]);
 
 export const RANGE_BANDS = Object.freeze([
-  { r: 58, n: 110, sMin: 0.70, sMax: 0.95, northBoost: 0.02, jit: 3, scaleMul: 1.0 },
-  { r: 96, n: 100, sMin: 1.15, sMax: 1.65, northBoost: 0.30, jit: 6, scaleMul: 1.10 },
-  { r: 142, n: 100, sMin: 1.45, sMax: 1.85, northBoost: 0.90, jit: 9, scaleMul: 1.10 },
+  { r: 58, n: 110, sMin: 0.70, sMax: 0.95, northBoost: 0.02, jit: 5, scaleMul: 1.0 },
+  { r: 96, n: 100, sMin: 1.15, sMax: 1.65, northBoost: 0.30, jit: 10, scaleMul: 1.10 },
+  { r: 142, n: 100, sMin: 1.45, sMax: 1.85, northBoost: 0.90, jit: 16, scaleMul: 1.10 },
 ]);
 
 export const ROOSTS = Object.freeze([
