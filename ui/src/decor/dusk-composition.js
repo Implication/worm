@@ -19,10 +19,10 @@ export function duskGroundRise(x, z) {
 export const DUSK_WORLD_REACH = 170;
 const FAR_PLAIN = Object.freeze({ step: 16, size: 16.4 });
 
-/** Keep the authored ring readable when the free camera pulls far back. */
+/** Retain valley haze as the free camera pulls back. */
 export function duskWideFogScale(distance) {
   const wide = Math.max(0, Math.min(1, (distance - 60) / 85));
-  return 0.08 + 0.92 * (1 - wide) ** 2;
+  return 0.08 + 0.92 * Math.sqrt(1 - wide);
 }
 
 const BOARD_X = 10.5;
