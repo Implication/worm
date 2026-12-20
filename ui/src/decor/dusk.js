@@ -284,18 +284,19 @@ export function terrainTemplate(record) {
   const h = hash2(Math.round(record.x * 10), Math.round(record.z * 10));
   if (record.kind === "outcrop") {
     const parts = [];
-    let cursor = record.y;
-    for (let i = 0; i < 2; i++) {
-      const sy = record.sy * (i === 0 ? 0.65 : 0.35);
-      const taper = i === 0 ? 1 : 0.72;
-      const offset = i === 0 ? 0 : (((h >>> 5) % 5) - 2) * record.sx * 0.035;
-      parts.push(b(record.x + offset, cursor, record.z - offset * 0.5,
-        record.sx * taper, sy, record.sz * taper, i === 0 ? record.c : P.ROCK,
-        { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.025) }));
-      cursor += sy * 0.90;
-    }
-    parts.push(b(record.x, cursor - 0.08, record.z, record.sx * 0.62, 0.08, record.sz * 0.42,
-      h % 4 === 0 ? P.MOSS : P.MOSS_D, { ry: record.ry }));
+    const rock = [
+      [0, 0, 0, 0.62, 0.75, 0.58, record.c],
+      [-0.16, 0.42, 0.10, 0.42, 0.48, 0.46, P.ROCK],
+      [0.18, 0.78, -0.08, 0.28, 0.40, 0.34, P.STONE_D],
+    ];
+    rock.forEach(([ox, oy, oz, wx, hy, dz, color], i) => {
+      parts.push(b(record.x + record.sx * ox, record.y + record.sy * oy,
+        record.z + record.sz * oz, record.sx * wx, record.sy * hy, record.sz * dz, color,
+        { ry: record.ry + (i - 1) * 0.18 }));
+    });
+    parts.push(b(record.x, record.y + record.sy * 1.08, record.z,
+      record.sx * 0.20, 0.08, record.sz * 0.16, h % 4 === 0 ? P.MOSS : P.MOSS_D,
+      { ry: record.ry }));
     return parts;
   }
   const parts = [];

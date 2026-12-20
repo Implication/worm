@@ -248,7 +248,9 @@ export function terrainRecords() {
       const radius = band.r + ((h >>> 8) % 13 - 6) * 0.65;
       const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));
       const approach = approachDelta < 0.65 ? 1 - approachDelta / 0.65 : 0;
-      const width = (band.wMin + ((h >>> 4) % 100) / 100 * (band.wMax - band.wMin)) * (1 - approach * 0.15);
+      if (band.kind === "outcrop" && approachDelta < 0.72) continue;
+      const width = (band.wMin + ((h >>> 4) % 100) / 100 * (band.wMax - band.wMin))
+        * (band.kind === "outcrop" ? 0.62 : 1) * (1 - approach * 0.15);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (Math.hypot(x, z) < 44 + width * 0.5) continue;
