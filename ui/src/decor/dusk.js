@@ -26,9 +26,13 @@ export const duskDiorama = {
 };
 
 export function disposeDuskDiorama() {
+  const disposedMaterials = new Set();
   for (const mesh of duskDiorama.meshes) {
     mesh.dispose();
-    if (mesh.material && mesh.material.dispose) mesh.material.dispose();
+    if (mesh.material && !disposedMaterials.has(mesh.material)) {
+      disposedMaterials.add(mesh.material);
+      if (mesh.material.dispose) mesh.material.dispose();
+    }
   }
   duskDiorama.meshes.length = 0;
   duskDiorama.batches.length = 0;
