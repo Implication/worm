@@ -112,6 +112,22 @@
     .w-btn:disabled:hover { background: color-mix(in srgb, var(--w-text) 9%, transparent); }
     .w-btn:disabled:active { transform: none; }
 
+    /* worm#345: browser autoplay policy holds audio suspended until the first
+       gesture — the SFX button shows an honest pending state (soft pulse +
+       click-to-enable label) instead of claiming "SFX: On" over silence. */
+    .w-btn-sfx-pending {
+      border-color: var(--w-accent);
+      color: var(--w-accent);
+      animation: sfx-pending-pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes sfx-pending-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--w-accent) 40%, transparent); }
+      50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--w-accent) 0%, transparent); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .w-btn-sfx-pending { animation: none; }
+    }
+
     /* Living World Feed (worm#109): scrollable world-history entries. Play
        events focus the camera on click; GitOps entries are read-only rows. */
     .w-feed { max-height: 236px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; scrollbar-width: thin; }
