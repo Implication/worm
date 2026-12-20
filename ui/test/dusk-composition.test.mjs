@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import * as dusk from "../src/decor/dusk.js";
 import * as tables from "../src/decor/dusk-tables.js";
-import { duskWideFogScale, insideIsland, terraceCourseRecords, innerDetailRecords } from "../src/decor/dusk-composition.js";
+import { duskWideFogScale, insideIsland, terraceCourseRecords, innerDetailRecords, ISLAND } from "../src/decor/dusk-composition.js";
 
 test("DUSK wide framing clears fog without changing the gameplay baseline", () => {
   assert.equal(duskWideFogScale(23), 1);
@@ -104,7 +104,7 @@ test("DUSK cliff skirt grounds the island edge in deep layered rock", () => {
   assert.deepEqual(new Set(cliffs.map((part) => part.side)), new Set(["N", "S", "E", "W"]));
   for (const part of cliffs) {
     assert.ok(part.sy >= 2, "cliff courses must be solid rock, not floating slabs");
-    assert.ok(Math.max(Math.abs(part.x), Math.abs(part.z)) <= 40);
+    assert.ok(Math.max(Math.abs(part.x), Math.abs(part.z)) <= 44);
   }
 });
 
@@ -140,20 +140,19 @@ test("DUSK island underlay stays inside the irregular footprint", () => {
   }
 });
 
-test("DUSK cliff courses form a continuous vertical rock face", () => {
+test("DUSK cliff courses form a continuous tapered rock face", () => {
   const stacks = new Map();
   for (const part of dusk.cliffRecords().filter((item) => item.side === "S")) {
-    const key = `${part.x},${part.z}`;
+    const key = `${part.baseX},${part.baseZ}`;
     if (!stacks.has(key)) stacks.set(key, []);
     stacks.get(key).push(part);
   }
-  const center = [...stacks.values()].sort((a, b) => b[0].z - a[0].z || Math.abs(a[0].x) - Math.abs(b[0].x))[0]
+  const center = [...stacks.values()].sort((a, b) => b[0].baseZ - a[0].baseZ || Math.abs(a[0].baseX) - Math.abs(b[0].baseX))[0]
     .sort((a, b) => a.level - b.level);
   assert.equal(center.length, 5);
   for (let i = 1; i < center.length; i++) {
     const previous = center[i - 1], current = center[i];
-    assert.equal(current.x, previous.x);
-    assert.equal(current.z, previous.z, "cliff courses must not step inward");
+    assert.ok(current.z > previous.z, "lower cliff courses must step outward");
     assert.ok(current.y + current.sy >= previous.y, "cliff courses must overlap vertically");
   }
 });
@@ -192,14 +191,17 @@ test("DUSK central valley floor closes the underside below the island", () => {
   assert.ok(slabs[0].size / 2 >= 35, "central floor must cover the island footprint");
 });
 
-test("DUSK valley rises to meet the outer mountain bases", () => {
+test("DUSK outer valley stays grounded beneath the distant hills", () => {
   const slabs = dusk.valleySlabs();
   const outer = slabs.filter((slab) => Math.hypot(slab.x, slab.z) > 130);
   assert.ok(outer.length > 0);
-  assert.ok(Math.max(...outer.map((slab) => slab.y + slab.sy)) > -5,
-    "the outer valley must rise instead of leaving a deep wall under the peaks");
+  for (const slab of outer) {
+    const top = slab.baseY + slab.height;
+    assert.ok(top >= ISLAND.valleyY - 0.2 && top <= ISLAND.valleyY + 0.2,
+      "the outer valley must stay near the valley floor, not form a wall");
+  }
   const far = dusk.farGroundSlabs();
-  assert.ok(far.some((slab) => Number.isFinite(slab.y) && slab.y + 3 > -5),
+  assert.ok(far.every((slab) => Number.isFinite(slab.y) && slab.baseY + slab.height >= ISLAND.valleyY - 0.2),
     "far ground must support the distant range");
 });
 
@@ -226,12 +228,12 @@ test("DUSK outer forest fills the middle distance without entering the island", 
   }
 });
 
-test("DUSK distant mountain caps use the pale alpine palette", () => {
+test("DUSK distant hills use moss and stone rather than an alpine snow palette", () => {
   const parts = dusk.mountainTemplate(4, 2);
-  assert.ok(parts.some((part) => part.c === tables.P.SNOW_L),
-    "far peaks need pale caps to separate from the cliff rock");
-  assert.ok(parts.some((part) => part.c === tables.P.SNOW),
-    "far peaks need cool shadowed snow for alpine depth");
+  assert.ok(parts.some((part) => part.c === tables.P.MOSS || part.c === tables.P.MOSS_L),
+    "rolling hills need mossy forms to separate from the cliff rock");
+  assert.ok(parts.every((part) => part.c !== tables.P.SNOW && part.c !== tables.P.SNOW_L),
+    "DUSK hills must not reuse the Christmas snow cap");
 });
 
 test("DUSK mountain bands form a continuous horizon", () => {
@@ -278,6 +280,7 @@ test("DUSK twilight sky has a rose horizon and a plum zenith", () => {
   assert.ok(Array.isArray(tables.DUSK_SKY_STOPS));
   assert.ok(tables.DUSK_SKY_STOPS.length >= 4);
   assert.equal(tables.DUSK_SKY_STOPS[0][1], "#1a0d26");
-  assert.ok(tables.DUSK_SKY_STOPS.some(([, color]) => color === "#fda4af"));
-  assert.ok(tables.DUSK_SKY_STOPS.some(([, color]) => color === "#fbbf24"));
+  assert.ok(tables.DUSK_SKY_STOPS.some(([, color]) => color === "#d88f9f"));
+  assert.ok(tables.DUSK_SKY_STOPS.some(([, color]) => color === "#e6a58f"));
+  assert.ok(!tables.DUSK_SKY_STOPS.some(([, color]) => color === "#fbbf24"));
 });

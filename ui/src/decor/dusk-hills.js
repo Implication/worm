@@ -1,0 +1,146 @@
+import { P, DUSK_APPROACH_ANGLE as APPROACH_ANGLE } from "./dusk-tables.js";
+import { ISLAND, duskGroundRise } from "./dusk-composition.js";
+
+function part(x, y, z, sx, sy, sz, c, extra = {}) {
+  return { x, y, z, sx, sy, sz, c, glow: false, rx: 0, ry: 0, rz: 0, ...extra };
+}
+
+function hash(seed, salt) {
+  return ((seed >>> 0) ^ ((salt + 1) * 0x9e3779b9)) >>> 0;
+}
+
+/** Original DUSK scenery: low overlapping ridges with moss, never snow peaks. */
+export function hillTemplate(seed, band = 0, heightScale = 1, verticalScale = 1) {
+  const h = hash(seed, band + 17);
+  const height = [3.8, 6.0, 8.2][band] * verticalScale * heightScale * (0.85 + (h % 7) * 0.04);
+  const width = 11.5 + (h % 5) * 0.50;
+  const depth = 8.8 + ((h >>> 4) % 5) * 0.45;
+  const rock = band === 2 ? "#62576a" : P.ROCK;
+  const rockDark = band === 2 ? "#4b4654" : P.ROCK_D;
+  const rockLight = band === 2 ? "#756579" : P.ROCK_L;
+  const tiers = 11;
+  const parts = [];
+  let cursor = 0;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const taper = 1 - t * 0.58;
+    const tierHeight = height / tiers * 1.28;
+    const driftX = Math.sin(i * 1.7 + (h % 11)) * width * 0.08 * (0.2 + 0.8 * t);
+    const driftZ = Math.cos(i * 1.3 + (h % 7)) * depth * 0.10 * (0.2 + 0.8 * t);
+    const color = i < 3 ? [rockDark, rock, rockLight][i % 3]
+      : i < 7 ? [P.MOSS_D, rock, P.MOSS_D][i % 3]
+        : [P.MOSS, P.MOSS_L, P.MOSS_D][i % 3];
+    parts.push(part(driftX, cursor, driftZ, width * taper, tierHeight, depth * taper, color,
+      { ry: (i % 3 - 1) * 0.025 }));
+    cursor += tierHeight * 0.78;
+  }
+  return parts;
+}
+
+const approachGround = (radius) => {
+  const x = Math.cos(APPROACH_ANGLE) * radius;
+  const z = Math.sin(APPROACH_ANGLE) * radius;
+  return ISLAND.valleyY + duskGroundRise(x, z);
+};
+const approachPoint = (radius, side = 0) => {
+  const tangent = side;
+  return {
+    x: Math.cos(APPROACH_ANGLE) * radius - Math.sin(APPROACH_ANGLE) * tangent,
+    z: Math.sin(APPROACH_ANGLE) * radius + Math.cos(APPROACH_ANGLE) * tangent,
+  };
+};
+
+function approachLantern(radius, side, y = approachGround(radius)) {
+  const { x, z } = approachPoint(radius, side);
+  return [
+    part(x, y, z, 0.14, 1.65, 0.14, P.IRON, { kind: "lantern" }),
+    part(x, y + 1.65, z, 0.40, 0.10, 0.40, P.IRON_L, { kind: "lantern" }),
+    part(x, y + 1.75, z, 0.28, 0.28, 0.28, P.AMBER, { kind: "lantern", glow: true }),
+    part(x, y + 2.03, z, 0.40, 0.10, 0.40, P.IRON, { kind: "lantern" }),
+  ];
+}
+
+/** A static valley route: paving leads to a descent from the island edge. */
+export function fogApproachParts() {
+  const parts = [];
+  const start = 36;
+  const stairEnd = 58;
+  const stairY = (radius) => ISLAND.valleyY * Math.max(0, Math.min(1,
+    (stairEnd - radius) / (stairEnd - start)));
+  const tile = (radius, length, width, kind = "path") => {
+    const { x, z } = approachPoint(radius);
+    parts.push(part(x, approachGround(radius) + 0.04, z, length, 0.12, width,
+      kind === "path" ? (Math.round(radius) % 2 ? P.STONE : P.STONE_L) : P.STONE_D,
+      { kind, ry: -APPROACH_ANGLE }));
+  };
+  const stepRise = -ISLAND.valleyY / 19;
+  for (let i = 0; i < 20; i++) {
+    const radius = start + i * (stairEnd - start) / 19;
+    const { x, z } = approachPoint(radius);
+    const y = stairY(radius);
+    parts.push(part(x, y - stepRise, z, 1.08, stepRise + 0.08, 3.25,
+      i % 2 ? P.STONE : P.STONE_L, { kind: "stair", ry: -APPROACH_ANGLE }));
+    parts.push(part(x, y + 0.02, z, 1.0, 0.08, 3.05, P.STONE_L,
+      { kind: "stairTread", ry: -APPROACH_ANGLE }));
+    if (i % 2 === 0 || i === 19) {
+      for (const side of [-1.9, 1.9]) {
+        const post = approachPoint(radius, side);
+        parts.push(part(post.x, y + 0.08, post.z, 0.13, 1.15, 0.13, P.IRON,
+          { kind: "rail" }));
+      }
+    }
+    if (i < 19) {
+      for (const side of [-1.9, 1.9]) {
+        const rail = approachPoint(radius + 0.55, side);
+        parts.push(part(rail.x, stairY(radius + 0.55) + 1.20, rail.z, 1.10, 0.10, 0.12, P.IRON_L,
+          { kind: "rail", ry: -APPROACH_ANGLE }));
+      }
+    }
+  }
+  for (let i = 0; i < 14; i++) tile(stairEnd + (i + 0.5) * (34 / 14), 34 / 14 + 0.28, 2.7);
+  parts.push(...approachLantern(start, -2.4, 0), ...approachLantern(start, 2.4, 0));
+  parts.push(...approachLantern(stairEnd, -2.4), ...approachLantern(stairEnd, 2.4));
+  parts.push(...approachLantern(80, -2.4), ...approachLantern(80, 2.4));
+  return parts;
+}
+
+/** Low translucent slabs form layered fog without moving or simulating weather. */
+export function fogBankParts() {
+  const banks = [];
+  const add = (x, z, y, sx, sz, ry, c, sy = 0.10) => {
+    banks.push(part(x, y, z, sx, sy, sz, c, { kind: "fogBank", ry }));
+  };
+  const bands = [[52, 8], [68, 10], [86, 12], [108, 14], [132, 16]];
+  bands.forEach(([radius, count], band) => {
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + band * 0.19;
+      const r = radius + ((i * 17 + band * 13) % 7) * 0.45;
+      const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
+      const ground = ISLAND.valleyY + duskGroundRise(x, z);
+      add(x, z, ground + 0.35 + (i % 3) * 0.28,
+        8 + (i % 4) * 1.2, 3.2 + (i % 3) * 0.5, -angle,
+        ["#b58a9d", "#8a7188", "#c09aa4"][(i + band) % 3]);
+    }
+  });
+  const valleyLayers = [
+    [-11.2, 50, 20, 12, 5.5, 0.10],
+    [-8.4, 76, 24, 16, 6.5, 0.12],
+    [-5.6, 108, 28, 20, 7.5, 0.14],
+  ];
+  valleyLayers.forEach(([y, radius, count, sx, sz, sy], layer) => {
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + layer * 0.31;
+      const r = radius + ((i * 11 + layer * 7) % 9) * 0.55;
+      add(Math.cos(angle) * r, Math.sin(angle) * r, y + (i % 3) * 0.18,
+        sx + (i % 4) * 1.2, sz, -angle,
+        ["#b58a9d", "#8a7188", "#c09aa4"][(i + layer) % 3], sy);
+    }
+  });
+  for (let i = 0; i < 8; i++) {
+    const radius = 54 + i * 5;
+    const { x, z } = approachPoint(radius, i % 2 ? 2.2 : -2.2);
+    const ground = ISLAND.valleyY + duskGroundRise(x, z);
+    add(x, z, ground + 0.55 + (i % 2) * 0.25, 4.8, 2.8, -APPROACH_ANGLE, "#c09aa4");
+  }
+  return banks;
+}

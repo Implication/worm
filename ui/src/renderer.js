@@ -3277,7 +3277,7 @@ const ARENA_CAST_SCALE = 0.8;
       const camShake = createCameraShake();
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
       const DUSK_CAMERA = Object.freeze({
-        az: 0.66, el: 0.45, dist: 100, target: Object.freeze({ x: 0, y: -4, z: -12 }),
+        az: 0.66, el: 0.30, dist: 82, target: Object.freeze({ x: 0, y: -5, z: -8 }),
       });
       function applyCameraPreset(theme, sandbox) {
         const dusk = theme === "DUSK" && !sandbox;

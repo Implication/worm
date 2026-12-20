@@ -1,20 +1,19 @@
-import xmasData from "./blueprints/christmas.json" with { type: "json" };
 import {
   P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, LANTERNS, RANGE_BANDS,
+  DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE,
 } from "./dusk-tables.js";
+import { hillTemplate, fogApproachParts, fogBankParts } from "./dusk-hills.js";
+import { surfaceDetailParts, roostParts } from "./dusk-detail.js";
 import { writeDuskAnchors } from "./dusk-anchors.js";
 import {
-  ISLAND, DUSK_WORLD_REACH, islandSlabs, cliffRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords, terraceCourseRecords, innerDetailRecords,
+  ISLAND, DUSK_WORLD_REACH, duskGroundRise, islandSlabs, cliffRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords, terraceCourseRecords, innerDetailRecords,
 } from "./dusk-composition.js";
 
 export { cliffRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords };
 
 const BOARD_X = 10.5;
 const BOARD_Z = 7.5;
-const DUSK_BACKDROP_ANGLE = -Math.PI / 2 - 0.66;
-const RANGE_BASE_Y = Object.freeze([ISLAND.valleyY, ISLAND.valleyY / 2, 0]);
 const WORLD_REACH = DUSK_WORLD_REACH;
-const XMAS_MOUNTAIN = /** @type {ReadonlyArray<readonly [number, number, number, number, number, number, string]>} */ (/** @type {unknown} */ (xmasData.props.mountain));
 
 export const DUSK_ART = Object.freeze({
   ground: 0,
@@ -60,22 +59,27 @@ export function rangeRecords() {
       const radius = band.r + ((h % 23) / 23 - 0.5) * band.jit;
       let scale = band.sMin + ((h >>> 8) % 1000) / 1000 * (band.sMax - band.sMin) + northness * band.northBoost;
       const northDelta = Math.atan2(Math.sin(angle - DUSK_BACKDROP_ANGLE), Math.cos(angle - DUSK_BACKDROP_ANGLE));
+      const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));
+      const approach = approachDelta < 0.60 ? 1 - approachDelta / 0.60 : 0;
       const pass = Math.max(0, Math.min(1, (1.15 - Math.abs(northDelta)) / 0.45));
       if (bandIndex === 2 && pass < 0.05 && northness > 0.8) scale += 1.20;
       scale *= band.scaleMul ?? 1;
-      const heightScale = bandIndex === 2 ? 1 - pass * 0.60 : bandIndex === 1 ? 1 - pass * 0.50 : 1 - pass * 0.25;
+      scale = Math.min(scale, 1.85);
+      scale *= 1 - approach * (bandIndex === 2 ? 0.10 : 0.45);
+      const heightScale = (bandIndex === 2 ? 1 - pass * 0.60 : bandIndex === 1 ? 1 - pass * 0.50 : 1 - pass * 0.25) * (1 - approach * 0.85);
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
       out.push({
-        x: Math.cos(angle) * radius,
-        y: ISLAND.valleyY,
-        baseY: RANGE_BASE_Y[bandIndex],
-        z: Math.sin(angle) * radius,
+        x, y: ISLAND.valleyY,
+        baseY: ISLAND.valleyY + duskGroundRise(x, z),
+        z,
         s: scale,
         northness,
         ry: ((h >>> 13) % 360) * Math.PI / 180,
         seed: h,
         band: bandIndex,
         heightScale,
-        verticalScale: [0.82, 0.80, 0.55][bandIndex],
+        verticalScale: [0.90, 1.15, 1.35][bandIndex],
         pass,
       });
     }
@@ -199,22 +203,51 @@ function treeTemplate(kind) {
   const t = [];
   if (kind === "cypress") {
     t.push(b(0, 0, 0, 0.35, 2.4, 0.35, P.TIMBER));
-    t.push(b(0, 0.45, 0, 1.5, 1.5, 1.5, P.CYPRESS));
-    t.push(b(0, 1.45, 0, 1.2, 1.5, 1.2, P.CYPRESS_L));
-    t.push(b(0, 2.45, 0, 0.85, 1.35, 0.85, P.CYPRESS));
-    t.push(b(0, 3.35, 0, 0.48, 1.1, 0.48, P.CYPRESS_L));
+    for (let i = 0; i < 7; i++) {
+      const width = 1.55 - i * 0.16;
+      t.push(b((i % 2 ? -0.08 : 0.08), 0.35 + i * 0.48, (i % 3 - 1) * 0.06,
+        width, 0.72, width * 0.88,
+        [P.CYPRESS, P.CYPRESS_L, P.CYPRESS][i % 3], { ry: (i % 3 - 1) * 0.045 }));
+    }
+    t.push(b(0, 3.75, 0, 0.34, 0.68, 0.34, P.CYPRESS_L, { ry: 0.08 }));
   } else if (kind === "willow") {
-    t.push(b(0, 0, 0, 0.5, 2.6, 0.5, P.TIMBER));
-    t.push(b(0, 1.8, 0, 3.4, 1.1, 2.8, P.WILLOW));
-    t.push(b(0, 2.6, 0, 2.5, 1.0, 2.1, P.CYPRESS_L));
-    for (const x of [-1.45, -0.75, 0.75, 1.45]) {
-      t.push(b(x, 0.7, 0.9, 0.18, 2.0, 0.18, P.WILLOW, { rz: x * 0.08 }));
+    t.push(b(0, 0, 0, 0.55, 3.0, 0.55, P.TIMBER));
+    for (const side of [-1, 1]) {
+      t.push(b(side * 0.55, 1.35, 0, 1.35, 0.22, 0.28, P.TIMBER, { rz: side * 0.42 }));
+      t.push(b(side * 1.0, 2.0, 0, 0.20, 1.25, 0.20, P.TIMBER, { rz: side * 0.65 }));
+    }
+    const clusters = [
+      [-1.25, 2.15, 0.10, 1.55, 0.90, 1.30], [1.20, 2.20, -0.10, 1.60, 0.95, 1.35],
+      [-0.45, 2.65, -0.25, 1.75, 1.00, 1.45], [0.65, 2.70, 0.20, 1.70, 0.95, 1.40],
+      [0, 2.35, 0.85, 1.45, 0.85, 1.10], [-0.15, 2.30, -0.85, 1.50, 0.85, 1.15],
+    ];
+    clusters.forEach(([x, y, z, sx, sy, sz], i) => {
+      t.push(b(x, y, z, sx, sy, sz,
+        [P.WILLOW, P.CYPRESS_L, P.MOSS][i % 3], { ry: (i - 2) * 0.04 }));
+    });
+    for (const [x, z] of [[-1.45, 0.65], [-0.85, 0.90], [-0.20, 1.00], [0.55, 0.90], [1.35, 0.60], [-1.15, -0.65], [1.10, -0.65]]) {
+      for (let level = 0; level < 3; level++) {
+        t.push(b(x + level * 0.04, 1.75 - level * 0.48, z,
+          0.28 - level * 0.04, 0.64, 0.28 - level * 0.04,
+          level === 1 ? P.CYPRESS_L : P.WILLOW, { rz: x * 0.025 }));
+      }
     }
   } else {
-    t.push(b(0, 0, 0, 0.42, 3.2, 0.42, P.TIMBER));
-    t.push(b(-0.65, 2.0, 0, 1.5, 0.22, 0.22, P.TIMBER, { rz: -0.45 }));
-    t.push(b(0.65, 2.45, 0, 1.5, 0.22, 0.22, P.TIMBER, { rz: 0.45 }));
-    t.push(b(0, 3.0, 0, 0.22, 1.2, 0.22, P.TIMBER, { rz: 0.18 }));
+    t.push(b(0, 0, 0, 0.46, 3.4, 0.46, P.TIMBER));
+    for (const side of [-1, 1]) {
+      t.push(b(side * 0.42, 0, 0, 0.95, 0.18, 0.24, P.TIMBER, { rz: side * 0.18 }));
+      t.push(b(side * 0.78, 1.85, 0, 1.75, 0.20, 0.20, P.TIMBER, { rz: side * 0.58 }));
+      t.push(b(side * 0.95, 2.55, 0, 0.16, 1.05, 0.16, P.TIMBER, { rz: side * 0.82 }));
+      t.push(b(side * 0.38, 3.05, 0, 1.25, 0.16, 0.16, P.TIMBER, { rz: side * 0.92 }));
+      t.push(b(side * 1.25, 2.85, 0.08, 0.12, 0.72, 0.12, P.IRON_L, { rz: side * 0.72 }));
+      t.push(b(side * 0.92, 3.55, -0.08, 0.12, 0.62, 0.12, P.TIMBER, { rz: side * 0.38 }));
+    }
+    t.push(b(0, 3.15, 0, 0.20, 1.45, 0.20, P.TIMBER, { rz: 0.18 }));
+    t.push(b(-0.72, 2.72, 0, 0.14, 0.72, 0.14, P.IRON_L, { rz: -0.72 }));
+    t.push(b(0.72, 3.12, 0, 0.14, 0.72, 0.14, P.IRON_L, { rz: 0.72 }));
+    t.push(b(0, 4.35, 0, 0.12, 0.62, 0.12, P.TIMBER, { rz: -0.22 }));
+    t.push(b(-0.18, 0.05, 0.30, 0.85, 0.14, 0.20, P.TIMBER, { ry: 0.35 }));
+    t.push(b(0.20, 0.05, -0.28, 0.75, 0.14, 0.20, P.TIMBER, { ry: -0.35 }));
   }
   return t;
 }
@@ -243,44 +276,44 @@ function cottageTemplate(variant) {
 }
 
 export function mountainTemplate(seed, band = 0, heightScale = 1, verticalScale = 1) {
-  const vertical = [0.55, 0.92, 1.12][band] * verticalScale * (0.78 + (seed % 11) * 0.04);
-  const horizontal = 1.15 + (seed % 5) * 0.10;
-  const snowD = band === 2 ? P.SNOW : P.ROCK_L;
-  const snowL = band === 2 ? P.SNOW_L : P.ROCK_L;
-  return XMAS_MOUNTAIN.map(([x, y, z, sx, sy, sz, key], index) => {
-    const c = key === "ROCK_D" ? P.ROCK_D
-      : key === "ROCK" ? P.ROCK
-        : key === "SNOW_D" ? snowD : snowL;
-    const drift = index === 0 ? 0 : (((seed >>> (index + 3)) % 5) - 2) * 0.12;
-    const yaw = index === 0 ? 0 : (((seed >>> (index + 5)) % 5) - 2) * 0.025;
-    return b(x * horizontal + drift, y * vertical * heightScale, z * horizontal - drift * 0.6,
-      sx * horizontal, sy * vertical * heightScale, sz * horizontal, c, { ry: yaw });
-  });
+  return hillTemplate(seed, band, heightScale, verticalScale);
 }
 
 export function terrainTemplate(record) {
   if (record.kind === "cap") return [];
   const h = hash2(Math.round(record.x * 10), Math.round(record.z * 10));
-  const shares = record.kind === "outcrop" ? [0.65, 0.35] : [0.45, 0.35, 0.20];
-  const tapers = record.kind === "outcrop" ? [1, 0.72] : [1, 0.78, 0.56];
+  if (record.kind === "outcrop") {
+    const parts = [];
+    let cursor = record.y;
+    for (let i = 0; i < 2; i++) {
+      const sy = record.sy * (i === 0 ? 0.65 : 0.35);
+      const taper = i === 0 ? 1 : 0.72;
+      const offset = i === 0 ? 0 : (((h >>> 5) % 5) - 2) * record.sx * 0.035;
+      parts.push(b(record.x + offset, cursor, record.z - offset * 0.5,
+        record.sx * taper, sy, record.sz * taper, i === 0 ? record.c : P.ROCK,
+        { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.025) }));
+      cursor += sy * 0.90;
+    }
+    parts.push(b(record.x, cursor - 0.08, record.z, record.sx * 0.62, 0.08, record.sz * 0.42,
+      h % 4 === 0 ? P.MOSS : P.MOSS_D, { ry: record.ry }));
+    return parts;
+  }
   const parts = [];
+  const tiers = 8;
   let cursor = record.y;
-  for (let i = 0; i < shares.length; i++) {
-    const sy = record.sy * shares[i];
-    const taper = tapers[i];
-    const offset = i === 0 ? 0 : (((h >>> (i + 4)) % 5) - 2) * record.sx * 0.035;
-    const color = i === 0 ? record.c
-      : record.kind === "outcrop" ? P.ROCK : i === 1 ? P.MOSS_D : P.MOSS;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const taper = 1 - t * 0.62;
+    const sy = record.sy / tiers * 1.28;
+    const offset = i === 0 ? 0 : (((h >>> (i % 6 + 4)) % 5) - 2) * record.sx * 0.045 * (0.3 + 0.7 * t);
+    const color = i < 2 ? record.c : i < 5 ? P.MOSS_D : i % 2 ? P.MOSS : P.MOSS_L;
     parts.push(b(record.x + offset, cursor, record.z - offset * 0.5,
       record.sx * taper, sy, record.sz * taper, color,
-      { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.025) }));
-    cursor += sy * 0.90;
+      { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.018) }));
+    cursor += sy * 0.78;
   }
-  const last = shares.length - 1;
-  const capY = cursor + record.sy * shares[last] * 0.10 - 0.08;
-  parts.push(b(record.x, capY, record.z,
-    record.sx * tapers[last] * 0.90, 0.14, record.sz * tapers[last] * 0.62,
-    h % 4 === 0 ? P.MOSS : P.MOSS_D, { ry: record.ry }));
+  parts.push(b(record.x, cursor - 0.08, record.z,
+    record.sx * 0.20, 0.08, record.sz * 0.16, h % 4 === 0 ? P.MOSS : P.MOSS_D, { ry: record.ry }));
   return parts;
 }
 
@@ -339,7 +372,7 @@ export function build(ctx) {
   const { THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
   disposeDuskDiorama();
 
-  const standard = [], glow = [];
+  const standard = [], glow = [], fog = [];
   const mark = (name, n = 1) => { duskDiorama.features[name] = (duskDiorama.features[name] || 0) + n; };
   const addLantern = (x, y, z, s = 1) => {
     for (const part of lanternParts(x, y, z, s)) (part.glow ? glow : standard).push(part);
@@ -374,18 +407,8 @@ export function build(ctx) {
   }
 
   for (const slab of valleyFloorSlabs()) {
-    standard.push(b(slab.x, ISLAND.valleyY - 3.2, slab.z,
-      slab.size, 3, slab.size, "#34403e"));
-  }
-  const plainColors = ["#3f4650", "#4a4b52", "#50505a", "#3a414b"];
-  for (const slab of farGroundSlabs()) {
-    const h = hash2(slab.x, slab.z);
-    standard.push(b(slab.x, slab.y, slab.z,
-      slab.size, 3, slab.size, plainColors[h % plainColors.length]));
-    if (h % 9 === 0) {
-      standard.push(b(slab.x, slab.y + 3 - 0.12, slab.z,
-        slab.size * 0.72, 0.08, slab.size * 0.64, P.MOSS_D));
-    }
+    standard.push(b(slab.x, ISLAND.valleyY - 3.12 / 2, slab.z,
+      slab.size, 3.12, slab.size, "#3f4650"));
   }
 
   for (const terrain of terrainRecords()) {
@@ -394,14 +417,6 @@ export function build(ctx) {
     if (parts.length) {
       mark("terrain");
       mark("terrainParts", parts.length);
-    }
-  }
-
-  for (const slab of valleySlabs()) {
-    standard.push(b(slab.x, slab.y, slab.z, slab.sx, slab.sy, slab.sz, slab.c, { ry: slab.ry }));
-    if (slab.moss) {
-      standard.push(b(slab.x, slab.y + slab.sy - 0.04, slab.z, slab.sx * 0.42, 0.08, slab.sz * 0.34,
-        P.MOSS_D, { ry: slab.ry }));
     }
   }
 
@@ -422,6 +437,12 @@ export function build(ctx) {
         horizontal ? part.sz : part.sz / 3 + 0.18,
         [part.c, P.ROCK_L, P.STONE_L][(piece + part.level) % 3],
       ));
+    }
+    if (part.moss) {
+      const ledgeOutward = outward;
+      standard.push(b(part.x + dx * ledgeOutward, part.y + part.sy - 0.06,
+        part.z + dz * ledgeOutward, part.sx * 0.72, 0.10, part.sz * 0.72,
+        hash2(part.x, part.z) % 2 ? P.MOSS : P.MOSS_D));
     }
     if (part.level === 0) {
       standard.push(b(part.x + dx * outward, -0.12, part.z + dz * outward,
@@ -450,15 +471,18 @@ export function build(ctx) {
   for (const [x, z, y, s, kind] of TREES) {
     emitTemplate(treeTemplate(kind), { x, y, z, ry: (hash2(x, z) % 17) / 17 * Math.PI * 2, s }, standard, glow);
     mark("trees");
+    if (kind === "bare") mark("bareTrees");
   }
   for (const detail of innerDetailRecords()) {
     const template = detail.type === "tree" ? treeTemplate(detail.kind) : graveTemplate(detail.kind);
     emitTemplate(template, detail, standard, glow);
     mark(detail.type === "tree" ? "trees" : "graveyard");
+    if (detail.type === "tree" && detail.kind === "bare") mark("bareTrees");
   }
   const outerForest = outerForestRecords();
   for (const tree of outerForest) {
     emitTemplate(treeTemplate(tree.kind), tree, standard, glow);
+    if (tree.kind === "bare") mark("bareTrees");
   }
   mark("outerForest", outerForest.length);
   for (const [x, z, y, ry, s, variant] of VILLAGE) {
@@ -475,6 +499,22 @@ export function build(ctx) {
     emitTemplate(template, { ...mountain, y: mountain.baseY ?? mountain.y }, standard, glow);
     mark("mountains");
   }
+  const approach = fogApproachParts();
+  for (const part of approach) (part.glow ? glow : standard).push(part);
+  mark("fogApproach");
+  mark("fogPath", approach.filter((part) => part.kind === "path").length);
+  mark("stairs", approach.filter((part) => part.kind === "stair").length);
+  const details = surfaceDetailParts();
+  standard.push(...details);
+  mark("vegetation", details.filter((part) => ["grass", "shrub", "flower"].includes(part.kind)).length);
+  mark("paving", details.filter((part) => part.kind === "paving").length);
+  mark("cairns", details.filter((part) => part.kind === "cairn").length);
+  const roosts = roostParts();
+  standard.push(...roosts);
+  mark("ravens", roosts.filter((part) => part.kind === "raven").length);
+  mark("roosts", roosts.filter((part) => part.kind === "roost").length);
+  fog.push(...fogBankParts());
+  mark("fogBanks", fog.length);
   for (const [x, z, y] of LANTERNS) addLantern(x, y, z);
 
   const addBatch = (list, name, material) => {
@@ -497,13 +537,17 @@ export function build(ctx) {
     decorMats.push(material);
     duskDiorama.meshes.push(mesh);
     duskDiorama.batches.push(name);
+    return mesh;
   };
   addBatch(standard, "dusk-structure",
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.03 }));
   addBatch(glow, "dusk-glow",
     new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+  const fogBatch = addBatch(fog, "dusk-fog",
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false }));
+  if (fogBatch) fogBatch.renderOrder = 2;
 
-  duskDiorama.instances = standard.length + glow.length;
+  duskDiorama.instances = standard.length + glow.length + fog.length;
   if (ctx.duskAnchors) writeDuskAnchors(ctx.duskAnchors);
   duskDiorama.built = true;
 }
