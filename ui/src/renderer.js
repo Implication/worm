@@ -274,7 +274,7 @@ const ARENA_CAST_SCALE = 0.8;
         if (gn > 0) duskChapelPool.position.set(gx / gn, gy / gn + 0.6, gz / gn + 1.2);
         if (arenaDuskAnchors.gate.n > 0) {
           const g = arenaDuskAnchors.gate[0];
-          duskGatePool.position.set(g.x, (g.archY ?? g.y + 3.2) - 0.6, g.z + 1.2);
+          duskGatePool.position.set(g.x, (g.archY ?? g.y + 3.2) - 0.2, g.z + 1.2);
         }
         if (arenaDuskAnchors.lanterns.n > 0) {
           let lx = 0, ly = 0, lz = 0, ln = 0;
@@ -3218,8 +3218,10 @@ const ARENA_CAST_SCALE = 0.8;
         matSand.metalness = sd ? sd.metal : 0.05;
         // Registry decorFog (EERIE) lets distance fog reach the decor so far
         // towers loom as silhouettes; SNOW/SNOWSTORM keep it off so the
-        // skyline stays sharp against the black night.
-        applyDecorFog(tune.decorFog != null ? tune.decorFog : !!w.decorFog);
+        // skyline stays sharp against the black night. DUSK always keeps
+        // horizon fog on decor across every weather state.
+        const duskArenaFog = game.env.theme === "DUSK" && !game.sandbox;
+        applyDecorFog(tune.decorFog != null ? tune.decorFog : (duskArenaFog || !!w.decorFog));
         if (sd && sd.emissive) {
           matGround.emissive.set(sd.emissive);
           matGround.emissiveIntensity = sd.eIntensity;
@@ -4921,9 +4923,9 @@ const ARENA_CAST_SCALE = 0.8;
             const breathA = 0.94 + 0.06 * Math.sin(tSecD * 1.4);
             const breathB = 0.92 + 0.08 * Math.sin(tSecD * 2.1 + 1.3);
             const breathC = 0.93 + 0.07 * Math.cos(tSecD * 1.7 + 0.7);
-            duskChapelPool.intensity = 28 * duskGlowBoost * breathA;
-            duskGatePool.intensity = 22 * duskGlowBoost * breathB;
-            duskCourtyardPool.intensity = 15 * duskGlowBoost * breathC;
+            duskChapelPool.intensity = 21 * duskGlowBoost * breathA;
+            duskGatePool.intensity = 14 * duskGlowBoost * breathB;
+            duskCourtyardPool.intensity = 13 * duskGlowBoost * breathC;
             duskValleyPoolL.intensity = 40 * duskGlowBoost * breathA;
             duskValleyPoolR.intensity = 40 * duskGlowBoost * breathC;
           } else {

@@ -25,16 +25,16 @@ export function createDuskSkyTexture(THREE) {
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, W, H);
 
-  // Smooth twilight vertical wash blending into the fogged mauve horizon so there is no hard stripe.
-  const hazeWash = ctx.createLinearGradient(0, 0, 0, H * 0.28);
-  hazeWash.addColorStop(0, "rgba(26, 15, 42, 0.22)");
-  hazeWash.addColorStop(0.28, "rgba(48, 34, 68, 0.12)");
-  hazeWash.addColorStop(0.50, "rgba(180, 146, 162, 0.20)");
-  hazeWash.addColorStop(0.60, "rgba(166, 144, 158, 0.68)");
-  hazeWash.addColorStop(0.76, "rgba(148, 128, 146, 0.92)");
-  hazeWash.addColorStop(1, "rgba(139, 114, 136, 0.96)");
+  // Smooth twilight vertical wash blending seamlessly down into the fogged mauve horizon.
+  const hazeWash = ctx.createLinearGradient(0, 0, 0, H * 0.34);
+  hazeWash.addColorStop(0, "rgba(26, 15, 42, 0.24)");
+  hazeWash.addColorStop(0.24, "rgba(48, 34, 68, 0.14)");
+  hazeWash.addColorStop(0.42, "rgba(182, 146, 162, 0.18)");
+  hazeWash.addColorStop(0.56, "rgba(170, 144, 160, 0.56)");
+  hazeWash.addColorStop(0.74, "rgba(150, 128, 146, 0.86)");
+  hazeWash.addColorStop(1, "rgba(139, 114, 136, 0.98)");
   ctx.fillStyle = hazeWash;
-  ctx.fillRect(0, 0, W, H * 0.30);
+  ctx.fillRect(0, 0, W, H * 0.34);
 
   // Subtle cool-indigo deepening on the upper-left sky so the crescent moon sits in calm twilight.
   const coolSide = ctx.createLinearGradient(0, 0, W * 0.72, H * 0.18);
@@ -122,23 +122,14 @@ export function createDuskSkyTexture(THREE) {
     ctx.fill();
   }
 
-  // Wide atmospheric moon halo + faint twilight earthshine glow painted underneath the crescent.
-  const outerHalo = ctx.createRadialGradient(moonCX, moonCY, 5, moonCX, moonCY, 68);
-  outerHalo.addColorStop(0, "rgba(255, 245, 228, 0.28)");
-  outerHalo.addColorStop(0.24, "rgba(244, 224, 218, 0.15)");
-  outerHalo.addColorStop(0.55, "rgba(182, 160, 198, 0.06)");
-  outerHalo.addColorStop(1, "rgba(182, 160, 198, 0)");
+  // Soft atmospheric glow centered behind the lit crescent limb (avoids dark-hole contrast).
+  const outerHalo = ctx.createRadialGradient(moonCX - 3, moonCY + 3, 2, moonCX - 1, moonCY + 1, 66);
+  outerHalo.addColorStop(0, "rgba(255, 246, 232, 0.20)");
+  outerHalo.addColorStop(0.28, "rgba(232, 212, 218, 0.10)");
+  outerHalo.addColorStop(0.62, "rgba(176, 154, 196, 0.04)");
+  outerHalo.addColorStop(1, "rgba(176, 154, 196, 0)");
   ctx.fillStyle = outerHalo;
-  ctx.fillRect(moonCX - 72, moonCY - 72, 144, 144);
-
-  const earthshine = ctx.createRadialGradient(moonCX + 1.5, moonCY - 1.5, 1.5, moonCX, moonCY, 13);
-  earthshine.addColorStop(0, "rgba(168, 152, 196, 0.16)");
-  earthshine.addColorStop(0.85, "rgba(146, 130, 178, 0.08)");
-  earthshine.addColorStop(1, "rgba(146, 130, 178, 0)");
-  ctx.fillStyle = earthshine;
-  ctx.beginPath();
-  ctx.arc(moonCX, moonCY, 12.5, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillRect(moonCX - 70, moonCY - 70, 140, 140);
 
   // Separate high-res moon canvas for a crisp, feathered crescent cutout (no flat sticker edges).
   const moon = document.createElement("canvas");
@@ -147,10 +138,10 @@ export function createDuskSkyTexture(THREE) {
   const mctx = moon.getContext("2d");
   if (!mctx) return null;
 
-  const halo = mctx.createRadialGradient(78, 82, 14, 80, 80, 74);
-  halo.addColorStop(0, "rgba(255, 248, 232, 0.34)");
-  halo.addColorStop(0.45, "rgba(244, 228, 220, 0.12)");
-  halo.addColorStop(1, "rgba(244, 228, 220, 0)");
+  const halo = mctx.createRadialGradient(72, 86, 8, 78, 82, 72);
+  halo.addColorStop(0, "rgba(255, 248, 232, 0.28)");
+  halo.addColorStop(0.45, "rgba(236, 218, 218, 0.10)");
+  halo.addColorStop(1, "rgba(236, 218, 218, 0)");
   mctx.fillStyle = halo;
   mctx.fillRect(0, 0, 160, 160);
 
@@ -164,13 +155,13 @@ export function createDuskSkyTexture(THREE) {
   mctx.fill();
 
   mctx.globalCompositeOperation = "destination-out";
-  const cut = mctx.createRadialGradient(90, 68, 21, 90, 68, 27);
+  const cut = mctx.createRadialGradient(90, 68, 20, 90, 68, 28);
   cut.addColorStop(0, "rgba(0,0,0,1)");
-  cut.addColorStop(0.84, "rgba(0,0,0,1)");
+  cut.addColorStop(0.78, "rgba(0,0,0,1)");
   cut.addColorStop(1, "rgba(0,0,0,0)");
   mctx.fillStyle = cut;
   mctx.beginPath();
-  mctx.arc(90, 68, 27, 0, Math.PI * 2);
+  mctx.arc(90, 68, 28, 0, Math.PI * 2);
   mctx.fill();
 
   ctx.save();

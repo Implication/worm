@@ -190,6 +190,19 @@ test("weather cycle CLEAR -> FOG -> PETALS -> STORM -> SNOW -> EERIE -> CLEAR re
   const snow = step("SNOW", 0.1, 30);
   assert.equal(snow.snowAmt, 1);
   assert.ok(snow.caps >= 20, "snow caps rest on gate arch, headstones, and roofs");
+  // Verify gable roof snow caps sit pitched (not flat horizontal floating slabs).
+  let pitchedCaps = 0;
+  for (let c = 0; c < rig.meshes.caps.count; c++) {
+    const rz = Math.abs(rig.meshes.caps.poses[c][5]);
+    if (rz > 0.45 && rz < 0.55) pitchedCaps++;
+  }
+  assert.ok(pitchedCaps >= 12, `expected pitched snow slabs on chapel + cottages, got ${pitchedCaps}`);
+
+  // Verify stationary lantern glow halos stay compact inside the iron lantern cages.
+  const glow = rig.meshes.glow;
+  for (let g = 0; g < snow.lanternGlow; g++) {
+    assert.ok(glow.poses[g][6] <= 0.35, `lantern halo cube too wide: ${glow.poses[g][6]}`);
+  }
 
   const fireflies = step("FIREFLIES", 0.1, 20);
   assert.equal(fireflies.fireflyAmt, 1);

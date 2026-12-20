@@ -116,6 +116,7 @@ test("DUSK excludes CYBER neon leaks and keeps calm sanctuary EERIE plus persist
   const cyberHexes = new Set(["#22d3ee", "#67e8f9", "#ec4899", "#f472b6", "#f9a8d4"]);
   for (const weather of DUSK_WEATHER) {
     const eff = effectiveWeather("DUSK", weather);
+    assert.equal(eff.decorFog, true, `DUSK ${weather} must keep decorFog enabled so hills keep horizon mist`);
     for (const key of ["fogColor", "lightTint", "fillTint", "rainColor", "capColor", "capEmissive"]) {
       const val = typeof eff[key] === "string" ? eff[key].toLowerCase() : null;
       assert.equal(Boolean(val && cyberHexes.has(val)), false, `DUSK ${weather} leaked CYBER color ${val} via ${key}`);

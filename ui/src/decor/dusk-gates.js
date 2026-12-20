@@ -30,13 +30,13 @@ export function lanternPostParts(x, y, z, s = 1, extra = {}) {
     const ly = topY - 0.52 * s;
     parts.push(
       b(lx, ly + 0.24 * s, z, 0.42 * s, 0.10 * s, 0.42 * s, P.IRON, meta),
-      b(lx, ly, z, 0.28 * s, 0.28 * s, 0.28 * s, P.AMBER, { glow: true, ...meta }),
+      b(lx, ly, z, 0.22 * s, 0.24 * s, 0.22 * s, P.AMBER, { glow: true, ...meta }),
       b(lx, ly - 0.10 * s, z, 0.36 * s, 0.09 * s, 0.36 * s, P.IRON_L, meta),
     );
   } else {
     parts.push(
       b(x, topY, z, 0.44 * s, 0.12 * s, 0.44 * s, P.IRON_L, meta),
-      b(x, topY + 0.12 * s, z, 0.30 * s, 0.32 * s, 0.30 * s, P.AMBER, { glow: true, ...meta }),
+      b(x, topY + 0.14 * s, z, 0.24 * s, 0.26 * s, 0.24 * s, P.AMBER, { glow: true, ...meta }),
       b(x, topY + 0.44 * s, z, 0.46 * s, 0.10 * s, 0.46 * s, P.IRON, meta),
       b(x, topY + 0.54 * s, z, 0.24 * s, 0.14 * s, 0.24 * s, P.IRON_L, meta),
     );
@@ -120,12 +120,10 @@ function gateLeafParts(hingeX, width, dir, yaw, yBase = 0.08) {
 export function crookedGateTemplate() {
   const t = [];
   const pierX = 2.75;
-  // Slightly crooked tilts lend cozy-gothic weathered charm.
+  // Slightly crooked tilts lend cozy-gothic weathered charm; keep one bracket lantern per pier.
   t.push(...stonePierParts(-pierX, 0, 0, 3.15, 0.96, 0.035));
   t.push(...stonePierParts(pierX, 0, 0, 3.15, 0.96, -0.025));
-  t.push(...lanternPostParts(-pierX, 3.82, 0, 0.62, { tag: "gateLanterns" }));
-  t.push(...lanternPostParts(pierX, 3.82, 0, 0.62, { tag: "gateLanterns" }));
-  // Hanging inward gate brackets for extra amber silhouette glow.
+  // Hanging inward gate brackets for clean warm amber silhouette glow without clutter.
   t.push(...lanternPostParts(-pierX - 0.10, 0.85, 0.72, 0.72, { tag: "gateLanterns", bracketDir: 1, height: 1.95 }));
   t.push(...lanternPostParts(pierX + 0.10, 0.85, 0.72, 0.72, { tag: "gateLanterns", bracketDir: -1, height: 1.95 }));
 
@@ -220,8 +218,8 @@ export function upperTerraceFenceParts() {
   emit(ironFenceSpanParts(17.2, { curb: true, endPiers: true }), CHAPEL.x, cy, -24.75, 0, parts);
   emit(ironFenceSpanParts(9.2, { curb: true, endPiers: true }), -2.75, cy, -20.0, Math.PI / 2, parts);
   emit(ironFenceSpanParts(9.2, { curb: true, endPiers: true }), 14.75, cy, -20.0, Math.PI / 2, parts);
-  // Front chapel terrace wings flanking the stair landing (leaving x = -0.5..+2.8 completely clear!).
-  emit(ironFenceSpanParts(10.8, { curb: true, endPiers: true }), 9.2, cy, -15.2, 0, parts);
+  // Front chapel terrace right wing (clears BOTH the gate stair x=-0.5..2.8 and chapel porch x=4.0..8.0).
+  emit(ironFenceSpanParts(6.2, { curb: true, endPiers: true }), 11.5, cy, -15.2, 0, parts);
   // Gate terrace west wing joining up to the crooked archway gate pier.
   emit(ironFenceSpanParts(3.4, { curb: true, endPiers: true }), -8.35, gy, -13.0, 0, parts);
   emit(ironFenceSpanParts(4.2, { curb: true, endPiers: true }), -9.85, gy, -13.0, Math.PI / 2, parts);

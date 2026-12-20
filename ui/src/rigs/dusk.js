@@ -14,7 +14,7 @@ const MAX_CORE = 32;
 const MAX_WILLOW = 192;
 const MAX_LIFE = 128;
 const MAX_MIST = 96;
-const MAX_CAP = 96;
+const MAX_CAP = 128;
 const MAX_LEAF = 128;
 const MAX_SHEEN = 64;
 const MAX_ROUTE = 64;
@@ -88,14 +88,14 @@ export function createDuskRig(THREE, ctx) {
   const isReduced = typeof ctx.reducedMotion === "function" ? ctx.reducedMotion : () => false;
   const addBlend = THREE.AdditiveBlending != null ? { blending: THREE.AdditiveBlending } : {};
 
-  const matGlow = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.56, depthWrite: false, ...addBlend });
+  const matGlow = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.34, depthWrite: false, ...addBlend });
   const matCore = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const matWillow = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02 });
   const matLife = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.1 });
   const matMist = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false, fog: true });
   const matCap = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
   const matLeaf = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.76, metalness: 0.02 });
-  const matSheen = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.24, depthWrite: false, toneMapped: false, ...addBlend });
+  const matSheen = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false, ...addBlend });
   const mats = [matGlow, matCore, matWillow, matLife, matMist, matCap, matLeaf, matSheen];
 
   const pools = [];
@@ -318,8 +318,8 @@ export function createDuskRig(THREE, ctx) {
 
       put(lifePool, x, y + 0.12 + bob * 0.35, z, 0.34, 0.72, 0.28, CLOAK_DARK, yaw);
       put(lifePool, x, y + 0.54 + bob * 0.35, z, 0.24, 0.22, 0.22, CLOAK_TRIM, yaw);
-      put(corePool, lX, lY, lZ, 0.16, 0.2, 0.16, GOLD, yaw, 0, 0, baseGain * flick);
-      put(glowPool, lX, lY, lZ, 0.56, 0.62, 0.56, AMBER, 0, 0, 0, 0.52 * baseGain * flick);
+      put(corePool, lX, lY, lZ, 0.13, 0.17, 0.13, GOLD, yaw, 0, 0, baseGain * flick);
+      put(glowPool, lX, lY, lZ, 0.26, 0.3, 0.26, AMBER, 0, 0, 0, 0.42 * baseGain * flick);
       statProcession++;
     }
   }
@@ -334,17 +334,9 @@ export function createDuskRig(THREE, ctx) {
       for (let i = 0; i < lanterns.n; i++) {
         const l = lanterns[i];
         const flick = 0.82 + 0.18 * sin(tSec * 3.7 + i * 1.73) * sin(tSec * 1.6 + i * 0.91);
-        const s = 0.56 + 0.14 * flick;
-        put(glowPool, l.x, l.y + 1.86, l.z, s, s * 1.12, s, AMBER, 0, 0, 0, 0.48 * flick * nightBoost * stormDip);
-        statLanternGlow++;
-      }
-    }
-    if (active.gate && active.gate.n > 0) {
-      const g = active.gate[0], ry = g.ry || 0, cr = cos(ry), sr = sin(ry);
-      const topY = (g.archY != null ? g.archY : g.y + 3.8) + 1.15;
-      for (let side = -1; side <= 1; side += 2) {
-        const flick = 0.84 + 0.16 * sin(tSec * 3.3 + side * 1.8);
-        put(glowPool, g.x + side * 2.4 * cr, topY, g.z - side * 2.4 * sr, 0.62, 0.68, 0.62, GOLD, 0, 0, 0, 0.54 * flick * nightBoost);
+        // Compact halo nested inside the iron lantern cage (avoids blocky yellow dice up close).
+        const s = 0.24 + 0.05 * flick;
+        put(glowPool, l.x, l.y + 1.86, l.z, s, s * 1.08, s, AMBER, 0, 0, 0, 0.36 * flick * nightBoost * stormDip);
         statLanternGlow++;
       }
     }
@@ -357,12 +349,12 @@ export function createDuskRig(THREE, ctx) {
         const col = isSide ? VIOLET : c.id.indexOf("left") !== -1 ? ROSE : AMBER;
         const pulse = (0.76 + 0.24 * sin(tSec * 0.95 + i * 1.4)) * nightBoost * stormDip;
         put(glowPool,
-          (c.glassX != null ? c.glassX : c.x) + (isSide ? 0.08 : 0),
+          (c.glassX != null ? c.glassX : c.x) + (isSide ? 0.04 : 0),
           c.glassY != null ? c.glassY : c.y + 2.0,
-          (c.glassZ != null ? c.glassZ : c.z) + (isSide ? 0 : 0.08),
-          isSide ? 0.24 : isTower ? 1.15 : 0.92,
-          isTower ? 1.65 : 1.55,
-          isSide ? 0.9 : 0.24, col, c.ry || 0, 0, 0, 0.58 * pulse);
+          (c.glassZ != null ? c.glassZ : c.z) + (isSide ? 0 : 0.04),
+          isSide ? 0.10 : isTower ? 0.52 : 0.42,
+          isTower ? 0.80 : 0.78,
+          isSide ? 0.42 : 0.10, col, c.ry || 0, 0, 0, 0.34 * pulse);
         statGlassGlow++;
       }
     }
@@ -372,7 +364,7 @@ export function createDuskRig(THREE, ctx) {
         if (s.kind !== "cottage-roof") continue;
         const pulse = (0.72 + 0.28 * sin(tSec * 0.65 + i * 2.3)) * breathe * nightBoost;
         const ry = s.ry || 0;
-        put(glowPool, s.x + sin(ry) * (s.d * 0.44), s.y + 1.15, s.z + cos(ry) * (s.d * 0.44), 0.95, 0.65, 0.28, i % 2 ? ROSE : AMBER, ry, 0, 0, 0.46 * pulse);
+        put(glowPool, s.x + sin(ry) * (s.d * 0.44), s.y + 1.15, s.z + cos(ry) * (s.d * 0.44), 0.42, 0.48, 0.14, i % 2 ? ROSE : AMBER, ry, 0, 0, 0.32 * pulse);
         statCottageGlow++;
       }
     }
@@ -384,7 +376,7 @@ export function createDuskRig(THREE, ctx) {
           v.glassX != null ? v.glassX : v.x,
           v.glassY != null ? v.glassY : v.y + 0.95,
           v.glassZ != null ? v.glassZ : v.z,
-          0.78, 0.58, 0.78, i % 2 ? AMBER : GOLD, v.ry || 0, 0, 0, 0.42 * pulse);
+          0.52, 0.42, 0.52, i % 2 ? AMBER : GOLD, v.ry || 0, 0, 0, 0.34 * pulse);
         statCottageGlow++;
       }
     }
@@ -489,12 +481,12 @@ export function createDuskRig(THREE, ctx) {
     wState.bellX = bellX;
     wState.bellZ = bellZ;
     wState.fogAmt = easeLinear(wState.fogAmt, isFog ? 1 : isWetFog ? 0.85 : isEerie ? 0.72 : MIST_BASE_CLEAR, safeDt * 0.9);
-    wState.wetAmt = easeLinear(wState.wetAmt, isWet ? 1 : 0, safeDt * 0.95);
-    wState.stormAmt = easeLinear(wState.stormAmt, isStorm ? 1 : 0, safeDt * 1.1);
-    wState.petalAmt = easeLinear(wState.petalAmt, isPetals ? 1 : 0, safeDt * 0.9);
-    wState.snowAmt = easeLinear(wState.snowAmt, isSnow ? 1 : 0, safeDt * (isSnow ? 0.52 : 0.78));
-    wState.fireflyAmt = easeLinear(wState.fireflyAmt, isFireflies ? 1 : 0, safeDt * 0.95);
-    wState.eerieAmt = easeLinear(wState.eerieAmt, isEerie ? 1 : 0, safeDt * 1.0);
+    wState.wetAmt = easeLinear(wState.wetAmt, isWet ? 1 : 0, safeDt * (isWet ? 0.95 : 1.9));
+    wState.stormAmt = easeLinear(wState.stormAmt, isStorm ? 1 : 0, safeDt * (isStorm ? 1.1 : 2.0));
+    wState.petalAmt = easeLinear(wState.petalAmt, isPetals ? 1 : 0, safeDt * (isPetals ? 0.9 : 1.8));
+    wState.snowAmt = easeLinear(wState.snowAmt, isSnow ? 1 : 0, safeDt * (isSnow ? 0.52 : 2.0));
+    wState.fireflyAmt = easeLinear(wState.fireflyAmt, isFireflies ? 1 : 0, safeDt * (isFireflies ? 0.95 : 1.8));
+    wState.eerieAmt = easeLinear(wState.eerieAmt, isEerie ? 1 : 0, safeDt * (isEerie ? 1.0 : 1.8));
 
     for (let i = 0; i < pools.length; i++) pools[i].count = 0;
     statProcession = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
