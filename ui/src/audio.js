@@ -44,7 +44,7 @@ function loadToneScript(urls) {
 }
 
 // Fallback pitches so even the beep mode keeps a per-theme character.
-const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349, CHRISTMAS: 523, HALLOWEEN: 220, THANKSGIVING: 262, LUNAR: 147, DIWALI: 294, NEWYEAR: 523, VALENTINE: 349, STPATRICK: 196, EASTER: 392, JULY4: 262 };
+const FALLBACK_PITCH = { CYBER: 440, MATRIX: 392, GARDEN: 523, VOLCANO: 220, ARCTIC: 659, DUSK: 349, CHRISTMAS: 523 };
 
 // Sandbox ambient cues (issue #62): strictly additive one-shots for the
 const SANDBOX_CUES = { district: 15000 };

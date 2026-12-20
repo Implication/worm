@@ -108,10 +108,10 @@ test("CYBER profile: frozen, finite, strictly above the shared sightline floor",
 test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null", () => {
   assert.equal(observeFrameOpts("CYBER"), CYBER_OBSERVE_FRAME);
   assert.equal(observeFrameOpts("DUSK"), DUSK_OBSERVE_FRAME);
-  // The spectator roster, the arch-registry contrast themes, holiday themes
-  // and anything unknown all spread `null` — the shared framing.
+  // The spectator roster, the arch-registry contrast themes, the kept but
+  // unprofiled DESERT and anything unknown all spread `null` — the shared framing.
   const others = [
-    "GARDEN", "VOLCANO", "HALLOWEEN", "ARCADE", "MATRIX",
+    "GARDEN", "VOLCANO", "DESERT", "ARCADE", "MATRIX",
     "CHRISTMAS", "ARCTIC", "NOT_A_THEME", "",
   ];
   for (const theme of others) {
@@ -125,7 +125,7 @@ test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null"
 
 test("unprofiled schedules are byte-identical to the pre-#203 planner", () => {
   const shared = { ...BASE };
-  const themes = ["GARDEN", "VOLCANO", "HALLOWEEN", "ARCADE", "MATRIX", undefined];
+  const themes = ["GARDEN", "VOLCANO", "DESERT", "ARCADE", "MATRIX", undefined];
   for (const theme of themes) {
     // Exactly what the renderer builds: shared band + spread(profile|null).
     const themed = { ...BASE, ...observeFrameOpts(theme) };

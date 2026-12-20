@@ -1,7 +1,7 @@
 // Spectator controller tests (worm#68 / worm#122).
 //
 // Work item 2 (worm#68): "Freely hop between evolving worlds (CYBER, GARDEN,
-// VOLCANO, HALLOWEEN) in spectator Free Cam without interrupting the living
+// VOLCANO, DUSK) in spectator Free Cam without interrupting the living
 // simulation." Work item 1 (worm#122): one Observe entry/exit in the existing
 // spectator control group — the camera action lives in the app's onToggle
 // hook (renderer wiring), so the controller stays pure: it owns the active
@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { createSpectator, SPECTATOR_WORLDS } from "../src/spectator.js";
 
 test("the spectator roster is exactly the issue-named worlds", () => {
-  assert.deepEqual(SPECTATOR_WORLDS, ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS", "ARCTIC"]);
+  assert.deepEqual(SPECTATOR_WORLDS, ["CYBER", "GARDEN", "VOLCANO", "DUSK", "CHRISTMAS", "ARCTIC"]);
 });
 
 test("toggle reports Observe enter/exit through onToggle and never touches the camera itself", () => {
@@ -70,13 +70,13 @@ test("hopNext cycles the roster in order and wraps both directions", () => {
   });
   assert.equal(s.hopNext(), "GARDEN");
   assert.equal(s.hopNext(), "VOLCANO");
-  assert.equal(s.hopNext(), "HALLOWEEN");
+  assert.equal(s.hopNext(), "DUSK");
   assert.equal(s.hopNext(), "CHRISTMAS");
   assert.equal(s.hopNext(), "ARCTIC");
   assert.equal(s.hopNext(), "CYBER", "wraps forward to the first world");
   assert.equal(s.hopNext(-1), "ARCTIC", "wraps backward from the first world");
   assert.deepEqual(hops,
-    ["GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS", "ARCTIC", "CYBER", "ARCTIC"]);
+    ["GARDEN", "VOLCANO", "DUSK", "CHRISTMAS", "ARCTIC", "CYBER", "ARCTIC"]);
 });
 
 test("hopNext from a non-roster theme starts the cycle at the first world", () => {
@@ -93,5 +93,5 @@ test("current() tracks the live theme (hop is a live presentation swap)", () => 
   assert.equal(s.current(), "CYBER");
   s.hop("VOLCANO");
   assert.equal(s.current(), "VOLCANO");
-  assert.deepEqual(s.worlds(), ["CYBER", "GARDEN", "VOLCANO", "HALLOWEEN", "CHRISTMAS", "ARCTIC"]);
+  assert.deepEqual(s.worlds(), ["CYBER", "GARDEN", "VOLCANO", "DUSK", "CHRISTMAS", "ARCTIC"]);
 });

@@ -177,28 +177,6 @@ export const THEME_CASTS = Object.freeze({
       flavor: "brought floaties. the lava is, by their lights, 'brisk'.",
     }),
   }),
-  HALLOWEEN: Object.freeze({
-    HERO: Object.freeze({
-      names: ["The Lantern Captain", "Marsh the Brave"],
-      color: "#fb923c", species: "APEX",
-      flavor: "walks the dark side of the street so the light side can sleep.",
-    }),
-    VILLAIN: Object.freeze({
-      names: ["The Candy Collector", "Baron Von Bramble"],
-      color: "#a855f7", species: "SCAVENGER",
-      flavor: "knows which houses are only spooky on weekdays.",
-    }),
-    KEEPER: Object.freeze({
-      names: ["The Patchwork Caretaker", "Old Fenwick"],
-      color: "#84cc16", species: "CAUTIOUS",
-      flavor: "re-stuffs the scarecrows; they never thank her.",
-    }),
-    ANOMALY: Object.freeze({
-      names: ["The Mailman", "The Caroler"],
-      color: "#38bdf8", species: "SCAVENGER",
-      flavor: "deliveries continue. the hours are negotiable.",
-    }),
-  }),
   ARCTIC: Object.freeze({
     HERO: Object.freeze({
       names: ["The Ice Pilot", "Nanuk of the Long Light"],

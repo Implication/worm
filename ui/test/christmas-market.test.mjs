@@ -747,7 +747,10 @@ test("source is honest: no randomness, no obfuscation, no deferred work", () => 
 
 test("weather contract is present on the CHRISTMAS theme", () => {
   const data = readFileSync(join(HERE, "../src/data.js"), "utf8");
-  const block = data.slice(data.indexOf("CHRISTMAS: {"), data.indexOf("HALLOWEEN: {"));
+  // CHRISTMAS is the last THEME_REGISTRY entry (issue #343 removed the nine
+  // holiday themes that used to follow it), so the block ends at the
+  // registry's closing brace.
+  const block = data.slice(data.indexOf("CHRISTMAS: {"), data.indexOf("};", data.indexOf("CHRISTMAS: {")));
   assert.match(block, /weatherSupport: \[[^\]]*"SNOW"[^\]]*"SNOWSTORM"[^\]]*"AURORA"[^\]]*\]/);
   assert.match(block, /weatherOverrides: \{/);
   for (const w of ["SNOW", "SNOWSTORM", "CLEAR", "FOG", "WETFOG", "AURORA"]) {

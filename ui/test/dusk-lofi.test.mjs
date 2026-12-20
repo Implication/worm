@@ -35,10 +35,10 @@ test("legacy warm and unrelated theme voices stay intact", () => {
     class: "AMSynth",
     params: { harmonicity: 2, envelope: { attack: 0.02, decay: 0.25, sustain: 0.35, release: 0.55 }, volume: -13 },
   });
-  for (const id of ["DESERT", "THANKSGIVING"]) {
+  for (const id of ["DESERT"]) {
     assert.equal(THEME_REGISTRY[id].audio.synth, "warm");
   }
-  for (const key of ["musicbox", "eerie", "gong", "square", "lofiKoto", "lofiHearth", "pluck", "tideDrum", "membrane", "lofiFrost", "bell", "fat"]) {
+  for (const key of ["musicbox", "eerie", "square", "lofiKoto", "lofiHearth", "tideDrum", "membrane", "lofiFrost", "fat"]) {
     assert.ok(SYNTH_PROFILES[key], `${key} must remain available`);
   }
 });
