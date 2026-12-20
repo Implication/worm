@@ -38,6 +38,7 @@ import { createVoxelDebrisRig } from './rigs/voxel-debris.js';
 import { createVolcanoRig } from './rigs/volcano.js';
 import { createVolcanoKit, makeVolcanoAnchors } from './volcano-kit.js';
 import { createGardenRig } from './rigs/garden.js';
+import { createDuskRig } from './rigs/dusk.js';
 import { createArcticRig } from './rigs/arctic.js';
 import { arcticDayNow, resetArcticDay, setArcticDayPhase } from './arctic-day.js';
 import { createGardenWorksRig } from './rigs/garden-works.js';
@@ -172,6 +173,42 @@ const ARENA_CAST_SCALE = 0.8;
       auroraR.position.set(18, 12, 14);
       scene.add(auroraL, auroraR, auroraL.target, auroraR.target);
 
+      // DUSK cozy-gothic light rig: cool plum-violet hemisphere fill + warm
+      // amber local glow pools (all zero intensity outside DUSK arena).
+      const duskHemi = new THREE.HemisphereLight(0x6b6a94, 0x2a2233, 0);
+      const duskChapelPool = new THREE.PointLight(0xfbbf24, 0, 28, 1.35);
+      const duskGatePool = new THREE.PointLight(0xfbbf24, 0, 24, 1.35);
+      const duskCourtyardPool = new THREE.PointLight(0xfbbf24, 0, 20, 1.4);
+      const duskValleyPoolL = new THREE.PointLight(0xf59e0b, 0, 72, 1.1);
+      const duskValleyPoolR = new THREE.PointLight(0xf59e0b, 0, 72, 1.1);
+      duskChapelPool.position.set(6, 6.2, -16.8);
+      duskGatePool.position.set(-4, 4.8, -11.5);
+      duskCourtyardPool.position.set(12, 3.2, 10.5);
+      duskValleyPoolL.position.set(-36, -8.5, -24);
+      duskValleyPoolR.position.set(36, -8.5, -24);
+      const duskPools = [duskChapelPool, duskGatePool, duskCourtyardPool, duskValleyPoolL, duskValleyPoolR];
+      for (const pl of duskPools) pl.castShadow = false;
+      scene.add(duskHemi, ...duskPools);
+
+      // Snapshot non-DUSK light/camera/renderer baselines for clean exit restoration.
+      const CAM_NEAR_BASE = camera.near;
+      const CAM_FAR_BASE = camera.far;
+      const SUN_BASE_POS = sun.position.clone();
+      const SUN_BASE_TARGET = sun.target.position.clone();
+      const FILL_BASE_POS = fillLight.position.clone();
+      const FILL_BASE_TARGET = fillLight.target.position.clone();
+      const SUN_SHADOW_BASE = Object.freeze({
+        left: sun.shadow.camera.left, right: sun.shadow.camera.right,
+        top: sun.shadow.camera.top, bottom: sun.shadow.camera.bottom,
+        near: sun.shadow.camera.near, far: sun.shadow.camera.far,
+        bias: sun.shadow.bias, normalBias: sun.shadow.normalBias,
+      });
+      const TONE_BASE = renderer.toneMapping;
+      const EXPOSURE_BASE = renderer.toneMappingExposure;
+      let duskLightActive = false;
+      let duskPoolGen = -1;
+      let duskRig = null;
+
       // One InstancedMesh per block class (one draw call each). Materials stay
       // white where per-instance colors carry the palette (ground/rocks/body/
       // dust/motes); uniform materials carry it elsewhere (walls/head/apples).
@@ -221,6 +258,74 @@ const ARENA_CAST_SCALE = 0.8;
 
       let duskSkyTexture = null;
       let duskBackdropActive = false;
+      function syncDuskPoolPositions() {
+        if (arenaDuskAnchors.gen === duskPoolGen) return;
+        duskPoolGen = arenaDuskAnchors.gen;
+        let gx = 0, gy = 0, gz = 0, gn = 0;
+        for (let i = 0; i < arenaDuskAnchors.chapel.n; i++) {
+          const rec = arenaDuskAnchors.chapel[i];
+          if (rec.kind === "stainedGlass") {
+            gx += rec.glassX ?? rec.x;
+            gy += rec.glassY ?? (rec.y + 1.5);
+            gz += rec.glassZ ?? rec.z;
+            gn++;
+          }
+        }
+        if (gn > 0) duskChapelPool.position.set(gx / gn, gy / gn + 0.6, gz / gn + 1.2);
+        if (arenaDuskAnchors.gate.n > 0) {
+          const g = arenaDuskAnchors.gate[0];
+          duskGatePool.position.set(g.x, (g.archY ?? g.y + 3.2) - 0.6, g.z + 1.2);
+        }
+        if (arenaDuskAnchors.lanterns.n > 0) {
+          let lx = 0, ly = 0, lz = 0, ln = 0;
+          for (let i = 0; i < arenaDuskAnchors.lanterns.n; i++) {
+            const l = arenaDuskAnchors.lanterns[i];
+            if (l.x > 0 && l.z > -4) { lx += l.x; ly += l.y; lz += l.z; ln++; }
+          }
+          if (ln > 0) duskCourtyardPool.position.set(lx / ln, ly / ln + 2.2, lz / ln);
+        }
+      }
+      function syncDuskLighting(active) {
+        if (active) {
+          if (!duskLightActive) {
+            sun.position.set(-28, 36, 18);
+            sun.target.position.set(0, 0, -4);
+            sun.shadow.camera.left = -38; sun.shadow.camera.right = 38;
+            sun.shadow.camera.top = 36; sun.shadow.camera.bottom = -36;
+            sun.shadow.camera.near = 4; sun.shadow.camera.far = 115;
+            sun.shadow.bias = -0.0006;
+            sun.shadow.normalBias = 0.04;
+            sun.shadow.camera.updateProjectionMatrix();
+            fillLight.position.set(34, 14, -22);
+            fillLight.target.position.set(0, 2, -6);
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.04;
+            duskLightActive = true;
+          }
+          syncDuskPoolPositions();
+        } else if (duskLightActive) {
+          sun.position.copy(SUN_BASE_POS);
+          sun.target.position.copy(SUN_BASE_TARGET);
+          sun.shadow.camera.left = SUN_SHADOW_BASE.left;
+          sun.shadow.camera.right = SUN_SHADOW_BASE.right;
+          sun.shadow.camera.top = SUN_SHADOW_BASE.top;
+          sun.shadow.camera.bottom = SUN_SHADOW_BASE.bottom;
+          sun.shadow.camera.near = SUN_SHADOW_BASE.near;
+          sun.shadow.camera.far = SUN_SHADOW_BASE.far;
+          sun.shadow.bias = SUN_SHADOW_BASE.bias;
+          sun.shadow.normalBias = SUN_SHADOW_BASE.normalBias;
+          sun.shadow.camera.updateProjectionMatrix();
+          fillLight.position.copy(FILL_BASE_POS);
+          fillLight.target.position.copy(FILL_BASE_TARGET);
+          renderer.toneMapping = TONE_BASE;
+          renderer.toneMappingExposure = EXPOSURE_BASE;
+          duskHemi.intensity = 0;
+          for (const pl of duskPools) pl.intensity = 0;
+          if (duskRig) duskRig.hideAll();
+          duskLightActive = false;
+          if (curAtm && livePal) applySceneColors(livePal, curAtm);
+        }
+      }
       function syncDuskBackdrop() {
         const active = game.env.theme === "DUSK" && !game.sandbox;
         if (active) {
@@ -246,6 +351,7 @@ const ARENA_CAST_SCALE = 0.8;
           }
           duskBackdropActive = false;
         }
+        syncDuskLighting(active);
       }
 
       // Boundary wall ring (SOLID walls only), half a cell outside the grid.
@@ -3060,6 +3166,10 @@ const ARENA_CAST_SCALE = 0.8;
         gardenMeteor: { rough: 0.46, metal: 0.20, horizon: 0.56, hMetal: 0.14, decor: 0.50, emissive: "#123527", eIntensity: 0.12, fill: "#34d399", fillI: 0.34 },
         // ARCTIC ice-meteor sheen: cold cyan rim light around embedded blue rocks.
         arcticMeteor: { rough: 0.44, metal: 0.22, horizon: 0.56, hMetal: 0.14, decor: 0.48, emissive: "#0c4a6e", eIntensity: 0.14, fill: "#7dd3fc", fillI: 0.38 },
+        // DUSK cozy-gothic sheens (no CYBER cyan/magenta leak).
+        duskPetals:    { rough: 0.74, metal: 0.04, horizon: 0.84, hMetal: 0.02, decor: 0.74, fill: "#fb923c", fillI: 0.26 },
+        duskFireflies: { rough: 0.58, metal: 0.10, horizon: 0.74, hMetal: 0.05, decor: 0.64, emissive: "#231730", eIntensity: 0.05, fill: "#fbbf24", fillI: 0.34 },
+        duskMeteor:    { rough: 0.50, metal: 0.16, horizon: 0.64, hMetal: 0.08, decor: 0.56, emissive: "#261436", eIntensity: 0.09, fill: "#fda4af", fillI: 0.30 },
       };
       // Preallocated scratch colors for per-frame weather breathing (zero allocs)
       const dynColA = new THREE.Color(), dynColB = new THREE.Color(), dynColMix = new THREE.Color();
@@ -3283,7 +3393,8 @@ const ARENA_CAST_SCALE = 0.8;
       });
       function applyCameraPreset(theme, sandbox) {
         const dusk = theme === "DUSK" && !sandbox;
-        camera.far = dusk ? 600 : 220;
+        camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
+        camera.far = dusk ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
         cam.az = dusk ? DUSK_CAMERA.az : DEFAULT_AZ;
         cam.el = dusk ? DUSK_CAMERA.el : DEFAULT_EL;
@@ -3873,6 +3984,12 @@ const ARENA_CAST_SCALE = 0.8;
       // worm#188 (J4): GARDEN lantern-walk sequence — a bough grows in tapered
       const gardenWorksRig = createGardenWorksRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
+      // Issue #259: DUSK cozy-gothic chapel & graveyard live rig (strictly DUSK-gated).
+      duskRig = createDuskRig(THREE, {
+        box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam, tune,
+        arenaAnchors: arenaDuskAnchors,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+      });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
       const postfx = createPostFx(THREE, renderer, {});
       const dbsVec = new THREE.Vector2();   // drawing-buffer size for RT resize
@@ -3892,6 +4009,7 @@ const ARENA_CAST_SCALE = 0.8;
       window.__xmasTrainDebug = () => xmasTrain.debug();
       window.__arcticDebug = () => arcticRig.debug();
       window.__arcticDay = (phase) => setArcticDayPhase(phase);
+      window.__duskRigDebug = () => duskRig.debug();
       // Cloud-bank preference (HUD toggle, persisted by main.js). The rig is
       // CYBER-gated regardless of this switch.
       try { skyClouds.setCloudsEnabled(localStorage.getItem(storageKey("worm-clouds")) !== "0"); } catch (e) { /* private mode */ }
@@ -3997,6 +4115,7 @@ const ARENA_CAST_SCALE = 0.8;
           else if (moteMode === "embers") tmpColor.set(i % 2 ? "#fb923c" : "#ef4444");
           else if (moteMode === "snow") tmpColor.set(i % 2 ? "#ffffff" : "#dbeafe");
           else if (moteMode === "petals") tmpColor.set(i % 3 === 2 ? "#fbcfe8" : "#f9a8d4");
+          else if (moteMode === "twilight") tmpColor.set(i % 5 === 0 ? "#fde68a" : (i % 3 === 0 ? "#fda4af" : "#c4b5fd"));
           else tmpColor.set(i % 2 ? "#22d3ee" : "#ec4899");
           motes.setColorAt(i, tmpColor);
         }
@@ -4004,6 +4123,7 @@ const ARENA_CAST_SCALE = 0.8;
 
         if (moodK === 0 && sandTintOn) updateSandMoodTint(0, null, null);
         buildDecor(game.env.theme);
+        syncDuskLighting(game.env.theme === "DUSK" && !game.sandbox);
         applyWeatherLook();
       }
 
@@ -4033,7 +4153,8 @@ const ARENA_CAST_SCALE = 0.8;
         dustDirty = true;
         // Layer C (worm#60): crisp additive spark cubes ride the dust burst —
         // the bloom threshold picks them up as emissive voxels.
-        weatherFx.sparkBurst(wx, 0.4, wz, colorHex, Math.max(3, n >> 1), power);
+        const duskSpark = game.env.theme === "DUSK" && !game.sandbox;
+        weatherFx.sparkBurst(wx, 0.4, wz, duskSpark ? "#f6c28b" : colorHex, Math.max(3, n >> 1), duskSpark ? power * 0.65 : power);
         // Big bursts (eat / death) kick off a floor ripple; sparks don't.
         if (power >= 0.9) {
           if (game.sandbox) {
@@ -4171,6 +4292,11 @@ const ARENA_CAST_SCALE = 0.8;
             m.x += Math.sin(ts * 0.0011 + m.phase) * 0.55 * dt + 0.12 * dt;
             m.z += Math.cos(ts * 0.0008 + m.phase * 1.3) * 0.45 * dt;
             if (m.y < 0.1) { m.y = 5.5 + Math.random() * 3; m.x = weatherWX + (Math.random() - 0.5) * COLS; m.z = weatherWZ + (Math.random() - 0.5) * ROWS; }
+          } else if (moteMode === "twilight") {
+            m.y += (0.10 + m.vy * 0.18) * dt;
+            m.x += Math.sin(ts * 0.0006 + m.phase) * 0.24 * dt;
+            m.z += Math.cos(ts * 0.0005 + m.phase * 1.2) * 0.24 * dt;
+            if (m.y > 6.2) { m.y = 0.25; m.x = weatherWX + (Math.random() - 0.5) * COLS; m.z = weatherWZ + (Math.random() - 0.5) * ROWS; }
           } else {
             m.x += m.vx * dt;
             m.y += Math.sin(ts * 0.001 + m.phase) * 0.25 * dt;
@@ -4181,11 +4307,13 @@ const ARENA_CAST_SCALE = 0.8;
             else if (m.z - weatherWZ < -ROWS / 2) { m.z = weatherWZ - ROWS / 2; m.vz *= -1; }
             m.y = Math.max(0.25, Math.min(5, m.y));
           }
-          const flick = moteMode === "embers" ? 0.7 + 0.3 * Math.sin(ts * 0.02 + m.phase * 7) : 1;
+          const flick = moteMode === "embers" ? 0.7 + 0.3 * Math.sin(ts * 0.02 + m.phase * 7)
+            : moteMode === "twilight" ? 0.55 + 0.3 * Math.sin(ts * 0.003 + m.phase * 5) : 1;
           const sy = moteMode === "rain" ? m.scale * 6 : m.scale;
+          const sm = moteMode === "twilight" ? 0.68 : 1;
           dummy.position.set(m.x, m.y, m.z);
           dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(m.scale * flick, sy * flick, m.scale * flick);
+          dummy.scale.set(m.scale * sm * flick, sy * sm * flick, m.scale * sm * flick);
           dummy.updateMatrix();
           motes.setMatrixAt(i, dummy.matrix);
         }
@@ -4753,6 +4881,7 @@ const ARENA_CAST_SCALE = 0.8;
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
         gardenWorksRig.update(dt, ts);   // worm#188: GARDEN lantern-walk sequence (self-gating)
+        duskRig.update(dt, ts);     // issue #259: DUSK chapel & graveyard rig (self-gating)
         cyberRig.update(dt, ts);
         cyberWorksRig.update(dt, ts);   // worm#179: worksite sequence (self-gating)
         cyberSiteRig.update(dt, ts, siteFrameState());   // worm#182: Sandbox landmark site (self-gating)
@@ -4765,21 +4894,43 @@ const ARENA_CAST_SCALE = 0.8;
           weatherFlash = 1;
           nextFlashAt = ts + 2200 + Math.random() * 4800;
           weatherFx.fireBolt();
-          postfx.jolt(0.45);   // bolt strike → brief glitch jolt (EERIE hook)
+          if (!(game.env.theme === "DUSK" && !game.sandbox)) {
+            postfx.jolt(0.45);   // bolt strike → brief glitch jolt (EERIE hook)
+          }
         }
         weatherFlash *= Math.exp(-dt * 8);
         if (curAtm) {
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
+          const duskArena = game.env.theme === "DUSK" && !game.sandbox;
           // Tuner overrides ride the same per-frame derivation (null = baseline).
-          const ambBase = tune.ambI != null ? tune.ambI : curAtm.ambI;
-          const sunBase = tune.sunI != null ? tune.sunI : curAtm.sunI;
-          const fillBase = tune.fillI != null ? tune.fillI : curAtm.fillI;
+          const ambBase = tune.ambI != null ? tune.ambI : (duskArena ? 0.38 : curAtm.ambI);
+          const sunBase = tune.sunI != null ? tune.sunI : (duskArena ? 1.38 : curAtm.sunI);
+          const fillBase = tune.fillI != null ? tune.fillI : (duskArena ? 0.78 : curAtm.fillI);
           const gridDim = cityLife.lightDim();
           const effLightMul = lightMul * gridDim;
-          ambient.intensity = ambBase * effLightMul * (1 + 2.8 * f);
+          ambient.intensity = ambBase * effLightMul * (1 + (duskArena ? 1.6 : 2.8) * f);
           sun.intensity = sunBase * effLightMul * (1 + 1.2 * f);
-          // EERIE / CYBER weather blackout: the district fill sags with the grid crush.
-          if (fillMul !== 1 || gridDim !== 1) fillLight.intensity = fillBase * fillMul * gridDim;
+          if (duskArena) {
+            if (!tune.ambColor) ambient.color.set(0x2d243b);
+            if (!tune.sunColor) sun.color.set(0xb8c7e8);
+            if (!tune.fillColor) fillLight.color.set(0xf0a79a);
+            fillLight.intensity = fillBase * effLightMul * (1 + 0.4 * f);
+            duskHemi.intensity = 0.88 * effLightMul * (1 + 1.1 * f);
+            const tSecD = ts * 0.001;
+            const duskGlowBoost = game.env.weather === "EERIE" || game.env.weather === "FIREFLIES" ? 1.28 : 1.0;
+            const breathA = 0.94 + 0.06 * Math.sin(tSecD * 1.4);
+            const breathB = 0.92 + 0.08 * Math.sin(tSecD * 2.1 + 1.3);
+            const breathC = 0.93 + 0.07 * Math.cos(tSecD * 1.7 + 0.7);
+            duskChapelPool.intensity = 28 * duskGlowBoost * breathA;
+            duskGatePool.intensity = 22 * duskGlowBoost * breathB;
+            duskCourtyardPool.intensity = 15 * duskGlowBoost * breathC;
+            duskValleyPoolL.intensity = 40 * duskGlowBoost * breathA;
+            duskValleyPoolR.intensity = 40 * duskGlowBoost * breathC;
+          } else {
+            // EERIE / CYBER weather blackout: the district fill sags with the grid crush.
+            if (fillMul !== 1 || gridDim !== 1) fillLight.intensity = fillBase * fillMul * gridDim;
+            if (duskHemi.intensity !== 0) duskHemi.intensity = 0;
+          }
           // Carry fill rides the flash too: bolt strikes lift the far
           // (non-magenta) side along with the rest of the scene.
           wetFill.intensity = wetFillI * effLightMul * (1 + 1.6 * f);
@@ -5093,8 +5244,9 @@ const ARENA_CAST_SCALE = 0.8;
           panDX = 0; panDY = 0;
         }
         // One final pose application per frame (worm#120): shake decay,
+        // DUSK damps recoil to keep distant mountain/hill silhouettes rock-steady on death.
         applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE,
-          camOwnerNow === CAMERA_OWNER.OBSERVE ? 0.5 : 1);
+          camOwnerNow === CAMERA_OWNER.OBSERVE ? 0.5 : (game.env.theme === "DUSK" && !game.sandbox ? 0.35 : 1));
 
         syncDuskBackdrop();
         // Post-processing (worm#60): weather/mood grading sync + composed
@@ -5118,6 +5270,7 @@ const ARENA_CAST_SCALE = 0.8;
         releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();
+        duskRig.dispose();
         emberSeams.material.dispose();
         emberSeams.dispose();
         hurricane.dispose();
@@ -5453,6 +5606,13 @@ const ARENA_CAST_SCALE = 0.8;
               ambient: "#" + ambient.color.getHexString(),
               fill: "#" + fillLight.color.getHexString(),
               sun: "#" + sun.color.getHexString(),
+              hemiI: +duskHemi.intensity.toFixed(3),
+              pools: duskPools.map((pl) => ({ pos: pl.position.toArray().map((v) => +v.toFixed(2)), intensity: +pl.intensity.toFixed(2) })),
+              toneMapping: renderer.toneMapping,
+              exposure: +renderer.toneMappingExposure.toFixed(3),
+              near: camera.near,
+              far: camera.far,
+              rig: duskRig.debug(),
             },
             meshes: duskDiorama.meshes.map((mesh) => ({ name: mesh.name, count: mesh.count })),
             anchors: {

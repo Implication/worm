@@ -110,3 +110,30 @@ test("DUSK weather overrides drive autumn leaves, fireflies, and rain", () => {
     assert.ok(source.includes(`w.${field}`), `weatherfx does not consume ${field}`);
   }
 });
+
+test("DUSK excludes CYBER neon leaks and keeps calm sanctuary EERIE plus persistent valley mist", () => {
+  assert.equal(THEME_ATMOSPHERE.DUSK.motes, "twilight", "DUSK must not fall through to CYBER cyan/magenta drift motes");
+  const cyberHexes = new Set(["#22d3ee", "#67e8f9", "#ec4899", "#f472b6", "#f9a8d4"]);
+  for (const weather of DUSK_WEATHER) {
+    const eff = effectiveWeather("DUSK", weather);
+    for (const key of ["fogColor", "lightTint", "fillTint", "rainColor", "capColor", "capEmissive"]) {
+      const val = typeof eff[key] === "string" ? eff[key].toLowerCase() : null;
+      assert.equal(Boolean(val && cyberHexes.has(val)), false, `DUSK ${weather} leaked CYBER color ${val} via ${key}`);
+    }
+    if (Array.isArray(eff.fireflyPalette)) {
+      for (const col of eff.fireflyPalette) {
+        assert.equal(cyberHexes.has(col.toLowerCase()), false, `DUSK ${weather} leaked CYBER firefly color ${col}`);
+      }
+    }
+  }
+  const eerie = effectiveWeather("DUSK", "EERIE");
+  assert.equal(eerie.brokenCity, false);
+  assert.ok(eerie.vignette <= 0.45);
+  assert.ok(eerie.lightMul >= 0.5);
+
+  const weatherfx = readFileSync(new URL("../src/rigs/weatherfx.js", import.meta.url), "utf8");
+  assert.match(weatherfx, /DUSK_MIST_N/);
+  assert.match(weatherfx, /updateDuskMist/);
+  assert.match(weatherfx, /duskMistCount:/);
+  assert.match(weatherfx, /game\.env\.theme === "DUSK" && !game\.sandbox/);
+});

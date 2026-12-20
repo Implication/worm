@@ -36,6 +36,12 @@ test("DUSK anchors write deterministic landmark and surface records", () => {
   assert.ok(anchors.surfaces.slice(0, anchors.surfaces.n).every((r) => r.surfaceY >= r.y && r.w > 0 && r.d > 0));
   assert.ok(anchors.mist.n >= 2);
   assert.ok(anchors.mist.slice(0, anchors.mist.n).every((r) => r.width > 0 && r.depth > 0));
+  assert.ok(anchors.valley.n >= 8);
+  assert.ok(anchors.valley.slice(0, anchors.valley.n).every((r) => r.id.startsWith("dusk:valley:") && r.glassY > r.y));
+  const firstLantern = anchors.lanterns[0];
+  const lastLantern = anchors.lanterns[anchors.lanterns.n - 1];
+  assert.ok(firstLantern.z > lastLantern.z, "lantern procession must ascend south-to-north");
+  assert.ok(firstLantern.y < lastLantern.y, "lantern procession must climb toward the chapel");
 
   const ids = Object.values(anchors).flatMap((pool) => Array.isArray(pool)
     ? pool.slice(0, pool.n).map((r) => r.id) : []);

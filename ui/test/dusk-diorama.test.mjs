@@ -97,7 +97,7 @@ test("DUSK hill ranges keep an open camera-facing saddle", () => {
 test("DUSK distant skyline leaves headroom above the chapel tower", () => {
   const center = -Math.PI / 2 - 0.66;
   const delta = (angle) => Math.abs(Math.atan2(Math.sin(angle - center), Math.cos(angle - center)));
-  const visible = rangeRecords().filter((record) => record.band === 2
+  const visible = rangeRecords().filter((record) => record.band === 2 && !record.hero
     && delta(Math.atan2(record.z, record.x)) < 0.65);
   assert.ok(visible.length >= 8);
   const summit = (record) => (record.baseY ?? record.y) + Math.max(...mountainTemplate(record.seed, record.band, record.heightScale, record.verticalScale)
@@ -105,6 +105,10 @@ test("DUSK distant skyline leaves headroom above the chapel tower", () => {
   const chapelTop = CHAPEL.y + 8.25 * CHAPEL.s;
   assert.ok(Math.max(...visible.map(summit)) < chapelTop * 0.7,
     "distant peaks must stay below the chapel silhouette with visible sky headroom");
+  const visibleHeroes = rangeRecords().filter((record) => record.hero
+    && delta(Math.atan2(record.z, record.x)) < 0.65);
+  assert.ok(visibleHeroes.every((record) => summit(record) < chapelTop),
+    "framing hero peaks must stay below the chapel cross tip");
 });
 
 test("DUSK side peaks frame the saddle without filling the camera corridor", () => {
@@ -184,7 +188,7 @@ test("DUSK saddle covers the camera-facing arc without removing side peaks", () 
   const center = -Math.PI / 2 - 0.66;
   const delta = (angle) => Math.abs(Math.atan2(Math.sin(angle - center), Math.cos(angle - center)));
   const far = rangeRecords().filter((record) => record.band === 2);
-  const visibleArc = far.filter((record) => delta(Math.atan2(record.z, record.x)) < 0.65);
+  const visibleArc = far.filter((record) => !record.hero && delta(Math.atan2(record.z, record.x)) < 0.65);
   assert.ok(visibleArc.length >= 8);
   assert.ok(visibleArc.every((record) => record.heightScale <= 0.41),
     "the camera-facing saddle stays lower than the side peaks");
@@ -363,4 +367,39 @@ test("DUSK teardown releases outgoing meshes and resets the live census", () => 
   build(ctx);
   assert.equal(duskDiorama.built, true);
   assert.equal(duskDiorama.meshes.length, 4);
+});
+
+test("DUSK exposes courtyard fencing, valley town life, shadows, polygonOffset, and glowRanges", () => {
+  const ctx = makeCtx();
+  build(ctx);
+  assert.ok(duskDiorama.features.perimeterFences >= 1);
+  assert.ok(duskDiorama.features.valleyLife >= 16);
+  for (const group of ["stainedGlass", "gateLanterns", "stairLanterns", "cottageWindows", "valleyLamps"]) {
+    assert.ok(duskDiorama.glowRanges[group]?.count > 0, `missing glowRange ${group}`);
+  }
+  const { structureMesh, hillsMesh, glowMesh } = duskDiorama.refs;
+  assert.equal(structureMesh.castShadow, true);
+  assert.equal(structureMesh.receiveShadow, true);
+  assert.equal(structureMesh.material.polygonOffset, true);
+  assert.equal(hillsMesh.receiveShadow, true);
+  assert.equal(glowMesh.name, "dusk-glow");
+  // Verify chapel A-frame roof pitches upward toward the ridge (left +rz, right -rz).
+  const chapelRoofSlabs = structureMesh._matrices.filter((m) =>
+    Math.abs(Math.abs(m.rz) - 0.52) < 0.01 && m.sx > 5 && m.z > CHAPEL.z - 2 && m.z < CHAPEL.z + 2);
+  assert.equal(chapelRoofSlabs.length, 2, "chapel must have 2 pitched roof panels");
+  const left = chapelRoofSlabs.find((m) => m.x < CHAPEL.x);
+  const right = chapelRoofSlabs.find((m) => m.x > CHAPEL.x);
+  assert.ok(left && left.rz > 0, "left chapel roof slope must pitch upward toward center");
+  assert.ok(right && right.rz < 0, "right chapel roof slope must pitch upward toward center");
+});
+
+test("DUSK crooked gate and perimeter fencing keep the 22x16 playable arena unobstructed", async () => {
+  const { crookedGateTemplate, courtyardPerimeterParts, upperTerraceFenceParts } = await import("../src/decor/dusk-gates.js");
+  assert.ok(crookedGateTemplate().length >= 40, "crooked archway gate needs piers, scroll arch, cross finial, leaves, and lanterns");
+  const fences = [...courtyardPerimeterParts(), ...upperTerraceFenceParts()];
+  assert.ok(fences.length >= 120);
+  for (const part of fences) {
+    assert.ok(Math.abs(part.x) - part.sx / 2 >= 10.5 || Math.abs(part.z) - part.sz / 2 >= 7.5,
+      `fence part overlaps arena at ${part.x},${part.z}`);
+  }
 });

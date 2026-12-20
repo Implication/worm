@@ -13,8 +13,8 @@ function hash(seed, salt) {
 export function hillTemplate(seed, band = 0, heightScale = 1, verticalScale = 1) {
   const h = hash(seed, band + 17);
   const height = [3.8, 6.0, 8.2][band] * verticalScale * heightScale * (0.85 + (h % 7) * 0.04);
-  const width = 12.0 + (h % 5) * 0.50;
-  const depth = 8.8 + ((h >>> 4) % 5) * 0.45;
+  const width = 16.5 + (h % 5) * 0.65;
+  const depth = 11.2 + ((h >>> 4) % 5) * 0.55;
   const rock = band === 2 ? "#62576a" : P.ROCK;
   const rockDark = band === 2 ? "#4b4654" : P.ROCK_D;
   const tiers = 8;
@@ -103,13 +103,13 @@ function approachLantern(radius, side, y = approachGround(radius)) {
 /** A static valley route: paving leads to a descent from the island edge. */
 export function fogApproachParts() {
   const parts = [];
-  const start = 36;
+  const start = 35.4;
   const stairEnd = 58;
   const stairY = (radius) => ISLAND.valleyY * Math.max(0, Math.min(1,
-    (stairEnd - radius) / (stairEnd - start)));
+    (radius - start) / (stairEnd - start)));
   const tile = (radius, length, width, kind = "path") => {
     const { x, z } = approachPoint(radius);
-    parts.push(part(x, approachGround(radius) + 0.04, z, length, 0.12, width,
+    parts.push(part(x, approachGround(radius) + 0.04, z, length, 0.14, width,
       kind === "path" ? (Math.round(radius) % 2 ? P.STONE : P.STONE_L) : P.STONE_D,
       { kind, ry: -APPROACH_ANGLE }));
   };
@@ -118,26 +118,35 @@ export function fogApproachParts() {
     const radius = start + i * (stairEnd - start) / 19;
     const { x, z } = approachPoint(radius);
     const y = stairY(radius);
-    parts.push(part(x, y - stepRise, z, 1.08, stepRise + 0.08, 3.25,
-      i % 2 ? P.STONE : P.STONE_L, { kind: "stair", ry: -APPROACH_ANGLE }));
-    parts.push(part(x, y + 0.02, z, 1.0, 0.08, 3.05, P.STONE_L,
+    // Solid buttressed risers keep steps visually rooted into the cliff face.
+    const riserH = Math.min(3.2, stepRise + 1.8);
+    const riserBase = Math.max(ISLAND.valleyY - 0.1, y - riserH);
+    parts.push(part(x, riserBase, z, 1.24, y - riserBase + 0.08, 3.85,
+      i % 2 ? P.STONE_D : P.ROCK, { kind: "stair", ry: -APPROACH_ANGLE }));
+    parts.push(part(x, y + 0.02, z, 1.18, 0.10, 3.65, P.STONE_L,
       { kind: "stairTread", ry: -APPROACH_ANGLE }));
+    for (const side of [-2.05, 2.05]) {
+      const curb = approachPoint(radius, side);
+      const curbBase = Math.max(ISLAND.valleyY - 0.1, y - riserH);
+      parts.push(part(curb.x, curbBase, curb.z, 1.24, y - curbBase + 0.34, 0.36,
+        P.STONE_D, { kind: "curb", ry: -APPROACH_ANGLE }));
+    }
     if (i % 2 === 0 || i === 19) {
-      for (const side of [-1.9, 1.9]) {
+      for (const side of [-2.05, 2.05]) {
         const post = approachPoint(radius, side);
-        parts.push(part(post.x, y + 0.08, post.z, 0.13, 1.15, 0.13, P.IRON,
+        parts.push(part(post.x, y + 0.28, post.z, 0.14, 1.05, 0.14, P.IRON,
           { kind: "rail" }));
       }
     }
     if (i < 19) {
-      for (const side of [-1.9, 1.9]) {
-        const rail = approachPoint(radius + 0.55, side);
-        parts.push(part(rail.x, stairY(radius + 0.55) + 1.20, rail.z, 1.10, 0.10, 0.12, P.IRON_L,
+      for (const side of [-2.05, 2.05]) {
+        const rail = approachPoint(radius + 0.60, side);
+        parts.push(part(rail.x, stairY(radius + 0.60) + 1.30, rail.z, 1.28, 0.10, 0.12, P.IRON_L,
           { kind: "rail", ry: -APPROACH_ANGLE }));
       }
     }
   }
-  for (let i = 0; i < 14; i++) tile(stairEnd + (i + 0.5) * (34 / 14), 34 / 14 + 0.28, 2.7);
+  for (let i = 0; i < 14; i++) tile(stairEnd + (i + 0.5) * (34 / 14), 34 / 14 + 0.28, 3.2);
   parts.push(...approachLantern(start, -2.4, 0), ...approachLantern(start, 2.4, 0));
   parts.push(...approachLantern(stairEnd, -2.4), ...approachLantern(stairEnd, 2.4));
   parts.push(...approachLantern(80, -2.4), ...approachLantern(80, 2.4));

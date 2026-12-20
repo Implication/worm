@@ -118,6 +118,84 @@ export function createWeatherFx(THREE, ctx) {
   sheets.count = 0;
   scene.add(sheets);
 
+  // DUSK valley ground-mist ribbons (strictly DUSK arena only): soft feathered
+  // horizontal veils wrapping the cliff base & valley cottages even in CLEAR.
+  const DUSK_MIST_N = 48;
+  let duskMistTex = null;
+  if (typeof document !== "undefined" && THREE.CanvasTexture) {
+    const mc = document.createElement("canvas");
+    mc.width = 128; mc.height = 128;
+    const mctx = mc.getContext("2d");
+    if (mctx) {
+      const mg = mctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      mg.addColorStop(0, "rgba(255,255,255,0.72)");
+      mg.addColorStop(0.42, "rgba(244,234,242,0.38)");
+      mg.addColorStop(0.75, "rgba(220,206,226,0.12)");
+      mg.addColorStop(1, "rgba(220,206,226,0)");
+      mctx.fillStyle = mg;
+      mctx.fillRect(0, 0, 128, 128);
+      duskMistTex = new THREE.CanvasTexture(mc);
+      if (THREE.LinearFilter) {
+        duskMistTex.minFilter = THREE.LinearFilter;
+        duskMistTex.magFilter = THREE.LinearFilter;
+      }
+      duskMistTex.generateMipmaps = false;
+    }
+  }
+  const duskMistGeo = THREE.PlaneGeometry ? new THREE.PlaneGeometry(1, 1) : box;
+  const matDuskMist = new THREE.MeshBasicMaterial({
+    color: 0xffffff, map: duskMistTex, transparent: true, opacity: 0.17,
+    depthWrite: false, fog: false, side: THREE.DoubleSide,
+  });
+  const duskMist = new THREE.InstancedMesh(duskMistGeo, matDuskMist, DUSK_MIST_N);
+  duskMist.frustumCulled = false;
+  duskMist.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  duskMist.count = 0;
+  duskMist.visible = false;
+  duskMist.renderOrder = 2;
+  scene.add(duskMist);
+
+  const dmAng = new Float32Array(DUSK_MIST_N);
+  const dmRad = new Float32Array(DUSK_MIST_N);
+  const dmY = new Float32Array(DUSK_MIST_N);
+  const dmW = new Float32Array(DUSK_MIST_N);
+  const dmD = new Float32Array(DUSK_MIST_N);
+  const dmSpd = new Float32Array(DUSK_MIST_N);
+  const dmPh = new Float32Array(DUSK_MIST_N);
+  {
+    let seed = 25801;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let i = 0; i < DUSK_MIST_N; i++) {
+      const collar = i < 20;
+      const ringN = collar ? 20 : DUSK_MIST_N - 20;
+      const idx = collar ? i : i - 20;
+      dmAng[i] = (idx / ringN) * Math.PI * 2 + (rnd() - 0.5) * 0.28;
+      // Inner collar hugs the sheer cliff base below y=-8; outer veil wraps valley cottages at y=-14.
+      dmRad[i] = collar ? 27 + rnd() * 12 : 40 + rnd() * 32;
+      dmY[i] = collar ? -12.8 + rnd() * 4.2 : -13.3 + rnd() * 3.8;
+      dmW[i] = collar ? 22 + rnd() * 16 : 30 + rnd() * 24;
+      dmD[i] = collar ? 11 + rnd() * 9 : 16 + rnd() * 14;
+      dmSpd[i] = (collar ? 0.018 : 0.011) + rnd() * 0.016;
+      dmPh[i] = rnd() * Math.PI * 2;
+    }
+  }
+  const DUSK_MIST_STYLES = {
+    CLEAR:     { color: 0xcab2c4, warm: 0xe3bfb8, op: 0.17, lift: 0.0, spd: 1.0 },
+    FOG:       { color: 0xd0c4da, warm: 0xe0cbd6, op: 0.29, lift: 1.3, spd: 0.85 },
+    WETFOG:    { color: 0xb9bed4, warm: 0xd6c2cb, op: 0.27, lift: 1.0, spd: 0.95 },
+    EERIE:     { color: 0xb8b2ce, warm: 0xcdc0d8, op: 0.26, lift: 1.2, spd: 0.72 },
+    RAIN:      { color: 0x9aa2be, warm: 0xc4aeba, op: 0.20, lift: 0.4, spd: 1.35 },
+    STORM:     { color: 0x7e86a8, warm: 0xaa9ab0, op: 0.24, lift: 0.7, spd: 1.85 },
+    PETALS:    { color: 0xd6a8aa, warm: 0xe8bc9e, op: 0.18, lift: 0.2, spd: 1.15 },
+    FIREFLIES: { color: 0xa692b8, warm: 0xd4b698, op: 0.16, lift: 0.1, spd: 0.80 },
+    SNOW:      { color: 0xdcd4e6, warm: 0xe8d4d8, op: 0.22, lift: 0.6, spd: 0.90 },
+    METEORS:   { color: 0xb896b8, warm: 0xdfb2aa, op: 0.17, lift: 0.2, spd: 0.95 },
+  };
+  let duskMistOp = 0.17;
+  let duskMistLift = 0.0;
+  const duskMistCol = new THREE.Color(0xcab2c4);
+  const duskMistWarm = new THREE.Color(0xe3bfb8);
+
   // Layer C: additive spark cubes (toneMapped off → the bloom threshold
   // picks them up as crisp emissive voxels) + per-instance-color bits.
   const matSpark = new THREE.MeshBasicMaterial({
@@ -562,7 +640,8 @@ export function createWeatherFx(THREE, ctx) {
     // HURRICANE, STORM, PETALS (sakura wind mist), EMBERFALL (cinder smoke),
     // and METEORS (heat haze).
     let n = 0;
-    if (weatherId === "PETALS") n = 12;
+    if (game.env.theme === "DUSK" && weatherId === "PETALS") n = 0;
+    else if (weatherId === "PETALS") n = 12;
     else if (weatherId === "EMBERFALL") n = 10;
     else if (weatherId === "METEORS") n = 5;
     else if (w.blizzard || w.gust) n = 12;
@@ -574,7 +653,7 @@ export function createWeatherFx(THREE, ctx) {
       : weatherId === "EMBERFALL" ? "#ff6a2a"
       : weatherId === "METEORS" ? meteorStyle(game.env.theme).sheet
       : (w.blizzard || w.gust ? "#d9e8f8" : (w.rainColor || "#b8c8da")));
-    matSheet.opacity = weatherId === "PETALS" ? 0.095 : weatherId === "EMBERFALL" ? 0.085 : weatherId === "METEORS" ? 0.055 : 0.075;
+    matSheet.opacity = weatherId === "PETALS" ? 0.095 : weatherId === "EMBERFALL" ? 0.085 : weatherId === "METEORS" ? 0.055 : (game.env.theme === "DUSK" ? 0.045 : 0.075);
   }
 
   // ---- Layer C emitters (pooled; callers: renderer + this rig) -----------
@@ -1114,6 +1193,58 @@ export function createWeatherFx(THREE, ctx) {
     }
     sheets.count = inst;
     sheets.instanceMatrix.needsUpdate = true;
+  }
+
+  // Persistent DUSK valley ground-mist ribbons around the cliff base & valley cottages.
+  function updateDuskMist(dt, ts) {
+    const active = game.env.theme === "DUSK" && !game.sandbox;
+    if (!active) {
+      if (duskMist.visible || duskMist.count) {
+        duskMist.visible = false;
+        duskMist.count = 0;
+      }
+      return;
+    }
+    const st = DUSK_MIST_STYLES[game.env.weather] || DUSK_MIST_STYLES.CLEAR;
+    const blend = 1 - Math.exp(-Math.min(0.25, dt || 0.016) * 2.4);
+    duskMistOp += (st.op - duskMistOp) * blend;
+    duskMistLift += (st.lift - duskMistLift) * blend;
+    duskMistCol.set(st.color);
+    duskMistWarm.set(st.warm);
+    if (duskMist.setColorAt) matDuskMist.color.set(0xffffff);
+    else matDuskMist.color.copy(duskMistCol);
+    matDuskMist.opacity = duskMistOp;
+    const t = ts * 0.001;
+    const usePlane = !!THREE.PlaneGeometry;
+    for (let i = 0; i < DUSK_MIST_N; i++) {
+      const ang = dmAng[i] + t * dmSpd[i] * st.spd;
+      const rad = dmRad[i] + Math.sin(t * 0.24 + dmPh[i]) * 2.2;
+      const wx = Math.cos(ang) * rad;
+      const wz = Math.sin(ang) * rad;
+      // Keep every mist ribbon well below the playable board (y=0) and terraces.
+      const wy = Math.min(-6.4, dmY[i] + duskMistLift + Math.sin(t * 0.35 + dmPh[i]) * 0.45);
+      const pulse = 0.92 + 0.12 * Math.sin(t * 0.42 + dmPh[i] * 1.3);
+      dummy.position.set(wx, wy, wz);
+      if (usePlane) {
+        // Euler XYZ: pitch flat onto XZ first, then yaw around local Z (world Y).
+        dummy.rotation.set(-Math.PI / 2, 0, -ang + Math.PI / 2);
+        dummy.scale.set(dmW[i] * pulse, dmD[i] * pulse, 1);
+      } else {
+        dummy.rotation.set(0, -ang + Math.PI / 2, 0);
+        dummy.scale.set(dmW[i] * pulse, 0.18, dmD[i] * pulse);
+      }
+      dummy.updateMatrix();
+      duskMist.setMatrixAt(i, dummy.matrix);
+      const warmK = Math.max(0, Math.min(1, (wx / 70 + 0.35) * 0.7));
+      if (duskMist.setColorAt) {
+        tmpColor.copy(duskMistCol).lerp(duskMistWarm, warmK);
+        duskMist.setColorAt(i, tmpColor);
+      }
+    }
+    duskMist.visible = true;
+    duskMist.count = DUSK_MIST_N;
+    duskMist.instanceMatrix.needsUpdate = true;
+    if (duskMist.instanceColor) duskMist.instanceColor.needsUpdate = true;
   }
 
   // Layer C: burst voxels — gravity per kind, floor bounce (dust parity),
@@ -1949,6 +2080,7 @@ export function createWeatherFx(THREE, ctx) {
     updatePrecip(dt, ts);
     updateBlizzard(dt, ts);
     updateSheets(dt, ts);
+    updateDuskMist(dt, ts);
     updateBursts(dt);
     updateSpectacles(dt, ts);
 
@@ -2043,8 +2175,9 @@ export function createWeatherFx(THREE, ctx) {
     precipCount: () => precip.count,
     blizzardCount: () => blizzard.count,
     sheetCount: () => sheetActive,
+    duskMistCount: () => duskMist.count,
     layerCounts: () => ({ precip: precip.count, blizzard: blizzard.count, sheets: sheetActive, sheetCells: sheets.count, bursts: burstsAlive }),
     precipColorHex: () => matPrecip.color.getHexString(),
-    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matSpark, matBit, matSpec, matMeteorRock, matMeteorHolo, matMeteorRing, matNaturalRock, matMeteorAura, matMeteorWake, matCraterRim, matCraterPool, matOceanWave, matPetal, matHoloPetal],
+    mats: [matMatte, matGlow, matFlash, boltMat, matPrecip, matBlizzard, matSheet, matDuskMist, matSpark, matBit, matSpec, matMeteorRock, matMeteorHolo, matMeteorRing, matNaturalRock, matMeteorAura, matMeteorWake, matCraterRim, matCraterPool, matOceanWave, matPetal, matHoloPetal],
   };
 }

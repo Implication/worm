@@ -37,15 +37,15 @@ export const TERRACES = Object.freeze([
 export const GRAVES = Object.freeze([
   [-17, -9, 1.68, 0.10, 1.0, "headstone"], [-19, -5, 1.68, -0.12, 1.1, "cross"],
   [-16, -1, 1.68, 0.18, 0.9, "headstone"], [-19, 3, 1.68, -0.08, 1.0, "crypt"],
-  [-15, 5, 1.68, 0.12, 1.0, "headstone"],
+  [-15, 2, 1.68, 0.12, 1.0, "headstone"],
   [16, -5, 1.28, -0.10, 1.0, "headstone"], [19, -1, 1.28, 0.14, 1.1, "cross"],
   [16, 3, 1.28, -0.16, 0.9, "headstone"], [19, 6, 1.28, 0.08, 1.0, "crypt"],
   [-8, -13, 2.38, 0.12, 1.0, "headstone"], [-1, -12, 2.38, -0.10, 1.1, "cross"],
-  [12, -14, 3.78, 0.08, 1.0, "headstone"], [15, -17, 3.78, -0.14, 1.1, "crypt"],
+  [12, -16, 3.78, 0.08, 1.0, "headstone"], [15, -17, 3.78, -0.14, 1.1, "crypt"],
   [-8, 15, 1.08, 0.12, 1.0, "headstone"], [-3, 16, 1.08, -0.08, 1.1, "cross"],
   [3, 15, 1.08, 0.16, 0.9, "headstone"], [8, 16, 1.08, -0.12, 1.0, "crypt"],
   [-24, 10, 0, 0.10, 1.0, "headstone"], [24, 10, 0, -0.10, 1.1, "cross"],
-  [-25, -14, 0, -0.08, 1.0, "crypt"], [25, -14, 0, 0.12, 1.0, "headstone"],
+  [-25, -14, 0, -0.08, 1.0, "crypt"], [23, -14, 0, 0.12, 1.0, "headstone"],
   [-24, -10, 0, 0.08, 0.9, "headstone"], [-24, -5, 0, -0.12, 1.0, "cross"],
   [-24, 0, 0, 0.10, 0.9, "headstone"], [-24, 5, 0, -0.08, 1.0, "crypt"],
   [24, -10, 0, -0.08, 0.9, "cross"], [24, -5, 0, 0.12, 1.0, "headstone"],
@@ -53,31 +53,31 @@ export const GRAVES = Object.freeze([
   [-12, 20, 1.08, 0.10, 0.9, "headstone"], [-6, 20, 1.08, -0.08, 1.0, "cross"],
   [0, 20, 1.08, 0.12, 0.9, "headstone"], [6, 20, 1.08, -0.10, 1.0, "crypt"],
   [12, 20, 1.08, 0.08, 0.9, "headstone"],
-  [-9, 25, 0, 0.12, 1.15, "headstone"], [-3, 25, 0, -0.10, 1.20, "cross"],
-  [-3, 28, 0, 0.14, 1.10, "headstone"], [3, 28, 0, -0.12, 1.25, "crypt"],
-  [21, 28, 0, 0.10, 1.15, "headstone"], [-3, 30, 0, -0.08, 1.20, "cross"],
-  [3, 30, 0, 0.12, 1.10, "headstone"], [9, 30, 0, -0.10, 1.20, "crypt"],
+  [-9, 25, 0, 0.12, 1.15, "headstone"], [-6, 25, 0, -0.10, 1.20, "cross"],
+  [-6, 28, 0, 0.14, 1.10, "headstone"], [6, 28, 0, -0.12, 1.25, "crypt"],
+  [18, 28, 0, 0.10, 1.15, "headstone"], [-4.5, 29, 0, -0.08, 1.15, "cross"],
+  [4.5, 29, 0, 0.12, 1.10, "headstone"], [9, 29, 0, -0.10, 1.20, "crypt"],
 ]);
 
 /** @type {ReadonlyArray<readonly [number, number, number, number, string]>} */
 export const TREES = Object.freeze([
-  [-12, -18, 2.4, 1.2, "bare"], [15, -22, 3.8, 1.1, "cypress"],
-  [-22, -8, 1.5, 1.3, "bare"], [22, -7, 1.1, 1.2, "willow"],
+  [-12, -18, 0, 1.2, "bare"], [15, -22, 3.8, 1.1, "cypress"],
+  [-20, -8, 1.5, 1.2, "bare"], [20, -5, 1.1, 1.2, "willow"],
   [-22, 8, 0, 1.1, "bare"], [22, 10, 0, 1.2, "bare"],
   [-10, 20, 0.9, 1.1, "bare"], [10, 20, 0.9, 1.1, "cypress"],
-  [-27, -22, 0, 1.2, "bare"], [27, -22, 0, 1.1, "willow"],
-  [-28, 18, 0, 1.0, "bare"], [28, 18, 0, 1.2, "cypress"],
-  [-13, -25, 3.8, 0.9, "bare"], [18, -25, 3.8, 1.0, "willow"],
-  [-14, 24, 0.9, 1.0, "cypress"], [14, 24, 0.9, 1.0, "willow"],
-  [-30, -6, 0, 1.45, "bare"], [30, 12, 0, 1.45, "willow"],
-  [-24, 18, 0, 1.35, "bare"], [24, 24, 0, 1.35, "willow"],
+  [-26, -20, 0, 1.15, "bare"], [24, -4.5, 0, 1.05, "willow"],
+  [-24, 15, 0, 1.0, "bare"], [26, 16, 0, 1.15, "cypress"],
+  [-13, -24, 0, 1.05, "bare"], [17.5, -20.5, 0, 1.05, "willow"],
+  [-14, 24, 0, 1.0, "cypress"], [14, 24, 0, 1.0, "willow"],
+  [-27, -6, 0, 1.35, "bare"], [28, 12, 0, 1.35, "willow"],
+  [-21, 17.5, 0, 1.25, "bare"], [22, 23, 0, 1.25, "willow"],
 ]);
 
 /** @type {ReadonlyArray<readonly [number, number, number, number, number, number]>} */
 export const VILLAGE = Object.freeze([
-  [-29, -22, 0, 0.20, 1.1, 0], [29, -20, 0, -0.20, 1.0, 1],
-  [-31, 3, 0, 0.35, 1.2, 2], [31, 5, 0, -0.35, 1.1, 0],
-  [0, 31, 0, 0, 1.1, 0],
+  [-23, -19, 0, 0.20, 1.0, 0], [21, -11.5, 0, -0.25, 0.92, 1],
+  [-25, 4, 0, 0.35, 1.05, 2], [27, 6, 0, -0.35, 1.05, 0],
+  [0, 26.5, 0, 0, 1.0, 0],
 ]);
 
 /** Cottages in the lower valley, beyond the cliff-edge island. */
@@ -94,32 +94,33 @@ export const VALLEY = Object.freeze([
 
 /** @type {ReadonlyArray<readonly [number, number, number]>} */
 export const LANTERNS = Object.freeze([
-  [-10, -11, 2.4], [2, -11, 2.4], [-21, -10, 1.7], [21, -8, 1.3],
-  [-12, 14, 1.1], [12, 14, 1.1], [-24, 14, 0], [24, 14, 0],
-  [-6, 24, 0.9], [6, 24, 0.9], [-13, -13, 2.4], [12, -14, 3.8],
+  [-9.5, -11, 2.38], [1.5, -11, 2.38], [-20.5, -10, 1.68], [20, -5.5, 1.28],
+  [-12, 14.5, 1.08], [12, 14.5, 1.08], [-24, 14, 0], [24, 14, 0],
+  [-6, 21, 1.08], [6, 21, 1.08], [-13, -12, 1.68], [12, -15.6, 3.78],
+  [-1.5, -15.6, 3.78], [1, -13, 2.38],
 ]);
 
 export const RANGE_BANDS = Object.freeze([
-  { r: 58, n: 110, sMin: 0.70, sMax: 0.95, northBoost: 0.02, jit: 5, scaleMul: 1.0 },
-  { r: 96, n: 100, sMin: 1.15, sMax: 1.65, northBoost: 0.30, jit: 10, scaleMul: 1.10 },
-  { r: 142, n: 100, sMin: 1.45, sMax: 1.85, northBoost: 0.90, jit: 16, scaleMul: 1.10 },
+  { r: 58, n: 128, sMin: 0.74, sMax: 0.96, northBoost: 0.02, jit: 4.5, scaleMul: 1.0 },
+  { r: 96, n: 120, sMin: 1.20, sMax: 1.68, northBoost: 0.30, jit: 9, scaleMul: 1.10 },
+  { r: 142, n: 120, sMin: 1.50, sMax: 1.85, northBoost: 0.90, jit: 14, scaleMul: 1.10 },
 ]);
 
 // Fixed framing peaks keep the wide camera composition deliberate and repeatable.
 export const DUSK_HERO_RANGES = Object.freeze([
-  { delta: -0.68, radius: 122, s: 2.5, heightScale: 0.90, verticalScale: 1.8, seed: 101 },
-  { delta: -0.43, radius: 132, s: 2.2, heightScale: 0.40, verticalScale: 3.0, seed: 202 },
-  { delta: 0.43, radius: 132, s: 2.2, heightScale: 0.40, verticalScale: 3.0, seed: 303 },
-  { delta: 0.72, radius: 122, s: 2.5, heightScale: 0.90, verticalScale: 1.8, seed: 404 },
+  { delta: -0.68, radius: 120, s: 2.6, heightScale: 0.90, verticalScale: 1.8, seed: 101 },
+  { delta: -0.43, radius: 128, s: 2.3, heightScale: 0.40, verticalScale: 2.4, seed: 202 },
+  { delta: 0.43, radius: 128, s: 2.3, heightScale: 0.40, verticalScale: 2.4, seed: 303 },
+  { delta: 0.72, radius: 120, s: 2.6, heightScale: 0.90, verticalScale: 1.8, seed: 404 },
 ]);
 
 export const ROOSTS = Object.freeze([
-  [-8, -19, 3.8, 0.9, 0.10],
-  [10, -25, 3.8, 0.9, -0.12],
-  [-21, -12, 1.5, 1.0, 0.08],
-  [21, 2, 1.1, 1.0, -0.10],
-  [-5, 20, 0.9, 1.0, 0.12],
-  [5, 20, 0.9, 1.0, -0.08],
+  [-2, -19, 3.78, 0.9, 0.10],
+  [10, -24.2, 3.78, 0.9, -0.12],
+  [-21, -12, 1.68, 1.0, 0.08],
+  [21, 2, 1.28, 1.0, -0.10],
+  [-5, 20, 1.08, 1.0, 0.12],
+  [5, 20, 1.08, 1.0, -0.08],
 ]);
 
 export const MIST_CORRIDORS = Object.freeze([

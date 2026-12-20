@@ -26,6 +26,8 @@ function onTerrace(x, z, margin = 0) {
 function clearOfLandmarks(x, z, terrace) {
   if (terrace.x === CHAPEL.x && terrace.z === CHAPEL.z
     && Math.abs(x - CHAPEL.x) < 5.6 && Math.abs(z - CHAPEL.z) < 4.6) return false;
+  if (terrace.x === CHAPEL.x && terrace.z === CHAPEL.z
+    && x > -0.8 && x < 2.8 && z > -15.6) return false;
   if (terrace.x === GATE.x && terrace.z === GATE.z
     && Math.abs(x - GATE.x) < 3.8 && Math.abs(z - GATE.z) < 2.8) return false;
   return !GRAVES.some(([gx, gz, gy]) => Math.abs(gy - terrace.y) < 0.6
@@ -69,7 +71,7 @@ export function surfaceDetailParts() {
   const parts = [];
   const paving = (x, y, z, sx, sz, h) => {
     const p = part(x, y, z, sx, 0.035, sz,
-      [P.STONE_L, P.STONE, "#8a8580", "#6f746d"][h % 4], { kind: "paving" });
+      ["#787473", "#6b686a", "#5f6260", "#7f7b78"][Math.abs(h) % 4], { kind: "paving" });
     if (clearOfBoard(p)) parts.push(p);
   };
 
