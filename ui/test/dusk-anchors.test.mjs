@@ -37,7 +37,11 @@ test("DUSK anchors write deterministic landmark and surface records", () => {
   assert.ok(anchors.mist.n >= 2);
   assert.ok(anchors.mist.slice(0, anchors.mist.n).every((r) => r.width > 0 && r.depth > 0));
   assert.ok(anchors.valley.n >= 8);
-  assert.ok(anchors.valley.slice(0, anchors.valley.n).every((r) => r.id.startsWith("dusk:valley:") && r.glassY > r.y));
+  assert.ok(anchors.valley.slice(0, anchors.valley.n).every((r) => r.id.startsWith("dusk:valley:") && r.glassY > r.y && r.chimneyY > r.glassY));
+  assert.ok(anchors.valleyGraveyards.n >= 3);
+  assert.ok(anchors.valleyGraveyards.slice(0, anchors.valleyGraveyards.n).every((r) => r.id.startsWith("dusk:valley-grave:") && r.w > 0 && r.d > 0 && r.lanternY > r.y));
+  assert.ok(anchors.valleyPaths.n >= 8);
+  assert.ok(anchors.valleyPaths.slice(0, anchors.valleyPaths.n).every((r, i) => r.id === `dusk:valley-path:${String(i).padStart(2, "0")}` && r.waypoint === i));
   const firstLantern = anchors.lanterns[0];
   const lastLantern = anchors.lanterns[anchors.lanterns.n - 1];
   assert.ok(firstLantern.z > lastLantern.z, "lantern procession must ascend south-to-north");

@@ -67,6 +67,8 @@ test("DUSK hill geometry is a rounded faceted mound", async () => {
   assert.ok(Math.abs(position.getX(1)) > 0.4, "the middle must remain broad and rolling");
   assert.ok(Math.abs(position.getX(2)) > 0.02 && Math.abs(position.getX(2)) < 0.15,
     "the summit needs a small rounded crown, not a needle point");
+  assert.ok(Math.abs(position.getX(0)) !== Math.abs(position.getX(1)),
+    "multi-ridge shoulder modulation should break smooth dome symmetry");
 });
 
 test("DUSK fog approach connects a paved path to stairs at the island edge", () => {

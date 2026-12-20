@@ -12,7 +12,7 @@ import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
 import { duskDiorama, disposeDuskDiorama } from './decor/dusk.js';
 import { makeDuskAnchors, resetDuskAnchors } from './decor/dusk-anchors.js';
-import { createDuskSkyTexture } from './decor/dusk-sky.js';
+import { createDuskSkyDome } from './decor/dusk-sky.js';
 import { createDuskHillGeometry } from './decor/dusk-hills.js';
 import { ISLAND, duskWideFogScale } from './decor/dusk-composition.js';
 import { VOLCANO_SEASONS, DEFAULT_VOLCANO_SEASON, volcanoSeasonFromSearch } from './volcano-seasons.js';
@@ -175,18 +175,22 @@ const ARENA_CAST_SCALE = 0.8;
 
       // DUSK cozy-gothic light rig: cool plum-violet hemisphere fill + warm
       // amber local glow pools (all zero intensity outside DUSK arena).
-      const duskHemi = new THREE.HemisphereLight(0x6b6a94, 0x2a2233, 0);
+      const duskHemi = new THREE.HemisphereLight(0x5c6191, 0x221b2e, 0);
       const duskChapelPool = new THREE.PointLight(0xfbbf24, 0, 28, 1.35);
       const duskGatePool = new THREE.PointLight(0xfbbf24, 0, 24, 1.35);
       const duskCourtyardPool = new THREE.PointLight(0xfbbf24, 0, 20, 1.4);
-      const duskValleyPoolL = new THREE.PointLight(0xf59e0b, 0, 72, 1.1);
-      const duskValleyPoolR = new THREE.PointLight(0xf59e0b, 0, 72, 1.1);
+      const duskValleyPoolL = new THREE.PointLight(0xf59e0b, 0, 74, 1.1);
+      const duskValleyPoolR = new THREE.PointLight(0xf59e0b, 0, 74, 1.1);
+      const duskValleyPoolSL = new THREE.PointLight(0xf59e0b, 0, 62, 1.15);
+      const duskValleyPoolSR = new THREE.PointLight(0xf59e0b, 0, 62, 1.15);
       duskChapelPool.position.set(6, 6.2, -16.8);
       duskGatePool.position.set(-4, 4.8, -11.5);
       duskCourtyardPool.position.set(12, 3.2, 10.5);
       duskValleyPoolL.position.set(-36, -8.5, -24);
       duskValleyPoolR.position.set(36, -8.5, -24);
-      const duskPools = [duskChapelPool, duskGatePool, duskCourtyardPool, duskValleyPoolL, duskValleyPoolR];
+      duskValleyPoolSL.position.set(-28, -9.5, 24);
+      duskValleyPoolSR.position.set(28, -9.5, 24);
+      const duskPools = [duskChapelPool, duskGatePool, duskCourtyardPool, duskValleyPoolL, duskValleyPoolR, duskValleyPoolSL, duskValleyPoolSR];
       for (const pl of duskPools) pl.castShadow = false;
       scene.add(duskHemi, ...duskPools);
 
@@ -256,7 +260,7 @@ const ARENA_CAST_SCALE = 0.8;
       horizon.receiveShadow = true;
       scene.add(horizon);
 
-      let duskSkyTexture = null;
+      let duskSkyDome = null;
       let duskBackdropActive = false;
       function syncDuskPoolPositions() {
         if (arenaDuskAnchors.gen === duskPoolGen) return;
@@ -329,10 +333,15 @@ const ARENA_CAST_SCALE = 0.8;
       function syncDuskBackdrop() {
         const active = game.env.theme === "DUSK" && !game.sandbox;
         if (active) {
-          if (!duskSkyTexture && typeof document !== "undefined") {
-            duskSkyTexture = createDuskSkyTexture(THREE);
+          if (!duskSkyDome) {
+            duskSkyDome = createDuskSkyDome(THREE);
+            if (duskSkyDome && duskSkyDome.mesh) scene.add(duskSkyDome.mesh);
           }
-          scene.background = duskSkyTexture;
+          if (duskSkyDome && duskSkyDome.mesh) {
+            duskSkyDome.mesh.visible = true;
+            duskSkyDome.mesh.position.copy(camera.position);
+          }
+          scene.background = scene.fog.color;
           horizon.visible = false;
           horizon.position.y = ISLAND.valleyY;
           matHorizon.color.set("#3f4a44");
@@ -342,6 +351,7 @@ const ARENA_CAST_SCALE = 0.8;
           }
           duskBackdropActive = true;
         } else if (duskBackdropActive || game.env.theme === "DUSK") {
+          if (duskSkyDome && duskSkyDome.mesh) duskSkyDome.mesh.visible = false;
           scene.background = null;
           horizon.visible = true;
           horizon.position.y = -0.52;
@@ -4905,29 +4915,31 @@ const ARENA_CAST_SCALE = 0.8;
           const f = weatherFlash > 0.01 ? weatherFlash : 0;
           const duskArena = game.env.theme === "DUSK" && !game.sandbox;
           // Tuner overrides ride the same per-frame derivation (null = baseline).
-          const ambBase = tune.ambI != null ? tune.ambI : (duskArena ? 0.38 : curAtm.ambI);
-          const sunBase = tune.sunI != null ? tune.sunI : (duskArena ? 1.38 : curAtm.sunI);
-          const fillBase = tune.fillI != null ? tune.fillI : (duskArena ? 0.78 : curAtm.fillI);
+          const ambBase = tune.ambI != null ? tune.ambI : (duskArena ? 0.34 : curAtm.ambI);
+          const sunBase = tune.sunI != null ? tune.sunI : (duskArena ? 1.44 : curAtm.sunI);
+          const fillBase = tune.fillI != null ? tune.fillI : (duskArena ? 0.80 : curAtm.fillI);
           const gridDim = cityLife.lightDim();
           const effLightMul = lightMul * gridDim;
           ambient.intensity = ambBase * effLightMul * (1 + (duskArena ? 1.6 : 2.8) * f);
           sun.intensity = sunBase * effLightMul * (1 + 1.2 * f);
           if (duskArena) {
-            if (!tune.ambColor) ambient.color.set(0x2d243b);
-            if (!tune.sunColor) sun.color.set(0xb8c7e8);
-            if (!tune.fillColor) fillLight.color.set(0xf0a79a);
+            if (!tune.ambColor) ambient.color.set(0x261e36);
+            if (!tune.sunColor) sun.color.set(0xbfd0f2);
+            if (!tune.fillColor) fillLight.color.set(0xf2a898);
             fillLight.intensity = fillBase * effLightMul * (1 + 0.4 * f);
-            duskHemi.intensity = 0.88 * effLightMul * (1 + 1.1 * f);
+            duskHemi.intensity = 0.80 * effLightMul * (1 + 1.1 * f);
             const tSecD = ts * 0.001;
-            const duskGlowBoost = game.env.weather === "EERIE" || game.env.weather === "FIREFLIES" ? 1.28 : 1.0;
+            const duskGlowBoost = game.env.weather === "EERIE" || game.env.weather === "FIREFLIES" ? 1.32 : 1.0;
             const breathA = 0.94 + 0.06 * Math.sin(tSecD * 1.4);
             const breathB = 0.92 + 0.08 * Math.sin(tSecD * 2.1 + 1.3);
             const breathC = 0.93 + 0.07 * Math.cos(tSecD * 1.7 + 0.7);
-            duskChapelPool.intensity = 21 * duskGlowBoost * breathA;
+            duskChapelPool.intensity = 22 * duskGlowBoost * breathA;
             duskGatePool.intensity = 12 * duskGlowBoost * breathB;
             duskCourtyardPool.intensity = 13 * duskGlowBoost * breathC;
-            duskValleyPoolL.intensity = 48 * duskGlowBoost * breathA;
-            duskValleyPoolR.intensity = 48 * duskGlowBoost * breathC;
+            duskValleyPoolL.intensity = 56 * duskGlowBoost * breathA;
+            duskValleyPoolR.intensity = 56 * duskGlowBoost * breathC;
+            duskValleyPoolSL.intensity = 42 * duskGlowBoost * breathB;
+            duskValleyPoolSR.intensity = 42 * duskGlowBoost * breathA;
           } else {
             // EERIE / CYBER weather blackout: the district fill sags with the grid crush.
             if (fillMul !== 1 || gridDim !== 1) fillLight.intensity = fillBase * fillMul * gridDim;
@@ -5251,6 +5263,9 @@ const ARENA_CAST_SCALE = 0.8;
           camOwnerNow === CAMERA_OWNER.OBSERVE ? 0.5 : (game.env.theme === "DUSK" && !game.sandbox ? 0.35 : 1));
 
         syncDuskBackdrop();
+        if (duskBackdropActive && duskSkyDome) {
+          duskSkyDome.update(dt, scene.fog.color, game.env.weather);
+        }
         // Post-processing (worm#60): weather/mood grading sync + composed
         // render. Bypasses to a plain renderer.render under software GL /
         // missing WebGL2 / ?postfx=0 / runtime pipeline failure.
@@ -5262,9 +5277,10 @@ const ARENA_CAST_SCALE = 0.8;
         canvas.removeEventListener("webglcontextlost", onContextLost, false);
         canvas.removeEventListener("webglcontextrestored", onContextRestored, false);
         postfx.dispose();
-        if (duskSkyTexture) {
-          duskSkyTexture.dispose();
-          duskSkyTexture = null;
+        if (duskSkyDome) {
+          if (duskSkyDome.mesh) scene.remove(duskSkyDome.mesh);
+          duskSkyDome.dispose();
+          duskSkyDome = null;
         }
         if (duskBackdropActive) scene.background = null;
         renderer.dispose();
@@ -5614,6 +5630,7 @@ const ARENA_CAST_SCALE = 0.8;
               exposure: +renderer.toneMappingExposure.toFixed(3),
               near: camera.near,
               far: camera.far,
+              skyDome: !!(duskSkyDome && duskSkyDome.mesh && duskSkyDome.mesh.visible),
               rig: duskRig.debug(),
             },
             meshes: duskDiorama.meshes.map((mesh) => ({ name: mesh.name, count: mesh.count })),

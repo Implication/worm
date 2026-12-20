@@ -326,3 +326,18 @@ test("DUSK ground layers separate vertically to prevent z-fighting", () => {
     assert.ok(floorTop - (slab.baseY + slab.height) >= 0.15, "farGroundSlabs too close to valleyFloorSlabs");
   }
 });
+
+test("DUSK cliff strata and talus skirt stay bounded outside the island", async () => {
+  const { cliffTalusRecords } = await import("../src/decor/dusk-composition.js");
+  const cliffs = dusk.cliffRecords();
+  assert.ok(cliffs.some((c) => c.overhang === true));
+  assert.ok(cliffs.some((c) => c.ledge === true));
+  const talus = cliffTalusRecords();
+  assert.ok(talus.length >= 24);
+  for (const rock of talus) {
+    assert.ok(Number.isFinite(rock.x) && Number.isFinite(rock.z) && Number.isFinite(rock.sy));
+    assert.ok(!insideIsland(rock.x, rock.z), `talus rock inside island at ${rock.x.toFixed(1)},${rock.z.toFixed(1)}`);
+    assert.ok(Math.hypot(rock.x, rock.z) <= 44);
+    assert.ok(rock.y <= ISLAND.valleyY);
+  }
+});

@@ -118,22 +118,30 @@ export function createWeatherFx(THREE, ctx) {
   sheets.count = 0;
   scene.add(sheets);
 
-  // DUSK valley ground-mist ribbons (strictly DUSK arena only): soft feathered
-  // horizontal veils wrapping the cliff base & valley cottages even in CLEAR.
-  const DUSK_MIST_N = 28;
+  // DUSK valley fog sea (strictly DUSK arena only): multi-tiered billowing cloud-alpha
+  // ribbons wrapping the cliff skirt (y=-14..-2.2) & valley cottages even in CLEAR.
+  const DUSK_MIST_N = 36;
   let duskMistTex = null;
   if (typeof document !== "undefined" && THREE.CanvasTexture) {
     const mc = document.createElement("canvas");
     mc.width = 128; mc.height = 128;
     const mctx = mc.getContext("2d");
     if (mctx) {
-      const mg = mctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-      mg.addColorStop(0, "rgba(255,255,255,0.92)");
-      mg.addColorStop(0.46, "rgba(246,238,244,0.62)");
-      mg.addColorStop(0.76, "rgba(226,214,232,0.24)");
-      mg.addColorStop(1, "rgba(226,214,232,0)");
-      mctx.fillStyle = mg;
-      mctx.fillRect(0, 0, 128, 128);
+      // Three overlapping soft lobes yield organic billowing fog banks rather than uniform ovals.
+      const lobes = [
+        [64, 64, 58, 0.78],
+        [44, 68, 40, 0.46],
+        [84, 60, 42, 0.48],
+      ];
+      for (const [lx, ly, lr, la] of lobes) {
+        const mg = mctx.createRadialGradient(lx, ly, 4, lx, ly, lr);
+        mg.addColorStop(0, `rgba(255,255,255,${la})`);
+        mg.addColorStop(0.45, `rgba(244,236,244,${(la * 0.62).toFixed(2)})`);
+        mg.addColorStop(0.78, `rgba(222,210,228,${(la * 0.22).toFixed(2)})`);
+        mg.addColorStop(1, "rgba(222,210,228,0)");
+        mctx.fillStyle = mg;
+        mctx.fillRect(0, 0, 128, 128);
+      }
       duskMistTex = new THREE.CanvasTexture(mc);
       if (THREE.LinearFilter) {
         duskMistTex.minFilter = THREE.LinearFilter;
@@ -144,7 +152,7 @@ export function createWeatherFx(THREE, ctx) {
   }
   const duskMistGeo = THREE.PlaneGeometry ? new THREE.PlaneGeometry(1, 1) : box;
   const matDuskMist = new THREE.MeshBasicMaterial({
-    color: 0xffffff, map: duskMistTex, transparent: true, opacity: 0.36,
+    color: 0xffffff, map: duskMistTex, transparent: true, opacity: 0.46,
     depthWrite: false, fog: false, side: THREE.DoubleSide,
   });
   const duskMist = new THREE.InstancedMesh(duskMistGeo, matDuskMist, DUSK_MIST_N);
@@ -162,40 +170,57 @@ export function createWeatherFx(THREE, ctx) {
   const dmD = new Float32Array(DUSK_MIST_N);
   const dmSpd = new Float32Array(DUSK_MIST_N);
   const dmPh = new Float32Array(DUSK_MIST_N);
+  const dmTier = new Uint8Array(DUSK_MIST_N);
   {
     let seed = 25801;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
     for (let i = 0; i < DUSK_MIST_N; i++) {
-      const collar = i < 12;
-      const ringN = collar ? 12 : DUSK_MIST_N - 12;
-      const idx = collar ? i : i - 12;
-      dmAng[i] = (idx / ringN) * Math.PI * 2 + (rnd() - 0.5) * 0.28;
-      // Inner collar hugs the sheer cliff foot (y=-12.5..-6.2); outer veil wraps valley cottages at y=-14.
-      dmRad[i] = collar ? 26 + rnd() * 10 : 39 + rnd() * 28;
-      dmY[i] = collar ? -12.5 + rnd() * 6.0 : -13.0 + rnd() * 4.4;
-      dmW[i] = collar ? 28 + rnd() * 18 : 38 + rnd() * 26;
-      dmD[i] = collar ? 15 + rnd() * 10 : 21 + rnd() * 14;
-      dmSpd[i] = (collar ? 0.018 : 0.011) + rnd() * 0.016;
+      // Tier 0: broad lower valley sea (14); Tier 1: mid cliff skirt (12); Tier 2: upper outer wisps (10).
+      const tier = i < 14 ? 0 : (i < 26 ? 1 : 2);
+      dmTier[i] = tier;
+      const ringN = tier === 0 ? 14 : (tier === 1 ? 12 : 10);
+      const idx = tier === 0 ? i : (tier === 1 ? i - 14 : i - 26);
+      dmAng[i] = (idx / ringN) * Math.PI * 2 + (rnd() - 0.5) * 0.24 + tier * 0.31;
+      if (tier === 0) {
+        dmRad[i] = 36 + rnd() * 38;
+        dmY[i] = -13.6 + rnd() * 2.8;
+        dmW[i] = 44 + rnd() * 24;
+        dmD[i] = 30 + rnd() * 16;
+        dmSpd[i] = 0.008 + rnd() * 0.010;
+      } else if (tier === 1) {
+        dmRad[i] = 28 + rnd() * 16;
+        dmY[i] = -9.8 + rnd() * 4.2;
+        dmW[i] = 30 + rnd() * 16;
+        dmD[i] = 18 + rnd() * 10;
+        dmSpd[i] = 0.014 + rnd() * 0.012;
+      } else {
+        // Upper wisps stay outside cliff edge (r>=33) so the playable plateau stays 100% clear.
+        dmRad[i] = 34 + rnd() * 18;
+        dmY[i] = -5.2 + rnd() * 2.4;
+        dmW[i] = 24 + rnd() * 12;
+        dmD[i] = 14 + rnd() * 8;
+        dmSpd[i] = 0.019 + rnd() * 0.014;
+      }
       dmPh[i] = rnd() * Math.PI * 2;
     }
   }
   const DUSK_MIST_STYLES = {
-    CLEAR:     { color: 0xd8ccd8, warm: 0xecd0c8, op: 0.36, lift: 0.0, spd: 1.0 },
-    FOG:       { color: 0xdcd2e4, warm: 0xead4dc, op: 0.50, lift: 1.4, spd: 0.85 },
-    WETFOG:    { color: 0xc8cce0, warm: 0xe0ced6, op: 0.46, lift: 1.1, spd: 0.95 },
-    EERIE:     { color: 0xc4bed6, warm: 0xd6cadc, op: 0.44, lift: 1.2, spd: 0.72 },
-    RAIN:      { color: 0xaab2ca, warm: 0xd0bcc6, op: 0.36, lift: 0.4, spd: 1.35 },
-    STORM:     { color: 0x8d94b2, warm: 0xb6a6ba, op: 0.40, lift: 0.7, spd: 1.85 },
-    PETALS:    { color: 0xe0b8ba, warm: 0xf0c8b0, op: 0.36, lift: 0.2, spd: 1.15 },
-    FIREFLIES: { color: 0xb4a2c4, warm: 0xdec2a8, op: 0.32, lift: 0.1, spd: 0.80 },
-    SNOW:      { color: 0xe4dce8, warm: 0xf0dce0, op: 0.42, lift: 0.6, spd: 0.90 },
-    METEORS:   { color: 0xc4a4c4, warm: 0xe4bcb4, op: 0.34, lift: 0.2, spd: 0.95 },
+    CLEAR:     { color: 0xcabec9, warm: 0xe6cbc4, op: 0.46, lift: 0.0, spd: 1.0 },
+    FOG:       { color: 0xd4cadc, warm: 0xe6d0d8, op: 0.56, lift: 0.8, spd: 0.85 },
+    WETFOG:    { color: 0xbec2d6, warm: 0xdac8d0, op: 0.52, lift: 0.6, spd: 0.95 },
+    EERIE:     { color: 0xbdb6cf, warm: 0xd2c6d8, op: 0.54, lift: 0.7, spd: 0.72 },
+    RAIN:      { color: 0xa2aac2, warm: 0xcab6c0, op: 0.44, lift: 0.2, spd: 1.35 },
+    STORM:     { color: 0x848ba8, warm: 0xb0a0b4, op: 0.48, lift: 0.4, spd: 1.85 },
+    PETALS:    { color: 0xd9b0b4, warm: 0xeec4ac, op: 0.44, lift: 0.2, spd: 1.15 },
+    FIREFLIES: { color: 0xaca0be, warm: 0xd8bca2, op: 0.40, lift: 0.1, spd: 0.80 },
+    SNOW:      { color: 0xe0d8e4, warm: 0xecd8dc, op: 0.50, lift: 0.4, spd: 0.90 },
+    METEORS:   { color: 0xbda0be, warm: 0xe0b8b0, op: 0.42, lift: 0.2, spd: 0.95 },
   };
-  let duskMistOp = 0.36;
+  let duskMistOp = 0.46;
   let duskMistLift = 0.0;
   let duskMistWeather = "";
-  const duskMistCol = new THREE.Color(0xd8ccd8);
-  const duskMistWarm = new THREE.Color(0xecd0c8);
+  const duskMistCol = new THREE.Color(0xcabec9);
+  const duskMistWarm = new THREE.Color(0xe6cbc4);
 
   // Layer C: additive spark cubes (toneMapped off → the bloom threshold
   // picks them up as crisp emissive voxels) + per-instance-color bits.
@@ -1225,8 +1250,8 @@ export function createWeatherFx(THREE, ctx) {
       const rad = dmRad[i] + Math.sin(t * 0.24 + dmPh[i]) * 2.2;
       const wx = Math.cos(ang) * rad;
       const wz = Math.sin(ang) * rad;
-      // Keep every mist ribbon well below the playable board (y=0) and terraces.
-      const wy = Math.min(-4.6, dmY[i] + duskMistLift + Math.sin(t * 0.35 + dmPh[i]) * 0.45);
+      // Keep every mist ribbon strictly below the plateau top (y=0); upper wisps stay outside cliff edge.
+      const wy = Math.min(-2.2, dmY[i] + duskMistLift + Math.sin(t * 0.35 + dmPh[i]) * 0.42);
       const pulse = 0.92 + 0.12 * Math.sin(t * 0.42 + dmPh[i] * 1.3);
       dummy.position.set(wx, wy, wz);
       if (usePlane) {
@@ -1240,8 +1265,9 @@ export function createWeatherFx(THREE, ctx) {
       dummy.updateMatrix();
       duskMist.setMatrixAt(i, dummy.matrix);
       if (recolor && duskMist.setColorAt) {
-        const warmK = Math.max(0, Math.min(1, (wx / 70 + 0.35) * 0.7));
-        tmpColor.copy(duskMistCol).lerp(duskMistWarm, warmK);
+        const tierShade = dmTier[i] === 0 ? 0.90 : (dmTier[i] === 1 ? 0.98 : 1.06);
+        const warmK = Math.max(0, Math.min(1, (wx / 70 + 0.35) * 0.72));
+        tmpColor.copy(duskMistCol).lerp(duskMistWarm, warmK).multiplyScalar(tierShade);
         duskMist.setColorAt(i, tmpColor);
       }
     }

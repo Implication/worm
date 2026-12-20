@@ -127,6 +127,7 @@ export function terraceCourseRecords(t) {
 export function cliffRecords() {
   const cells = islandCells();
   const occupied = new Set(cells.map(([x, z]) => `${x},${z}`));
+  const strataColors = [P.ROCK, P.STONE_D, P.ROCK_D, "#474054", "#5c5267"];
   const out = [];
   for (const [x, z] of cells) {
     for (const [side, [dx, dz]] of Object.entries(DIRECTIONS)) {
@@ -134,23 +135,64 @@ export function cliffRecords() {
       const vertical = side === "N" || side === "S";
       for (let level = 0; level < 5; level++) {
         const h = hash2(x + level * 13, z - level * 17);
-        const outward = 2.25 + level * 1.55;
+        const buttress = ((h >>> 5) % 3) * 0.24 * (0.4 + level * 0.18);
+        const outward = 2.25 + level * 1.55 + buttress * 0.45;
+        const sy = 3.0 + ((h >>> 2) % 3) * 0.36;
+        const flare = vertical ? 0.6 + ((h >>> 9) % 3) * 0.22 : 0.6 + ((h >>> 9) % 3) * 0.22;
         out.push({
           x: x + dx * outward,
           y: -3 - level * 2.8,
           z: z + dz * outward,
-          sx: (vertical ? ISLAND.size + 0.6 : 3.4),
-          sy: 3,
-          sz: (vertical ? 3.4 : ISLAND.size + 0.6),
-          c: [P.ROCK, P.STONE_D, P.ROCK_D][(level + h) % 3],
+          sx: (vertical ? ISLAND.size + flare : 3.4 + buttress),
+          sy,
+          sz: (vertical ? 3.4 + buttress : ISLAND.size + flare),
+          c: strataColors[(level + h) % strataColors.length],
           side,
           level,
           baseX: x,
           baseZ: z,
-          moss: level > 0 && level < 4 && h % 4 === 0,
+          buttress,
+          relief: (((h >>> 11) % 7) - 3) * 0.24,
+          ledge: level > 0 && level < 4 && h % 3 === 0,
+          overhang: level === 0,
+          moss: level < 4 && h % 3 === 0,
         });
       }
     }
+  }
+  return out;
+}
+
+/** Stepped rocky talus boulders & spurs anchoring the lower cliff skirt into valley fog. */
+export function cliffTalusRecords() {
+  const out = [];
+  const count = 48;
+  for (let i = 0; i < count; i++) {
+    const h = hash2(i * 53 + 17, i * 29 - 41);
+    const angle = (i / count) * Math.PI * 2 + (((h % 13) - 6) * 0.014);
+    const edgeR = Math.max(29, Math.min(36,
+      32.5 + 4.2 * Math.sin(angle * 2 + 0.4)
+      + 2.0 * Math.cos(angle * 5 - 0.7) + Math.sin(angle * 7 + 1.1)));
+    const radius = edgeR + 3.2 + ((h >>> 4) % 7) * 0.65;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    if (Math.hypot(x, z) > 44) continue;
+    const approachDelta = Math.abs(Math.atan2(
+      Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE),
+    ));
+    if (approachDelta < 0.14) continue;
+    const sy = 2.6 + ((h >>> 8) % 5) * 1.1;
+    out.push({
+      x,
+      y: ISLAND.valleyY - 0.15,
+      z,
+      sx: 2.8 + ((h >>> 12) % 4) * 0.7,
+      sy,
+      sz: 2.4 + ((h >>> 15) % 4) * 0.6,
+      ry: angle + (((h >>> 3) % 7) - 3) * 0.12,
+      c: [P.ROCK_D, P.ROCK, P.STONE_D, "#474054"][h % 4],
+      moss: h % 3 === 0,
+    });
   }
   return out;
 }

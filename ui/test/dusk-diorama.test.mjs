@@ -403,3 +403,14 @@ test("DUSK crooked gate and perimeter fencing keep the 22x16 playable arena unob
       `fence part overlaps arena at ${part.x},${part.z}`);
   }
 });
+
+test("DUSK Wave 4 builds cliff dressing, valley hamlet clusters, and satellite graveyards", () => {
+  const ctx = makeCtx();
+  build(ctx);
+  assert.ok(duskDiorama.features.cliffDressing >= 40);
+  assert.ok(duskDiorama.features.cliffTalus >= 10);
+  assert.ok(duskDiorama.features.valleyHamlet >= 40);
+  assert.ok(duskDiorama.features.valleyGraveyards >= 3);
+  assert.ok(duskDiorama.features.valleyPaths >= 6);
+  assert.equal(duskDiorama.batches.length, 4, "Wave 4 dressing must reuse existing instanced batches");
+});
