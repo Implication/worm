@@ -1,4 +1,4 @@
-import { P, VALLEY, TERRACES } from "./dusk-tables.js";
+import { P, VALLEY, TERRACES, DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE } from "./dusk-tables.js";
 
 export const ISLAND = Object.freeze({
   half: 35,
@@ -9,13 +9,11 @@ export const ISLAND = Object.freeze({
   valleyY: -14,
 });
 
-/** The outer valley climbs to the authored mountain bases, without support columns. */
+/** A barely visible swell; the hill records supply the larger rolling forms. */
 export function duskGroundRise(x, z) {
   const radius = Math.hypot(x, z);
   if (radius <= 58) return 0;
-  if (radius <= 96) return 7 * (radius - 58) / 38;
-  if (radius <= 136) return 7 + 7 * (radius - 96) / 40;
-  return 14;
+  return Math.min(0.18, (radius - 58) / 80 * 0.18);
 }
 
 export const DUSK_WORLD_REACH = 170;
@@ -134,16 +132,20 @@ export function cliffRecords() {
       const vertical = side === "N" || side === "S";
       for (let level = 0; level < 5; level++) {
         const h = hash2(x + level * 13, z - level * 17);
+        const outward = 2.25 + level * 1.55;
         out.push({
-          x: x + dx * 2.25,
+          x: x + dx * outward,
           y: -3 - level * 2.8,
-          z: z + dz * 2.25,
+          z: z + dz * outward,
           sx: (vertical ? ISLAND.size + 0.6 : 3.4),
           sy: 3,
           sz: (vertical ? 3.4 : ISLAND.size + 0.6),
-          c: [P.ROCK_L, P.STONE_L, P.ROCK][(level + h) % 3],
+          c: [P.ROCK, P.STONE_D, P.ROCK_D][(level + h) % 3],
           side,
           level,
+          baseX: x,
+          baseZ: z,
+          moss: level > 0 && level < 4 && h % 4 === 0,
         });
       }
     }
@@ -155,7 +157,7 @@ export function valleySlabs() {
   const bands = [
     [50, 64, 24], [64, 82, 28], [82, 102, 32], [102, 124, 36], [124, 146, 40],
   ];
-  const colors = ["#3f4650", "#4a4b52", "#50505a", "#3a414b", "#555263"];
+  const colors = ["#3f4650", "#424851", "#454a54", "#3e454f", "#484b57"];
   const out = [];
   bands.forEach(([inner, outer, count], bandIndex) => {
     for (let i = 0; i < count; i++) {
@@ -167,7 +169,9 @@ export function valleySlabs() {
       const arc = (2 * Math.PI * radius) / count;
       out.push({
         x,
-        y: ISLAND.valleyY - 3 + duskGroundRise(x, z),
+        y: ISLAND.valleyY - 3.02,
+        baseY: ISLAND.valleyY - 3.2,
+        height: 3.18,
         z,
         sx: outer - inner + 1.4,
         sy: 3,
@@ -192,14 +196,15 @@ export function farGroundSlabs() {
         Math.max(Math.abs(z) - half, 0),
       );
       if (nearest < 48 || nearest > DUSK_WORLD_REACH) continue;
-      out.push({ x, z, size: FAR_PLAIN.size, y: ISLAND.valleyY - 3.08 + duskGroundRise(x, z) });
+      out.push({ x, z, size: FAR_PLAIN.size, y: ISLAND.valleyY - 3.2,
+        baseY: ISLAND.valleyY - 3.2, height: 3.12 });
     }
   }
   return out;
 }
 
 export function valleyFloorSlabs() {
-  return [{ x: 0, z: 0, size: 96, floor: true }];
+  return [{ x: 0, z: 0, size: DUSK_WORLD_REACH * 12 + 512, floor: true }];
 }
 
 export function outerForestRecords() {
@@ -213,6 +218,8 @@ export function outerForestRecords() {
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (insideIsland(x, z)) continue;
+      const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));
+      if (approachDelta < 0.28 && radius < 104) continue;
       out.push({
         x, y: ISLAND.valleyY + duskGroundRise(x, z), z,
         ry: angle + ((h % 9) - 4) * 0.04,
@@ -227,10 +234,10 @@ export function outerForestRecords() {
 export function terrainRecords() {
   const out = [];
   const bands = [
-    { r: 50, n: 34, hMin: 0.25, hMax: 0.85, wMin: 3, wMax: 5, kind: "outcrop" },
-    { r: 72, n: 38, hMin: 0.7, hMax: 2.2, wMin: 6, wMax: 10, kind: "hill" },
-    { r: 102, n: 42, hMin: 1.2, hMax: 3.8, wMin: 8, wMax: 13, kind: "hill" },
-    { r: 132, n: 42, hMin: 1.5, hMax: 4.8, wMin: 9, wMax: 15, kind: "hill" },
+    { r: 50, n: 34, hMin: 0.25, hMax: 0.65, wMin: 4, wMax: 7, kind: "outcrop" },
+    { r: 72, n: 38, hMin: 1.8, hMax: 4.5, wMin: 7, wMax: 11, kind: "hill" },
+    { r: 102, n: 42, hMin: 3.5, hMax: 8.0, wMin: 10, wMax: 15, kind: "hill" },
+    { r: 132, n: 42, hMin: 5.0, hMax: 12.0, wMin: 12, wMax: 18, kind: "hill" },
   ];
   const homes = VALLEY;
   const forest = outerForestRecords();
@@ -239,21 +246,23 @@ export function terrainRecords() {
       const h = hash2(i + bandIndex * 211, 1700 + bandIndex);
       const angle = (i / band.n) * Math.PI * 2 + bandIndex * 0.17 + ((h % 15) - 7) * 0.008;
       const radius = band.r + ((h >>> 8) % 13 - 6) * 0.65;
-      const width = band.wMin + ((h >>> 4) % 100) / 100 * (band.wMax - band.wMin);
+      const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));
+      const approach = approachDelta < 0.65 ? 1 - approachDelta / 0.65 : 0;
+      const width = (band.wMin + ((h >>> 4) % 100) / 100 * (band.wMax - band.wMin)) * (1 - approach * 0.15);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (Math.hypot(x, z) < 44 + width * 0.5) continue;
       if (homes.some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 5)) continue;
       if (forest.some((tree) => Math.hypot(x - tree.x, z - tree.z) < 2.5)) continue;
-      const height = band.hMin + ((h >>> 12) % 100) / 100 * (band.hMax - band.hMin);
+      const height = (band.hMin + ((h >>> 12) % 100) / 100 * (band.hMax - band.hMin)) * (1 - approach * 0.88);
       const ry = angle + ((h % 9) - 4) * 0.08;
       const y = ISLAND.valleyY - 0.12 + duskGroundRise(x, z);
       const color = band.kind === "outcrop"
         ? [P.ROCK_D, P.ROCK, P.STONE_D][h % 3]
         : ["#34443a", "#3d4b3f", "#46513f"][h % 3];
       out.push({ x, y, z, sx: width, sy: height, sz: width * (0.58 + (h % 5) * 0.06), ry, c: color, kind: band.kind });
-      if (band.kind === "hill" || h % 3 === 0) {
-        out.push({ x, y: y + height - 0.08, z, sx: width * 0.86, sy: 0.14, sz: width * 0.52, ry, c: h % 4 === 0 ? P.MOSS : P.MOSS_D, kind: "cap" });
+      if ((band.kind === "hill" && h % 2 === 0) || (band.kind === "outcrop" && h % 3 === 0)) {
+        out.push({ x, y: y + height - 0.05, z, sx: width * 0.82, sy: 0.08, sz: width * 0.48, ry, c: h % 4 === 0 ? P.MOSS : P.MOSS_D, kind: "cap" });
       }
     }
   });

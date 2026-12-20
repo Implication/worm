@@ -124,14 +124,14 @@ const THEME_REGISTRY = {
   },
   DUSK: {
     palette: { bg: "#1a0b26", grid: "#555b5c", head: "#f0abfc", body: "#a855f7", food: "#fbbf24", rock: "#5b3a73", border: "#e879f9" },
-    atmosphere: { fog: 0.011, fogColor: "#6b3f68", sun: "#f3d9c8", sunI: 1.15, amb: "#b8c0c4", ambI: 1.25, fill: "#8f9bb3", fillI: 0.40, motes: "drift" },
+    atmosphere: { fog: 0.010, fogColor: "#8f7d91", sun: "#ffd7b0", sunI: 1.55, amb: "#c5c2c8", ambI: 0.72, fill: "#a58aa8", fillI: 0.38, motes: "drift" },
     chrome: { bg: "#1a0b26", panel: "rgba(42,18,60,0.72)", inset: "rgba(12,4,20,0.55)", border: "rgba(232,121,249,0.18)", text: "#ecd9f7", dim: "#a97fc6", strong: "#fdf4ff", accent: "#e879f9", accent2: "#fb923c", onAccent: "#1d0729", overlay: "rgba(12,4,20,0.74)" },
     fruits: ["star", "cherry"],
     audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.35, del: 0.25 }, death: "warmDown" },
     weatherHint: "CLEAR",
     weatherSupport: ["CLEAR", "FOG", "WETFOG", "RAIN", "STORM", "PETALS", "FIREFLIES", "SNOW", "EERIE", "METEORS"],
     weatherOverrides: {
-      CLEAR: { fogColor: "#1a0d26", fogMul: 1.0, colorBlend: 0.22 },
+      CLEAR: { fogColor: "#8f7d91", fogMul: 0.85, colorBlend: 0.34, decorFog: true },
       FOG: { fogColor: "#2b1938", fogMul: 1.25, colorBlend: 0.58, decorFog: true },
       WETFOG: { fogColor: "#241631", fogMul: 1.4, colorBlend: 0.55, decorFog: true, sheenKey: "wet" },
       RAIN: { fogColor: "#1d1430", fogMul: 1.2, colorBlend: 0.48, sheenKey: "wet", rainColor: "#a5b4fc" },

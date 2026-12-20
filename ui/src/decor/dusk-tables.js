@@ -12,10 +12,13 @@ export const P = Object.freeze({
   PLASTER: "#8b7582", WINDOW: "#fbbf24", WINDOW_ROSE: "#fda4af",
 });
 
+export const DUSK_BACKDROP_ANGLE = -Math.PI / 2 - 0.66;
+export const DUSK_APPROACH_ANGLE = DUSK_BACKDROP_ANGLE + Math.PI;
+
 /** @type {ReadonlyArray<readonly [number, string]>} */
 export const DUSK_SKY_STOPS = Object.freeze([
-  [0.0, "#1a0d26"], [0.05, "#2c1940"], [0.09, "#6b3f68"],
-  [0.14, "#fda4af"], [0.19, "#fbbf24"], [0.25, "#4a2c4d"],
+  [0.0, "#1a0d26"], [0.05, "#2c1940"], [0.09, "#5b3b61"],
+  [0.14, "#d88f9f"], [0.19, "#e6a58f"], [0.25, "#4a2c4d"],
   [0.42, "#1a0d26"], [1.0, "#1a0d26"],
 ]);
 
@@ -54,13 +57,13 @@ export const GRAVES = Object.freeze([
 
 /** @type {ReadonlyArray<readonly [number, number, number, number, string]>} */
 export const TREES = Object.freeze([
-  [-12, -18, 2.4, 1.2, "willow"], [15, -22, 3.8, 1.1, "cypress"],
-  [-22, -8, 1.5, 1.3, "cypress"], [22, -7, 1.1, 1.2, "willow"],
-  [-22, 8, 0, 1.1, "bare"], [22, 10, 0, 1.2, "cypress"],
-  [-10, 20, 0.9, 1.1, "willow"], [10, 20, 0.9, 1.1, "cypress"],
-  [-27, -22, 0, 1.2, "cypress"], [27, -22, 0, 1.1, "willow"],
+  [-12, -18, 2.4, 1.2, "bare"], [15, -22, 3.8, 1.1, "cypress"],
+  [-22, -8, 1.5, 1.3, "bare"], [22, -7, 1.1, 1.2, "willow"],
+  [-22, 8, 0, 1.1, "bare"], [22, 10, 0, 1.2, "bare"],
+  [-10, 20, 0.9, 1.1, "bare"], [10, 20, 0.9, 1.1, "cypress"],
+  [-27, -22, 0, 1.2, "bare"], [27, -22, 0, 1.1, "willow"],
   [-28, 18, 0, 1.0, "bare"], [28, 18, 0, 1.2, "cypress"],
-  [-13, -25, 3.8, 0.9, "cypress"], [18, -25, 3.8, 1.0, "willow"],
+  [-13, -25, 3.8, 0.9, "bare"], [18, -25, 3.8, 1.0, "willow"],
   [-14, 24, 0.9, 1.0, "cypress"], [14, 24, 0.9, 1.0, "willow"],
 ]);
 

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 import { build, disposeDuskDiorama, duskDiorama, groundSlabs, rangeRecords, mountainTemplate, DUSK_ART } from "../src/decor/dusk.js";
 import { makeDuskAnchors } from "../src/decor/dusk-anchors.js";
-import { ISLAND } from "../src/decor/dusk-composition.js";
-import { CHAPEL } from "../src/decor/dusk-tables.js";
+import { ISLAND, duskGroundRise } from "../src/decor/dusk-composition.js";
+import { CHAPEL, P } from "../src/decor/dusk-tables.js";
 
 function color(initial) {
   const c = { hex: initial, r: 1, g: 1, b: 1 };
@@ -58,36 +58,30 @@ test("DUSK mountain placements have finite ground heights", () => {
   }
 });
 
-test("DUSK mountain templates have alpine silhouettes rather than house-height stacks", () => {
-  const peak = mountainTemplate(4, 2);
-  const top = Math.max(...peak.map((part) => part.y + part.sy));
-  assert.ok(top >= 8 && top <= 14, `mountain summit must stay within the alpine height band (got ${top})`);
-  const baseWidth = Math.max(...peak.map((part) => part.sx));
-  assert.ok(baseWidth >= top * 0.75, "mountain base must be broad enough to avoid a tower silhouette");
+test("DUSK rolling hill templates are broad and low rather than alpine towers", () => {
+  const hill = mountainTemplate(4, 2);
+  const top = Math.max(...hill.map((part) => part.y + part.sy));
+  assert.ok(top >= 3 && top <= 12, `hill summit must stay in the rolling band (got ${top})`);
+  const baseWidth = Math.max(...hill.map((part) => part.sx));
+  assert.ok(baseWidth >= top * 1.5, "hill base must be broad enough to avoid a tower silhouette");
+  assert.ok(hill.every((part) => part.c !== P.SNOW && part.c !== P.SNOW_L));
 });
 
-test("DUSK mountains keep tall side flanks around an open camera-facing saddle", () => {
+test("DUSK hill ranges keep an open camera-facing saddle", () => {
   const far = rangeRecords().filter((record) => record.band === 2);
-  const summit = (record) => (record.baseY ?? record.y) + Math.max(...mountainTemplate(record.seed, record.band, record.heightScale, record.verticalScale)
-    .map((part) => (part.y + part.sy) * record.s));
-  const south = far.filter((record) => record.northness < 0.2).map(summit);
   const saddle = far.filter((record) => record.pass > 0.85);
-  const flanks = far.filter((record) => record.northness > 0.8 && record.pass < 0.05);
+  const flanks = far.filter((record) => record.pass < 0.05);
   assert.ok(saddle.length > 0 && flanks.length > 0);
-  assert.ok(Math.max(...flanks.map(summit)) > Math.max(...south) + 8,
-    "side placements must retain a tall horizon behind the low saddle");
   assert.ok(saddle.every((record) => record.heightScale < 0.51));
-  assert.ok(Math.max(...saddle.map(summit)) < Math.max(...flanks.map(summit)) - 4,
-    "the central camera-facing backdrop must open lower than its tall side flanks");
   const template = mountainTemplate(4, 2);
-  const cap = template.reduce((best, part) =>
-    part.y + part.sy > best.y + best.sy ? part : best, template[0]);
-  assert.ok(cap.sx < template[0].sx * 0.35 && cap.sz < template[0].sz * 0.4,
-    "summits must taper into the base instead of reading as rectangular towers");
-  for (let i = 1; i < 6; i++) {
-    assert.ok(template[i].y >= template[i - 1].y
-      && template[i].y <= template[i - 1].y + template[i - 1].sy + 1e-9,
-    "mountain tiers must overlap or touch without floating gaps");
+  assert.ok(template.length >= 5);
+  const base = template[0];
+  const cap = template[template.length - 1];
+  assert.ok(cap.sx < base.sx && cap.sz < base.sz,
+    "summits must taper into the broad rolling base");
+  for (let i = 1; i < template.length; i++) {
+    assert.ok(template[i].y < template[i - 1].y + template[i - 1].sy + 1e-9,
+      "hill courses must overlap or touch without floating gaps");
   }
   for (const record of far) {
     assert.ok(record.northness >= 0 && record.northness <= 1);
@@ -129,23 +123,27 @@ test("DUSK saddle preserves the broad base footprint while lowering the summit",
   assert.ok(summit(saddle) < summit(full), "the mountain must drop into the saddle");
 });
 
-test("DUSK saddle lowers every course while retaining the foundation footprint", () => {
+test("DUSK saddle lowers every hill course while retaining the foundation footprint", () => {
   const record = rangeRecords().find((item) => item.band === 2 && item.pass > 0.85);
   const full = mountainTemplate(record.seed, record.band, 1);
   const saddle = mountainTemplate(record.seed, record.band, record.heightScale);
-  assert.equal(saddle[0].sx, full[0].sx);
-  assert.ok(saddle[0].sy < full[0].sy * 0.5, "the foundation must not remain a wall");
-  assert.ok(saddle[1].y < full[1].y * 0.5, "the second course must sink into the saddle");
-  assert.ok(saddle[1].sy < full[1].sy * 0.5, "the second course must not remain a wall");
+  assert.equal(saddle.length, full.length);
+  for (let i = 0; i < full.length; i++) {
+    assert.equal(saddle[i].sx, full[i].sx);
+    assert.equal(saddle[i].sz, full[i].sz);
+    assert.ok(saddle[i].y <= full[i].y);
+    assert.ok(saddle[i].sy < full[i].sy, "every hill course must sink into the saddle");
+  }
 });
 
-test("DUSK mountain ranges use per-band bases above the valley root", () => {
+test("DUSK mountain ranges root to the actual shallow ground", () => {
   const records = rangeRecords();
-  assert.deepEqual([...new Set(records.map((record) => record.baseY))].sort((a, b) => a - b),
-    [ISLAND.valleyY, ISLAND.valleyY / 2, 0]);
   for (const record of records) {
     assert.equal(record.y, ISLAND.valleyY, "every range keeps its valley root");
-    assert.ok(record.baseY >= record.y, "lifted ranges need a foundation down to the root");
+    assert.ok(Math.abs(record.baseY - (ISLAND.valleyY + duskGroundRise(record.x, record.z))) < 1e-9,
+      "each range must meet the ground at its own position");
+    assert.ok(record.baseY >= ISLAND.valleyY && record.baseY <= ISLAND.valleyY + 0.18,
+      "the ground swell must remain shallow");
   }
 });
 
@@ -174,11 +172,13 @@ test("DUSK saddle covers the camera-facing arc without removing side peaks", () 
     "distant side peaks must remain for a layered horizon");
 });
 
-test("DUSK mountain silhouettes include the Christmas side buttresses", () => {
+test("DUSK hill silhouettes use original overlapping mossy forms", () => {
   const template = mountainTemplate(4, 2);
-  assert.equal(template.length, 11);
-  assert.ok(template.slice(6).some((part) => Math.abs(part.x) > 3),
-    "side ridges must broaden the alpine silhouette");
+  assert.ok(template.length >= 5);
+  assert.ok(template.filter((part) => part.sx > part.sy * 2).length >= 3,
+    "broad overlapping forms must create a rolling silhouette");
+  assert.ok(template.some((part) => part.c === P.MOSS || part.c === P.MOSS_L));
+  assert.ok(template.every((part) => part.c !== P.SNOW && part.c !== P.SNOW_L));
 });
 
 test("DUSK hills render as tapered overlapping tiers", async () => {
@@ -206,9 +206,9 @@ test("DUSK builds continuous ground in bounded instanced batches", () => {
   const ctx = makeCtx();
   build(ctx);
   assert.equal(duskDiorama.built, true);
-  assert.deepEqual(duskDiorama.batches, ["dusk-structure", "dusk-glow"]);
+  assert.deepEqual(duskDiorama.batches, ["dusk-structure", "dusk-glow", "dusk-fog"]);
   assert.ok(duskDiorama.instances >= 100);
-  assert.equal(ctx.decorGroup.children.length, 2);
+  assert.equal(ctx.decorGroup.children.length, 3);
   for (const mesh of ctx.decorGroup.children) {
     assert.equal(mesh.isInstancedMesh, true);
     assert.notEqual(mesh.material.fog, false);
@@ -259,7 +259,7 @@ test("DUSK rebuild disposes outgoing instance buffers and owned materials", () =
   build(ctx);
   assert.ok(first.every((mesh) => mesh.disposed));
   assert.ok(materials.every((material) => material.disposed));
-  assert.equal(duskDiorama.meshes.length, 2);
+  assert.equal(duskDiorama.meshes.length, 3);
   assert.equal(duskDiorama.instances,
     duskDiorama.meshes.reduce((total, mesh) => total + mesh.count, 0));
 });
@@ -290,6 +290,15 @@ test("DUSK build writes generation-aware anchors into ctx", () => {
   assert.ok(ctx.duskAnchors.mist.n >= 2);
 });
 
+test("DUSK build includes the original fog hillside and haunted detail layers", () => {
+  build(makeCtx());
+  assert.ok(duskDiorama.features.fogApproach >= 1);
+  assert.ok(duskDiorama.features.vegetation >= 40);
+  assert.ok(duskDiorama.features.ravens >= 6);
+  assert.ok(duskDiorama.features.bareTrees >= 8);
+  assert.ok(duskDiorama.batches.includes("dusk-fog"));
+});
+
 test("DUSK teardown releases outgoing meshes and resets the live census", () => {
   const ctx = makeCtx();
   build(ctx);
@@ -304,5 +313,5 @@ test("DUSK teardown releases outgoing meshes and resets the live census", () => 
   assert.equal(duskDiorama.built, false);
   build(ctx);
   assert.equal(duskDiorama.built, true);
-  assert.equal(duskDiorama.meshes.length, 2);
+  assert.equal(duskDiorama.meshes.length, 3);
 });
