@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { build, disposeDuskDiorama, duskDiorama, groundSlabs, rangeRecords, mountainTemplate, DUSK_ART } from "../src/decor/dusk.js";
 import { makeDuskAnchors } from "../src/decor/dusk-anchors.js";
-import { ISLAND, duskGroundRise } from "../src/decor/dusk-composition.js";
+import { ISLAND, duskGroundRise, valleyFloorSlabs } from "../src/decor/dusk-composition.js";
 import { CHAPEL, P } from "../src/decor/dusk-tables.js";
 
 function color(initial) {
@@ -39,7 +39,13 @@ function makeCtx() {
     position: { set(x, y, z) { Object.assign(this, { x, y, z }); } },
     rotation: { set(x, y, z) { Object.assign(this, { x, y, z }); } },
     scale: { set(x, y, z) { Object.assign(this, { x, y, z }); } },
-    matrix: {}, updateMatrix() { this.matrix = { ...this.position, ...this.rotation, ...this.scale }; },
+    matrix: {}, updateMatrix() {
+      this.matrix = {
+        x: this.position.x, y: this.position.y, z: this.position.z,
+        rx: this.rotation.x, ry: this.rotation.y, rz: this.rotation.z,
+        sx: this.scale.x, sy: this.scale.y, sz: this.scale.z,
+      };
+    },
   };
   return {
     THREE: { MeshStandardMaterial: Material, MeshBasicMaterial: Material, InstancedMesh },
@@ -224,6 +230,17 @@ test("DUSK builds continuous ground in bounded instanced batches", () => {
     assert.ok(Math.abs(s.x) - h >= 10.5 || Math.abs(s.z) - h >= 7.5,
       `ground slab overlaps arena at ${s.x},${s.z}`);
   }
+});
+
+test("DUSK continuous floor top meets the valley ground", () => {
+  const ctx = makeCtx();
+  build(ctx);
+  const mesh = ctx.decorGroup.children.find((item) => item.name === "dusk-structure");
+  const slab = valleyFloorSlabs()[0];
+  const floor = mesh._matrices.find((m) => m.sx === slab.size && m.sy === 3.12);
+  assert.ok(floor, "continuous floor instance is missing");
+  assert.ok(Math.abs(floor.y + floor.sy / 2 - ISLAND.valleyY) < 1e-9,
+    "the floor top must meet the valley ground without covering the approach");
 });
 
 test("DUSK ground has no holes around the playable tile field", () => {

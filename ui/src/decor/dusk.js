@@ -411,7 +411,7 @@ export function build(ctx) {
   }
 
   for (const slab of valleyFloorSlabs()) {
-    standard.push(b(slab.x, ISLAND.valleyY - 3.12 / 2, slab.z,
+    standard.push(b(slab.x, ISLAND.valleyY - 3.12, slab.z,
       slab.size, 3.12, slab.size, "#3f4650"));
   }
 
