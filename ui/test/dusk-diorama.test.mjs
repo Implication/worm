@@ -19,7 +19,7 @@ function color(initial) {
 }
 class Material {
   constructor(o) { Object.assign(this, o); this.color = color(o.color); }
-  dispose() { this.disposed = true; }
+  dispose() { this.disposed = true; this.disposeCalls = (this.disposeCalls || 0) + 1; }
 }
 class InstancedMesh {
   constructor(geometry, material, count) {
@@ -306,6 +306,8 @@ test("DUSK rebuild disposes outgoing instance buffers and owned materials", () =
   build(ctx);
   assert.ok(first.every((mesh) => mesh.disposed));
   assert.ok(materials.every((material) => material.disposed));
+  assert.ok([...new Set(materials)].every((material) => material.disposeCalls === 1),
+    "shared batch materials must be disposed exactly once");
   assert.equal(duskDiorama.meshes.length, 4);
   assert.equal(duskDiorama.instances,
     duskDiorama.meshes.reduce((total, mesh) => total + mesh.count, 0));
