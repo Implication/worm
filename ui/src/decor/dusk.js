@@ -1,9 +1,13 @@
 import {
-  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, LANTERNS, RANGE_BANDS, DUSK_HERO_RANGES,
+  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, VALLEY, LANTERNS, RANGE_BANDS, DUSK_HERO_RANGES,
   DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE,
 } from "./dusk-tables.js";
 import { hillTemplate, collapseHillTemplate, fogApproachParts, fogBankParts } from "./dusk-hills.js";
 import { surfaceDetailParts, roostParts } from "./dusk-detail.js";
+import {
+  crookedGateTemplate, courtyardPerimeterParts, upperTerraceFenceParts,
+  lanternPostParts, valleyTownLifeParts,
+} from "./dusk-gates.js";
 import { writeDuskAnchors } from "./dusk-anchors.js";
 import {
   ISLAND, DUSK_WORLD_REACH, duskGroundRise, islandSlabs, cliffRecords, valleyRecords, valleySlabs, farGroundSlabs, valleyFloorSlabs, outerForestRecords, terrainRecords, terraceCourseRecords, innerDetailRecords,
@@ -22,7 +26,7 @@ export const DUSK_ART = Object.freeze({
 });
 
 export const duskDiorama = {
-  meshes: [], batches: [], instances: 0, built: false, features: {},
+  meshes: [], batches: [], instances: 0, built: false, features: {}, glowRanges: {}, refs: {},
 };
 
 export function disposeDuskDiorama() {
@@ -39,6 +43,8 @@ export function disposeDuskDiorama() {
   duskDiorama.instances = 0;
   duskDiorama.built = false;
   duskDiorama.features = {};
+  duskDiorama.glowRanges = {};
+  duskDiorama.refs = {};
 }
 
 function hash2(x, z) {
@@ -70,8 +76,8 @@ export function rangeRecords() {
       if (bandIndex === 2 && pass < 0.05 && northness > 0.8) scale += 1.20;
       scale *= band.scaleMul ?? 1;
       scale = Math.min(scale, 1.85);
-      scale *= 1 - approach * (bandIndex === 2 ? 0.10 : 0.45);
-      const heightScale = (bandIndex === 2 ? 1 - pass * 0.60 : bandIndex === 1 ? 1 - pass * 0.50 : 1 - pass * 0.25) * (1 - approach * 0.85);
+      scale *= 1 - approach * (bandIndex === 2 ? 0.08 : 0.16);
+      const heightScale = (bandIndex === 2 ? 1 - pass * 0.60 : bandIndex === 1 ? 1 - pass * 0.50 : 1 - pass * 0.25) * (1 - approach * 0.28);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       out.push({
@@ -104,90 +110,77 @@ export function rangeRecords() {
   return out;
 }
 
-function lanternParts(x, y, z, s = 1) {
-  return [
-    b(x, y, z, 0.14 * s, 1.6 * s, 0.14 * s, P.IRON),
-    b(x, y + 1.6 * s, z, 0.42 * s, 0.12 * s, 0.42 * s, P.IRON_L),
-    b(x, y + 1.72 * s, z, 0.28 * s, 0.28 * s, 0.28 * s, P.AMBER, { glow: true }),
-    b(x, y + 2.0 * s, z, 0.42 * s, 0.1 * s, 0.42 * s, P.IRON),
-  ];
+function lanternParts(x, y, z, s = 1, tag = "lanterns") {
+  return lanternPostParts(x, y, z, s, { tag, height: 1.55 });
 }
 
 function chapelTemplate() {
   const t = [];
-  t.push(b(0, 0, 0, 5.6, 0.35, 4.4, P.STONE_D));
-  t.push(b(0, 0.35, 0, 5.2, 2.5, 3.8, P.STONE));
-  t.push(b(0, 0.35, 1.92, 4.8, 2.1, 0.18, P.STONE_L));
+  t.push(b(0, 0, 0, 5.8, 0.38, 4.6, P.STONE_D));
+  t.push(b(0, 0.38, 0, 5.2, 2.52, 3.8, P.STONE));
+  t.push(b(0, 0.38, 1.92, 4.8, 2.15, 0.18, P.STONE_L));
+  // Subtle mossy courses on weathered chapel stonework.
+  t.push(b(-1.95, 0.38, 2.02, 1.0, 0.42, 0.12, P.MOSS_D));
+  t.push(b(2.05, 0.38, 2.02, 0.85, 0.36, 0.12, P.MOSS));
   for (const x of [-2.8, 2.8]) {
-    for (const z of [-1.2, 1.2]) t.push(b(x, 0.35, z, 0.45, 2.1, 0.55, P.STONE_D));
+    for (const z of [-1.2, 1.2]) t.push(b(x, 0.38, z, 0.48, 2.18, 0.58, P.STONE_D));
   }
-  t.push(b(0, 0.35, 2.04, 1.25, 1.65, 0.12, P.TIMBER));
-  t.push(b(0, 1.95, 2.12, 1.55, 0.25, 0.16, P.STONE_L));
-  for (let i = 0; i < 3; i++) t.push(b(0, i * 0.18, 2.5 + i * 0.35, 2.0, 0.18, 0.7, P.STONE_L));
-  t.push(b(-1.35, 2.85, 0, 3.3, 0.28, 4.5, P.ROOF, { rz: -0.52 }));
-  t.push(b(1.35, 2.85, 0, 3.3, 0.28, 4.5, P.ROOF, { rz: 0.52 }));
-  t.push(b(0, 3.55, 0, 0.25, 0.25, 4.65, P.ROOF_L));
-  for (let i = 0; i < 4; i++) t.push(b(0, 2.85 + i * 0.28, 1.98, 3.8 - i * 0.75, 0.28, 0.18, P.STONE));
+  // Recessed timber chapel door + stone arch surround + short stone porch steps.
+  t.push(b(0, 0.38, 2.04, 1.26, 1.65, 0.14, P.TIMBER));
+  t.push(b(0, 1.98, 2.12, 1.58, 0.24, 0.18, P.STONE_L));
+  t.push(b(-0.74, 0.38, 2.08, 0.20, 1.64, 0.18, P.STONE_D));
+  t.push(b(0.74, 0.38, 2.08, 0.20, 1.64, 0.18, P.STONE_D));
+  for (let i = 0; i < 3; i++) t.push(b(0, i * 0.18, 2.42 + (2 - i) * 0.30, 2.1, 0.18, 0.62, P.STONE_L));
+  // Proper A-frame pitched roof (left +rz slopes down left, right -rz slopes down right).
+  t.push(b(-1.38, 3.22, 0, 3.35, 0.26, 4.55, P.ROOF, { rz: 0.52 }));
+  t.push(b(1.38, 3.22, 0, 3.35, 0.26, 4.55, P.ROOF, { rz: -0.52 }));
+  t.push(b(-1.75, 3.04, 1.2, 1.0, 0.14, 1.2, P.MOSS_D, { rz: 0.52 }));
+  t.push(b(1.55, 3.10, -0.8, 1.1, 0.14, 1.3, P.MOSS_D, { rz: -0.52 }));
+  t.push(b(0, 4.02, 0, 0.30, 0.28, 4.72, P.ROOF_L));
+  // Front & back gable masonry triangles closing the A-frame cleanly.
+  for (const gz of [1.94, -1.94]) {
+    for (let i = 0; i < 5; i++) {
+      t.push(b(0, 2.86 + i * 0.26, gz, 4.6 - i * 0.88, 0.28, 0.20, P.STONE));
+    }
+  }
+  // Glowing warm amber rose window on the front gable above the door.
+  t.push(b(0, 3.16, 2.08, 0.82, 0.82, 0.12, P.PLUM_D));
+  t.push(b(0, 3.26, 2.14, 0.56, 0.56, 0.08, P.AMBER, { glow: true, group: "stainedGlass" }));
+  t.push(b(0, 3.26, 2.20, 0.10, 0.56, 0.06, P.PLUM_D));
+  t.push(b(0, 3.50, 2.20, 0.56, 0.10, 0.06, P.PLUM_D));
 
-  t.push(b(-3.3, 0, 0.4, 1.9, 5.2, 1.9, P.STONE));
-  t.push(b(-3.3, 5.2, 0.4, 2.15, 0.25, 2.15, P.STONE_L));
-  t.push(b(-3.3, 3.9, 1.38, 1.0, 1.1, 0.12, P.PLUM_D));
-  t.push(b(-3.3, 3.9, 1.45, 0.55, 0.8, 0.08, P.AMBER, { glow: true }));
-  t.push(b(-3.3, 5.45, 0.4, 1.65, 1.1, 1.65, P.STONE));
-  t.push(b(-3.3, 6.55, 0.4, 2.1, 0.25, 2.1, P.ROOF));
-  t.push(b(-3.3, 6.8, 0.4, 1.4, 0.55, 1.4, P.ROOF_L));
-  t.push(b(-3.3, 7.35, 0.4, 0.8, 0.45, 0.8, P.ROOF));
-  t.push(b(-3.3, 7.8, 0.4, 0.16, 1.0, 0.16, P.IRON));
-  t.push(b(-3.3, 8.25, 0.4, 0.85, 0.14, 0.14, P.IRON));
+  // Belltower with recessed dark belfry arch openings, mossy steeple & gothic cross finial.
+  t.push(b(-3.3, 0, 0.4, 1.98, 5.15, 1.98, P.STONE));
+  t.push(b(-3.3, 0, 0.4, 2.20, 0.40, 2.20, P.STONE_D));
+  t.push(b(-3.3, 5.15, 0.4, 2.24, 0.26, 2.24, P.STONE_L));
+  // Warm subtle belfry lancet & hanging bell silhouette.
+  t.push(b(-3.3, 3.85, 1.41, 0.96, 1.05, 0.12, P.PLUM_D));
+  t.push(b(-3.3, 3.92, 1.46, 0.52, 0.78, 0.08, P.AMBER, { glow: true, group: "stainedGlass" }));
+  t.push(b(-3.3, 4.18, 1.52, 0.22, 0.26, 0.08, P.IRON));
+  t.push(b(-3.3, 5.41, 0.4, 1.66, 1.05, 1.66, P.STONE));
+  t.push(b(-3.3, 5.52, 1.24, 0.62, 0.74, 0.10, P.PLUM_D));
+  t.push(b(-3.3, 5.58, -0.44, 0.62, 0.74, 0.10, P.PLUM_D));
+  t.push(b(-2.45, 5.58, 0.4, 0.10, 0.74, 0.62, P.PLUM_D));
+  t.push(b(-4.15, 5.58, 0.4, 0.10, 0.74, 0.62, P.PLUM_D));
+  t.push(b(-3.3, 6.46, 0.4, 2.18, 0.26, 2.18, P.ROOF));
+  t.push(b(-3.3, 6.72, 0.4, 1.52, 0.55, 1.52, P.ROOF_L));
+  t.push(b(-3.3, 7.27, 0.4, 0.88, 0.48, 0.88, P.ROOF));
+  t.push(b(-3.3, 7.75, 0.4, 0.16, 1.05, 0.16, P.IRON_L));
+  t.push(b(-3.3, 8.26, 0.4, 0.86, 0.15, 0.15, P.IRON_L));
 
-  for (const x of [-1.5, 1.5]) {
-    t.push(b(x, 1.0, 2.04, 0.65, 1.1, 0.1, P.PLUM_D));
-    t.push(b(x, 1.12, 2.11, 0.42, 0.78, 0.08, x < 0 ? P.ROSE : P.AMBER, { glow: true }));
-    t.push(b(x, 1.12, 2.17, 0.08, 0.78, 0.06, P.CREAM, { glow: true }));
+  // Warm amber gothic lancet stained-glass windows with stone tracery mullions.
+  for (const x of [-1.52, 1.52]) {
+    t.push(b(x, 0.98, 2.04, 0.68, 1.18, 0.12, P.STONE_D));
+    t.push(b(x, 1.10, 2.11, 0.44, 0.88, 0.08, x < 0 ? P.GOLD : P.AMBER, { glow: true, group: "stainedGlass" }));
+    t.push(b(x, 1.10, 2.17, 0.07, 0.88, 0.05, P.IRON));
+    t.push(b(x, 1.54, 2.17, 0.44, 0.07, 0.05, P.IRON));
   }
-  for (const z of [-1.0, 0.8]) {
-    t.push(b(2.62, 1.0, z, 0.1, 1.0, 0.62, P.PLUM_D));
-    t.push(b(2.69, 1.12, z, 0.08, 0.72, 0.4, P.VIOLET, { glow: true }));
+  for (const z of [-1.05, 0.0, 1.05]) {
+    t.push(b(2.62, 0.98, z, 0.12, 1.14, 0.64, P.STONE_D));
+    t.push(b(2.69, 1.10, z, 0.08, 0.84, 0.40, z === 0 ? P.GOLD : P.AMBER, { glow: true, group: "stainedGlass" }));
+    t.push(b(2.74, 1.10, z, 0.05, 0.84, 0.07, P.IRON));
   }
-  t.push(...lanternParts(2.2, 0.35, 2.35, 0.7));
-  return t;
-}
-
-function fenceTemplate(length = 8) {
-  const t = [];
-  for (let x = -length / 2; x <= length / 2 + 0.01; x += 1) {
-    t.push(b(x, 0, 0, 0.12, 1.45, 0.12, P.IRON));
-    t.push(b(x, 1.45, 0, 0.2, 0.16, 0.2, P.IRON_L));
-  }
-  t.push(b(0, 0.42, 0, length, 0.12, 0.12, P.IRON));
-  t.push(b(0, 1.08, 0, length, 0.12, 0.12, P.IRON));
-  return t;
-}
-
-function gateTemplate() {
-  const t = [];
-  for (const x of [-2.4, 2.4]) {
-    t.push(b(x, 0, 0, 0.8, 3.2, 0.8, P.STONE));
-    t.push(b(x, 3.2, 0, 1.0, 0.25, 1.0, P.STONE_L));
-    t.push(b(x, 3.45, 0, 0.62, 0.35, 0.62, P.STONE_D));
-    t.push(...lanternParts(x, 3.8, 0, 0.62));
-  }
-  for (let i = 0; i < 9; i++) {
-    const x = -1.8 + i * 0.45;
-    const arch = 2.7 + 1.1 * (1 - (x / 2.1) ** 2);
-    t.push(b(x, 0, 0, 0.12, arch, 0.12, P.IRON));
-    t.push(b(x, arch, 0, 0.18, 0.18, 0.18, P.IRON_L));
-  }
-  for (let i = 0; i < 8; i++) {
-    const x = -1.575 + i * 0.45;
-    const y = 2.7 + 1.1 * (1 - (x / 2.1) ** 2);
-    const nextX = x + 0.45;
-    const nextY = 2.7 + 1.1 * (1 - (nextX / 2.1) ** 2);
-    t.push(b(x + 0.225, (y + nextY) / 2, 0, 0.52, 0.16, 0.16, P.IRON, {
-      rz: Math.atan2(nextY - y, 0.45),
-    }));
-  }
-  for (const y of [0.7, 1.55]) t.push(b(0, y, 0, 3.9, 0.14, 0.14, P.IRON));
+  t.push(...lanternParts(2.2, 0.38, 2.42, 0.72, "stairLanterns"));
   return t;
 }
 
@@ -272,23 +265,39 @@ function treeTemplate(kind) {
 function cottageTemplate(variant) {
   const walls = [P.PLASTER, P.STONE_L, P.MOSS_D];
   const t = [];
-  t.push(b(0, 0, 0, 4.0, 0.25, 3.4, P.STONE_D));
+  // Deep bedrock foundation skirt eliminates visual floating on slopes or cliff shoulders.
+  t.push(b(0, -2.4, 0, 4.1, 2.68, 3.5, P.STONE_D));
   t.push(b(0, 0.25, 0, 3.6, 2.1, 3.0, walls[variant % walls.length]));
   for (const x of [-1.65, 1.65]) {
     for (const z of [-1.35, 1.35]) t.push(b(x, 0.25, z, 0.18, 2.1, 0.18, P.TIMBER));
   }
   t.push(b(0, 0.25, 1.53, 0.85, 1.45, 0.12, P.TIMBER));
   t.push(b(0, 1.65, 1.6, 1.05, 0.18, 0.14, P.STONE_L));
+  // Warm amber cottage windows on front, side, and gable with dark cross mullions.
   for (const x of [-1.05, 1.05]) {
     t.push(b(x, 0.8, 1.54, 0.62, 0.72, 0.1, P.PLUM_D));
-    t.push(b(x, 0.9, 1.61, 0.4, 0.5, 0.08, variant % 2 ? P.WINDOW_ROSE : P.WINDOW, { glow: true }));
+    t.push(b(x, 0.9, 1.61, 0.44, 0.52, 0.08, variant % 2 ? P.GOLD : P.AMBER, { glow: true, group: "cottageWindows" }));
+    t.push(b(x, 0.9, 1.66, 0.06, 0.52, 0.05, P.IRON));
+    t.push(b(x, 1.13, 1.66, 0.44, 0.06, 0.05, P.IRON));
   }
-  t.push(b(-1.15, 2.35, 0, 2.1, 0.25, 3.6, P.ROOF, { rz: -0.48 }));
-  t.push(b(1.15, 2.35, 0, 2.1, 0.25, 3.6, P.ROOF, { rz: 0.48 }));
-  t.push(b(0, 2.9, 0, 0.22, 0.22, 3.7, P.ROOF_L));
-  t.push(b(1.1, 2.6, -0.6, 0.55, 1.4, 0.55, P.STONE_D));
-  t.push(b(0, 2.3, 1.54, 0.55, 0.55, 0.1, P.PLUM_D));
-  t.push(b(0, 2.4, 1.61, 0.28, 0.3, 0.08, P.AMBER, { glow: true }));
+  for (const side of [-1, 1]) {
+    t.push(b(side * 1.84, 0.9, 0, 0.10, 0.66, 0.56, P.PLUM_D));
+    t.push(b(side * 1.90, 0.98, 0, 0.08, 0.46, 0.36, P.AMBER, { glow: true, group: "cottageWindows" }));
+  }
+  // Proper A-frame pitched roof (left +rz slopes down left, right -rz slopes down right).
+  t.push(b(-1.10, 2.62, 0, 2.48, 0.24, 3.65, P.ROOF, { rz: 0.48 }));
+  t.push(b(1.10, 2.62, 0, 2.48, 0.24, 3.65, P.ROOF, { rz: -0.48 }));
+  t.push(b(0, 3.22, 0, 0.26, 0.24, 3.76, P.ROOF_L));
+  // Front & back gable masonry filling beneath the pitched roof.
+  for (const gz of [1.46, -1.46]) {
+    t.push(b(0, 2.35, gz, 3.2, 0.36, 0.18, walls[variant % walls.length]));
+    t.push(b(0, 2.71, gz, 2.0, 0.32, 0.18, walls[variant % walls.length]));
+    t.push(b(0, 3.03, gz, 0.9, 0.24, 0.18, walls[variant % walls.length]));
+  }
+  t.push(b(1.05, 2.45, -0.65, 0.56, 1.65, 0.56, P.STONE_D));
+  t.push(b(1.05, 4.10, -0.65, 0.72, 0.16, 0.72, P.STONE_L));
+  t.push(b(0, 2.42, 1.56, 0.52, 0.50, 0.1, P.PLUM_D));
+  t.push(b(0, 2.50, 1.63, 0.30, 0.32, 0.08, P.AMBER, { glow: true, group: "cottageWindows" }));
   return t;
 }
 
@@ -363,9 +372,12 @@ function emitTerrace(t, standard) {
   }
   standard.push(b(t.x, t.y, t.z, t.w + 0.35, 0.18, t.d + 0.35, P.STONE_L));
   standard.push(b(t.x, t.y + 0.18, t.z - t.d / 2 + 0.28, t.w, 0.06, 0.48, P.MOSS_D));
+  const isChapel = t.x === CHAPEL.x && t.z === CHAPEL.z;
   const front = t.z + t.d / 2 + 0.03;
   for (let i = 0; i < Math.floor(t.w / 2); i++) {
     const x = t.x - t.w / 2 + 1 + i * 2;
+    // Leave clean opening in chapel terrace facade where the gate-to-chapel stair lands.
+    if (isChapel && x > -0.7 && x < 2.7) continue;
     standard.push(b(x, 0.25, front, 1.75, Math.max(0.3, t.y - 0.5), 0.18,
       i % 3 ? P.STONE : P.STONE_L));
   }
@@ -374,18 +386,24 @@ function emitTerrace(t, standard) {
   else if (t.z > BOARD_Z) dir = "north";
   else if (t.x < -BOARD_X) dir = "east";
   else if (t.x > BOARD_X) dir = "west";
-  const offset = t.x === CHAPEL.x ? -5 : 0;
-  for (let i = 0; i < 5; i++) {
-    const y = t.y - (i + 1) * t.y / 5;
-    const h = t.y / 5;
+  const offset = isChapel ? -5 : 0;
+  // Chapel stair descends cleanly onto gate terrace (y=2.2) with no buried bottom steps.
+  const baseY = isChapel ? GATE.y - 0.2 : 0;
+  const steps = isChapel ? 4 : 5;
+  const span = t.y - baseY;
+  for (let i = 0; i < steps; i++) {
+    const y = t.y - (i + 1) * (span / steps);
+    const h = span / steps + 0.04;
     if (dir === "south" || dir === "north") {
       const sign = dir === "south" ? 1 : -1;
       standard.push(b(t.x + offset, y, t.z + sign * (t.d / 2 + 0.35 + i * 0.55),
-        2.4, h, 0.6, P.STONE_L));
+        2.4, h, 0.62, i % 2 ? P.STONE : P.STONE_L));
     } else {
       const sign = dir === "east" ? 1 : -1;
-      standard.push(b(t.x + sign * (t.w / 2 + 0.35 + i * 0.55), y, t.z,
-        0.6, h, 2.4, P.STONE_L));
+      const sx = t.x + sign * (t.w / 2 + 0.35 + i * 0.55);
+      // Keep east/west stairs strictly outside the playable 22×16 arena.
+      if (Math.abs(sx) - 0.32 < BOARD_X) continue;
+      standard.push(b(sx, y, t.z, 0.62, h, 2.4, i % 2 ? P.STONE : P.STONE_L));
     }
   }
 }
@@ -480,12 +498,13 @@ export function build(ctx) {
   for (const terrace of TERRACES) emitTerrace(terrace, standard);
   emitTemplate(chapelTemplate(), CHAPEL, standard, glow);
   mark("chapel");
-  emitTemplate(gateTemplate(), GATE, standard, glow);
+  emitTemplate(crookedGateTemplate(), GATE, standard, glow);
   mark("gate");
-  emitTemplate(fenceTemplate(16), { x: 6, y: 3.6, z: -25, ry: 0, s: 1 }, standard, glow);
-  emitTemplate(fenceTemplate(8), { x: -3, y: 3.6, z: -20, ry: Math.PI / 2, s: 1 }, standard, glow);
-  emitTemplate(fenceTemplate(8), { x: 15, y: 3.6, z: -20, ry: Math.PI / 2, s: 1 }, standard, glow);
-  emitTemplate(fenceTemplate(10), { x: -4, y: 2.2, z: -15.5, ry: 0, s: 1 }, standard, glow);
+  const perimeter = courtyardPerimeterParts();
+  for (const part of perimeter) (part.glow ? glow : standard).push(part);
+  mark("perimeterFences");
+  const upperFences = upperTerraceFenceParts();
+  for (const part of upperFences) (part.glow ? glow : standard).push(part);
   mark("fences", 4);
   for (const [x, z, y, ry, s, kind] of GRAVES) {
     emitTemplate(graveTemplate(kind), { x, y, z, ry, s }, standard, glow);
@@ -512,10 +531,14 @@ export function build(ctx) {
     emitTemplate(cottageTemplate(variant), { x, y, z, ry, s }, standard, glow);
     mark("village");
   }
-  for (const cottage of valleyRecords()) {
+  const valleyItems = valleyRecords();
+  for (const cottage of valleyItems) {
     emitTemplate(cottageTemplate(cottage.variant), cottage, standard, glow);
     mark("valley");
   }
+  const valleyLife = valleyTownLifeParts(valleyItems);
+  for (const part of valleyLife) (part.glow ? glow : standard).push(part);
+  mark("valleyLife", valleyLife.length);
   const mountains = rangeRecords();
   for (const mountain of mountains) {
     const template = collapseHillTemplate(
@@ -540,7 +563,21 @@ export function build(ctx) {
   mark("roosts", roosts.filter((part) => part.kind === "roost").length);
   fog.push(...fogBankParts());
   mark("fogBanks", fog.length);
-  for (const [x, z, y] of LANTERNS) addLantern(x, y, z);
+  for (const [lx, lz, ly] of LANTERNS) {
+    const hitsGrave = GRAVES.some(([gx, gz]) => Math.hypot(lx - gx, lz - gz) < 1.3);
+    addLantern(hitsGrave ? lx + 1.45 : lx, ly, hitsGrave ? lz + 1.0 : lz);
+  }
+
+  // Group glow parts deterministically so @rig can pulse stained glass, lanterns & windows.
+  const groupedGlow = [];
+  const glowRanges = {};
+  const glowGroups = ["stainedGlass", "gateLanterns", "stairLanterns", "cottageWindows", "valleyLamps", "lanterns", "other"];
+  for (const g of glowGroups) {
+    const items = glow.filter((part) => (part.group || "other") === g);
+    if (!items.length) continue;
+    glowRanges[g] = { start: groupedGlow.length, count: items.length };
+    groupedGlow.push(...items);
+  }
 
   const addBatch = (list, name, material, geometry = box, registerMaterial = true) => {
     if (!list.length) return;
@@ -566,16 +603,21 @@ export function build(ctx) {
   };
   const structureMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 0.86, metalness: 0.03, flatShading: true,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   });
-  addBatch(standard.filter((part) => part.shape !== "hill"), "dusk-structure", structureMaterial);
-  addBatch(standard.filter((part) => part.shape === "hill"), "dusk-hills", structureMaterial, hillGeometry, false);
-  addBatch(glow, "dusk-glow",
+  const structureMesh = addBatch(standard.filter((part) => part.shape !== "hill"), "dusk-structure", structureMaterial);
+  if (structureMesh) { structureMesh.castShadow = true; structureMesh.receiveShadow = true; }
+  const hillsMesh = addBatch(standard.filter((part) => part.shape === "hill"), "dusk-hills", structureMaterial, hillGeometry, false);
+  if (hillsMesh) { hillsMesh.castShadow = false; hillsMesh.receiveShadow = true; }
+  const glowMesh = addBatch(groupedGlow, "dusk-glow",
     new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
   const fogBatch = addBatch(fog, "dusk-fog",
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false }));
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.06, depthWrite: false, toneMapped: false }));
   if (fogBatch) fogBatch.renderOrder = 2;
 
-  duskDiorama.instances = standard.length + glow.length + fog.length;
+  duskDiorama.glowRanges = glowRanges;
+  duskDiorama.refs = { structureMesh, hillsMesh, glowMesh, fogMesh: fogBatch };
+  duskDiorama.instances = standard.length + groupedGlow.length + fog.length;
   if (ctx.duskAnchors) writeDuskAnchors(ctx.duskAnchors);
   duskDiorama.built = true;
 }

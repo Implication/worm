@@ -297,3 +297,32 @@ test("DUSK twilight sky has a rose horizon and a plum zenith", () => {
   assert.ok(tables.DUSK_SKY_STOPS.some(([, color]) => color === "#e6a58f"));
   assert.ok(!tables.DUSK_SKY_STOPS.some(([, color]) => color === "#fbbf24"));
 });
+
+test("DUSK village cottages sit fully on island slabs and clear of terraces", () => {
+  const slabs = dusk.groundSlabs().filter((slab) => !slab.underlay);
+  const onSlab = (x, z) => slabs.some((s) => Math.abs(x - s.x) <= s.size / 2 + 0.04 && Math.abs(z - s.z) <= s.size / 2 + 0.04);
+  for (const [x, z, y, ry, s] of tables.VILLAGE) {
+    assert.equal(y, 0);
+    const cos = Math.cos(ry), sin = Math.sin(ry);
+    for (const [cx, cz] of [[-2, -1.7], [2, -1.7], [-2, 1.7], [2, 1.7]]) {
+      const wx = x + (cx * cos + cz * sin) * s;
+      const wz = z + (-cx * sin + cz * cos) * s;
+      assert.ok(insideIsland(wx, wz), `village corner outside island at ${wx.toFixed(1)},${wz.toFixed(1)}`);
+      assert.ok(onSlab(wx, wz), `village corner missing slab at ${wx.toFixed(1)},${wz.toFixed(1)}`);
+      for (const tr of tables.TERRACES) {
+        assert.ok(Math.abs(wx - tr.x) > tr.w / 2 || Math.abs(wz - tr.z) > tr.d / 2,
+          `village corner hits terrace at ${wx.toFixed(1)},${wz.toFixed(1)}`);
+      }
+    }
+  }
+});
+
+test("DUSK ground layers separate vertically to prevent z-fighting", () => {
+  const floorTop = ISLAND.valleyY;
+  for (const slab of dusk.valleySlabs()) {
+    assert.ok(floorTop - (slab.baseY + slab.height) >= 0.15, "valleySlabs too close to valleyFloorSlabs");
+  }
+  for (const slab of dusk.farGroundSlabs()) {
+    assert.ok(floorTop - (slab.baseY + slab.height) >= 0.15, "farGroundSlabs too close to valleyFloorSlabs");
+  }
+});

@@ -88,6 +88,10 @@ test("DUSK fog approach connects a paved path to stairs at the island edge", () 
     - Math.min(...stairs.map((part) => part.y)) > 2,
   "stair treads must climb the hillside");
   assert.ok(parts.some((part) => part.kind === "lantern" && part.glow));
+  assert.ok(parts.some((part) => part.kind === "curb"), "stairs need stone side curbs");
+  const sortedTreads = treads.slice().sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  assert.ok(sortedTreads[0].y > -0.1, "innermost tread at cliff edge must sit at island height");
+  assert.ok(sortedTreads[sortedTreads.length - 1].y < -13.5, "outermost tread must descend to valley floor");
   assert.deepEqual(parts, fogApproachParts());
 });
 

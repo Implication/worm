@@ -1,6 +1,7 @@
 import {
-  CHAPEL, GATE, GRAVES, LANTERNS, MIST_CORRIDORS, ROOSTS, TREES, VILLAGE,
+  CHAPEL, GATE, GRAVES, LANTERNS, MIST_CORRIDORS, ROOSTS, TREES, VALLEY, VILLAGE,
 } from "./dusk-tables.js";
+import { duskGroundRise } from "./dusk-composition.js";
 
 /**
  * @typedef {Object} DuskAnchor
@@ -42,6 +43,7 @@ import {
  * @property {DuskAnchorPool} willows
  * @property {DuskAnchorPool} surfaces
  * @property {DuskAnchorPool} mist
+ * @property {DuskAnchorPool} valley
  */
 
 /** @param {number} capacity @returns {DuskAnchorPool} */
@@ -64,12 +66,13 @@ export function makeDuskAnchors() {
     willows: makePool(8),
     surfaces: makePool(64),
     mist: makePool(8),
+    valley: makePool(20),
   };
 }
 
 /** @param {DuskAnchors} a @returns {DuskAnchorPool[]} */
 function pools(a) {
-  return [a.gate, a.chapel, a.lanterns, a.roosts, a.willows, a.surfaces, a.mist];
+  return [a.gate, a.chapel, a.lanterns, a.roosts, a.willows, a.surfaces, a.mist, a.valley];
 }
 
 /** @param {DuskAnchorPool} pool @param {number} gen */
@@ -144,8 +147,9 @@ export function writeDuskAnchors(a) {
     }, a.gen);
   }
 
+  // Ascending south-to-north procession from courtyard up through the gate to the chapel terrace.
   const lanternOrder = LANTERNS.map((entry, index) => ({ entry, index }))
-    .sort((a, b) => a.entry[1] - b.entry[1] || a.entry[0] - b.entry[0]);
+    .sort((a, b) => b.entry[1] - a.entry[1] || a.entry[2] - b.entry[2] || a.entry[0] - b.entry[0]);
   const lanternIds = lanternOrder.map(({ index }) => `dusk:lantern:${String(index).padStart(2, "0")}`);
   lanternOrder.forEach(({ entry }, waypoint) => {
     const [x, z, y] = entry;
@@ -206,6 +210,15 @@ export function writeDuskAnchors(a) {
     put(a.mist, "mist", {
       id: `dusk:mist:${String(index).padStart(2, "0")}`, kind: "corridor",
       x: m.x, y: 0, z: m.z, ry: 0, width: m.w, depth: m.d, axis: m.axis,
+    }, a.gen);
+  });
+
+  VALLEY.forEach(([x, z, y, ry, scale], index) => {
+    const gy = y + duskGroundRise(x, z);
+    const win = place({ x, y: gy, z, ry, s: scale }, 0, 1.35, 1.61);
+    put(a.valley, "valley", {
+      id: `dusk:valley:${String(index).padStart(2, "0")}`, kind: "cottage-window",
+      x: win.x, y: gy, z: win.z, ry, scale, glassX: win.x, glassY: win.y, glassZ: win.z,
     }, a.gen);
   });
 }

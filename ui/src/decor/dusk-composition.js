@@ -171,9 +171,9 @@ export function valleySlabs() {
       const arc = (2 * Math.PI * radius) / count;
       out.push({
         x,
-        y: ISLAND.valleyY - 3.02,
-        baseY: ISLAND.valleyY - 3.2,
-        height: 3.18,
+        y: ISLAND.valleyY - 3.18,
+        baseY: ISLAND.valleyY - 3.18,
+        height: 3.0,
         z,
         sx: outer - inner + 1.4,
         sy: 3,
@@ -198,8 +198,8 @@ export function farGroundSlabs() {
         Math.max(Math.abs(z) - half, 0),
       );
       if (nearest < 48 || nearest > DUSK_WORLD_REACH) continue;
-      out.push({ x, z, size: FAR_PLAIN.size, y: ISLAND.valleyY - 3.2,
-        baseY: ISLAND.valleyY - 3.2, height: 3.12 });
+      out.push({ x, z, size: FAR_PLAIN.size, y: ISLAND.valleyY - 3.30,
+        baseY: ISLAND.valleyY - 3.30, height: 3.12 });
     }
   }
   return out;
@@ -250,16 +250,16 @@ export function terrainRecords() {
       const radius = band.r + Math.sin(angle * 3 + bandIndex * 1.3) * band.spread
         + ((h >>> 8) % 13 - 6) * band.spread * 0.45;
       const approachDelta = Math.abs(Math.atan2(Math.sin(angle - DUSK_APPROACH_ANGLE), Math.cos(angle - DUSK_APPROACH_ANGLE)));
-      const approach = approachDelta < 0.65 ? 1 - approachDelta / 0.65 : 0;
-      if (band.kind === "outcrop" && approachDelta < 0.72) continue;
+      const approach = approachDelta < 0.55 ? 1 - approachDelta / 0.55 : 0;
+      if (band.kind === "outcrop" && approachDelta < 0.52) continue;
       const width = (band.wMin + ((h >>> 4) % 100) / 100 * (band.wMax - band.wMin))
-        * (band.kind === "outcrop" ? 0.62 : 1) * (1 - approach * 0.15);
+        * (band.kind === "outcrop" ? 0.62 : 1.15) * (1 - approach * 0.12);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (Math.hypot(x, z) < 44 + width * 0.5) continue;
       if (homes.some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 5)) continue;
       if (forest.some((tree) => Math.hypot(x - tree.x, z - tree.z) < 2.5)) continue;
-      const height = (band.hMin + ((h >>> 12) % 100) / 100 * (band.hMax - band.hMin)) * (1 - approach * 0.88);
+      const height = (band.hMin + ((h >>> 12) % 100) / 100 * (band.hMax - band.hMin)) * (1 - approach * 0.50);
       const ry = angle + ((h % 9) - 4) * 0.08;
       const y = ISLAND.valleyY - 0.12 + duskGroundRise(x, z);
       const color = band.kind === "outcrop"
