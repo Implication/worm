@@ -127,11 +127,11 @@ export function createWeatherFx(THREE, ctx) {
     mc.width = 128; mc.height = 128;
     const mctx = mc.getContext("2d");
     if (mctx) {
-      const mg = mctx.createRadialGradient(64, 64, 6, 64, 64, 62);
-      mg.addColorStop(0, "rgba(255,255,255,0.72)");
-      mg.addColorStop(0.42, "rgba(244,234,242,0.38)");
-      mg.addColorStop(0.75, "rgba(220,206,226,0.12)");
-      mg.addColorStop(1, "rgba(220,206,226,0)");
+      const mg = mctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      mg.addColorStop(0, "rgba(255,255,255,0.92)");
+      mg.addColorStop(0.46, "rgba(246,238,244,0.62)");
+      mg.addColorStop(0.76, "rgba(226,214,232,0.24)");
+      mg.addColorStop(1, "rgba(226,214,232,0)");
       mctx.fillStyle = mg;
       mctx.fillRect(0, 0, 128, 128);
       duskMistTex = new THREE.CanvasTexture(mc);
@@ -144,7 +144,7 @@ export function createWeatherFx(THREE, ctx) {
   }
   const duskMistGeo = THREE.PlaneGeometry ? new THREE.PlaneGeometry(1, 1) : box;
   const matDuskMist = new THREE.MeshBasicMaterial({
-    color: 0xffffff, map: duskMistTex, transparent: true, opacity: 0.17,
+    color: 0xffffff, map: duskMistTex, transparent: true, opacity: 0.36,
     depthWrite: false, fog: false, side: THREE.DoubleSide,
   });
   const duskMist = new THREE.InstancedMesh(duskMistGeo, matDuskMist, DUSK_MIST_N);
@@ -170,31 +170,32 @@ export function createWeatherFx(THREE, ctx) {
       const ringN = collar ? 12 : DUSK_MIST_N - 12;
       const idx = collar ? i : i - 12;
       dmAng[i] = (idx / ringN) * Math.PI * 2 + (rnd() - 0.5) * 0.28;
-      // Inner collar hugs the sheer cliff base below y=-8; outer veil wraps valley cottages at y=-14.
-      dmRad[i] = collar ? 28 + rnd() * 11 : 42 + rnd() * 30;
-      dmY[i] = collar ? -12.8 + rnd() * 4.2 : -13.3 + rnd() * 3.8;
-      dmW[i] = collar ? 24 + rnd() * 16 : 34 + rnd() * 24;
-      dmD[i] = collar ? 12 + rnd() * 8 : 18 + rnd() * 12;
+      // Inner collar hugs the sheer cliff foot (y=-12.5..-6.2); outer veil wraps valley cottages at y=-14.
+      dmRad[i] = collar ? 26 + rnd() * 10 : 39 + rnd() * 28;
+      dmY[i] = collar ? -12.5 + rnd() * 6.0 : -13.0 + rnd() * 4.4;
+      dmW[i] = collar ? 28 + rnd() * 18 : 38 + rnd() * 26;
+      dmD[i] = collar ? 15 + rnd() * 10 : 21 + rnd() * 14;
       dmSpd[i] = (collar ? 0.018 : 0.011) + rnd() * 0.016;
       dmPh[i] = rnd() * Math.PI * 2;
     }
   }
   const DUSK_MIST_STYLES = {
-    CLEAR:     { color: 0xcab2c4, warm: 0xe3bfb8, op: 0.17, lift: 0.0, spd: 1.0 },
-    FOG:       { color: 0xd0c4da, warm: 0xe0cbd6, op: 0.29, lift: 1.3, spd: 0.85 },
-    WETFOG:    { color: 0xb9bed4, warm: 0xd6c2cb, op: 0.27, lift: 1.0, spd: 0.95 },
-    EERIE:     { color: 0xb8b2ce, warm: 0xcdc0d8, op: 0.26, lift: 1.2, spd: 0.72 },
-    RAIN:      { color: 0x9aa2be, warm: 0xc4aeba, op: 0.20, lift: 0.4, spd: 1.35 },
-    STORM:     { color: 0x7e86a8, warm: 0xaa9ab0, op: 0.24, lift: 0.7, spd: 1.85 },
-    PETALS:    { color: 0xd6a8aa, warm: 0xe8bc9e, op: 0.18, lift: 0.2, spd: 1.15 },
-    FIREFLIES: { color: 0xa692b8, warm: 0xd4b698, op: 0.16, lift: 0.1, spd: 0.80 },
-    SNOW:      { color: 0xdcd4e6, warm: 0xe8d4d8, op: 0.22, lift: 0.6, spd: 0.90 },
-    METEORS:   { color: 0xb896b8, warm: 0xdfb2aa, op: 0.17, lift: 0.2, spd: 0.95 },
+    CLEAR:     { color: 0xd8ccd8, warm: 0xecd0c8, op: 0.36, lift: 0.0, spd: 1.0 },
+    FOG:       { color: 0xdcd2e4, warm: 0xead4dc, op: 0.50, lift: 1.4, spd: 0.85 },
+    WETFOG:    { color: 0xc8cce0, warm: 0xe0ced6, op: 0.46, lift: 1.1, spd: 0.95 },
+    EERIE:     { color: 0xc4bed6, warm: 0xd6cadc, op: 0.44, lift: 1.2, spd: 0.72 },
+    RAIN:      { color: 0xaab2ca, warm: 0xd0bcc6, op: 0.36, lift: 0.4, spd: 1.35 },
+    STORM:     { color: 0x8d94b2, warm: 0xb6a6ba, op: 0.40, lift: 0.7, spd: 1.85 },
+    PETALS:    { color: 0xe0b8ba, warm: 0xf0c8b0, op: 0.36, lift: 0.2, spd: 1.15 },
+    FIREFLIES: { color: 0xb4a2c4, warm: 0xdec2a8, op: 0.32, lift: 0.1, spd: 0.80 },
+    SNOW:      { color: 0xe4dce8, warm: 0xf0dce0, op: 0.42, lift: 0.6, spd: 0.90 },
+    METEORS:   { color: 0xc4a4c4, warm: 0xe4bcb4, op: 0.34, lift: 0.2, spd: 0.95 },
   };
-  let duskMistOp = 0.17;
+  let duskMistOp = 0.36;
   let duskMistLift = 0.0;
-  const duskMistCol = new THREE.Color(0xcab2c4);
-  const duskMistWarm = new THREE.Color(0xe3bfb8);
+  let duskMistWeather = "";
+  const duskMistCol = new THREE.Color(0xd8ccd8);
+  const duskMistWarm = new THREE.Color(0xecd0c8);
 
   // Layer C: additive spark cubes (toneMapped off → the bloom threshold
   // picks them up as crisp emissive voxels) + per-instance-color bits.
@@ -1205,7 +1206,10 @@ export function createWeatherFx(THREE, ctx) {
       }
       return;
     }
-    const st = DUSK_MIST_STYLES[game.env.weather] || DUSK_MIST_STYLES.CLEAR;
+    const weatherKey = game.env.weather || "CLEAR";
+    const recolor = weatherKey !== duskMistWeather;
+    duskMistWeather = weatherKey;
+    const st = DUSK_MIST_STYLES[weatherKey] || DUSK_MIST_STYLES.CLEAR;
     const blend = 1 - Math.exp(-Math.min(0.25, dt || 0.016) * 2.4);
     duskMistOp += (st.op - duskMistOp) * blend;
     duskMistLift += (st.lift - duskMistLift) * blend;
@@ -1222,7 +1226,7 @@ export function createWeatherFx(THREE, ctx) {
       const wx = Math.cos(ang) * rad;
       const wz = Math.sin(ang) * rad;
       // Keep every mist ribbon well below the playable board (y=0) and terraces.
-      const wy = Math.min(-6.4, dmY[i] + duskMistLift + Math.sin(t * 0.35 + dmPh[i]) * 0.45);
+      const wy = Math.min(-4.6, dmY[i] + duskMistLift + Math.sin(t * 0.35 + dmPh[i]) * 0.45);
       const pulse = 0.92 + 0.12 * Math.sin(t * 0.42 + dmPh[i] * 1.3);
       dummy.position.set(wx, wy, wz);
       if (usePlane) {
@@ -1235,8 +1239,8 @@ export function createWeatherFx(THREE, ctx) {
       }
       dummy.updateMatrix();
       duskMist.setMatrixAt(i, dummy.matrix);
-      const warmK = Math.max(0, Math.min(1, (wx / 70 + 0.35) * 0.7));
-      if (duskMist.setColorAt) {
+      if (recolor && duskMist.setColorAt) {
+        const warmK = Math.max(0, Math.min(1, (wx / 70 + 0.35) * 0.7));
         tmpColor.copy(duskMistCol).lerp(duskMistWarm, warmK);
         duskMist.setColorAt(i, tmpColor);
       }
@@ -1244,7 +1248,7 @@ export function createWeatherFx(THREE, ctx) {
     duskMist.visible = true;
     duskMist.count = DUSK_MIST_N;
     duskMist.instanceMatrix.needsUpdate = true;
-    if (duskMist.instanceColor) duskMist.instanceColor.needsUpdate = true;
+    if (recolor && duskMist.instanceColor) duskMist.instanceColor.needsUpdate = true;
   }
 
   // Layer C: burst voxels — gravity per kind, floor bounce (dust parity),
@@ -1439,7 +1443,8 @@ export function createWeatherFx(THREE, ctx) {
       const windX = 4.6 + gust;
       const loX = rcx - halfX, loZ = rcz - halfZ;
       const spanX = halfX * 2, spanZ = halfZ * 2;
-      for (let i = 0; i < PETAL_MAX; i++) {
+      const petalCap = game.env.theme === "DUSK" ? 420 : PETAL_MAX;
+      for (let i = 0; i < petalCap; i++) {
         const eddy = ptEddy[i] === 1;
         if (eddy) {
           const ang = t * (2.8 + (i % 5) * 0.25) + ptPh[i];

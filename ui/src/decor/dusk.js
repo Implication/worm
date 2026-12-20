@@ -114,6 +114,15 @@ function lanternParts(x, y, z, s = 1, tag = "lanterns") {
   return lanternPostParts(x, y, z, s, { tag, height: 1.55 });
 }
 
+/** Places a shingle course or moss patch flush along a pitched A-frame roof slope normal. */
+function roofSurfacePart(cx, cyBase, sy, rz, alongX, z, sx, thick, sz, c, lift = 0.025) {
+  const cy = cyBase + sy / 2;
+  const offsetN = sy / 2 + thick / 2 + lift;
+  const tx = cx + alongX * Math.cos(rz) - offsetN * Math.sin(rz);
+  const ty = cy + alongX * Math.sin(rz) + offsetN * Math.cos(rz);
+  return b(tx, ty - thick / 2, z, sx, thick, sz, c, { rz });
+}
+
 function chapelTemplate() {
   const t = [];
   t.push(b(0, 0, 0, 5.8, 0.38, 4.6, P.STONE_D));
@@ -134,9 +143,24 @@ function chapelTemplate() {
   // Proper A-frame pitched roof (left +rz slopes down left, right -rz slopes down right).
   t.push(b(-1.38, 3.22, 0, 3.35, 0.26, 4.55, P.ROOF, { rz: 0.52 }));
   t.push(b(1.38, 3.22, 0, 3.35, 0.26, 4.55, P.ROOF, { rz: -0.52 }));
-  t.push(b(-1.75, 3.04, 1.2, 1.0, 0.14, 1.2, P.MOSS_D, { rz: 0.52 }));
-  t.push(b(1.55, 3.10, -0.8, 1.1, 0.14, 1.3, P.MOSS_D, { rz: -0.52 }));
-  t.push(b(0, 4.02, 0, 0.30, 0.28, 4.72, P.ROOF_L));
+  // Weathered slate shingle courses & mossy patches seated flush on the roof normal.
+  const shingleTones = [P.ROOF_L, "#4a3f57", "#534860"];
+  for (const side of [-1, 1]) {
+    const cx = side * 1.38;
+    const rz = side === -1 ? 0.52 : -0.52;
+    [-0.95, 0.0, 0.92].forEach((along, idx) => {
+      const zOff = idx === 1 ? -0.35 : idx === 0 ? 0.45 : 0.15;
+      t.push(roofSurfacePart(cx, 3.22, 0.26, rz, along * side * -1, zOff, 0.86, 0.06, 2.65, shingleTones[idx], 0.005));
+    });
+    // Mossy weathered stone patches along the eaves & mid-slope.
+    t.push(roofSurfacePart(cx, 3.22, 0.26, rz, side * 0.85, side < 0 ? 1.15 : -0.95, 0.72, 0.075, 1.05, P.MOSS_D, 0.01));
+    t.push(roofSurfacePart(cx, 3.22, 0.26, rz, side * 0.15, side < 0 ? -1.30 : 1.05, 0.58, 0.07, 0.88, P.MOSS, 0.01));
+  }
+  // Segmented weathered ridge tiles capping the roof crest.
+  for (let i = 0; i < 6; i++) {
+    const z = -1.95 + i * 0.78;
+    t.push(b(0, 4.02, z, 0.34, 0.28 + (i % 2 ? 0.04 : 0), 0.72, i === 2 ? P.MOSS_D : i % 2 ? P.ROOF_L : P.STONE_D));
+  }
   // Front & back gable masonry triangles tucked cleanly beneath the pitched roof edges.
   for (const gz of [1.94, -1.94]) {
     for (let i = 0; i < 5; i++) {
@@ -153,12 +177,17 @@ function chapelTemplate() {
   t.push(b(-3.3, 0, 0.4, 1.98, 5.15, 1.98, P.STONE));
   t.push(b(-3.3, 0, 0.4, 2.20, 0.40, 2.20, P.STONE_D));
   t.push(b(-3.3, 5.15, 0.4, 2.24, 0.26, 2.24, P.STONE_L));
-  // Recessed dark belfry lancet with subtle warm amber slit and hanging bell silhouette.
-  t.push(b(-3.3, 3.82, 1.40, 0.92, 1.12, 0.12, P.STONE_D));
-  t.push(b(-3.3, 3.92, 1.45, 0.62, 0.92, 0.08, P.PLUM_D));
-  t.push(b(-3.3, 4.00, 1.48, 0.40, 0.68, 0.06, P.AMBER, { glow: true, group: "stainedGlass" }));
-  t.push(b(-3.3, 4.28, 1.52, 0.30, 0.32, 0.08, P.IRON));
-  t.push(b(-3.3, 4.00, 1.53, 0.06, 0.68, 0.04, P.IRON));
+  // Cleanly framed arched belfry opening: warm amber glow backplane + centered bell silhouette.
+  t.push(b(-3.3, 3.76, 1.40, 0.96, 1.18, 0.12, P.STONE_D));
+  t.push(b(-3.3, 3.84, 1.44, 0.72, 1.00, 0.08, P.PLUM_D));
+  t.push(b(-3.3, 3.90, 1.47, 0.56, 0.76, 0.05, P.AMBER, { glow: true, group: "stainedGlass" }));
+  t.push(b(-3.3, 4.66, 1.47, 0.36, 0.16, 0.05, P.GOLD, { glow: true, group: "stainedGlass" }));
+  // Centered gothic bell yoke, crown, skirt, and clapper flush against the amber cavity.
+  t.push(b(-3.3, 4.64, 1.50, 0.56, 0.07, 0.05, P.IRON));
+  t.push(b(-3.3, 4.46, 1.50, 0.14, 0.18, 0.05, P.IRON));
+  t.push(b(-3.3, 4.24, 1.50, 0.24, 0.24, 0.05, P.IRON));
+  t.push(b(-3.3, 4.18, 1.50, 0.30, 0.08, 0.05, P.IRON));
+  t.push(b(-3.3, 4.10, 1.50, 0.07, 0.09, 0.05, P.IRON));
   t.push(b(-3.3, 5.41, 0.4, 1.66, 1.05, 1.66, P.STONE));
   t.push(b(-3.3, 5.52, 1.24, 0.62, 0.74, 0.10, P.PLUM_D));
   t.push(b(-3.3, 5.58, -0.44, 0.62, 0.74, 0.10, P.PLUM_D));
@@ -283,12 +312,19 @@ function cottageTemplate(variant) {
     t.push(b(x, 1.13, 1.66, 0.44, 0.06, 0.05, P.IRON));
   }
   for (const side of [-1, 1]) {
-    t.push(b(side * 1.84, 0.9, 0, 0.10, 0.66, 0.56, P.PLUM_D));
-    t.push(b(side * 1.90, 0.98, 0, 0.08, 0.46, 0.36, P.AMBER, { glow: true, group: "cottageWindows" }));
+    t.push(b(side * 1.84, 0.9, 0, 0.10, 0.72, 0.62, P.PLUM_D));
+    t.push(b(side * 1.90, 0.98, 0, 0.08, 0.54, 0.42, P.GOLD, { glow: true, group: "cottageWindows" }));
   }
   // Proper A-frame pitched roof (left +rz slopes down left, right -rz slopes down right).
   t.push(b(-1.10, 2.62, 0, 2.48, 0.24, 3.65, P.ROOF, { rz: 0.48 }));
   t.push(b(1.10, 2.62, 0, 2.48, 0.24, 3.65, P.ROOF, { rz: -0.48 }));
+  // Subtle slate shingle course & moss tuft flush on cottage roof slopes.
+  for (const side of [-1, 1]) {
+    const cx = side * 1.10;
+    const rz = side === -1 ? 0.48 : -0.48;
+    t.push(roofSurfacePart(cx, 2.62, 0.24, rz, 0.0, side < 0 ? 0.45 : -0.45, 0.76, 0.055, 2.1, P.ROOF_L, 0.005));
+    t.push(roofSurfacePart(cx, 2.62, 0.24, rz, side * 0.48, side < 0 ? -0.95 : 0.90, 0.62, 0.065, 0.85, variant % 2 ? P.MOSS_D : P.MOSS, 0.008));
+  }
   t.push(b(0, 3.22, 0, 0.26, 0.24, 3.76, P.ROOF_L));
   // Front & back gable masonry filling beneath the pitched roof.
   for (const gz of [1.46, -1.46]) {
