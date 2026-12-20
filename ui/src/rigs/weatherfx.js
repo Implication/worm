@@ -120,7 +120,7 @@ export function createWeatherFx(THREE, ctx) {
 
   // DUSK valley ground-mist ribbons (strictly DUSK arena only): soft feathered
   // horizontal veils wrapping the cliff base & valley cottages even in CLEAR.
-  const DUSK_MIST_N = 48;
+  const DUSK_MIST_N = 28;
   let duskMistTex = null;
   if (typeof document !== "undefined" && THREE.CanvasTexture) {
     const mc = document.createElement("canvas");
@@ -166,15 +166,15 @@ export function createWeatherFx(THREE, ctx) {
     let seed = 25801;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
     for (let i = 0; i < DUSK_MIST_N; i++) {
-      const collar = i < 20;
-      const ringN = collar ? 20 : DUSK_MIST_N - 20;
-      const idx = collar ? i : i - 20;
+      const collar = i < 12;
+      const ringN = collar ? 12 : DUSK_MIST_N - 12;
+      const idx = collar ? i : i - 12;
       dmAng[i] = (idx / ringN) * Math.PI * 2 + (rnd() - 0.5) * 0.28;
       // Inner collar hugs the sheer cliff base below y=-8; outer veil wraps valley cottages at y=-14.
-      dmRad[i] = collar ? 27 + rnd() * 12 : 40 + rnd() * 32;
+      dmRad[i] = collar ? 28 + rnd() * 11 : 42 + rnd() * 30;
       dmY[i] = collar ? -12.8 + rnd() * 4.2 : -13.3 + rnd() * 3.8;
-      dmW[i] = collar ? 22 + rnd() * 16 : 30 + rnd() * 24;
-      dmD[i] = collar ? 11 + rnd() * 9 : 16 + rnd() * 14;
+      dmW[i] = collar ? 24 + rnd() * 16 : 34 + rnd() * 24;
+      dmD[i] = collar ? 12 + rnd() * 8 : 18 + rnd() * 12;
       dmSpd[i] = (collar ? 0.018 : 0.011) + rnd() * 0.016;
       dmPh[i] = rnd() * Math.PI * 2;
     }
@@ -640,7 +640,7 @@ export function createWeatherFx(THREE, ctx) {
     // HURRICANE, STORM, PETALS (sakura wind mist), EMBERFALL (cinder smoke),
     // and METEORS (heat haze).
     let n = 0;
-    if (game.env.theme === "DUSK" && weatherId === "PETALS") n = 0;
+    if (game.env.theme === "DUSK") n = 0;
     else if (weatherId === "PETALS") n = 12;
     else if (weatherId === "EMBERFALL") n = 10;
     else if (weatherId === "METEORS") n = 5;
@@ -1526,24 +1526,25 @@ export function createWeatherFx(THREE, ctx) {
         const pulse = 0.18 + 0.82 * Math.pow(rawPulse, isDrone ? 2 : 3) * (0.65 + 0.35 * wave);
         const colHex = fireflyPal[i % fireflyPal.length];
 
-        // Bright floating firefly core
-        const coreS = 0.135 * (0.7 + 0.7 * pulse);
+        // Bright floating firefly core (delicate wisps in DUSK, no chunky cubes)
+        const isDusk = game.env.theme === "DUSK";
+        const coreS = (isDusk ? 0.068 : 0.135) * (0.7 + (isDusk ? 0.6 : 0.7) * pulse);
         dummy.position.set(wx, wy, wz);
         dummy.rotation.set(0, isDrone ? t * 3 + i : 0, 0);
         dummy.scale.set(coreS, coreS, coreS);
         dummy.updateMatrix();
         specMesh.setMatrixAt(si, dummy.matrix);
-        SPEC_COL_C.set(colHex).lerp(cWhite, pulse * 0.45).multiplyScalar(0.65 + pulse * 1.35);
+        SPEC_COL_C.set(colHex).lerp(cWhite, pulse * (isDusk ? 0.35 : 0.45)).multiplyScalar((isDusk ? 0.55 : 0.65) + pulse * (isDusk ? 1.05 : 1.35));
         specMesh.setColorAt(si, SPEC_COL_C);
         si++;
 
         // Soft additive glow halo
         if (pulse > 0.18 && si < SPEC_MAX) {
-          const haloS = coreS * (3.0 + pulse * 2.2);
+          const haloS = coreS * (isDusk ? (2.1 + pulse * 1.1) : (3.0 + pulse * 2.2));
           dummy.scale.set(haloS, haloS, haloS);
           dummy.updateMatrix();
           specMesh.setMatrixAt(si, dummy.matrix);
-          SPEC_COL_C.set(colHex).multiplyScalar(pulse * 0.38);
+          SPEC_COL_C.set(colHex).multiplyScalar(pulse * (isDusk ? 0.24 : 0.38));
           specMesh.setColorAt(si, SPEC_COL_C);
           si++;
         }
@@ -1924,10 +1925,18 @@ export function createWeatherFx(THREE, ctx) {
     const w = effectiveWeather(game.env.theme, game.env.weather);
     const mul = tune && tune.particleMul != null ? tune.particleMul : 1;
     if (w !== curW || game.sandbox !== cfgSandbox || mul !== cfgMul || game.env.theme !== cfgTheme) {
+      const prevRes = curW && curW.residue;
+      const themeChanged = game.env.theme !== cfgTheme;
       curW = w; cfgSandbox = game.sandbox; cfgMul = mul; cfgTheme = game.env.theme;
       rebuildColors(w);
       configurePrecip(w, mul);
       configureSheets(game.env.weather, w);
+      // Clear stale DUSK residue patches (e.g. lingering SNOW/PETALS tiles) cleanly on weather switch.
+      if (activeRes && (game.env.theme === "DUSK" || themeChanged) && w.residue !== prevRes) {
+        resKind.fill(0);
+        resAmt.fill(0);
+        activeRes = 0;
+      }
     }
 
     // Residue decay.

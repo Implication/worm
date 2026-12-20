@@ -130,17 +130,17 @@ function chapelTemplate() {
   t.push(b(0, 1.98, 2.12, 1.58, 0.24, 0.18, P.STONE_L));
   t.push(b(-0.74, 0.38, 2.08, 0.20, 1.64, 0.18, P.STONE_D));
   t.push(b(0.74, 0.38, 2.08, 0.20, 1.64, 0.18, P.STONE_D));
-  for (let i = 0; i < 3; i++) t.push(b(0, i * 0.18, 2.42 + (2 - i) * 0.30, 2.1, 0.18, 0.62, P.STONE_L));
+  for (let i = 0; i < 3; i++) t.push(b(0, 0, 2.22 + (2 - i) * 0.22, 2.0, (i + 1) * 0.18, 0.42, P.STONE_L));
   // Proper A-frame pitched roof (left +rz slopes down left, right -rz slopes down right).
   t.push(b(-1.38, 3.22, 0, 3.35, 0.26, 4.55, P.ROOF, { rz: 0.52 }));
   t.push(b(1.38, 3.22, 0, 3.35, 0.26, 4.55, P.ROOF, { rz: -0.52 }));
   t.push(b(-1.75, 3.04, 1.2, 1.0, 0.14, 1.2, P.MOSS_D, { rz: 0.52 }));
   t.push(b(1.55, 3.10, -0.8, 1.1, 0.14, 1.3, P.MOSS_D, { rz: -0.52 }));
   t.push(b(0, 4.02, 0, 0.30, 0.28, 4.72, P.ROOF_L));
-  // Front & back gable masonry triangles closing the A-frame cleanly.
+  // Front & back gable masonry triangles tucked cleanly beneath the pitched roof edges.
   for (const gz of [1.94, -1.94]) {
     for (let i = 0; i < 5; i++) {
-      t.push(b(0, 2.86 + i * 0.26, gz, 4.6 - i * 0.88, 0.28, 0.20, P.STONE));
+      t.push(b(0, 2.86 + i * 0.22, gz, 4.2 - i * 0.88, 0.24, 0.20, P.STONE));
     }
   }
   // Glowing warm amber rose window on the front gable above the door.
@@ -153,10 +153,12 @@ function chapelTemplate() {
   t.push(b(-3.3, 0, 0.4, 1.98, 5.15, 1.98, P.STONE));
   t.push(b(-3.3, 0, 0.4, 2.20, 0.40, 2.20, P.STONE_D));
   t.push(b(-3.3, 5.15, 0.4, 2.24, 0.26, 2.24, P.STONE_L));
-  // Warm subtle belfry lancet & hanging bell silhouette.
-  t.push(b(-3.3, 3.85, 1.41, 0.96, 1.05, 0.12, P.PLUM_D));
-  t.push(b(-3.3, 3.92, 1.46, 0.52, 0.78, 0.08, P.AMBER, { glow: true, group: "stainedGlass" }));
-  t.push(b(-3.3, 4.18, 1.52, 0.22, 0.26, 0.08, P.IRON));
+  // Recessed dark belfry lancet with subtle warm amber slit and hanging bell silhouette.
+  t.push(b(-3.3, 3.82, 1.40, 0.92, 1.12, 0.12, P.STONE_D));
+  t.push(b(-3.3, 3.92, 1.45, 0.62, 0.92, 0.08, P.PLUM_D));
+  t.push(b(-3.3, 4.00, 1.48, 0.40, 0.68, 0.06, P.AMBER, { glow: true, group: "stainedGlass" }));
+  t.push(b(-3.3, 4.28, 1.52, 0.30, 0.32, 0.08, P.IRON));
+  t.push(b(-3.3, 4.00, 1.53, 0.06, 0.68, 0.04, P.IRON));
   t.push(b(-3.3, 5.41, 0.4, 1.66, 1.05, 1.66, P.STONE));
   t.push(b(-3.3, 5.52, 1.24, 0.62, 0.74, 0.10, P.PLUM_D));
   t.push(b(-3.3, 5.58, -0.44, 0.62, 0.74, 0.10, P.PLUM_D));
@@ -507,6 +509,8 @@ export function build(ctx) {
   for (const part of upperFences) (part.glow ? glow : standard).push(part);
   mark("fences", 4);
   for (const [x, z, y, ry, s, kind] of GRAVES) {
+    // Keep the swinging wrought-iron gate leaves & archway passage clear of headstones.
+    if (Math.abs(x - GATE.x) < 3.5 && Math.abs(z - GATE.z) < 2.0) continue;
     emitTemplate(graveTemplate(kind), { x, y, z, ry, s }, standard, glow);
     mark("graveyard");
   }
@@ -516,6 +520,9 @@ export function build(ctx) {
     if (kind === "bare") mark("bareTrees");
   }
   for (const detail of innerDetailRecords()) {
+    // Keep auto-scattered crypts/trees clear of stepped terrace aprons so none clip out of walls.
+    if (TERRACES.some((t) => Math.abs(detail.x - t.x) <= t.w / 2 + 2.8
+      && Math.abs(detail.z - t.z) <= t.d / 2 + 2.8)) continue;
     const template = detail.type === "tree" ? treeTemplate(detail.kind) : graveTemplate(detail.kind);
     emitTemplate(template, detail, standard, glow);
     mark(detail.type === "tree" ? "trees" : "graveyard");
@@ -563,9 +570,17 @@ export function build(ctx) {
   mark("roosts", roosts.filter((part) => part.kind === "roost").length);
   fog.push(...fogBankParts());
   mark("fogBanks", fog.length);
+  const placedLanterns = [];
   for (const [lx, lz, ly] of LANTERNS) {
+    // Skip duplicates crowding the gate piers/bracket lanterns.
+    if (Math.hypot(lx - (GATE.x + 2.75), lz - GATE.z) < 2.2
+      || Math.hypot(lx - (GATE.x - 2.75), lz - GATE.z) < 2.2) continue;
     const hitsGrave = GRAVES.some(([gx, gz]) => Math.hypot(lx - gx, lz - gz) < 1.3);
-    addLantern(hitsGrave ? lx + 1.45 : lx, ly, hitsGrave ? lz + 1.0 : lz);
+    const nx = hitsGrave ? lx + 1.45 : lx;
+    const nz = lz;
+    if (placedLanterns.some(([px, pz]) => Math.hypot(nx - px, nz - pz) < 1.4)) continue;
+    placedLanterns.push([nx, nz]);
+    addLantern(nx, ly, nz);
   }
 
   // Group glow parts deterministically so @rig can pulse stained glass, lanterns & windows.

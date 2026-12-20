@@ -101,21 +101,44 @@ export function drawDuskWeather(put, pools, active, st, out) {
 
   // Delicate snow caps on gate arch, headstones, cottage roofs, and chapel eaves.
   if (snowAmt > 0.01) {
-    const thickness = 0.06 + snowAmt * 0.16;
+    const thickness = 0.05 + snowAmt * 0.14;
     const spread = 0.5 + 0.5 * snowAmt;
     if (active.gate && active.gate.n > 0) {
       const g = active.gate[0];
       const topY = g.archY != null ? g.archY : g.y + 3.8;
-      put(capPool, g.x, topY + thickness * 0.5, g.z, 5.4 * spread, thickness, 0.9 * spread, SNOW_EAVE, g.ry || 0);
+      put(capPool, g.x, topY + thickness * 0.5, g.z, 5.1 * spread, thickness, 0.72 * spread, SNOW_EAVE, g.ry || 0);
       out.caps++;
     }
     const surfaces = active.surfaces;
     if (surfaces) {
       for (let i = 0; i < surfaces.n; i++) {
         const s = surfaces[i];
-        const isRoof = s.kind === "chapel-roof" || s.kind === "chapel-tower" || s.kind === "cottage-roof";
-        const h = isRoof ? thickness * 1.25 : thickness;
-        put(capPool, s.x, s.surfaceY + h * 0.5, s.z, s.w * 0.94 * spread, h, s.d * 0.94 * spread, isRoof ? SNOW_EAVE : SNOW_COL, s.ry || 0);
+        const ry = s.ry || 0;
+        if (s.kind === "chapel-roof" || s.kind === "cottage-roof") {
+          const isChapel = s.kind === "chapel-roof";
+          const sc = s.d / (isChapel ? 4.65 : 3.7);
+          const rz = isChapel ? 0.52 : 0.48;
+          const lx = (isChapel ? 1.38 : 1.10) * sc;
+          const roofCenterY = s.y + (isChapel ? 3.35 : 2.74) * sc;
+          const halfThick = (isChapel ? 0.13 : 0.12) * sc + thickness * 0.46;
+          const slabW = (isChapel ? 3.32 : 2.46) * sc * spread;
+          const slabD = (isChapel ? 4.52 : 3.62) * sc;
+          const cr = cos(ry), sr = sin(ry);
+          const nx = sin(rz) * halfThick, ny = cos(rz) * halfThick;
+          // Left pitched slope (+rz tilts +X up toward ridge; outward normal is -X, +Y).
+          const lOff = -lx - nx, rOff = lx + nx;
+          put(capPool, s.x + lOff * cr, roofCenterY + ny, s.z - lOff * sr, slabW, thickness, slabD, SNOW_EAVE, ry, 0, rz);
+          // Right pitched slope (-rz tilts -X up toward ridge; outward normal is +X, +Y).
+          put(capPool, s.x + rOff * cr, roofCenterY + ny, s.z - rOff * sr, slabW, thickness, slabD, SNOW_EAVE, ry, 0, -rz);
+          // Subtle ridge cap unifying the two slopes.
+          const ridgeY = s.y + (isChapel ? 4.28 : 3.45) * sc + thickness * 0.35;
+          put(capPool, s.x, ridgeY, s.z, 0.36 * sc, thickness * 0.9, slabD, SNOW_EAVE, ry);
+          out.caps += 3;
+          continue;
+        }
+        const isTower = s.kind === "chapel-tower";
+        const h = isTower ? thickness * 1.1 : thickness;
+        put(capPool, s.x, s.surfaceY + h * 0.45, s.z, s.w * 0.9 * spread, h, s.d * 0.9 * spread, isTower ? SNOW_EAVE : SNOW_COL, ry);
         out.caps++;
       }
     }
@@ -142,13 +165,14 @@ export function drawDuskWeather(put, pools, active, st, out) {
     }
   }
 
-  // Wet slate sheen hugging stones during rain/storm.
+  // Subtle moonlit wet sheen hugging terrace stones during rain/storm (strictly outside arena).
   if (wetAmt > 0.01 && active.surfaces) {
-    const count = min(active.surfaces.n, 24);
+    const count = min(active.surfaces.n, 16);
     for (let i = 0; i < count; i++) {
       const s = active.surfaces[i];
-      const shimmer = 0.65 + 0.35 * sin(tSec * 1.7 + i * 2.1);
-      put(sheenPool, s.x, s.y + 0.06, s.z, max(0.8, s.w * 0.95), 0.04, max(0.8, s.d * 0.95), SHEEN_WET, s.ry || 0, 0, 0, wetAmt * 0.36 * shimmer);
+      if (abs(s.x) < 12.5 && abs(s.z) < 9.5) continue;
+      const shimmer = 0.55 + 0.45 * sin(tSec * 1.7 + i * 2.1);
+      put(sheenPool, s.x, s.y + 0.03, s.z, max(0.55, s.w * 0.65), 0.025, max(0.55, s.d * 0.65), SHEEN_WET, s.ry || 0, 0, 0, wetAmt * 0.18 * shimmer);
       out.sheen++;
     }
   }
