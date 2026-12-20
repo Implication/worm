@@ -29,6 +29,13 @@ test("DUSK exposes the cozy-gothic weather roster with theme-scoped looks", () =
   assert.equal(effectiveWeather("DUSK", "EERIE").brokenCity, false);
 });
 
+test("DUSK CLEAR keeps the landscape readable without losing twilight contrast", () => {
+  const clear = effectiveWeather("DUSK", "CLEAR");
+  assert.ok(clear.lightMul >= 1.2, "the clear theme needs enough light for the planted edges");
+  assert.equal(clear.fogMul, 0.8);
+  assert.equal(clear.fogColor, "#b39aaa");
+});
+
 test("DUSK playable floors use weathered slate instead of a purple pool", () => {
   assert.equal(THEME_REGISTRY.DUSK.palette.grid, "#555b5c");
 });

@@ -1,11 +1,11 @@
 export const P = Object.freeze({
   PLUM: "#1a0d26", PLUM_D: "#120b1d", PLUM_L: "#2c1940",
-  STONE: "#756f78", STONE_D: "#453e50", STONE_L: "#9a929f",
-  MOSS: "#5d7460", MOSS_D: "#405747", MOSS_L: "#7f8f6d",
+  STONE: "#8a8290", STONE_D: "#514857", STONE_L: "#b5a8b2",
+  MOSS: "#71866c", MOSS_D: "#405747", MOSS_L: "#9aa67c",
   IRON: "#2b2533", IRON_L: "#55495e",
   AMBER: "#fbbf24", GOLD: "#fcd34d", CREAM: "#fdf4ff",
   ROSE: "#fda4af", CRIMSON: "#9f1239", VIOLET: "#a78bfa",
-  CYPRESS: "#2f4b3b", CYPRESS_L: "#4f6850", WILLOW: "#65705a",
+  CYPRESS: "#3d5b45", CYPRESS_L: "#6f8461", WILLOW: "#7c8665",
   ROCK: "#5b5266", ROCK_D: "#3b3345", ROCK_L: "#7b6f84",
   ROOF: "#3d3347", ROOF_L: "#594b62", TIMBER: "#5a4030",
   SNOW: "#a79aad", SNOW_L: "#d0c2d4",
@@ -53,6 +53,10 @@ export const GRAVES = Object.freeze([
   [-12, 20, 1.08, 0.10, 0.9, "headstone"], [-6, 20, 1.08, -0.08, 1.0, "cross"],
   [0, 20, 1.08, 0.12, 0.9, "headstone"], [6, 20, 1.08, -0.10, 1.0, "crypt"],
   [12, 20, 1.08, 0.08, 0.9, "headstone"],
+  [-9, 25, 0, 0.12, 1.15, "headstone"], [-3, 25, 0, -0.10, 1.20, "cross"],
+  [-3, 28, 0, 0.14, 1.10, "headstone"], [3, 28, 0, -0.12, 1.25, "crypt"],
+  [21, 28, 0, 0.10, 1.15, "headstone"], [-3, 30, 0, -0.08, 1.20, "cross"],
+  [3, 30, 0, 0.12, 1.10, "headstone"], [9, 30, 0, -0.10, 1.20, "crypt"],
 ]);
 
 /** @type {ReadonlyArray<readonly [number, number, number, number, string]>} */
@@ -65,6 +69,8 @@ export const TREES = Object.freeze([
   [-28, 18, 0, 1.0, "bare"], [28, 18, 0, 1.2, "cypress"],
   [-13, -25, 3.8, 0.9, "bare"], [18, -25, 3.8, 1.0, "willow"],
   [-14, 24, 0.9, 1.0, "cypress"], [14, 24, 0.9, 1.0, "willow"],
+  [-30, -6, 0, 1.45, "bare"], [30, 12, 0, 1.45, "willow"],
+  [-24, 18, 0, 1.35, "bare"], [24, 24, 0, 1.35, "willow"],
 ]);
 
 /** @type {ReadonlyArray<readonly [number, number, number, number, number, number]>} */
@@ -82,6 +88,8 @@ export const VALLEY = Object.freeze([
   [-45, -25, -14, 0.35, 0.70, 0], [45, -25, -14, -0.35, 0.74, 1],
   [-52, -12, -14, 0.10, 0.64, 2], [52, -12, -14, -0.10, 0.68, 0],
   [-15, -58, -14, 0.25, 0.72, 1], [15, -58, -14, -0.25, 0.76, 2],
+  [-58, 12, -14, 0.35, 0.70, 1], [58, 12, -14, -0.35, 0.74, 2],
+  [-48, 18, -14, 0.25, 0.66, 0], [48, 18, -14, -0.25, 0.70, 1],
 ]);
 
 /** @type {ReadonlyArray<readonly [number, number, number]>} */
@@ -95,6 +103,14 @@ export const RANGE_BANDS = Object.freeze([
   { r: 58, n: 110, sMin: 0.70, sMax: 0.95, northBoost: 0.02, jit: 5, scaleMul: 1.0 },
   { r: 96, n: 100, sMin: 1.15, sMax: 1.65, northBoost: 0.30, jit: 10, scaleMul: 1.10 },
   { r: 142, n: 100, sMin: 1.45, sMax: 1.85, northBoost: 0.90, jit: 16, scaleMul: 1.10 },
+]);
+
+// Fixed framing peaks keep the wide camera composition deliberate and repeatable.
+export const DUSK_HERO_RANGES = Object.freeze([
+  { delta: -0.68, radius: 122, s: 2.5, heightScale: 0.90, verticalScale: 1.8, seed: 101 },
+  { delta: -0.43, radius: 132, s: 2.2, heightScale: 0.40, verticalScale: 3.0, seed: 202 },
+  { delta: 0.43, radius: 132, s: 2.2, heightScale: 0.40, verticalScale: 3.0, seed: 303 },
+  { delta: 0.72, radius: 122, s: 2.5, heightScale: 0.90, verticalScale: 1.8, seed: 404 },
 ]);
 
 export const ROOSTS = Object.freeze([

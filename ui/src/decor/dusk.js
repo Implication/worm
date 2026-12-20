@@ -1,8 +1,8 @@
 import {
-  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, LANTERNS, RANGE_BANDS,
+  P, CHAPEL, GATE, TERRACES, GRAVES, TREES, VILLAGE, LANTERNS, RANGE_BANDS, DUSK_HERO_RANGES,
   DUSK_BACKDROP_ANGLE, DUSK_APPROACH_ANGLE,
 } from "./dusk-tables.js";
-import { hillTemplate, fogApproachParts, fogBankParts } from "./dusk-hills.js";
+import { hillTemplate, collapseHillTemplate, fogApproachParts, fogBankParts } from "./dusk-hills.js";
 import { surfaceDetailParts, roostParts } from "./dusk-detail.js";
 import { writeDuskAnchors } from "./dusk-anchors.js";
 import {
@@ -85,6 +85,18 @@ export function rangeRecords() {
       });
     }
   });
+  for (const hero of DUSK_HERO_RANGES) {
+    const angle = DUSK_BACKDROP_ANGLE + hero.delta;
+    const x = Math.cos(angle) * hero.radius;
+    const z = Math.sin(angle) * hero.radius;
+    out.push({
+      x, y: ISLAND.valleyY, baseY: ISLAND.valleyY + duskGroundRise(x, z), z,
+      s: hero.s, northness: Math.max(0, -Math.sin(angle)),
+      ry: (hero.seed % 360) * Math.PI / 180, seed: hero.seed, band: 2,
+      heightScale: hero.heightScale, verticalScale: hero.verticalScale,
+      pass: 0, hero: true,
+    });
+  }
   return out;
 }
 
@@ -296,8 +308,8 @@ export function terrainTemplate(record) {
         { ry: record.ry + (i - 1) * 0.18 }));
     });
     parts.push(b(record.x, record.y + record.sy * 1.08, record.z,
-      record.sx * 0.20, 0.08, record.sz * 0.16, h % 4 === 0 ? P.MOSS : P.MOSS_D,
-      { ry: record.ry }));
+      record.sx * 0.20, 0.16, record.sz * 0.16, h % 4 === 0 ? P.MOSS : P.MOSS_D,
+      { ry: record.ry, shape: "hill" }));
     return parts;
   }
   const parts = [];
@@ -315,7 +327,7 @@ export function terrainTemplate(record) {
     const color = i < 2 ? "#3f4650" : i < 4 ? P.MOSS_D : i % 2 ? P.MOSS : P.MOSS_L;
     parts.push(b(record.x + offset, cursor, record.z + depthOffset,
       record.sx * taper * widthPulse, sy, record.sz * taper * depthPulse, color,
-      { ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.12 + (i % 2 ? 0.12 : -0.12)) }));
+      { shape: "hill", ry: record.ry + (i === 0 ? 0 : ((h % 7) - 3) * 0.12 + (i % 2 ? 0.12 : -0.12)) }));
     cursor += sy * 0.64;
   }
   parts.push(b(record.x, cursor - 0.08, record.z,
@@ -375,7 +387,7 @@ function emitTerrace(t, standard) {
 }
 
 export function build(ctx) {
-  const { THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
+  const { THREE, box, hillGeometry = box, dummy, decorGroup, decorMats, tmpColor } = ctx;
   disposeDuskDiorama();
 
   const standard = [], glow = [], fog = [];
@@ -418,7 +430,8 @@ export function build(ctx) {
   }
 
   for (const terrain of terrainRecords()) {
-    const parts = terrainTemplate(terrain);
+    const template = terrainTemplate(terrain);
+    const parts = terrain.kind === "hill" ? collapseHillTemplate(template) : template;
     standard.push(...parts);
     if (parts.length) {
       mark("terrain");
@@ -501,7 +514,9 @@ export function build(ctx) {
   }
   const mountains = rangeRecords();
   for (const mountain of mountains) {
-    const template = mountainTemplate(mountain.seed, mountain.band, mountain.heightScale, mountain.verticalScale);
+    const template = collapseHillTemplate(
+      mountainTemplate(mountain.seed, mountain.band, mountain.heightScale, mountain.verticalScale),
+    );
     emitTemplate(template, { ...mountain, y: mountain.baseY ?? mountain.y }, standard, glow);
     mark("mountains");
   }
@@ -512,7 +527,7 @@ export function build(ctx) {
   mark("stairs", approach.filter((part) => part.kind === "stair").length);
   const details = surfaceDetailParts();
   standard.push(...details);
-  mark("vegetation", details.filter((part) => ["grass", "shrub", "flower"].includes(part.kind)).length);
+  mark("vegetation", details.filter((part) => ["grass", "shrub", "flower", "bramble"].includes(part.kind)).length);
   mark("paving", details.filter((part) => part.kind === "paving").length);
   mark("cairns", details.filter((part) => part.kind === "cairn").length);
   const roosts = roostParts();
@@ -523,9 +538,9 @@ export function build(ctx) {
   mark("fogBanks", fog.length);
   for (const [x, z, y] of LANTERNS) addLantern(x, y, z);
 
-  const addBatch = (list, name, material) => {
+  const addBatch = (list, name, material, geometry = box, registerMaterial = true) => {
     if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(box, material, list.length);
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
     mesh.frustumCulled = false;
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
@@ -540,13 +555,16 @@ export function build(ctx) {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.name = name;
     decorGroup.add(mesh);
-    decorMats.push(material);
+    if (registerMaterial) decorMats.push(material);
     duskDiorama.meshes.push(mesh);
     duskDiorama.batches.push(name);
     return mesh;
   };
-  addBatch(standard, "dusk-structure",
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.03 }));
+  const structureMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.86, metalness: 0.03, flatShading: true,
+  });
+  addBatch(standard.filter((part) => part.shape !== "hill"), "dusk-structure", structureMaterial);
+  addBatch(standard.filter((part) => part.shape === "hill"), "dusk-hills", structureMaterial, hillGeometry, false);
   addBatch(glow, "dusk-glow",
     new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
   const fogBatch = addBatch(fog, "dusk-fog",

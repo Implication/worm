@@ -49,6 +49,22 @@ function addShrub(parts, x, y, z, h, scale = 1) {
   }
 }
 
+function addBramble(parts, x, y, z, h, scale = 1) {
+  for (let i = 0; i < 5; i++) {
+    const p = part(x + ((h >>> i) % 5 - 2) * 0.18 * scale, y + 0.08 * scale,
+      z + ((h >>> (i + 3)) % 5 - 2) * 0.18 * scale,
+      0.07 * scale, (0.45 + (h % 4) * 0.12) * scale, 0.07 * scale,
+      i % 2 ? P.TIMBER : P.IRON_L, { kind: "bramble", rz: ((h >>> i) % 5 - 2) * 0.18 });
+    if (clearOfBoard(p)) parts.push(p);
+  }
+  for (let i = 0; i < 3; i++) {
+    const p = part(x + (i - 1) * 0.24 * scale, y + 0.28 * scale,
+      z + (i % 2 ? 0.16 : -0.12) * scale, 0.28 * scale, 0.16 * scale, 0.24 * scale,
+      P.MOSS_D, { kind: "bramble" });
+    if (clearOfBoard(p)) parts.push(p);
+  }
+}
+
 export function surfaceDetailParts() {
   const parts = [];
   const paving = (x, y, z, sx, sz, h) => {
@@ -112,6 +128,12 @@ export function surfaceDetailParts() {
   }
 
   GRAVES.forEach(([x, z, y], i) => {
+    if (z >= 25) {
+      for (let j = 0; j < 3; j++) {
+        addGrass(parts, x + (j - 1) * 0.42, y + 0.02, z + (j % 2 ? 0.35 : -0.28), i + j, 1.05);
+      }
+      if (i % 2 === 0) addBramble(parts, x + 1.05, y, z + 0.75, i + 19, 0.9);
+    }
     if (i % 4 !== 0) return;
     for (let level = 0; level < 3; level++) {
       const p = part(x + 1.25 + level * 0.08, y + level * 0.22, z + 1.05,

@@ -131,7 +131,7 @@ const THEME_REGISTRY = {
     weatherHint: "CLEAR",
     weatherSupport: ["CLEAR", "FOG", "WETFOG", "RAIN", "STORM", "PETALS", "FIREFLIES", "SNOW", "EERIE", "METEORS"],
     weatherOverrides: {
-      CLEAR: { fogColor: "#8f7d91", fogMul: 0.85, colorBlend: 0.34, decorFog: true },
+      CLEAR: { fogColor: "#b39aaa", fogMul: 0.8, lightMul: 1.25, colorBlend: 0.26, fillTint: "#f6c28b", fillBlend: 0.35, decorFog: true },
       FOG: { fogColor: "#2b1938", fogMul: 1.25, colorBlend: 0.58, decorFog: true },
       WETFOG: { fogColor: "#241631", fogMul: 1.4, colorBlend: 0.55, decorFog: true, sheenKey: "wet" },
       RAIN: { fogColor: "#1d1430", fogMul: 1.2, colorBlend: 0.48, sheenKey: "wet", rainColor: "#a5b4fc" },
