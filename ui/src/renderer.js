@@ -3704,10 +3704,15 @@ const ARENA_CAST_SCALE = 0.8;
 
       const segPos = [];   // render-smoothed segment positions (Vector3 per index)
       const occ = new Uint8Array(GROUND_N);
-      const trailEnergy = new Float32Array(GROUND_N); // CYBER reactive-floor decay field
+      const trailEnergy = new Float32Array(GROUND_N); // reactive-floor decay field (all themes)
       const ripples = [];  // expanding square shockwaves (eat / death)
       const cyberTrail = new THREE.Color("#22d3ee");
       const cyberTrace = new THREE.Color("#155e75");
+      // Reactive ground pulse (worm#348): the trail tint follows the theme
+      // palette head, so every world gets its own ground wave; trailPulseActive
+      // keeps the decay scan alive off-CYBER until the field empties.
+      let trailPulseActive = false, trailPulseTheme = "";
+      const trailPulseColor = new THREE.Color("#22d3ee");
       let appliedTheme = "", appliedWalls = "";
       const gridA = new THREE.Color(), gridB = new THREE.Color();
       // Mood morph state: severity palettes (MOODS) blend over the active
@@ -4177,6 +4182,26 @@ const ARENA_CAST_SCALE = 0.8;
         }
       }
 
+      // Reactive ground pulse (worm#348): a theme-tinted energy wave around a
+      // cell on every theme's arena floor. Square falloff echoes the ripple
+      // wavefronts; the decay scan fades it out within ~0.5 s.
+      function pulseGround(gx, gy, power = 1) {
+        const p = Math.min(1.5, Math.max(0.25, Number(power) || 0.25));
+        const r = 2 + Math.ceil(p);
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const d = Math.max(Math.abs(dx), Math.abs(dy));
+            if (d > r) continue;
+            const wx = gx + dx, wy = gy + dy;
+            if (wx < 0 || wx >= COLS || wy < 0 || wy >= ROWS) continue;
+            const e = Math.min(1, (1 - d / (r + 1)) * (0.7 + 0.3 * p));
+            const i = wy * COLS + wx;
+            if (e > trailEnergy[i]) trailEnergy[i] = e;
+          }
+        }
+        trailPulseActive = true;
+      }
+
       function death(seg) {
         const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         burst(seg.x, seg.y, pal.head, 16, 1.5);
@@ -4406,6 +4431,17 @@ const ARENA_CAST_SCALE = 0.8;
         }
         const themePal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
         const themeAtm = THEME_ATMOSPHERE[game.env.theme] || THEME_ATMOSPHERE.CYBER;
+        // Trail tint follows the theme (worm#348). Energy is theme-agnostic
+        // and re-tints with the new palette, so a theme hop never hard-wipes
+        // the field (a hard wipe raced pulses deposited in the same frame
+        // window as the hop); instead kick the decay scan so any previous
+        // theme's trail/pulse fades out smoothly (~0.5 s) instead of popping
+        // or freezing off-CYBER.
+        if (trailPulseTheme !== game.env.theme) {
+          trailPulseTheme = game.env.theme;
+          trailPulseColor.set(themePal.head);
+          trailPulseActive = true;
+        }
         let pal = themePal;
         // Mood morph: animate the blend toward the held severity palette (or
         if (moodK > 0.0005 || moodTargetK > 0) {
@@ -4447,28 +4483,39 @@ const ARENA_CAST_SCALE = 0.8;
           markAll(game.foods);
           markAll(game.worm);
 
-          // CYBER reactive floor: decay the trail field, deposit under the head,
-          // expand eat/death ripples as square wavefronts.
-          if (isCyber) {
+          // Reactive floor (worm#348): decay the trail field — CYBER keeps its
+          // persistent head trail, every theme decays reactive pulse waves.
+          // The scan only runs while the field is non-idle (CYBER always
+          // deposits, so it stays active there).
+          if (isCyber || trailPulseActive) {
             const decay = Math.exp(-dt / 0.22);
-            for (let i = 0; i < GROUND_N; i++) trailEnergy[i] = trailEnergy[i] > 0.004 ? trailEnergy[i] * decay : 0;
-            if (game.worm.length) {
+            let alive = false;
+            for (let i = 0; i < GROUND_N; i++) {
+              if (trailEnergy[i] > 0.004) { trailEnergy[i] *= decay; alive = true; }
+              else trailEnergy[i] = 0;
+            }
+            trailPulseActive = alive;
+            if (isCyber && game.worm.length) {
               const h0 = game.worm[0];
               if (h0.x >= 0 && h0.x < COLS && h0.y >= 0 && h0.y < ROWS) trailEnergy[h0.y * COLS + h0.x] = 1;
             }
-            for (let r = ripples.length - 1; r >= 0; r--) {
-              const rp = ripples[r];
-              const rad = (ts - rp.t) / 90;
-              if (rad > 5) { ripples.splice(r, 1); continue; }
-              const ring = Math.max(1, Math.floor(rad));
-              for (let dy = -ring; dy <= ring; dy++) {
-                for (let dx = -ring; dx <= ring; dx++) {
-                  if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                  const gx = rp.x + dx, gy = rp.y + dy;
-                  if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
-                  const e = 1 - rad / 5;
-                  if (e > trailEnergy[gy * COLS + gx]) trailEnergy[gy * COLS + gx] = e;
-                }
+          }
+          // Eat/death ripples expand as square wavefronts; only the CYBER floor
+          // renders trail energy, so other themes drain-and-expire them without
+          // depositing (the array used to grow unbounded off-CYBER).
+          for (let r = ripples.length - 1; r >= 0; r--) {
+            const rp = ripples[r];
+            const rad = (ts - rp.t) / 90;
+            if (rad > 5) { ripples.splice(r, 1); continue; }
+            if (!isCyber) continue;
+            const ring = Math.max(1, Math.floor(rad));
+            for (let dy = -ring; dy <= ring; dy++) {
+              for (let dx = -ring; dx <= ring; dx++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+                const gx = rp.x + dx, gy = rp.y + dy;
+                if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+                const e = 1 - rad / 5;
+                if (e > trailEnergy[gy * COLS + gx]) trailEnergy[gy * COLS + gx] = e;
               }
             }
           }
@@ -4481,14 +4528,16 @@ const ARENA_CAST_SCALE = 0.8;
               if (o === 2) tmpColor.multiplyScalar(0.62);
               else if (o === 1) tmpColor.multiplyScalar(0.85);
               if (isCyber) {
-                // Circuit traces + grates baked into the tile hash, plus the
-                // worm's fading neon trail (hot near the head, cool as it dies).
+                // Circuit traces + grates baked into the tile hash.
                 const hsh = ((x * 73856093) ^ (y * 19349663)) >>> 0;
                 if ((hsh & 15) === 0) tmpColor.lerp(cyberTrace, 0.3);
                 else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
-                const te = trailEnergy[i];
-                if (te > 0.01) tmpColor.lerp(cyberTrail, te * 0.55);
               }
+              // Theme-tinted trail/pulse energy on every theme (worm#348): hot
+              // near the deposit, cool as it decays. CYBER is unchanged — its
+              // palette head IS the neon trail color.
+              const te = trailEnergy[i];
+              if (te > 0.01) tmpColor.lerp(trailPulseColor, te * 0.55);
               // Melt the outermost tiles toward the horizon color so the field
               // reads as an island in an open world rather than a boxed board.
               const edge = Math.min(x, COLS - 1 - x, y, ROWS - 1 - y);
@@ -5323,7 +5372,7 @@ const ARENA_CAST_SCALE = 0.8;
       applyWorldLook();
       return {
         ready: true, renderer, scene, camera,
-        render, resize, burst, death, chew, dispose,
+        render, resize, burst, pulseGround, death, chew, dispose,
         snapSegments: () => { segPos.length = 0; },
         get fps() { return fps; },
         get shake() { return camShake.amplitude; },
@@ -5684,6 +5733,9 @@ const ARENA_CAST_SCALE = 0.8;
           appleMetal: +matApple.metalness.toFixed(3),
           haloFogPunch: !glowMat.fog,
         }),
+        // worm#348: damped camera recoil for reactive warn/critical events
+        // (strength in world units; the shake envelope caps it).
+        kick(strength) { return camShake.trigger(strength); },
         setMood(id) {
           // Dream-event sweeps (worm#67) ride the same blend machinery as
           if (id !== null && !MOODS[id] && !DREAM_MOODS[id]) return false;

@@ -461,7 +461,8 @@ if (masterVolEl) {
   });
 }
 
-// Reactive world: bus-driven scene reactions (CYBER-first), default OFF.
+// Reactive world: bus-driven theme-native scene reactions (worm#348 — every
+// active theme has its own reaction table), default OFF.
 // Pulse fires demo events so the lane is visible before the cluster source lands.
 const PULSE_CYCLE = ["critical", "warn", "info"];
 let pulseIdx = 0;
