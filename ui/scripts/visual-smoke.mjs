@@ -118,6 +118,8 @@ const CASES = [
   { name: "sandbox-volcano", theme: "VOLCANO", mode: "sandbox", weather: "EMBERFALL", steps: SIM_STEPS },
   { name: "arena-arctic", theme: "ARCTIC", mode: "arena", weather: "AURORA", steps: SIM_STEPS },
   { name: "sandbox-arctic", theme: "ARCTIC", mode: "sandbox", weather: "AURORA", steps: SIM_STEPS },
+  { name: "sandbox-dusk", theme: "DUSK", mode: "sandbox", weather: "FOG", steps: SIM_STEPS,
+    cameraAfterSettle: { az: 0.66, el: 0.34, dist: 23, target: [0, 2, 0] } },
   { name: "dusk-wide", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
     viewport: { width: 1280, height: 800 }, camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
   { name: "dusk-default", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
@@ -382,6 +384,13 @@ async function pumpAndProbe(page, spec) {
       ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
       [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
     );
+    if (spec.cameraAfterSettle) {
+      await page.evaluate((pose) => window.__setCamPose(pose), spec.cameraAfterSettle);
+      await page.evaluate(
+        ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
+        [2, RENDER_DT, RENDER_CLOCK_T0 + RENDER_FRAMES * RENDER_DT]
+      );
+    }
   }
   return page.evaluate(() => {
     const dbg = window.__voxelDebug();
@@ -411,7 +420,7 @@ async function runCase(browser, spec, opts, outDir) {
     mode: spec.mode,
     weather: spec.weather,
     viewport: spec.viewport || VIEWPORT,
-    camera: spec.camera || null,
+    camera: spec.camera || spec.cameraAfterSettle || null,
     seed: spec.seed ?? WORLD_SEED,
     simSteps: spec.steps,
     renderFrames: spec.skipRenderPump ? 0 : RENDER_FRAMES,
@@ -447,6 +456,13 @@ async function runCase(browser, spec, opts, outDir) {
       foods: probe.dbg.foods,
       sandboxOn: probe.sandbox.on,
       sandboxSeed: probe.sandbox.seed,
+      renderArch: probe.dbg.sandbox?.renderArch || null,
+      duskSandbox: probe.dbg.sandbox?.duskSandbox || null,
+      cyberTraffic: {
+        cars: probe.dbg.sandbox?.cars || 0,
+        trains: probe.dbg.sandbox?.trains || 0,
+        districts: probe.dbg.sandbox?.districts || false,
+      },
       sandboxChunks: probe.sandbox.sandbox && probe.sandbox.sandbox.chunks
         ? { loaded: probe.sandbox.sandbox.chunks.loaded, generated: probe.sandbox.sandbox.chunks.generated }
         : null,

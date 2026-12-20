@@ -128,7 +128,7 @@ const THEME_REGISTRY = {
     chrome: { bg: "#1a0d26", panel: "rgba(34,20,46,0.76)", inset: "rgba(12,6,18,0.58)", border: "rgba(218,164,178,0.22)", text: "#efe3ef", dim: "#a992ae", strong: "#fdf7fb", accent: "#fbbf24", accent2: "#fda4af", onAccent: "#241418", overlay: "rgba(12,6,18,0.74)" },
     fruits: ["star", "cherry"],
     audio: { synth: "lofiVesper", scale: [0, 2, 3, 5, 7, 9, 10], base: "D3", fx: { rev: 0.52, del: 0.18 }, death: "bellDown" },
-    weatherHint: "CLEAR",
+    weatherHint: "FOG",
     weatherSupport: ["CLEAR", "FOG", "WETFOG", "RAIN", "STORM", "PETALS", "FIREFLIES", "SNOW", "EERIE", "METEORS"],
     weatherOverrides: {
       CLEAR: { fogColor: "#b39aaa", fogMul: 0.8, lightMul: 1.25, colorBlend: 0.26, lightTint: "#ffe4c8", lightBlend: 0.24, fillTint: "#f2b8a0", fillBlend: 0.35, decorFog: true },
@@ -260,7 +260,7 @@ const SANDBOX_SKINS = {
     phase: { mode: "shatter", color: "#7dd3fc", wire: "#e0f2fe", shard: "#f0f9ff", coreOpacity: 0.3, wireOpacity: 0.45, flickerHz: 10, jitter: 0.12, shards: 3, bodyDim: 0.7 } },
   DESERT: { checkerDim: 0.9, traceTile: null, solidDim: 0.64, blockTint: 0.88, glowProps: false, headLight: 0,
     phase: { mode: "fade", color: "#fcd34d", wire: null, shard: null, coreOpacity: 0.22, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.7 } },
-  DUSK: { checkerDim: 0.8, traceTile: "#4c1d95", solidDim: 0.58, blockTint: 0.95, glowProps: true, headLight: 2.8,
+  DUSK: { checkerDim: 0.74, traceTile: "#65705d", solidDim: 0.62, blockTint: 0.84, glowProps: false, headLight: 1.4,
     phase: { mode: "fade", color: "#e879f9", wire: null, shard: null, coreOpacity: 0.26, wireOpacity: 0, flickerHz: 0, jitter: 0, shards: 0, bodyDim: 0.68 } },
   CHRISTMAS: { checkerDim: 0.84, traceTile: null, solidDim: 0.82, blockTint: 0.9, glowProps: true, headLight: 1.5,
     // issue #252 alpine strata: WATER = frozen skating ponds, TERRACE = drifted

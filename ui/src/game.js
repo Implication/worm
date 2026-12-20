@@ -2,7 +2,7 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_REGISTRY, SPEED_MS, FOOD_COUNT, WEATHER_REGISTRY, ENDLESS_MAX_LENGTH, sandboxSkin, DREAM_MOODS, resolveThemeWeather } from './data.js';
 import { storageKey } from './preview-base.js';
 import { cellSolid, cellBlocked, propAt, SAFE_RADIUS, bandAt, BAND } from './sandbox.js';
-import { resolveArchitecture } from './architecture.js';
+import { resolveArchitecture, defaultArchitecture } from './architecture.js';
 import { createChronicle, makeEvent, appendTrailSample, interpolateTrail, crashIntensity, crashRadius, TRAIL_PATH_CAP } from './chronicle.js';
 import { createWorldLedger, makeMutation, nearestStructureSlot } from './world-ledger.js';
 import { createWeatherCoatDriver } from './weather-coats.js';
@@ -65,6 +65,7 @@ const game = {
   // partial spec); refreshArch() re-resolves on theme/override change.
   archOverride: null,
   arch: resolveArchitecture("CYBER", null),
+  renderArch: null, // visual-only spec; DUSK never enters cellAt/cellBlocked
   allowIo: true,
   lastTick: 0,
   rafId: null,
@@ -835,8 +836,12 @@ function morphFruits(df) {
 // active theme + override. Called on theme change / override set; the renderer
 // notices the new spec object by identity and rebuilds the streamed window.
 function refreshArch() {
-  game.arch = resolveArchitecture(game.env.theme, game.archOverride);
-  return game.arch;
+  const resolved = resolveArchitecture(game.env.theme, game.archOverride);
+  game.renderArch = resolved;
+  // DUSK blueprints are visual-only. Keep the deterministic simulation on the
+  // empty default spec; the renderer alone reads game.renderArch.
+  game.arch = resolved.dusk?.style === "valley-graveyard" ? defaultArchitecture() : resolved;
+  return resolved;
 }
 
 // Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run:

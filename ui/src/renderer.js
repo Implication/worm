@@ -3,6 +3,7 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, DREAM_MOOD_INTENSITY, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf, meteorStyle } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
+import { makeDuskSandboxAnchors, populateDuskSandboxAnchors, writeDuskKit as writeDuskKitBatch } from './engine/kits/dusk-kit.js';
 import { storageKey } from './preview-base.js';
 import { overlayOf, OV } from './chronicle.js';
 import { COAT_CODE } from './world-ledger.js';
@@ -558,6 +559,11 @@ const ARENA_CAST_SCALE = 0.8;
       sandGardenGlow.frustumCulled = false;
       sandGardenGlow.visible = false;
       sandGardenGlow.count = 0;
+      const sandDuskHills = new THREE.InstancedMesh(hillGeometry, matGarden, 48);
+      sandDuskHills.name = "dusk-sandbox-hills";
+      sandDuskHills.frustumCulled = false;
+      sandDuskHills.visible = false;
+      sandDuskHills.count = 0;
       const matSandFairy = new THREE.MeshBasicMaterial({ fog: true, toneMapped: false });
       const sandFairy = new THREE.InstancedMesh(createFairyGeometry(THREE), matSandFairy, SAND_FAIRY_MAX);
       sandFairy.name = "xmas-sand-fairy";
@@ -574,7 +580,7 @@ const ARENA_CAST_SCALE = 0.8;
       // issue #256: ARCTIC polar-outpost facades are drawn by the arctic kit
       // writer (writeGardenKit batch) instead of the generic tier stacker.
       const ARCTIC_KIT_FACADES = new Set(["stilt-cabin", "prism-arch", "radio-mast", "glacial-ridge", "observatory", "lift-station"]);
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow, sandFairy);
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow, sandDuskHills, sandFairy);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
       const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color(), sandTrainC = new THREE.Color(), sandTrafficC = new THREE.Color();
@@ -590,8 +596,10 @@ const ARENA_CAST_SCALE = 0.8;
         cables: createInstancedPool(sandCables, SAND_CABLE_MAX, { dummy, scratchColor: tmpColor }),
         garden: createInstancedPool(sandGarden, SAND_GARDEN_MAX, { dummy, scratchColor: sandGardenC }),
         gardenGlow: createInstancedPool(sandGardenGlow, SAND_GARDEN_GLOW_MAX, { dummy, scratchColor: sandGardenC }),
+        duskHills: createInstancedPool(sandDuskHills, 48, { dummy, scratchColor: sandGardenC }),
         fairy: createInstancedPool(sandFairy, SAND_FAIRY_MAX, { dummy, scratchColor: sandGardenC }),
       };
+      const sandDuskAnchors = makeDuskSandboxAnchors();
       const sandMossC = new THREE.Color("#44704a");                            // moss terrace tint (worm#55)
       const sandRakedC = new THREE.Color("#c5bca8");                           // karesansui raked gravel (worm#55)
       const sandSnowC = new THREE.Color("#e8eef5");                            // drifted snow floor (issue #301)
@@ -859,10 +867,14 @@ const ARENA_CAST_SCALE = 0.8;
         // issue #256: ARCTIC glacier-outpost kit mounts only on its arch layer.
         const arcticKitOn = game.env.theme === "ARCTIC" &&
           !!(game.arch && game.arch.arctic && game.arch.arctic.style === "glacier-outpost");
+        const duskRenderArch = game.renderArch || game.arch;
+        const duskKitOn = game.env.theme === "DUSK" && game.sandbox
+          && duskRenderArch?.dusk?.style === "valley-graveyard";
         // The arctic kit replaces the city district chrome outright: no avenues,
         // street furniture, billboards, cars or torii under a polar outpost.
         const districts = !volcanoKitOn && !arcticKitOn && districtActive(obs);   // worm#61: district layer on?
-        const cyberCity = hasCyberCityLife();    // CYBER-only Tokyo city life (zero theme bleed)
+        const districtsRender = districts && !duskKitOn;
+        const cyberCity = !duskKitOn && hasCyberCityLife();    // CYBER-only Tokyo city life (zero theme bleed)
         // worm#55: the zen-garden kit mounts ONLY when the resolved
         const gardenKitOn = game.env.theme === "GARDEN" &&
           !!(game.arch && game.arch.garden && game.arch.garden.style === "zen");
@@ -885,6 +897,15 @@ const ARENA_CAST_SCALE = 0.8;
         // issue #256: streamed ARCTIC anchor pools reset + generation bump per
         // window rebuild so consumers can prove staleness across evictions.
         if (arcticKitOn) resetArcticAnchors(arcticAnchors);
+        if (duskKitOn) {
+          populateDuskSandboxAnchors(sandDuskAnchors, {
+            seed: game.seed, arch: duskRenderArch, x0, y0,
+            width: SAND_WIN, height: SAND_WIN, cx, cz,
+          });
+        } else {
+          sandDuskAnchors.items.length = 0;
+          sandKitPools.duskHills.clear();
+        }
         const winChunks = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
         // Performance: populate solid/overlay lookup from already-decoded chunks
         // instead of re-running cellAt() + archStructureAt() + overlayOf() 5,184 times.
@@ -963,7 +984,7 @@ const ARENA_CAST_SCALE = 0.8;
             else if (hsh % 17 === 0) tmpColor.multiplyScalar(0.86);
             // worm#61: the district grid reads in the ground itself — avenues
             // are dark asphalt corridors, plaza pockets lighter paving.
-            if (districts) {
+            if (districtsRender) {
               const dc = districtOf(game.seed, x, y, obs);
               if (dc === DIST.AVENUE) tmpColor.lerp(sandRoad, 0.72);
               else if (dc === DIST.PLAZA) tmpColor.lerp(sandPlazaC, 0.5);
@@ -974,11 +995,11 @@ const ARENA_CAST_SCALE = 0.8;
             // light up as neon road. (worm#106: the ruin/reclaim/beacon tints
             // went with their retired overlay codes.)
             const govCode = sandOvBuf[gi];
-            if (govCode === OV.BOULEVARD) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
+            if (govCode === OV.BOULEVARD && !duskKitOn) tmpColor.lerp(sandTrace.set(cpal.border), 0.32);
             // World Mutation Ledger (worm#106): COAT surface states tint the
             // ground — theme-agnostic surface colors, blended by deposit depth.
             const coatCode = sandCoatBuf[gi];
-            if (coatCode) {
+            if (coatCode && !duskKitOn) {
               const ct = coatTints[coatCode];
               if (ct) tmpColor.lerp(ct, 0.34 + 0.52 * (sandCoatAmtBuf[gi] / 255));
             }
@@ -988,6 +1009,9 @@ const ARENA_CAST_SCALE = 0.8;
               else if (band === BAND.TERRACE) tmpColor.setHex(0x51414a);
               else tmpColor.lerp(sandTrace.setHex(0x1b1a20), 0.48);
               tmpColor.multiplyScalar(0.88 + (hsh & 31) * 0.008);
+            } else if (duskKitOn) {
+              tmpColor.lerp(sandTrace.set("#65705d"), 0.16 + (hsh & 3) * 0.025);
+              if ((x + y) & 1) tmpColor.multiplyScalar(0.96);
             } else if (arcticKitOn) {
               if (band === BAND.WATER) tmpColor.setHex(0x7fcbdf);
               else if (band === BAND.TERRACE) tmpColor.setHex(0xf2fbff);
@@ -1072,7 +1096,7 @@ const ARENA_CAST_SCALE = 0.8;
         shadeSandFloor();
 
         // District blocks + decor props, instanced from the cached chunks.
-        const hasArch = hasArchitecture(game.arch);
+        const hasArch = !duskKitOn && hasArchitecture(game.arch);
         structDrawn.clear();
         structCount = 0; landmarkCount = 0;
         structSlotCount = 0; structCellMap.clear();
@@ -1218,7 +1242,7 @@ const ARENA_CAST_SCALE = 0.8;
               }
               // ---- World Scribe (worm#66 × worm#106): a chronicle overlay
               const ov = ch.overlay ? ch.overlay[i] : 0;
-              if (ov) {
+              if (ov && !duskKitOn) {
                 sandOvCount++;
                 const oh = ch.ovH[i] / 255, ot = ch.ovTint[i], of = ch.ovFlags[i];
                 if (ov === OV.BOULEVARD) {
@@ -1264,7 +1288,7 @@ const ARENA_CAST_SCALE = 0.8;
               const shrink = 0.3 + 0.7 * taper;
               if (ch.solid[i]) {
                 // District towers only in spec-less worlds (worm#83): with an
-                if (districts && !hasArch) {
+                if (districtsRender && !hasArch) {
                   // worm#61: solid cells ARE the district — multi-height
                   if (ti >= SAND_TOWER_MAX) continue;
                   const prof = towerAt(game.seed, x, y);
@@ -1285,14 +1309,16 @@ const ARENA_CAST_SCALE = 0.8;
                   // drift, not a grey city block. Footprint and collision are
                   // unchanged — only the silhouette (low + wide) and the colour.
                   const drift = xmasKitOn;
-                  const h = (drift ? 0.26 + (v % 3) * 0.12 : 0.9 + v * 0.45) * shrink;
-                  const w = (drift ? 0.94 : 0.86 + (v & 1) * 0.06) * shrink;
+                  const duskSlab = duskKitOn;
+                  const h = (drift ? 0.26 + (v % 3) * 0.12 : duskSlab ? 0.22 + (v % 3) * 0.08 : 0.9 + v * 0.45) * shrink;
+                  const w = (drift ? 0.94 : duskSlab ? 0.90 + (v & 1) * 0.04 : 0.86 + (v & 1) * 0.06) * shrink;
                   dummy.position.set(x - cx, h / 2 - 0.02 + gy, y - cz);   // base anchored to the cell's ground
                   dummy.rotation.set(0, (v & 1) ? 0.12 : -0.09, 0);
                   dummy.scale.set(w, h, w);
                   dummy.updateMatrix();
                   sandBlocks.setMatrixAt(bi, dummy.matrix);
-                  if (arcticKitOn) {
+                  if (duskSlab) sandRock.set(v & 1 ? "#59665a" : "#6f7868").multiplyScalar(0.90 + (v & 3) * 0.035);
+                  else if (arcticKitOn) {
                     if (v === 3) sandRock.set("#8ed3e6").multiplyScalar(0.86 + (v * 0.04));
                     else sandRock.set((v & 1) ? "#cfe6f1" : "#b7d9e8");
                   } else if (drift) sandRock.set("#eef4fa").multiplyScalar(0.9 + (v % 4) * 0.03);
@@ -1302,7 +1328,7 @@ const ARENA_CAST_SCALE = 0.8;
                   sandBlocks.setColorAt(bi, tmpColor.copy(sandRock));
                   bi++;
                 }
-              } else if (ch.props[i]) {
+              } else if (ch.props[i] && !duskKitOn) {
                 const kind = ch.props[i];
                 const hh = ch.propH[i] / 255;
                 if (gardenKitOn) {
@@ -1485,7 +1511,7 @@ const ARENA_CAST_SCALE = 0.8;
                 }
               }
               // ---- worm#61: chunk district architecture ----------------------
-              if (districts && !ch.solid[i] && !gardenKitOn) {
+              if (districtsRender && !ch.solid[i] && !gardenKitOn) {
                 const st = structureAt(game.seed, x, y, game.chron, obs, game.arch, game.ledger);
                 if (st === ST.BILLBOARD && !xmasKitOn && bi < SAND_BLOCK_MAX - 1 && pi < SAND_GLOW_MAX) {
                   // post + glowing lore panel (district furniture; the
@@ -1838,6 +1864,7 @@ const ARENA_CAST_SCALE = 0.8;
         writeTowerKits();
         writeGardenKit();   // worm#55: dense high-detail voxel zen-garden kit
         writeChristmasKit(); // issue #301: alpine christmas market kit
+        writeDuskSandboxKit(cx, cz);
         prevCutMark.set(cutMark);
         prevStructCutMark.set(structCutMark);
       }
@@ -2041,6 +2068,21 @@ const ARENA_CAST_SCALE = 0.8;
           structSlots, structSlotCount, structCutMark, tallIdxBuf,
           gardenKitFacades: GARDEN_KIT_FACADES, xmasKitFacades: XMAS_KIT_FACADES, arcticKitFacades: ARCTIC_KIT_FACADES,
           pools: sandKitPools,
+        });
+      }
+
+      function writeDuskSandboxKit(cx, cz) {
+        const renderArch = game.renderArch || game.arch;
+        const active = game.env.theme === "DUSK" && game.sandbox
+          && renderArch?.dusk?.style === "valley-graveyard";
+        if (!active) {
+          sandKitPools.duskHills.clear();
+          return;
+        }
+        writeDuskKitBatch({
+          game, anchors: sandDuskAnchors, cx, cz, horizonColor: matHorizon.color,
+          solidPool: sandKitPools.garden, glowPool: sandKitPools.gardenGlow,
+          horizonPool: sandKitPools.duskHills,
         });
       }
 
@@ -2650,7 +2692,7 @@ const ARENA_CAST_SCALE = 0.8;
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = sandWater.visible = sandGarden.visible = sandGardenGlow.visible = sandFairy.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = sandWater.visible = sandGarden.visible = sandGardenGlow.visible = sandDuskHills.visible = sandFairy.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -3189,7 +3231,7 @@ const ARENA_CAST_SCALE = 0.8;
         appliedWeather = game.env.weather;
         // Precipitation pools are configured by the weatherfx rig on its own
         // weather/tuner diff (worm#60) — no renderer-side rain state.
-        scene.fog.density = baseFog * (w.fogMul || 1);
+        scene.fog.density = baseFog * (w.fogMul || 1) * (game.env.theme === "DUSK" && game.sandbox ? 1.18 : 1);
         if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
@@ -3695,10 +3737,12 @@ const ARENA_CAST_SCALE = 0.8;
           cam.target.y + Math.sin(cam.el) * dist + sh.y,
           cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + sh.z);
         camera.lookAt(cam.target.x + sh.x * 0.5, cam.target.y + sh.y * 0.5, cam.target.z + sh.z * 0.5);
-        if (game.env.theme === "DUSK" && !game.sandbox) {
+        if (game.env.theme === "DUSK") {
           const weather = effectiveWeather(game.env.theme, game.env.weather);
-          const density = tune.fogDensity != null ? tune.fogDensity : baseFog * (weather.fogMul || 1);
-          scene.fog.density = density * duskWideFogScale(dist);
+          const density = (tune.fogDensity != null ? tune.fogDensity : baseFog * (weather.fogMul || 1))
+            * (game.sandbox ? 1.18 : 1);
+          const wide = game.sandbox ? 1 + (1 - duskWideFogScale(dist)) * 0.18 : duskWideFogScale(dist);
+          scene.fog.density = density * wide;
         }
       }
 
@@ -5101,7 +5145,7 @@ const ARENA_CAST_SCALE = 0.8;
             arcticCycleWasOn = false;
             applySceneColors(livePal, curAtm);
             const w = effectiveWeather(game.env.theme, game.env.weather);
-            scene.fog.density = baseFog * (w.fogMul || 1);
+            scene.fog.density = baseFog * (w.fogMul || 1) * (game.env.theme === "DUSK" && game.sandbox ? 1.18 : 1);
             if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
           }
           if (strobeOn) {
@@ -5713,6 +5757,16 @@ const ARENA_CAST_SCALE = 0.8;
             // Per-world architecture (worm#83): resolved spec + structures
             // drawn in the last streamed-window rebuild.
             arch: game.arch ? game.arch.id : null,
+            renderArch: game.renderArch ? game.renderArch.id : null,
+            duskSandbox: {
+              active: game.env.theme === "DUSK" && game.sandbox
+                && (game.renderArch || game.arch)?.dusk?.style === "valley-graveyard",
+              anchors: sandDuskAnchors.items.length,
+              generation: sandDuskAnchors.gen,
+              solid: sandGarden.count,
+              glow: sandGardenGlow.count,
+              hills: sandDuskHills.count,
+            },
             structures: { towers: structCount, landmarks: landmarkCount, cut: structCut },
             chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
             wallsVisible: walls.visible,

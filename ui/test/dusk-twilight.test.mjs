@@ -15,8 +15,8 @@ const DUSK_WEATHER = [
 test("DUSK exposes the cozy-gothic weather roster with theme-scoped looks", () => {
   const dusk = THEME_REGISTRY.DUSK;
   assert.deepEqual(dusk.weatherSupport, DUSK_WEATHER);
-  assert.equal(dusk.weatherHint, "CLEAR");
-  assert.equal(resolveThemeWeather("DUSK", "HURRICANE"), "CLEAR");
+  assert.equal(dusk.weatherHint, "FOG");
+  assert.equal(resolveThemeWeather("DUSK", "HURRICANE"), "FOG");
   assert.equal(isWeatherSupported("DUSK", "HURRICANE"), false);
   for (const weather of DUSK_WEATHER) {
     assert.ok(WEATHER_REGISTRY[weather], `missing base weather ${weather}`);
