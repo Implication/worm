@@ -237,11 +237,20 @@ export function writeDuskKit(ctx) {
         }
         break;
       case "skeleton":
-        put(a, 0, 0.10, 0, 0.34 * s, 0.20 * s, 0.30 * s, P.CREAM);
-        put(a, 0, 0.30, 0, 0.52 * s, 0.10 * s, 0.18 * s, P.STONE_L);
-        put(a, -0.16 * s, 0.16, 0.18 * s, 0.10 * s, 0.10 * s, 0.42 * s, P.CREAM, (a.yaw || 0) + 0.25);
-        put(a, 0.16 * s, 0.16, 0.18 * s, 0.10 * s, 0.10 * s, 0.42 * s, P.CREAM, (a.yaw || 0) - 0.25);
-        put(a, 0, 0.06, -0.32 * s, 0.70 * s, 0.10 * s, 0.20 * s, P.MOSS_D);
+        put(a, 0, 0.035, 0, 0.88 * s, 0.07, 1.30 * s, P.MOSS_D);
+        put(a, 0, 0.10, 0, 0.10 * s, 0.08 * s, 0.62 * s, P.BONE);
+        for (const oz of [-0.18, 0, 0.18]) {
+          put(a, 0, 0.12, oz * s, 0.48 * s, 0.07 * s, 0.08 * s, P.BONE);
+        }
+        for (const ox of [-0.31, 0.31]) {
+          put(a, ox * s, 0.10, -0.02 * s, 0.09 * s, 0.07 * s, 0.44 * s, P.BONE);
+        }
+        for (const ox of [-0.13, 0.13]) {
+          put(a, ox * s, 0.10, 0.43 * s, 0.09 * s, 0.07 * s, 0.42 * s, P.BONE);
+        }
+        put(a, 0, 0.10, -0.48 * s, 0.30 * s, 0.14 * s, 0.34 * s, P.STONE_L);
+        put(a, -0.07 * s, 0.18, -0.50 * s, 0.06 * s, 0.02, 0.06 * s, P.PLUM_D);
+        put(a, 0.07 * s, 0.18, -0.50 * s, 0.06 * s, 0.02, 0.06 * s, P.PLUM_D);
         break;
       case "fence":
       case "iron-fence":

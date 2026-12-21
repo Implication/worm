@@ -3,7 +3,7 @@ export const P = Object.freeze({
   STONE: "#8a8290", STONE_D: "#514857", STONE_L: "#b5a8b2",
   MOSS: "#71866c", MOSS_D: "#405747", MOSS_L: "#9aa67c",
   IRON: "#2b2533", IRON_L: "#55495e",
-  AMBER: "#fbbf24", GOLD: "#fcd34d", CREAM: "#fdf4ff",
+  AMBER: "#fbbf24", GOLD: "#fcd34d", CREAM: "#fdf4ff", BONE: "#d8cfc2",
   ROSE: "#fda4af", CRIMSON: "#9f1239", VIOLET: "#a78bfa",
   CYPRESS: "#3d5b45", CYPRESS_L: "#6f8461", WILLOW: "#7c8665",
   ROCK: "#5b5266", ROCK_D: "#3b3345", ROCK_L: "#7b6f84",
