@@ -18,6 +18,10 @@ const BUILDERS = {
   ...SIMPLE_THEME_BUILDERS,
 };
 
+// Introspectable registry (worm#151): the theme-cartridge validator checks
+// builder shape and ownership against this map. Same object, no behavior change.
+export const THEME_DECOR_BUILDERS = BUILDERS;
+
 export function buildThemeDecor(themeId, ctx) {
   ctx.volcanoSeasons = ctx.volcanoSeasons || volcanoSeasons;
   const b = BUILDERS[themeId];
