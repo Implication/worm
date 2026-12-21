@@ -3444,8 +3444,18 @@ const ARENA_CAST_SCALE = 0.8;
       const DUSK_CAMERA = Object.freeze({
         az: 0.66, el: 0.30, dist: 82, target: Object.freeze({ x: 0, y: -5, z: -8 }),
       });
+      // Camera ownership (worm#120): one owner per frame, tracked by the
+      const camOwner = createCameraOwner();
+      let cameraPresetReady = false;
+      let wasDuskArena = false;
       function applyCameraPreset(theme, sandbox) {
         const dusk = theme === "DUSK" && !sandbox;
+        // Keep DUSK Arena's wide opening view without changing other modes.
+        if ((!cameraPresetReady || dusk || wasDuskArena) && !camOwner.observe) {
+          camOwner.setFree(dusk, performance.now());
+        }
+        cameraPresetReady = true;
+        wasDuskArena = dusk;
         camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
         camera.far = dusk ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
@@ -3459,8 +3469,6 @@ const ARENA_CAST_SCALE = 0.8;
       // User orbit elevation band (rad). One source of truth: the pointer
       const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
-      // Camera ownership (worm#120): one owner per frame, tracked by the
-      const camOwner = createCameraOwner();
       let lastCamTheme = null;
       let lastSandbox = !!game.sandbox;
       const focusActive = () => camOwner.focusActive(performance.now());
@@ -5239,9 +5247,7 @@ const ARENA_CAST_SCALE = 0.8;
           }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 4.2));
         } else if (camOwnerNow === CAMERA_OWNER.FOLLOW && n > 0 && segPos[0]) {
-          if (game.env.theme === "DUSK" && !game.sandbox) {
-            tmpVec.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
-          } else if (sandOn) {
+          if (sandOn) {
             // Infinite world: follow the head anywhere — no board clamp.
             tmpVec.set(segPos[0].x, 0.4, segPos[0].z);
           } else {
@@ -5433,7 +5439,16 @@ const ARENA_CAST_SCALE = 0.8;
             observeSession.exit(now);
             restorePreObservePose();
           }
+          const turningOff = camOwner.free;
           camOwner.setFree(!camOwner.free, performance.now());
+          const duskWide = game.env.theme === "DUSK" && !game.sandbox
+            && cam.az === DUSK_CAMERA.az && cam.el === DUSK_CAMERA.el && cam.dist === DUSK_CAMERA.dist;
+          // Leaving the authored wide pose uses the standard follow framing.
+          if (turningOff && duskWide) {
+            cam.az = DEFAULT_AZ;
+            cam.el = DEFAULT_EL;
+            cam.dist = DEFAULT_DIST;
+          }
           return camOwner.free;
         },
         // Observe (worm#122): enter/exit the seeded cinematic shot session.

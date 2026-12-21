@@ -98,6 +98,7 @@ function syncWorldUI() {
   syncWeatherHud(game.env.weather, game.env.theme);
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
   syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
+  syncFreeCamBtn();
 }
 
 // Theme and weather buttons are generated from the registries, so a new
