@@ -26,6 +26,7 @@ const DEFAULT_SPEC = {
   garden: null,            // opt-in zen-garden layer (ONLY GARDEN ships zen; other themes stay clean)
   christmas: null,         // opt-in alpine-market layer (ONLY CHRISTMAS ships alpine-market; other themes stay clean)
   arctic: null,            // opt-in glacier-outpost layer (ONLY ARCTIC ships it; other themes stay clean)
+  dusk: null,              // render-only valley-graveyard layer (never feeds simulation queries)
   props: { salt: 0x5f3a7c11, pct: 10, mix: [[1, 4], [2, 7], [3, 10]], heightScale: 1 },
 };
 
@@ -195,6 +196,28 @@ export const ARCH_REGISTRY = {
     arctic: { style: "glacier-outpost" },
     props: { salt: 0x2f5a9c71, pct: 14, mix: [[1, 6], [2, 10], [3, 14]], heightScale: 0.85 },
   },
+  // DUSK valley graveyard. The renderer reads this through game.renderArch;
+  // game.arch stays DEFAULT so these blueprints never become collision or sensors.
+  DUSK: {
+    id: "DUSK", slot: 4, salt: 0x6d5a7913, landmarkPct: 4, structurePct: 72, basePct: 0,
+    structures: [
+      bp("tombstone", [[1, 1], [2, 1], [1, 2]], 0.55, 1.05, [1, 1], ["tombstone"], 8),
+      bp("cross", [[1, 1]], 0.75, 1.35, [1, 1], ["cross"], 6),
+      bp("dead-tree", [[1, 1], [2, 1], [1, 2]], 1.25, 2.35, [1, 2], ["dead-tree"], 5),
+      bp("cypress", [[1, 1], [2, 1], [1, 2]], 1.4, 2.6, [1, 2], ["cypress"], 6),
+      bp("skeleton", [[1, 1]], 0.5, 0.7, [1, 1], ["skeleton"], 7),
+      bp("iron-fence", [[3, 1], [1, 3]], 0.45, 0.85, [1, 1], ["fence"], 4),
+      bp("low-wall", [[2, 1], [1, 2]], 0.35, 0.65, [1, 1], ["wall"], 5),
+      bp("lantern", [[1, 1]], 1.1, 1.8, [1, 1], ["lantern"], 5),
+      bp("mausoleum", [[2, 2], [3, 2], [2, 3]], 1.15, 1.85, [1, 2], ["crypt"], 3),
+    ],
+    landmarks: [
+      bp("chapel", [[3, 3], [2, 3]], 3.4, 5.2, [2, 3], ["chapel"], 1, true),
+      bp("gate", [[2, 1], [1, 2]], 2.0, 3.0, [1, 2], ["gate"], 1, true),
+    ],
+    dusk: { style: "valley-graveyard" },
+    props: { salt: 0x6d5a7913, pct: 0, mix: [], heightScale: 1 },
+  },
   VOLCANO: {
     id: "VOLCANO", slot: 5, salt: 0x54ff1037, landmarkPct: 4, structurePct: 76, basePct: 0,
     volcano: { style: "archipelago" },
@@ -316,6 +339,9 @@ export function resolveArchitecture(themeId, override) {
   const arctic = merged.arctic && typeof merged.arctic === "object"
     ? { style: String(merged.arctic.style || "glacier-outpost") }
     : null;
+  const dusk = merged.dusk && typeof merged.dusk === "object"
+    ? { style: String(merged.dusk.style || "valley-graveyard") }
+    : null;
   return {
     id: String(merged.id || base.id || "DEFAULT"),
     slot,
@@ -330,6 +356,7 @@ export function resolveArchitecture(themeId, override) {
     garden,
     christmas,
     arctic,
+    dusk,
     ...(themeId === "VOLCANO" && merged.volcano?.style === "archipelago"
       ? { volcano: { style: "archipelago" } } : {}),
     props: normalizeProps(merged.props, DEFAULT_SPEC.props),
