@@ -3540,6 +3540,7 @@ const ARENA_CAST_SCALE = 0.8;
         const vulc = sandbox ? volcanoAnchors : arenaVolcanoAnchors;
         // issue #252: the christmas reveal reads the live streamed pools.
         const xmas = sandbox ? christmasAnchors : arenaChristmasAnchors;
+        const dusk = sandbox ? sandDuskAnchors : arenaDuskAnchors;
         const input = {
           theme,
           sandbox,
@@ -3563,6 +3564,7 @@ const ARENA_CAST_SCALE = 0.8;
           christmas: { station: xmas.station, firs: xmas.firs },
           // issue #256: live streamed polar outpost anchors for the ascent shot.
           arctic: sandbox ? { station: arcticAnchors.cableLower, dome: arcticAnchors.cableUpper } : null,
+          dusk: { gen: dusk.gen, gate: dusk.gate, chapel: dusk.chapel },
         };
         lastSigCandidates = collectSignatureCandidates(input);
         return lastSigCandidates;
