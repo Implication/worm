@@ -57,7 +57,7 @@ test("hop switches world via onHop; rejects themes outside the roster", () => {
   const s = createSpectator(game, { onHop: (t) => hops.push(t) });
   assert.equal(s.hop("GARDEN"), true);
   assert.deepEqual(hops, ["GARDEN"]);
-  assert.equal(s.hop("MATRIX"), false, "MATRIX is a theme but not a spectator world");
+  assert.equal(s.hop("DESERT"), false, "DESERT is a theme but not a spectator world");
   assert.equal(s.hop("NOWHERE"), false);
   assert.deepEqual(hops, ["GARDEN"], "rejected themes never fire a hop");
 });
@@ -80,7 +80,7 @@ test("hopNext cycles the roster in order and wraps both directions", () => {
 });
 
 test("hopNext from a non-roster theme starts the cycle at the first world", () => {
-  const game = { env: { theme: "MATRIX" } }; // a real theme, not a spectator world
+  const game = { env: { theme: "DESERT" } }; // a real theme, not a spectator world
   const seen = [];
   const s = createSpectator(game, { onHop: (t) => { seen.push(t); game.env.theme = t; } });
   assert.equal(s.hopNext(), "GARDEN");

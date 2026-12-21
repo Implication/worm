@@ -113,7 +113,7 @@ const arenaState = (over) => ({ mode: "arena", anchor: null, cut: false, stage: 
 // ---- Gating -----------------------------------------------------------------
 
 test("inactive for unrelated themes and non-CYBER arch (isolation)", () => {
-  for (const [theme, arch] of [["GARDEN", { id: "GARDEN" }], ["CYBER", { id: "GARDEN" }], ["MATRIX", null]]) {
+  for (const [theme, arch] of [["GARDEN", { id: "GARDEN" }], ["CYBER", { id: "GARDEN" }], ["ARCTIC", null]]) {
     const { rig, game } = makeCtx({ env: { theme, weather: "CLEAR" }, arch });
     rig.update(0.016, 100, sandboxState());
     const d = rig.debug();

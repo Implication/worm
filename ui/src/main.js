@@ -288,6 +288,14 @@ function renderHeard(hits, muted) {
 }
 let weatherTouched = false;
 function applyWorld(patch, showFeedback = true) {
+  // The legacy WASI director mirror can still propose MATRIX (retired from
+  // the catalog); anything outside THEME_REGISTRY rides the CYBER default.
+  // The notice rides the final toast so it can't be clobbered by it.
+  let retiredNotice = null;
+  if (patch.theme && !THEME_REGISTRY[patch.theme]) {
+    retiredNotice = patch.theme;
+    patch = { ...patch, theme: "CYBER" };
+  }
   const prevObs = game.env.obstacles;
   const prevTheme = game.env.theme, prevWeather = game.env.weather;
   const nextTheme = patch.theme || game.env.theme;
@@ -325,7 +333,9 @@ function applyWorld(patch, showFeedback = true) {
     void pills.offsetWidth;
     pills.classList.add("pop-glow");
     sfx.play(prevTheme !== game.env.theme ? "theme" : prevWeather !== game.env.weather ? "weather" : "ui");
-    showToast(`World → ${game.env.theme} · ${game.env.speed} · ${game.env.food} · ${game.env.weather}`);
+    showToast(retiredNotice
+      ? `${retiredNotice} is retired — using ${game.env.theme}`
+      : `World → ${game.env.theme} · ${game.env.speed} · ${game.env.food} · ${game.env.weather}`);
   }
 }
 

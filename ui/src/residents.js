@@ -111,28 +111,6 @@ export const THEME_CASTS = Object.freeze({
       flavor: "a 1920s explorer with a map of a city that does not exist — and is making full use of the amenities.",
     }),
   }),
-  MATRIX: Object.freeze({
-    HERO: Object.freeze({
-      names: ["The Prodigal Script", "The Oracle's Regret", "Sati the Unbanned"],
-      color: "#22c55e", species: "SCAVENGER",
-      flavor: "reads every line of code and forgives most of them.",
-    }),
-    VILLAIN: Object.freeze({
-      names: ["Null the Unindexed", "The Recusant", "Agent Prism-9"],
-      color: "#ef4444", species: "SPRINT",
-      flavor: "has not been declared, and prefers it that way.",
-    }),
-    KEEPER: Object.freeze({
-      names: ["The Gardener of Roots", "Cache-Warden Osei"],
-      color: "#84cc16", species: "CAUTIOUS",
-      flavor: "waters the roots; prunes nothing.",
-    }),
-    ANOMALY: Object.freeze({
-      names: ["A Rubber Duck, Unrecruited", "The Doubt"],
-      color: "#fbbf24", species: "SCAVENGER",
-      flavor: "never took the red pill; insists the simulation has a terms-of-service violation.",
-    }),
-  }),
   GARDEN: Object.freeze({
     HERO: Object.freeze({
       names: ["The Heron Knight", "Lady Wisteria", "Sensei of the Short Path"],

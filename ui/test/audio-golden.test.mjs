@@ -11,7 +11,6 @@ import { SYNTH_PROFILES, EAT_RECIPE } from "../src/audio-profiles.js";
 
 const THEME_AUDIO_GOLDEN = {
   CYBER: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.16, del: 0.1 }, death: "sub" },
-  MATRIX: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
   GARDEN: { synth: "lofiKoto", scale: [0, 2, 5, 7, 9], base: "D4", fx: { rev: 0.52, del: 0.18 }, death: "pluckDown" },
   VOLCANO: { synth: "tideDrum", scale: [0, 3, 5, 7, 10], base: "A2", fx: { rev: 0.32, del: 0.08 }, death: "pluckDown" },
   ARCTIC: { synth: "lofiFrost", scale: [0, 3, 5, 7, 10], base: "D4", fx: { rev: 0.56, del: 0.16 }, death: "bellDown" },

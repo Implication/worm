@@ -111,7 +111,7 @@ test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null"
   // The spectator roster, the arch-registry contrast themes, the kept but
   // unprofiled DESERT and anything unknown all spread `null` — the shared framing.
   const others = [
-    "GARDEN", "VOLCANO", "DESERT", "ARCADE", "MATRIX",
+    "GARDEN", "VOLCANO", "DESERT", "ARCADE",
     "CHRISTMAS", "ARCTIC", "NOT_A_THEME", "",
   ];
   for (const theme of others) {
@@ -125,7 +125,7 @@ test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null"
 
 test("unprofiled schedules are byte-identical to the pre-#203 planner", () => {
   const shared = { ...BASE };
-  const themes = ["GARDEN", "VOLCANO", "DESERT", "ARCADE", "MATRIX", undefined];
+  const themes = ["GARDEN", "VOLCANO", "DESERT", "ARCADE", undefined];
   for (const theme of themes) {
     // Exactly what the renderer builds: shared band + spread(profile|null).
     const themed = { ...BASE, ...observeFrameOpts(theme) };

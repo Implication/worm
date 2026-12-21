@@ -54,33 +54,6 @@ export const THEME_REACTIONS = {
       ],
     },
   },
-  MATRIX: {
-    info: {
-      weather: "AURORA", fog: "#07130b", flash: "#4ade80", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — code-rain shimmer",
-      bursts: [
-        { part: "head", n: 9, power: 1.0, color: "#4ade80" },
-        { part: "mid", n: 7, power: 0.9, color: "#bef264" },
-      ],
-    },
-    warn: {
-      weather: "STORM", fog: "#0a1f12", flash: "#fbbf24", mood: "STRAINED", holdMs: 11000,
-      shake: 0.055, pulse: 0.9, toast: "WARN event — anomaly surge",
-      bursts: [
-        { part: "head", n: 13, power: 1.2, color: "#34d399" },
-        { part: "mid", n: 10, power: 1.1, color: "#fbbf24" },
-      ],
-    },
-    critical: {
-      weather: "LAVARAIN", fog: "#1c0606", flash: "#ff2a3c", mood: "INFERNO", holdMs: 15000,
-      shake: 0.10, pulse: 1.3, toast: "CRITICAL event — agent intrusion detected",
-      bursts: [
-        { part: "head", n: 24, power: 1.5, color: "#ff4d5e" },
-        { part: "mid", n: 20, power: 1.4, color: "#dc2626" },
-        { part: "tail", n: 20, power: 1.4, color: "#ff2a3c" },
-      ],
-    },
-  },
   GARDEN: {
     info: {
       weather: "PETALS", fog: "#241d22", flash: "#f9a8d4", mood: "THINKING", holdMs: 7000,

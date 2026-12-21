@@ -7,7 +7,8 @@ export const SYNTH_PROFILES = {
   // NEON_BLACKOUT dream: dark subharmonic organ bloom — moody, never a
   // scare sting (legacy holiday voice, kept for the dream rig — issue #343).
   eerie: { class: "FMSynth", params: { harmonicity: 0.5, modulationIndex: 2, envelope: { attack: 0.06, decay: 0.5, sustain: 0.25, release: 0.9 }, volume: -18 } },
-  // MATRIX: soft digital blips
+  // GLITCH_ECLIPSE dream: soft digital blips (legacy MATRIX voice, kept for
+  // the dream rig — issue #343).
   square: { class: "Synth", params: { oscillator: { type: "triangle" }, envelope: { attack: 0.004, decay: 0.1, sustain: 0, release: 0.08 }, volume: -15 } },
   // GARDEN: warm lofi koto/kalimba pluck — soft woody attack, gentle bloom
   lofiKoto: { class: "FMSynth", params: { harmonicity: 2.0, modulationIndex: 1.6, oscillator: { type: "sine" }, modulation: { type: "triangle" }, envelope: { attack: 0.012, decay: 0.42, sustain: 0.06, release: 0.85 }, modulationEnvelope: { attack: 0.008, decay: 0.18, sustain: 0, release: 0.25 }, volume: -13 } },

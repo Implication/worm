@@ -3,9 +3,11 @@
 // (optionally) a decor builder and a rig module.
 
 const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
-// The embedded wasm director is a legacy 4-theme mirror (old logit contract);
-// the playable vocabulary is everything in THEME_REGISTRY, and typed prompts
-// resolve the full catalog through WORLD_CUES on top of the wasm's guess.
+// The embedded wasm director is a legacy 4-theme mirror (fixed logit contract
+// — MATRIX stays listed though it left the catalog; applyWorld remaps retired
+// themes to CYBER). The playable vocabulary is everything in THEME_REGISTRY,
+// and typed prompts resolve the full catalog through WORLD_CUES on top of the
+// wasm's guess.
 const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
 const WALLS = ["SOLID", "WRAP"];
 const OBSTACLES = ["CLEAR", "MAZE"];
@@ -20,13 +22,6 @@ const THEME_REGISTRY = {
     // worm#274: CYBER's baseline weather is AURORA — a CYBER-native,
     weatherHint: "AURORA",
     audio: { synth: "fat", scale: [0, 2, 4, 7, 9], base: "C3", fx: { rev: 0.16, del: 0.1 }, death: "sub" },
-  },
-  MATRIX: {
-    palette: { bg: "#040d07", grid: "#0b2413", head: "#4ade80", body: "#16a34a", food: "#bef264", rock: "#1e3a29", border: "#22c55e" },
-    atmosphere: { fog: 0.030, sun: "#4ade80", sunI: 0.95, amb: "#0c2a16", ambI: 0.70, fill: "#16a34a", fillI: 0.22, motes: "rain" },
-    chrome: { bg: "#040d07", panel: "rgba(8,28,16,0.72)", inset: "rgba(2,8,4,0.55)", border: "rgba(74,222,128,0.16)", text: "#d3f2dd", dim: "#6fae86", strong: "#f0fff4", accent: "#4ade80", accent2: "#bef264", onAccent: "#04140a", overlay: "rgba(2,8,4,0.74)" },
-    fruits: ["berry", "gem"],
-    audio: { synth: "square", scale: [0, 3, 5, 7, 10], base: "C4", fx: { rev: 0.12, del: 0.3 }, death: "glitch" },
   },
   GARDEN: {
     // worm#55 Zen garden identity: Minecraft/voxel-native Kyoto garden with
@@ -178,8 +173,6 @@ const THEME_ATMOSPHERE = Object.fromEntries(Object.entries(THEME_REGISTRY).map((
 const SANDBOX_SKINS = {
   CYBER: { checkerDim: 0.78, traceTile: "#155e75", solidDim: 0.62, blockTint: 1.0, glowProps: true, headLight: 3.5,
     phase: { mode: "glitch", color: "#22d3ee", wire: "#ec4899", shard: "#67e8f9", coreOpacity: 0.42, wireOpacity: 0.7, flickerHz: 16, jitter: 0.16, shards: 3, bodyDim: 0.55 } },
-  MATRIX: { checkerDim: 0.74, traceTile: "#14532d", solidDim: 0.58, blockTint: 0.92, glowProps: true, headLight: 2.5,
-    phase: { mode: "dissolve", color: "#4ade80", wire: "#16a34a", shard: "#bef264", coreOpacity: 0.38, wireOpacity: 0.5, flickerHz: 14, jitter: 0.1, shards: 3, bodyDim: 0.6 } },
   GARDEN: { checkerDim: 0.94, traceTile: null, solidDim: 0.76, blockTint: 0.90, glowProps: false, headLight: 0,
     // worm#55 Zen-garden strata: WATER = contiguous koi-pond basins (dark water
     // slabs + koi + rain ripples ride them), TERRACE = raised moss hills.
@@ -502,7 +495,6 @@ const WORLD_CUES = [
   // CHRISTMAS, not ARCTIC's generic "winter"; first hit per attribute wins.
   [/christmas|xmas|santa(?: ?clause)?|reindeer|nutcracker|jingle ?bells|mistletoe|yule/i, "theme", "CHRISTMAS"],
   [/cyber|neon|synth|retro ?wave|vapor ?wave|electric|night ?city|futura?listic|80s?|arcade|glow/i, "theme", "CYBER"],
-  [/matrix|hacker|terminal|green (?:code|rain|screen)|code ?rain|mainframe|glitch|digits|binary/i, "theme", "MATRIX"],
   [/garden|floral|meadow|pastoral|bloom|spring|botanic|countryside|farm|picnic|pollen|blossom/i, "theme", "GARDEN"],
   [/volcano|lava|magma|inferno|fire|molten|ember|ash|hellscape|fiery|burning|blaze/i, "theme", "VOLCANO"],
   [/arctic|frozen|\bice\b|icy|glacier|tundra|snowy|winter|frost|subzero|polar/i, "theme", "ARCTIC"],

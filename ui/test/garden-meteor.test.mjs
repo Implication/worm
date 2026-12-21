@@ -65,7 +65,7 @@ test("meteorStyle resolves the theme-native palette with no bleed (worm#220)", (
   const garden = meteorStyle("GARDEN");
   const cyber = meteorStyle("CYBER");
   const volcano = meteorStyle("VOLCANO");
-  const fallback = meteorStyle("MATRIX");
+  const fallback = meteorStyle("DESERT");
   assert.equal(garden.id, "garden-jade");
   assert.equal(cyber.id, "cyber-neon");
   assert.equal(volcano.id, "volcano-molten", "VOLCANO uses its natural molten style");

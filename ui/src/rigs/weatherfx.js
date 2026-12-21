@@ -978,7 +978,7 @@ export function createWeatherFx(THREE, ctx) {
     if (!b) return;
     // Color resolution mirrors the sky rig: the weather's rainColor when it
     // has one (hurricane steel), else the theme's head accent (cyan on
-    // CYBER, orange on VOLCANO, green on MATRIX...), lifted toward white.
+    // CYBER, orange on VOLCANO...), lifted toward white.
     const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
     boltCol.set(w.rainColor || pal.head || "#22d3ee").lerp(cWhite, 0.45);
     let ix, iz, surfY = 0;

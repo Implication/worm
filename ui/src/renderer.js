@@ -2853,17 +2853,17 @@ const ARENA_CAST_SCALE = 0.8;
       function updatePhaseGhosts(ts) {
         applyPhaseSkinIfNeeded();
         const ph = phaseCfg;
-        const mode = ph.mode; // glitch | fade | dissolve | ember | rustle | shatter (issue #63)
+        const mode = ph.mode; // glitch | fade | ember | rustle | shatter (issue #63)
         const glitchy = ph.flickerHz > 0;
         // Freeze the 60ms stutter clock while paused/game-over so ghosts hold
         // their last state instead of shimmering on wall-clock time.
         if (!game.paused && !game.gameOver) phaseClockTs = ts;
         const q0 = Math.floor(phaseClockTs / 60);
         phaseGhostCount = 0;
-        // Only CYBER ("glitch") and MATRIX ("dissolve") render digital voxel
-        // hologram boxes/shards on phased segments. Other themes (GARDEN, etc.)
-        // glide cleanly without jarring boxy voxel glitches on the worm.
-        const showVoxelPhase = mode === "glitch" || mode === "dissolve";
+        // Only CYBER ("glitch") renders digital voxel hologram boxes/shards
+        // on phased segments. Other themes (GARDEN, etc.) glide cleanly
+        // without jarring boxy voxel glitches on the worm.
+        const showVoxelPhase = mode === "glitch";
         for (let g = 0; g < PHASE_MAX; g++) {
           const e = phasePool[g];
           const i = game.sandbox && showVoxelPhase && g < phaseIdx.length ? phaseIdx[g] : -1;
@@ -2887,11 +2887,7 @@ const ARENA_CAST_SCALE = 0.8;
           // the same 60ms quantum — no Math.random, no allocation.
           let coreOpacity = ph.coreOpacity * (glitchy ? 0.55 + 0.45 * flick : 1);
           let swayX = 0, swayZ = 0;
-          if (mode === "dissolve") {
-            // MATRIX digital-code dissolve: quantized brightness bands sweep
-            // the core like a code-rain scanline.
-            coreOpacity *= 0.35 + 0.65 * (Math.floor(flick * 4) / 3);
-          } else if (mode === "ember") {
+          if (mode === "ember") {
             // VOLCANO molten embers: slow warm pulse + breathing scale.
             coreOpacity = ph.coreOpacity * (0.72 + 0.28 * flick);
             sc *= 1 + 0.05 * flick;
@@ -2921,14 +2917,7 @@ const ARENA_CAST_SCALE = 0.8;
               const ang = ((n2 % 360) / 360) * Math.PI * 2 + q * 0.13;
               const rad = 0.4 + ((n2 >>> 9) % 100) / 100 * 0.55 + (hit ? 0.35 : 0);
               m.visible = true;
-              if (mode === "dissolve") {
-                // Digital-code rain: shards fall past the segment in
-                // quantized steps, fading with depth.
-                const depth = (q * 2 + s * 5 + (n2 % 7)) % 12;
-                m.position.set(sp.x + Math.cos(ang) * rad * 0.45, sp.y + 0.9 - depth * 0.085, sp.z + Math.sin(ang) * rad * 0.45);
-                m.scale.setScalar(0.55 + ((n2 >>> 5) % 100) / 130);
-                m.material.opacity = 0.75 * (1 - depth / 16);
-              } else if (mode === "ember") {
+              if (mode === "ember") {
                 // Molten embers: buoyant shards rise, widen and cool with height.
                 const climb = (q + s * 4 + (n2 % 5)) % 10;
                 const er = rad * (0.5 + climb * 0.06);
@@ -4693,7 +4682,7 @@ const ARENA_CAST_SCALE = 0.8;
             // Animatronic pass: bruised tarnish over the glossy palette.
             if (wormEerie) tmpColor.lerp(EERIE_BODY_MUD, 0.82);
             if (phased) {
-              if (game.env.theme === "CYBER" || game.env.theme === "MATRIX") {
+              if (game.env.theme === "CYBER") {
                 tmpColor.lerp(phaseTintC, 0.55).multiplyScalar(phaseCfg.bodyDim);
               } else {
                 tmpColor.multiplyScalar(0.88);
