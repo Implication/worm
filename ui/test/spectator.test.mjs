@@ -62,6 +62,19 @@ test("hop switches world via onHop; rejects themes outside the roster", () => {
   assert.deepEqual(hops, ["GARDEN"], "rejected themes never fire a hop");
 });
 
+test("DUSK is directly hoppable, cycles through hopNext, and retires HALLOWEEN", () => {
+  const game = { env: { theme: "CYBER" } };
+  const hops = [];
+  const s = createSpectator(game, {
+    onHop: (t) => { hops.push(t); game.env.theme = t; },
+  });
+  assert.equal(s.hop("DUSK"), true);
+  assert.equal(s.hop("HALLOWEEN"), false);
+  assert.equal(s.hopNext(), "CHRISTMAS", "cycles out of DUSK");
+  assert.equal(s.hopNext(-1), "DUSK", "cycles back into DUSK");
+  assert.deepEqual(hops, ["DUSK", "CHRISTMAS", "DUSK"]);
+});
+
 test("hopNext cycles the roster in order and wraps both directions", () => {
   const game = { env: { theme: "CYBER" } };
   const hops = [];
