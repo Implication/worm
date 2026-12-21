@@ -433,6 +433,15 @@
         <span class="text-[11px] tx-dim font-mono">11,942 B .wasm</span>
         <button id="btn-download" type="button" class="w-btn">Download .wasm</button>
       </div>
+      <div class="pt-2 flex items-center justify-between gap-2" style="border-top:1px solid var(--w-border)">
+        <select id="download-os" class="w-btn" style="display:inline-block" aria-label="Operating system for the desktop app download" title="Pick another operating system">
+          <option value="linux-x86_64">Linux</option>
+          <option value="macos-arm64">macOS (Apple Silicon)</option>
+          <option value="macos-x86_64">macOS (Intel)</option>
+          <option value="windows-x86_64">Windows</option>
+        </select>
+        <button id="btn-download-app" type="button" class="w-btn" title="Download the worm desktop app (latest GitHub Release)">Download App</button>
+      </div>
     </div>
   </div>
 

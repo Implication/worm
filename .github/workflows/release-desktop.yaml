@@ -1,0 +1,114 @@
+# OS-native desktop binaries (worm#347): cross-compile the worm-desktop bin
+# for Linux/macOS/Windows and publish them as GitHub Release assets on v*
+# tags. PRs touching the desktop surface and manual dispatches run the same
+# matrix as a build-only validation (uploaded artifacts, no release).
+#
+# The hand-rolled HTTP server in the bin means every target needs nothing but
+# a rustup toolchain — no C cross-toolchains, no async runtime.
+name: release-desktop
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release-desktop.yaml
+      - src/api.rs
+      - src/bin/**
+      - Cargo.toml
+      - Cargo.lock
+      - ui/src/native-download.js
+      - ui/test/native-download.test.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            asset: worm-desktop-linux-x86_64
+          - target: aarch64-apple-darwin
+            os: macos-14
+            asset: worm-desktop-macos-arm64
+          - target: x86_64-apple-darwin
+            os: macos-14
+            asset: worm-desktop-macos-x86_64
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            asset: worm-desktop-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # src/api.rs embeds ui/dist/bundle.js at compile time (include_str!) —
+      # the bundle must exist before cargo runs.
+      - name: Build UI bundle
+        run: npm ci && npm run build
+        working-directory: ui
+
+      - name: Build worm-desktop
+        run: cargo build --release --features desktop --target ${{ matrix.target }}
+
+      - name: Strip (unix targets)
+        if: runner.os != 'Windows'
+        run: strip "target/${{ matrix.target }}/release/worm-desktop"
+
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist-assets
+          ext=""
+          case "${{ matrix.target }}" in *windows*) ext=".exe";; esac
+          cp "target/${{ matrix.target }}/release/worm-desktop${ext}" "dist-assets/${{ matrix.asset }}"
+          ls -la dist-assets
+
+      # Route-level contract tests for the desktop server (Linux leg only —
+      # the routing logic is platform-neutral).
+      - name: Desktop route tests
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo test --features desktop --bin worm-desktop --target x86_64-unknown-linux-gnu
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist-assets/
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: worm-desktop-*
+          path: dist-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release with desktop assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist-assets/* \
+            --title "worm-desktop $GITHUB_REF_NAME" \
+            --notes "OS-native worm desktop binaries (worm#347): Linux x86_64, macOS arm64/x86_64, Windows x86_64. Same Rust brains as the Spin component — the binary serves the full 3D UI on 127.0.0.1 and opens your browser. In-game: Quick settings > Download App picks your OS from the latest release."

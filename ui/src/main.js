@@ -1,5 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
+import { detectPlatform, detectMacArch, assetKeyFor, downloadUrlForKey, NATIVE_LABELS, RELEASES_PAGE } from './native-download.js';
 import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf, meteorStyle } from './data.js';
 import { resolveThemeHopWeather } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
@@ -1140,6 +1141,46 @@ document.getElementById("btn-download").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast("Downloaded wasi_worm_brain.wasm (11.9 KB)");
 });
+
+// worm#347: OS-native desktop app download — the latest GitHub Release asset
+// for the visitor's platform. The .wasm button above stays intact; the picker
+// overrides detection, and an undetectable OS falls back to the releases page.
+const downloadOsSelect = /** @type {HTMLSelectElement|null} */ (document.getElementById("download-os"));
+const downloadAppBtn = document.getElementById("btn-download-app");
+if (downloadOsSelect && downloadAppBtn) {
+  const detectedPlatform = detectPlatform(globalThis.navigator);
+  if (detectedPlatform) {
+    downloadOsSelect.value = assetKeyFor(detectedPlatform, null) ?? downloadOsSelect.value;
+    // Chromium can tell Apple Silicon from Intel — refine when it says so.
+    const navAny = /** @type {any} */ (globalThis.navigator);
+    navAny.userAgentData?.getHighEntropyValues?.(["architecture"])
+      .then((/** @type {any} */ hints) => {
+        if (detectedPlatform === "macos") {
+          const arch = detectMacArch(hints?.architecture);
+          if (arch) downloadOsSelect.value = assetKeyFor("macos", arch) ?? downloadOsSelect.value;
+        }
+      })
+      .catch(() => {});
+  }
+  const syncDownloadAppBtn = () => {
+    const label = NATIVE_LABELS[downloadOsSelect.value] ?? downloadOsSelect.value;
+    downloadAppBtn.title = detectedPlatform
+      ? `Download the worm desktop app for ${label} (latest GitHub Release)`
+      : "Download the worm desktop app (latest GitHub Release)";
+  };
+  syncDownloadAppBtn();
+  downloadOsSelect.addEventListener("change", syncDownloadAppBtn);
+  downloadAppBtn.addEventListener("click", () => {
+    if (!detectedPlatform) {
+      window.open(RELEASES_PAGE, "_blank", "noopener");
+      showToast("Couldn't detect your OS — pick one on the releases page");
+      return;
+    }
+    const label = NATIVE_LABELS[downloadOsSelect.value] ?? downloadOsSelect.value;
+    window.open(downloadUrlForKey(downloadOsSelect.value), "_blank", "noopener");
+    showToast(`Downloading the worm desktop app for ${label}…`);
+  });
+}
 
 window.addEventListener("resize", resizeCanvas);
 

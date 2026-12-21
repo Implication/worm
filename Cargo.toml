@@ -5,13 +5,31 @@ edition = "2021"
 rust-version = "1.93"
 
 [lib]
-crate-type = ["cdylib"]
+# cdylib = the Spin/WASI component. rlib = lets the native desktop bin
+# (worm#347) link the same pure modules (api/brains/world_sim/...) instead of
+# carrying a second copy of the simulation logic.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Native desktop binary (worm#347). Off by default so the wasm32-wasip2
+# component build never compiles it; enable on a native target with
+# `cargo build --features desktop` (see src/bin/worm_desktop.rs).
+desktop = []
+
+[[bin]]
+name = "worm-desktop"
+path = "src/bin/worm_desktop.rs"
+required-features = ["desktop"]
 
 [dependencies]
 anyhow = "1"
-spin-sdk = "8.0.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Spin component transport — wasm32-wasip2 only (worm#347): kept out of
+# native builds so the desktop bin links without the WASI-only SDK.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+spin-sdk = "8.0.0"
 http-body-util = "0.1"
 # worm#112: explicit request builder for the journal LLM call (Content-Type
 # header — spin_sdk::http::post cannot set one). Same crates spin-sdk uses

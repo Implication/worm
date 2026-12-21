@@ -6,7 +6,12 @@ the `containerd-shim-spin` runtime class.
 
 ## Layout
 
-- `src/lib.rs` — Spin HTTP component: game state, both MLPs, embedded weights, inference endpoints, static assets (UI pages + renderer bundle)
+- `src/lib.rs` — thin crate shell: re-exports the platform-neutral core and (on
+  `wasm32`) mounts the Spin HTTP transport. `src/api.rs` holds the shared
+  core (route contract, curated prompts, director parsing, world helpers);
+  `src/spin_app.rs` is the Spin-only transport (`#[http_service]`, KV
+  persistence, journal LLM upstream); `src/bin/worm_desktop.rs` is the
+  native desktop binary (see [Native desktop app](#native-desktop-app)).
 - `ui/index.html` — browser UI: theme-driven 3D voxel diorama renderer (three.js instanced cubes,
   lighting + particles; `?renderer=2d` keeps the legacy canvas game), theme registry,
   world controls, plain-language cue overlay
@@ -23,6 +28,11 @@ the `containerd-shim-spin` runtime class.
   in [local-platform-control](https://github.com/Implication/local-platform-control))
 - `.github/workflows/build.yaml` — builds wasm, pushes `ghcr.io/implication/worm-lab-spin:latest`,
   pins the resulting digest into `deploy/deployment.yaml`
+- `.github/workflows/release-desktop.yaml` — cross-builds the native desktop
+  binaries (Linux/macOS/Windows) and publishes them as GitHub Release assets on
+  `v*` tags
+- `ui/src/native-download.js` — OS detection + latest-release asset URLs behind
+  the in-game "Download App" button
 
 ## GitOps flow
 
@@ -88,3 +98,32 @@ default float parser is not correctly rounded for every input.
 Each world runs the browser pilot's exact 8-sensor contract: `compute_sensors` feeds the same
 autopilot MLP (`brains::step`), and the worm#45 stuck-guard is ported 1:1 (wedge detection →
 escape heading → chronicle events).
+
+## Native desktop app
+
+`src/bin/worm_desktop.rs` is a native desktop build of the same brains: it embeds the built
+`ui/` bundle, serves it over a loopback HTTP server on `127.0.0.1`, and opens the default
+browser — no Spin, no dev environment. It links the crate's pure modules (`api`, `brains`,
+`world_sim`, …) as an rlib, so simulation parity with the Spin component is 100% by construction
+(same weights, same routes, same wire shapes; verified byte-identical UI/bundle and identical
+`/api/step` + `/api/director` outputs against a live `spin up`).
+
+```sh
+npm --prefix ui run build                              # bundle first (embedded at compile time)
+cargo build --release --features desktop               # -> target/release/worm-desktop
+./target/release/worm-desktop                          # serves + opens the browser
+./target/release/worm-desktop --no-browser --port 8080 # headless/CI
+cargo test --features desktop --bin worm-desktop       # route-level contract tests
+```
+
+The HTTP layer is hand-rolled on `std::net` (no async runtime, no C-toolchain crates), so every
+release target cross-compiles with a plain rustup toolchain. `.github/workflows/release-desktop.yaml`
+builds `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and
+`x86_64-pc-windows-msvc` on `v*` tags and attaches them to the GitHub Release; the in-game
+"Download App" button (next to the untouched "Download .wasm" button) picks the visitor's OS
+from the latest release, with a manual picker fallback.
+
+Honest differences from the Spin component (single-process desktop toy): worlds live in memory
+only (snapshots report `persistence.kv = "memory"`), the NPC World Journal uses the pure template
+fallback (the LLM upstream is Dusk-local), and `/llm-status` reports `ok: false` in the same wire
+shape.
