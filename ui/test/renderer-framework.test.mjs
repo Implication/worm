@@ -326,6 +326,48 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
   assert.deepEqual(capsPool.mesh.matrices[0].p, [2, 4.035, 2]);
 });
 
+test("Christmas kit publishes surface anchors from its authored geometry", () => {
+  const dummy = makeFakeDummy();
+  const scratchColor = makeFakeColor();
+  const horizon = makeFakeColor("#101420");
+  const solidPool = createInstancedPool(makeFakeMesh(1024), 1024, { dummy, scratchColor });
+  const glowPool = createInstancedPool(makeFakeMesh(256), 256, { dummy, scratchColor });
+  const slots = (n, extra = {}) => Object.assign(
+    Array.from({ length: n }, () => ({ x: 0, z: 0, gy: 0, ...extra })), { n: 0 });
+  const christmasAnchors = {
+    chalets: slots(3, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0, chimneyZ: 0 }),
+    stalls: slots(1, { facing: 0, awningY: 0, phase: 0 }),
+    station: slots(1, { deckY: 0, canopyY: 0, signX: 0, signY: 0, signZ: 0, berthX: 0, berthZ: 0, facing: 0 }),
+    firs: slots(1, { h: 0, crownY: 0, star: 0, starY: 0, lights: 0 }),
+  };
+  writeChristmasKit({
+    game: { seed: 1337, env: { theme: "CHRISTMAS" }, arch: { christmas: { style: "alpine-market" } } },
+    structSlots: [
+      { facade: "chalet", ax: 4, ay: 4, fw: 3, fh: 3, height: 4, gy: 2, taper: 1 },
+      { facade: "stall", ax: 8, ay: 8, fw: 2, fh: 2, height: 2, gy: 1, taper: 1 },
+      { facade: "workshop", ax: 12, ay: 12, fw: 2, fh: 2, height: 3, gy: 0, taper: 1 },
+      { facade: "station", ax: 4, ay: 12, fw: 3, fh: 3, height: 3, gy: 0, taper: 1 },
+      { facade: "greatfir", ax: 12, ay: 4, fw: 3, fh: 3, height: 5, gy: 0, taper: 1 },
+    ],
+    structSlotCount: 5, cx: 0, cz: 0, horizonColor: horizon, scratchColor,
+    solidPool, glowPool, christmasAnchors,
+  });
+  assert.equal(christmasAnchors.chalets.n, 2);
+  const chalet = christmasAnchors.chalets[0];
+  assert.ok(Math.abs(chalet.roofY - 4.87) < 1e-9, "roof anchor is the snow-cap top");
+  assert.ok(Math.abs(chalet.chimneyY - 4.91) < 1e-9, "chimney anchor is the stack cap top");
+  assert.notEqual(chalet.chimneyZ, chalet.z, "chimney anchor includes its authored Z offset");
+  assert.equal(christmasAnchors.chalets[1].hasChimney, false, "workshop has no chimney stack");
+  assert.equal(christmasAnchors.chalets[1].chimneyY, null);
+  assert.equal(christmasAnchors.stalls.n, 1);
+  assert.ok(Math.abs(christmasAnchors.stalls[0].awningY - 2.6) < 1e-9,
+    "stall anchor is the awning snow-cap top");
+  assert.equal(christmasAnchors.stalls[0].x, 8.5);
+  assert.equal(christmasAnchors.stalls[0].z, 8.5);
+  assert.equal(christmasAnchors.station.n, 1);
+  assert.equal(christmasAnchors.firs.n, 1);
+});
+
 test("sandbox Christmas lights use the fairy pool and halo, not glow boxes", () => {
   const dummy = makeFakeDummy();
   const scratchColor = makeFakeColor();

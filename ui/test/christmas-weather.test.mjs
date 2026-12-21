@@ -68,7 +68,7 @@ function arenaVillage() {
   const ch = a.chalets[0];
   Object.assign(ch, { x: -13.6, z: -13, gy: 0, roofY: 4.58, chimneyX: -14.9, chimneyY: 5.13 });
   const st = a.stalls[0];
-  Object.assign(st, { x: 12.8, z: -5.6, gy: 0, awningY: 2.6, facing: -90 });
+  Object.assign(st, { x: 12.8, z: -5.6, gy: 1.34, awningY: 2.6, facing: -90 });
   const fi = a.firs[0];
   Object.assign(fi, { x: 0, z: -12.4, gy: 0, h: 7.4, crownY: 7.13, star: 1, starY: 7.5, lights: 30 });
   a.chalets.n = 1; a.stalls.n = 1; a.firs.n = 1;
@@ -87,7 +87,7 @@ function harness(opts = {}) {
     box: {}, scene, game, anchors, arenaAnchors,
     reducedMotion: () => !!opts.reduced,
   });
-  return { rig, game, scene };
+  return { rig, game, scene, anchors: opts.sandbox ? anchors : arenaAnchors };
 }
 
 /** Drive the rig for `seconds` of wall time at a realistic frame step. */
@@ -231,6 +231,29 @@ test("chimney smoke rises gently from the chalet chimneys", () => {
   const risen = rig.smokeMesh.matrices.some((m, i) => m.y > y0 && i === 0) ||
     rig.smokeMesh.matrices[0].y !== y0;
   assert.ok(risen, "puffs move (rise/curl) between frames");
+});
+
+test("chimneyless facades emit no smoke and zero chimney coordinates stay authoritative", () => {
+  const { rig, anchors } = harness();
+  const a = anchors.chalets[0];
+  a.hasChimney = false;
+  a.chimneyY = null;
+  run(rig, 4);
+  assert.equal(rig.smokeMesh.count, 0, "a workshop without a stack cannot emit puffs");
+
+  a.hasChimney = true;
+  a.chimneyX = 0;
+  a.chimneyY = 5;
+  a.chimneyZ = 0;
+  a.x = 100;
+  a.z = 100;
+  run(rig, 2);
+  assert.ok(rig.smokeMesh.count > 0);
+  for (let i = 0; i < rig.smokeMesh.count; i++) {
+    const m = rig.smokeMesh.matrices[i];
+    assert.ok(Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.z));
+    assert.ok(Math.abs(m.x) < 5 && Math.abs(m.z) < 5, "zero offsets must not fall back to the building centre");
+  }
 });
 
 test("reduced motion freezes the village: no puffs, no easing", () => {

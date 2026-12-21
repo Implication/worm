@@ -1212,34 +1212,6 @@ const ARENA_CAST_SCALE = 0.8;
               bc.phase = (st.ax * 7 + st.ay * 11) % 1000;
             }
           }
-          // issue #252: christmas village anchors from streamed structures.
-          if (xmasKitOn) {
-            const bx = ccx - cx, bz = ccz - cz;   // decentered world coords
-            if (st.id === "great-fir" && christmasAnchors.firs.n < christmasAnchors.firs.length) {
-              const fa = christmasAnchors.firs[christmasAnchors.firs.n++];
-              fa.x = bx; fa.z = bz; fa.gy = s.gy;
-              fa.h = st.height; fa.crownY = s.gy + st.height * 0.7;
-              fa.star = 1; fa.starY = s.gy + st.height; fa.lights = 8;
-            } else if (st.id === "timber-station" && christmasAnchors.station.n < christmasAnchors.station.length) {
-              const sa = christmasAnchors.station[christmasAnchors.station.n++];
-              sa.x = bx; sa.z = bz; sa.gy = s.gy;
-              sa.kind = "station";   // the signature-shot reveal filters on this
-              sa.deckY = s.gy; sa.canopyY = s.gy + st.height * 0.8;
-              sa.signX = bx; sa.signY = s.gy + st.height; sa.signZ = bz;
-              sa.berthX = bx; sa.berthZ = bz + 1.5; sa.facing = 0;
-            } else if ((st.id === "chalet" || st.id === "gingerbread-house" || st.id === "toy-workshop") &&
-                christmasAnchors.chalets.n < christmasAnchors.chalets.length) {
-              const ca = christmasAnchors.chalets[christmasAnchors.chalets.n++];
-              ca.x = bx; ca.z = bz; ca.gy = s.gy;
-              ca.doorZ = bz + 1.2; ca.roofY = s.gy + st.height;
-              ca.chimneyX = bx - 1.0; ca.chimneyY = s.gy + st.height + 0.8;
-            } else if (st.id === "market-stall" && christmasAnchors.stalls.n < christmasAnchors.stalls.length) {
-              const ma = christmasAnchors.stalls[christmasAnchors.stalls.n++];
-              ma.x = bx; ma.z = bz; ma.gy = s.gy;
-              ma.facing = 0; ma.awningY = s.gy + st.height;
-              ma.phase = (st.ax * 17 + st.ay * 31) % 1000;
-            }
-          }
         }
         for (const ch of winChunks) {
           for (let ly = 0; ly < CHUNK; ly++) {

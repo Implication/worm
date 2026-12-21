@@ -139,7 +139,9 @@ export function createChristmasWeather(THREE, ctx) {
 
     for (let i = 0; i < ch.n && n < SLAB_MAX; i++) {
       const a = ch[i];
-      const s = (a.roofY - a.gy) / TOP_CHALET;   // anchor-derived scale
+      // Arena encodes placement scale in roofY; Sandbox kit slabs already
+      // use their own conservative dimensions and ground-based anchors.
+      const s = sandbox ? 1 : (a.roofY - a.gy) / TOP_CHALET;
       const rec = slabs[n++];
       rec.x = a.x;
       rec.z = a.z;
@@ -151,7 +153,10 @@ export function createChristmasWeather(THREE, ctx) {
     }
     for (let i = 0; i < st.n && n < SLAB_MAX; i++) {
       const a = st[i];
-      const s = (a.awningY - a.gy) / TOP_STALL;
+      // Arena stall anchors put gy on the counter (1.34·s), not the ground;
+      // remove that offset before deriving the placement scale. Sandbox anchors
+      // already use ground height and their own parametric slab size.
+      const s = sandbox ? 1 : (a.awningY - a.gy) / (TOP_STALL - 1.34);
       const rec = slabs[n++];
       if (sandbox) {
         rec.x = a.x;
@@ -233,9 +238,9 @@ export function createChristmasWeather(THREE, ctx) {
       spawnCount++;
       p.active = true;
       p.age = 0;
-      p.x = a.chimneyX !== undefined && a.chimneyX !== 0 ? a.chimneyX : a.x;
+      p.x = (Number.isFinite(a.chimneyX) ? a.chimneyX : a.x);
       p.y = a.chimneyY + 0.12;
-      p.z = a.chimneyZ || a.z;
+      p.z = (Number.isFinite(a.chimneyZ) ? a.chimneyZ : a.z);
       p.seed = Math.abs(Math.sin(ci * 127.1 + spawnCount * 311.7) * 43758.5453) % 1;
       p.phase = ci * 1.7;
       return;
@@ -247,10 +252,15 @@ export function createChristmasWeather(THREE, ctx) {
     const ch = pool.chalets;
     const n = Math.min(ch.n, chimTimers.length);
     for (let i = 0; i < n; i++) {
+      const a = ch[i];
       chimTimers[i] += dt;
+      if (a.hasChimney === false || !Number.isFinite(a.chimneyY)) {
+        chimTimers[i] = 0;
+        continue;
+      }
       if (chimTimers[i] >= CHIM_EVERY) {
         chimTimers[i] -= CHIM_EVERY;
-        spawnPuff(ch[i], i);
+        spawnPuff(a, i);
       }
     }
     let drawn = 0;
