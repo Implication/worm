@@ -838,9 +838,16 @@ function morphFruits(df) {
 function refreshArch() {
   const resolved = resolveArchitecture(game.env.theme, game.archOverride);
   game.renderArch = resolved;
-  // DUSK blueprints are visual-only. Keep the deterministic simulation on the
-  // empty default spec; the renderer alone reads game.renderArch.
-  game.arch = resolved.dusk?.style === "valley-graveyard" ? defaultArchitecture() : resolved;
+  const duskRender = game.env.theme === "DUSK" && resolved.dusk?.style === "valley-graveyard";
+  if (!duskRender) {
+    game.arch = resolved;
+  } else if (game.archOverride == null || game.archOverride === "DUSK") {
+    game.arch = defaultArchitecture();
+  } else {
+    // Before DUSK had a registry, object/string overrides were merged over the
+    // default simulation spec. Preserve that behavior while DUSK renders separately.
+    game.arch = resolveArchitecture(null, game.archOverride);
+  }
   return resolved;
 }
 

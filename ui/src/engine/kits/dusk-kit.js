@@ -3,14 +3,19 @@
 
 import { SAFE_RADIUS, structureAt as specStructureAt } from "../../architecture.js";
 import { hashCell } from "../../chronicle.js";
+import { groundYAt } from "../../sandbox.js";
+import { clearDuskAnchorPools, makeDuskAnchors, putDuskAnchor } from "../../decor/dusk-anchors.js";
 import { P } from "../../decor/dusk-tables.js";
 import { collapseHillTemplate, hillTemplate } from "../../decor/dusk-hills.js";
 
-const MAX_ANCHORS = 512;
-const SCATTER_KINDS = ["tombstone", "cross", "dead-tree", "fence", "moss", "lantern"];
+const MAX_ANCHORS = 1024;
+const SCATTER_KINDS = [
+  "tombstone", "cross", "dead-tree", "cypress", "skeleton",
+  "fence", "wall", "lantern", "moss",
+];
 
 export function makeDuskSandboxAnchors() {
-  return { gen: 0, items: [] };
+  return Object.assign(makeDuskAnchors(), { items: [] });
 }
 
 function edgeTaper(wx, wz, x0, y0, width, height) {
@@ -22,16 +27,50 @@ function edgeTaper(wx, wz, x0, y0, width, height) {
 
 function addAnchor(anchors, record) {
   if (anchors.items.length >= MAX_ANCHORS) return;
-  anchors.items.push({ gen: anchors.gen, ...record });
+  const item = { gen: anchors.gen, ...record };
+  anchors.items.push(item);
+  const base = {
+    id: item.id, x: item.x, y: item.gy || 0, z: item.z,
+    ry: item.yaw || 0, wx: item.wx, wz: item.wz, scale: item.scale || 1,
+  };
+  const kind = item.kind === "scatter" ? item.variant : item.kind;
+  const surfaceY = (item.gy || 0) + (item.h || 1) * (item.scale || 1);
+  if (kind === "chapel") {
+    putDuskAnchor(anchors.chapel, "chapel", { ...base, kind: "belltower", towerY: surfaceY }, anchors.gen);
+  } else if (kind === "gate") {
+    putDuskAnchor(anchors.gate, "gate", { ...base, kind: "arch", archY: surfaceY }, anchors.gen);
+  } else if (kind === "dead-tree" || kind === "cypress") {
+    putDuskAnchor(anchors.deadTrees, "deadTrees", { ...base, kind, canopyY: surfaceY }, anchors.gen);
+  } else if (kind === "skeleton") {
+    putDuskAnchor(anchors.skeletons, "skeletons", {
+      ...base, kind: "bone-skeleton", surfaceY: (item.gy || 0) + 0.28, w: item.w || 1, d: item.d || 1,
+    }, anchors.gen);
+  } else if (kind === "lantern") {
+    const waypoint = anchors.lanterns.n;
+    putDuskAnchor(anchors.lanterns, "lanterns", {
+      ...base, id: `dusk:sandbox:lantern:${waypoint}`, kind: "waypoint",
+      waypoint, nextId: "", lanternY: surfaceY,
+    }, anchors.gen);
+  } else if (kind === "mist") {
+    putDuskAnchor(anchors.mist, "mist", {
+      ...base, kind: "bank", width: item.w || 8, depth: item.d || 2, axis: item.axis || "x",
+    }, anchors.gen);
+  } else {
+    putDuskAnchor(anchors.surfaces, "surfaces", {
+      ...base, kind: `grave-${kind}`, surfaceY, w: item.w || 1, d: item.d || 1,
+    }, anchors.gen);
+  }
 }
 
 /** Populate a fresh window identity; ids stay stable when the window is revisited. */
 export function populateDuskSandboxAnchors(anchors, ctx) {
-  const { seed, arch, x0, y0, width, height, cx, cz } = ctx;
+  const { seed, arch, x0, y0, width, height, cx, cz, strata } = ctx;
   anchors.gen = (anchors.gen + 1) >>> 0;
   anchors.items.length = 0;
+  clearDuskAnchorPools(anchors, anchors.gen);
   if (!arch || arch.dusk?.style !== "valley-graveyard") return anchors;
 
+  const gyAt = (x, y) => strata ? groundYAt(seed, x, y, strata) : 0;
   const occupied = new Set();
   const seen = new Set();
   for (let y = y0; y < y0 + height; y++) {
@@ -48,11 +87,28 @@ export function populateDuskSandboxAnchors(anchors, ctx) {
       const h = hashCell((seed | 0) ^ 0x44d05c, st.ax, st.ay);
       addAnchor(anchors, {
         id: `dusk:structure:${st.key}`, kind: st.id,
-        wx, wz, x: wx - cx, z: wz - cz, w: st.fw, d: st.fh, h: st.height,
+        wx, wz, x: wx - cx, z: wz - cz, gy: gyAt(wx, wz),
+        w: st.fw, d: st.fh, h: st.height || 1,
         yaw: ((h & 15) / 15 - 0.5) * 0.35, scale: 1,
         taper: edgeTaper(wx, wz, x0, y0, width, height),
       });
     }
+  }
+
+  // Low mist follows the streamed window, never the arena origin.
+  const focusX = x0 + (width - 1) / 2, focusZ = y0 + (height - 1) / 2;
+  const mistRadius = Math.max(width, height) * 0.58;
+  for (let i = 0; i < 32; i++) {
+    const angle = (i / 32) * Math.PI * 2;
+    const wx = focusX + Math.cos(angle) * mistRadius;
+    const wz = focusZ + Math.sin(angle) * mistRadius;
+    const h = hashCell((seed | 0) ^ 0x71c5, Math.round(wx), Math.round(wz));
+    putDuskAnchor(anchors.mist, "mist", {
+      id: `dusk:sandbox:mist:${i}`, kind: "bank", gen: anchors.gen,
+      x: wx - cx, y: gyAt(wx, wz), z: wz - cz, ry: -angle,
+      wx, wz, width: 7 + (h % 5), depth: 1.4 + (h % 3) * 0.5,
+      axis: i % 2 ? "z" : "x",
+    }, anchors.gen);
   }
 
   // Small graves fill the spaces between authored slot structures. This is a
@@ -62,46 +118,71 @@ export function populateDuskSandboxAnchors(anchors, ctx) {
       if (occupied.has(`${x},${y}`)) continue;
       if (Math.abs(x) <= SAFE_RADIUS && Math.abs(y) <= SAFE_RADIUS) continue;
       const h = hashCell((seed | 0) ^ 0x6a17e5, x, y);
-      if (h % 11 !== 0) continue;
+      if (h % 13 !== 0) continue;
       const variant = SCATTER_KINDS[(h >>> 8) % SCATTER_KINDS.length];
       const wx = x + (((h >>> 12) & 7) - 3.5) * 0.055;
       const wz = y + (((h >>> 16) & 7) - 3.5) * 0.055;
       addAnchor(anchors, {
         id: `dusk:scatter:${x},${y}`, kind: "scatter", variant,
-        wx, wz, x: wx - cx, z: wz - cz, w: 1, d: 1,
-        h: variant === "dead-tree" ? 1.8 : variant === "lantern" ? 1.7 : 0.9,
+        wx, wz, x: wx - cx, z: wz - cz, gy: gyAt(wx, wz), w: 1, d: 1,
+        h: variant === "dead-tree" || variant === "cypress" ? 2.4
+          : variant === "lantern" ? 1.7 : variant === "skeleton" ? 0.35 : 0.9,
         yaw: ((h >>> 20) & 15) * 0.19, scale: 0.82 + ((h >>> 24) & 3) * 0.08,
         taper: edgeTaper(wx, wz, x0, y0, width, height),
       });
     }
   }
+  for (let i = 0; i < anchors.lanterns.n; i++) {
+    const next = anchors.lanterns[(i + 1) % anchors.lanterns.n];
+    anchors.lanterns[i].nextId = anchors.lanterns.n > 1 ? next.id : "";
+  }
   return anchors;
 }
 
-function writeHorizon(pool, seed, cx, cz, horizonColor) {
+export function writeDuskHorizon(pool, seed, cx, cz, horizonColor, focusX = cx, focusZ = cz) {
   if (!pool) return;
   pool.begin();
   const count = 20;
+  const centerX = focusX - cx, centerZ = focusZ - cz;
   for (let i = 0; i < count; i++) {
     const angle = (i / count) * Math.PI * 2;
-    const wx = cx + Math.cos(angle) * 46;
-    const wz = cz + Math.sin(angle) * 46;
+    const wx = focusX + Math.cos(angle) * 46;
+    const wz = focusZ + Math.sin(angle) * 46;
     const h = hashCell((seed | 0) ^ 0x71c5, Math.round(wx), Math.round(wz));
     const radius = 43 + (h % 5) * 1.8;
     const [mound] = collapseHillTemplate(hillTemplate((seed + i * 37) | 0, i % 3, 0.9, 1));
     if (!mound) continue;
     pool.pushTaperedBox(
-      Math.cos(angle) * radius + mound.x, mound.y + mound.sy / 2 - 0.28,
-      Math.sin(angle) * radius + mound.z, mound.sx, mound.sy, mound.sz,
+      centerX + Math.cos(angle) * radius + mound.x, mound.y + mound.sy / 2 - 0.28,
+      centerZ + Math.sin(angle) * radius + mound.z, mound.sx, mound.sy, mound.sz,
       mound.c, mound.ry, 0.86, horizonColor,
     );
   }
   pool.commit();
+  if (pool.mesh) pool.mesh.visible = pool.count > 0;
+}
+
+export function writeDuskMist(pool, anchors, horizonColor) {
+  if (!pool) return;
+  pool.begin();
+  const banks = anchors?.mist;
+  for (let i = 0; banks && i < banks.n; i++) {
+    const a = banks[i];
+    const alongX = a.axis !== "z";
+    pool.pushTaperedBox(
+      a.x, (a.y || 0) + 0.24, a.z,
+      alongX ? a.width || 8 : a.depth || 2, 0.42, alongX ? a.depth || 2 : a.width || 8,
+      "#8f849b", a.ry || 0, 0.9, horizonColor,
+    );
+  }
+  pool.commit();
+  if (pool.mesh) pool.mesh.visible = pool.count > 0;
 }
 
 /** Draw the streamed anchors into the shared sandbox solid/glow pools. */
 export function writeDuskKit(ctx) {
-  const { game, anchors, cx = 0, cz = 0, horizonColor, solidPool, glowPool, horizonPool } = ctx;
+  const { game, anchors, cx = 0, cz = 0, horizonColor, solidPool, glowPool,
+    horizonPool, mistPool, focusX = cx, focusZ = cz } = ctx;
   const arch = game.renderArch || game.arch;
   const active = game.env.theme === "DUSK" && game.sandbox
     && arch?.dusk?.style === "valley-graveyard";
@@ -137,10 +218,32 @@ export function writeDuskKit(ctx) {
         put(a, 0.28 * s, 1.42 * s, 0, 0.62 * s, 0.12 * s, 0.12 * s, P.TIMBER, (a.yaw || 0) - 0.65);
         put(a, 0, 0.10, 0, 0.70 * s, 0.16, 0.60 * s, P.MOSS_D);
         break;
+      case "cypress":
+        put(a, 0, 0.65 * s, 0, 0.18 * s, 1.30 * s, 0.18 * s, P.TIMBER);
+        for (let level = 0; level < 4; level++) {
+          const y = (0.75 + level * 0.42) * s;
+          const width = (0.92 - level * 0.17) * s;
+          put(a, 0, y, 0, width, 0.58 * s, width, level % 2 ? P.CYPRESS : P.CYPRESS_L);
+        }
+        break;
+      case "skeleton":
+        put(a, 0, 0.10, 0, 0.34 * s, 0.20 * s, 0.30 * s, P.CREAM);
+        put(a, 0, 0.30, 0, 0.52 * s, 0.10 * s, 0.18 * s, P.STONE_L);
+        put(a, -0.16 * s, 0.16, 0.18 * s, 0.10 * s, 0.10 * s, 0.42 * s, P.CREAM, (a.yaw || 0) + 0.25);
+        put(a, 0.16 * s, 0.16, 0.18 * s, 0.10 * s, 0.10 * s, 0.42 * s, P.CREAM, (a.yaw || 0) - 0.25);
+        put(a, 0, 0.06, -0.32 * s, 0.70 * s, 0.10 * s, 0.20 * s, P.MOSS_D);
+        break;
       case "fence":
+      case "iron-fence":
         for (const ox of [-0.38, 0, 0.38]) put(a, ox * s, 0.38 * s, 0, 0.08 * s, 0.76 * s, 0.08 * s, P.IRON);
         put(a, 0, 0.28 * s, 0, 0.92 * s, 0.07 * s, 0.07 * s, P.IRON_L);
         put(a, 0, 0.58 * s, 0, 0.92 * s, 0.07 * s, 0.07 * s, P.IRON_L);
+        break;
+      case "wall":
+      case "low-wall":
+        put(a, 0, 0.20 * s, 0, 0.98 * s, 0.40 * s, 0.34 * s, P.STONE_D);
+        put(a, 0, 0.43 * s, 0, 0.90 * s, 0.10 * s, 0.30 * s, P.MOSS);
+        put(a, -0.28 * s, 0.48 * s, 0.02, 0.22 * s, 0.08 * s, 0.24 * s, P.MOSS_L);
         break;
       case "mausoleum":
       case "crypt":
@@ -157,7 +260,7 @@ export function writeDuskKit(ctx) {
         put(a, -w * 0.28, 2.10 * s, 0, w * 0.24, 1.10 * s, d * 0.30, P.STONE);
         put(a, -w * 0.28, 2.72 * s, 0, w * 0.28, 0.14 * s, d * 0.34, P.ROOF_L);
         glow(a, -w * 0.28, 2.15 * s, d * 0.17, 0.16 * s, 0.28 * s, 0.06);
-        glow(a, 0, 1.05 * s, d * 0.40, 0.18 * s, 0.32 * s, 0.06, P.WINDOW_ROSE);
+        glow(a, 0, 1.05 * s, d * 0.40, 0.18 * s, 0.32 * s, 0.06, P.WINDOW);
         break;
       case "gate":
         put(a, -0.65 * s, 1.0 * s, 0, 0.20 * s, 2.0 * s, 0.20 * s, P.IRON);
@@ -184,5 +287,6 @@ export function writeDuskKit(ctx) {
   for (const a of anchors?.items || []) draw(a);
   solidPool.commit();
   glowPool.commit();
-  writeHorizon(horizonPool, game.seed, cx, cz, horizonColor);
+  writeDuskMist(mistPool, anchors, horizonColor);
+  writeDuskHorizon(horizonPool, game.seed, cx, cz, horizonColor, focusX, focusZ);
 }

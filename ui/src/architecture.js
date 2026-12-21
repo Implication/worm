@@ -204,7 +204,11 @@ export const ARCH_REGISTRY = {
       bp("tombstone", [[1, 1], [2, 1], [1, 2]], 0.55, 1.05, [1, 1], ["tombstone"], 8),
       bp("cross", [[1, 1]], 0.75, 1.35, [1, 1], ["cross"], 6),
       bp("dead-tree", [[1, 1], [2, 1], [1, 2]], 1.25, 2.35, [1, 2], ["dead-tree"], 5),
+      bp("cypress", [[1, 1], [2, 1], [1, 2]], 1.4, 2.6, [1, 2], ["cypress"], 6),
+      bp("skeleton", [[1, 1]], 0.5, 0.7, [1, 1], ["skeleton"], 7),
       bp("iron-fence", [[3, 1], [1, 3]], 0.45, 0.85, [1, 1], ["fence"], 4),
+      bp("low-wall", [[2, 1], [1, 2]], 0.35, 0.65, [1, 1], ["wall"], 5),
+      bp("lantern", [[1, 1]], 1.1, 1.8, [1, 1], ["lantern"], 5),
       bp("mausoleum", [[2, 2], [3, 2], [2, 3]], 1.15, 1.85, [1, 2], ["crypt"], 3),
     ],
     landmarks: [

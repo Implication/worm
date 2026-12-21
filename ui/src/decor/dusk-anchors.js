@@ -48,6 +48,8 @@ import { duskGroundRise } from "./dusk-composition.js";
  * @property {DuskAnchorPool} willows
  * @property {DuskAnchorPool} surfaces
  * @property {DuskAnchorPool} mist
+ * @property {DuskAnchorPool} skeletons
+ * @property {DuskAnchorPool} deadTrees
  * @property {DuskAnchorPool} valley
  * @property {DuskAnchorPool} valleyGraveyards
  * @property {DuskAnchorPool} valleyPaths
@@ -66,13 +68,15 @@ function makePool(capacity) {
 export function makeDuskAnchors() {
   return {
     gen: 0,
-    gate: makePool(1),
-    chapel: makePool(6),
-    lanterns: makePool(24),
-    roosts: makePool(8),
+    gate: makePool(8),
+    chapel: makePool(24),
+    lanterns: makePool(64),
+    roosts: makePool(16),
     willows: makePool(8),
-    surfaces: makePool(64),
-    mist: makePool(8),
+    surfaces: makePool(256),
+    mist: makePool(64),
+    skeletons: makePool(64),
+    deadTrees: makePool(64),
     valley: makePool(20),
     valleyGraveyards: makePool(6),
     valleyPaths: makePool(24),
@@ -83,7 +87,7 @@ export function makeDuskAnchors() {
 function pools(a) {
   return [
     a.gate, a.chapel, a.lanterns, a.roosts, a.willows, a.surfaces, a.mist,
-    a.valley, a.valleyGraveyards, a.valleyPaths,
+    a.skeletons, a.deadTrees, a.valley, a.valleyGraveyards, a.valleyPaths,
   ];
 }
 
@@ -99,6 +103,18 @@ function clearPool(pool, gen) {
 /** @param {DuskAnchors} a @param {number} gen */
 function clearAll(a, gen) {
   for (const pool of pools(a)) clearPool(pool, gen);
+}
+
+/** Reset every anchor pool without changing the window generation. */
+export function clearDuskAnchorPools(a, gen = a.gen) {
+  clearAll(a, gen);
+}
+
+/** Add a streamed anchor, dropping only the excess when a bounded pool is full. */
+export function putDuskAnchor(pool, name, record, gen) {
+  if (!pool || pool.n >= pool.length) return false;
+  Object.assign(pool[pool.n++], record, { gen });
+  return true;
 }
 
 /**
