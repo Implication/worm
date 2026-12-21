@@ -539,3 +539,29 @@ test("restore enforces ledger capacity when stored log exceeds cap", () => {
   assert.equal(small.list().length, 3, "restore trims persisted entries to capacity");
   assert.equal(small.list()[0].sx, 7, "keeps newest entries on restore trim");
 });
+test("entries preload seeds an isolated log (worm#150 replay contexts)", () => {
+  // A seeded store resolves the fold over the preloaded entries exactly like
+  // an appended one — but with storage:null it can never persist.
+  const { sx, sy } = findEmptySlot(CYBER);
+  const seeded = makeMutation("CONSTRUCT", sx, sy, { bp: "tier-tower" });
+  const garbage = { kind: "NOT-A-KIND", sx: 0, sy: 0 };
+  const ledger = createWorldLedger({ storage: null, entries: [seeded, garbage] });
+  assert.equal(ledger.list().length, 1, "invalid seed entries drop (same contract as restore)");
+  assert.equal(ledger.list()[0].seq, 0, "seq is assigned at seed time");
+  assert.equal(ledger.stats().total, 1);
+  const st = ledger.slotState(SEED, CYBER, sx, sy);
+  assert.ok(st.structure, "seeded CONSTRUCT resolves to a structure");
+  assert.equal(st.constructed, true);
+  // Appends still work on top of the seed, and nothing touches storage.
+  ledger.append(makeMutation("DAMAGE", sx, sy, { amount: 1 }));
+  assert.equal(ledger.list().length, 2);
+  assert.equal(ledger.stats().rev, 1);
+});
+
+test("entries preload respects capacity (newest kept, oldest dropped)", () => {
+  const entries = [];
+  for (let i = 0; i < 8; i++) entries.push(makeMutation("COAT", i + 2, 2, { surface: "snow", depth: 0.5 }));
+  const ledger = createWorldLedger({ storage: null, capacity: 3, entries });
+  assert.equal(ledger.list().length, 3);
+  assert.equal(ledger.list()[0].sx, 7, "keeps newest entries on seed trim");
+});

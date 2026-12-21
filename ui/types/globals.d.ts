@@ -31,6 +31,13 @@ interface Window {
   __arcticDebug?: () => any;
   __arcticDay?: (phase?: number | null) => void;
   __worldFeed?: () => any;
+  // worm#150: portable replay envelope hooks (evidence + harness; inert unless called).
+  __replayExport?: () => { ok: boolean; envelope?: any; error?: { code: string; message: string } };
+  __replayImport?: (raw: string | any) => { ok: boolean; end?: number; error?: { code: string; message: string } };
+  __replayExit?: () => boolean;
+  __replayDigest?: (tick: number) => string | null;
+  __replayLiveDigest?: () => string;
+  __replayState?: () => { reviewing: boolean; mode: string; tick: number; maxTick: number; historyLoaded: boolean };
   // worm#192 (H7): loaded-site watch probe (bounded candidate state).
   __siteWatchDebug?: () => any;
   __tunerState?: () => any;

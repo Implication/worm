@@ -24,6 +24,10 @@ import { initTuner } from './tuner.js';
 import { initReactive } from './reactive.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
+import {
+  buildEnvelope, parseEnvelope, parseReplayText, resolveHistoryContext,
+  simConfigFor, replayEnvelope, stateDigest, MAX_ENVELOPE_BYTES,
+} from './replay-envelope.js';
 import { createSpectator, mountSpectatorUI } from './spectator.js';
 import { mountAmbientHud } from './ambient-hud.js';
 
@@ -98,6 +102,7 @@ function syncWorldUI() {
   syncWeatherHud(game.env.weather, game.env.theme);
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
   syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
+  syncFreeCamBtn();
 }
 
 // Theme and weather buttons are generated from the registries, so a new
@@ -415,6 +420,7 @@ document.getElementById("btn-endless").addEventListener("click", () => {
 });
 
 document.getElementById("btn-pause").addEventListener("click", () => {
+  if (game.scrubber?.reviewing) return;
   sfx.play("ui");
   game.paused = !game.paused;
   document.getElementById("btn-pause").textContent = game.paused ? "Resume" : "Pause";
@@ -615,6 +621,7 @@ function syncChronicleBtn() {
   b.className = on ? "w-btn w-btn-primary" : "w-btn";
 }
 document.getElementById("btn-chronicle").addEventListener("click", () => {
+  if (game.scrubber?.reviewing) return;
   sfx.play("ui");
   const on = !game.chron.isEnabled();
   game.chron.setEnabled(on);
@@ -624,6 +631,7 @@ document.getElementById("btn-chronicle").addEventListener("click", () => {
   showToast(on ? "World Scribe on — history layers back in" : "World Scribe off — base world");
 });
 document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
+  if (game.scrubber?.reviewing) return;
   sfx.play("ui");
   const n = game.chron.clear();
   const m = game.ledger ? game.ledger.clear() : 0;
@@ -1577,6 +1585,122 @@ function mountTimelineUI() {
     onSeek: () => { if (rendererMode === "3d" && voxel3D && voxel3D.storyClear) voxel3D.storyClear("replay-seek"); },
   });
   scrubberUI = mountScrubberUI(scrubber, game);
+
+  // ---- Portable replay envelopes (worm#150) --------------------------------
+  // A history replay is an excursion on THIS SAME scrubber: the live session
+  // (world + render context) is stashed on entry and restored exactly on
+  // exit, and the worm#175 gate (isReplaying → reviewing) suppresses live
+  // landmark reads while reviewing — so a past moment is revisited without
+  // rewinding the authoritative world and without any server catch-up.
+  /** @type {{ envelope: any, ctx: any } | null} */
+  let historyRef = null;
+
+  /** Validate + load a captured envelope as the history review source.
+   * @param {any} envelope
+   * @returns {{ ok: true, end: number } | { ok: false, error: { code: string, message: string } }} */
+  function loadHistoryReplay(envelope) {
+    if (scrubber.reviewing) {
+      return { ok: false, error: { code: "busy", message: "exit the current review first (Live)" } };
+    }
+    const ctx = resolveHistoryContext(envelope);
+    // The anchor check rides the import: a tick-0 replay proves the log matches
+    // this build's seeded world before anything historical is shown.
+    const verify = replayEnvelope(envelope, ctx, 0);
+    if (verify.ok === false) return verify;
+    const loaded = scrubber.loadHistory({
+      dirs: envelope.dirs,
+      end: envelope.tickBounds.end,
+      events: envelope.events,
+      simConfig: simConfigFor(envelope, ctx),
+      render: {
+        seed: envelope.seed,
+        obstacles: envelope.config.obstacles,
+        chron: ctx.chron,
+        arch: ctx.arch,
+        ledger: ctx.ledger,
+      },
+    });
+    if (!loaded) {
+      return { ok: false, error: { code: "busy", message: "the scrubber refused the history source" } };
+    }
+    scrubber.enterReview(envelope.tickBounds.end);
+    historyRef = { envelope, ctx };
+    if (scrubberUI) scrubberUI.refresh(); // label/markers reflect history at once
+    return { ok: true, end: envelope.tickBounds.end };
+  }
+
+  const replayExportBtn = document.getElementById("btn-replay-export");
+  const replayImportBtn = document.getElementById("btn-replay-import");
+  const replayImportFile = /** @type {HTMLInputElement | null} */ (document.getElementById("replay-import-file"));
+
+  if (replayExportBtn) {
+    replayExportBtn.addEventListener("click", () => {
+      const res = buildEnvelope(game);
+      if (res.ok === false) { showToast(`Replay export failed — ${res.error.message}`); return; }
+      // Local-only export: a Blob download, never an upload.
+      const blob = new Blob([JSON.stringify(res.envelope, null, 1)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `worm-replay-${res.envelope.seed}-t${res.envelope.tickBounds.end}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast("Replay exported — portable local envelope (nothing uploaded)");
+    });
+  }
+  if (replayImportBtn && replayImportFile) {
+    replayImportBtn.addEventListener("click", () => replayImportFile.click());
+    replayImportFile.addEventListener("change", async () => {
+      const file = replayImportFile.files && replayImportFile.files[0];
+      replayImportFile.value = ""; // re-selecting the same file must fire change
+      if (!file) return;
+      if (file.size > MAX_ENVELOPE_BYTES) {
+        showToast(`Replay rejected — file is over the ${MAX_ENVELOPE_BYTES / 1024} KB bound`);
+        return;
+      }
+      let text = "";
+      try { text = await file.text(); } catch (e) {
+        showToast("Replay rejected — the file could not be read");
+        return;
+      }
+      const parsed = parseReplayText(text);
+      if (parsed.ok === false) { showToast(`Replay rejected — ${parsed.error.code}: ${parsed.error.message}`); return; }
+      const load = loadHistoryReplay(parsed.envelope);
+      if (load.ok === false) { showToast(`Replay rejected — ${load.error.code}: ${load.error.message}`); return; }
+      showToast(`Historical replay loaded — Tick 0..${load.end} in isolation; Live returns to the running session`);
+      if (scrubberUI) scrubberUI.refresh();
+    });
+  }
+
+  // Headless evidence + harness hooks (same pattern as __scrubber/__spectator).
+  window.__replayExport = () => buildEnvelope(game);
+  window.__replayImport = (raw) => {
+    const parsed = typeof raw === "string" ? parseReplayText(raw) : parseEnvelope(raw);
+    if (!parsed.ok) return parsed;
+    return loadHistoryReplay(parsed.envelope);
+  };
+  window.__replayExit = () => {
+    const r = scrubber.exitReview();
+    if (!scrubber.historyLoaded) historyRef = null;
+    return r;
+  };
+  // Isolated digest at a tick for the loaded envelope (acceptance evidence:
+  // start/middle/end parity across reload without touching the live world).
+  window.__replayDigest = (tick) => {
+    if (!historyRef || !scrubber.historyLoaded) return null;
+    const r = replayEnvelope(historyRef.envelope, historyRef.ctx, Math.round(Number(tick)));
+    return r.ok ? r.digest : null;
+  };
+  window.__replayLiveDigest = () => stateDigest(game);
+  window.__replayState = () => ({
+    reviewing: scrubber.reviewing,
+    mode: scrubber.mode,
+    tick: scrubber.tick,
+    maxTick: scrubber.maxTick(),
+    historyLoaded: scrubber.historyLoaded,
+  });
   const spectator = createSpectator(game, {
     // applyWorld swaps theme/chrome; theme is NOT a sim-affecting attr (see
     // simConfigKey in game.js), so the run keeps stepping and replay

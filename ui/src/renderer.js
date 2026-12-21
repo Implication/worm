@@ -559,11 +559,33 @@ const ARENA_CAST_SCALE = 0.8;
       sandGardenGlow.frustumCulled = false;
       sandGardenGlow.visible = false;
       sandGardenGlow.count = 0;
+      const duskMistGeo = (() => {
+        const g = new THREE.PlaneGeometry(1, 1);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })();
+      const duskMistTex = (() => {
+        if (typeof document === "undefined") return null;
+        const c = document.createElement("canvas");
+        c.width = c.height = 128;
+        const ctx = c.getContext("2d");
+        if (!ctx) return null;
+        const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 60);
+        grad.addColorStop(0.0, "rgba(255,255,255,0.55)");
+        grad.addColorStop(0.45, "rgba(255,255,255,0.22)");
+        grad.addColorStop(1.0, "rgba(255,255,255,0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 128);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      })();
       const matDuskMist = new THREE.MeshBasicMaterial({
-        color: 0x8f849b, transparent: true, opacity: 0.16,
+        color: 0x8f849b, transparent: true, opacity: duskMistTex ? 0.34 : 0.14,
         depthWrite: false, fog: false, toneMapped: false,
+        ...(duskMistTex ? { map: duskMistTex } : {}),
       });
-      const sandDuskMist = new THREE.InstancedMesh(box, matDuskMist, 64);
+      const sandDuskMist = new THREE.InstancedMesh(duskMistGeo, matDuskMist, 64);
       sandDuskMist.name = "dusk-sandbox-mist";
       sandDuskMist.frustumCulled = false;
       sandDuskMist.visible = false;
@@ -3423,8 +3445,18 @@ const ARENA_CAST_SCALE = 0.8;
       const DUSK_CAMERA = Object.freeze({
         az: 0.66, el: 0.30, dist: 82, target: Object.freeze({ x: 0, y: -5, z: -8 }),
       });
+      // Camera ownership (worm#120): one owner per frame, tracked by the
+      const camOwner = createCameraOwner();
+      let cameraPresetReady = false;
+      let wasDuskArena = false;
       function applyCameraPreset(theme, sandbox) {
         const dusk = theme === "DUSK" && !sandbox;
+        // Keep DUSK Arena's wide opening view without changing other modes.
+        if ((!cameraPresetReady || dusk || wasDuskArena) && !camOwner.observe) {
+          camOwner.setFree(dusk, performance.now());
+        }
+        cameraPresetReady = true;
+        wasDuskArena = dusk;
         camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
         camera.far = dusk ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
@@ -3438,8 +3470,6 @@ const ARENA_CAST_SCALE = 0.8;
       // User orbit elevation band (rad). One source of truth: the pointer
       const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
-      // Camera ownership (worm#120): one owner per frame, tracked by the
-      const camOwner = createCameraOwner();
       let lastCamTheme = null;
       let lastSandbox = !!game.sandbox;
       const focusActive = () => camOwner.focusActive(performance.now());
@@ -4032,8 +4062,8 @@ const ARENA_CAST_SCALE = 0.8;
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // Issue #259: DUSK cozy-gothic chapel & graveyard live rig (strictly DUSK-gated).
       duskRig = createDuskRig(THREE, {
-        box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam, tune,
-        arenaAnchors: arenaDuskAnchors,
+        box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam, cx, cz, tune,
+        anchors: sandDuskAnchors, arenaAnchors: arenaDuskAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
@@ -5242,9 +5272,7 @@ const ARENA_CAST_SCALE = 0.8;
           }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 4.2));
         } else if (camOwnerNow === CAMERA_OWNER.FOLLOW && n > 0 && segPos[0]) {
-          if (game.env.theme === "DUSK" && !game.sandbox) {
-            tmpVec.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
-          } else if (sandOn) {
+          if (sandOn) {
             // Infinite world: follow the head anywhere — no board clamp.
             tmpVec.set(segPos[0].x, 0.4, segPos[0].z);
           } else {
@@ -5436,7 +5464,16 @@ const ARENA_CAST_SCALE = 0.8;
             observeSession.exit(now);
             restorePreObservePose();
           }
+          const turningOff = camOwner.free;
           camOwner.setFree(!camOwner.free, performance.now());
+          const duskWide = game.env.theme === "DUSK" && !game.sandbox
+            && cam.az === DUSK_CAMERA.az && cam.el === DUSK_CAMERA.el && cam.dist === DUSK_CAMERA.dist;
+          // Leaving the authored wide pose uses the standard follow framing.
+          if (turningOff && duskWide) {
+            cam.az = DEFAULT_AZ;
+            cam.el = DEFAULT_EL;
+            cam.dist = DEFAULT_DIST;
+          }
           return camOwner.free;
         },
         // Observe (worm#122): enter/exit the seeded cinematic shot session.

@@ -191,7 +191,7 @@ function resetField(state, config) {
 /**
  * Create a fresh world from a config. The rng is seeded from `config.seed`, so
  * the same config always yields the same opening world.
- * @param {{seed:number, sandbox?:boolean, walls?:string, obstacles?:string, food?:string, fruits?:string[], aiMode?:boolean, endless?:boolean, chron?:any}} config
+ * @param {{seed:number, sandbox?:boolean, walls?:string, obstacles?:string, food?:string, fruits?:string[], aiMode?:boolean, endless?:boolean, chron?:any, arch?:any, ledger?:any}} config
  */
 export function createWorld(config) {
   const state = {

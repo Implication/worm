@@ -212,6 +212,11 @@ test("DUSK streamed pools expose skeletons, dead trees, lanterns and live mist",
   assert.ok(anchors.deadTrees.n > 0, "missing dead-tree/cypress anchors");
   assert.ok(anchors.roosts.n > 0, "missing tree perch anchors");
   assert.ok(anchors.lanterns.n > 0, "missing lantern anchors");
+  const glass = anchors.chapel.slice(0, anchors.chapel.n).filter((a) => a.kind === "stainedGlass");
+  assert.ok(glass.some((a) => a.id.includes("front")) && glass.some((a) => a.id.includes("tower")),
+    "missing chapel front/tower stained-glass anchors");
+  assert.ok(glass.every((a) => Number.isFinite(a.glassX) && Number.isFinite(a.glassY) && Number.isFinite(a.glassZ)),
+    "stained-glass anchors must expose finite window positions");
   assert.ok(anchors.mist.n > 0, "missing valley mist anchors");
   assert.ok(anchors.items.some((a) => a.kind === "skeleton" || a.variant === "skeleton"),
     "missing bone-skeleton scatter");

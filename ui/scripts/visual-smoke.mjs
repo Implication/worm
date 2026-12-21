@@ -133,6 +133,7 @@ const CASES = [
   { name: "dusk-wide", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
     viewport: { width: 1280, height: 800 }, camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
   { name: "dusk-default", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
+  { name: "dusk-free-cam-follow", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS, freeCam: false },
   { name: "dusk-close", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
     camera: { az: 0.66, el: 0.55, dist: 22, target: [6, 4, -20] } },
   { name: "dusk-low", theme: "DUSK", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
@@ -423,6 +424,9 @@ async function applyCaseSetup(page, spec) {
   await domClick(page, `[data-attr="theme"] [data-val="${spec.theme}"]`);
   await domClick(page, `[data-attr="weather"] [data-val="${spec.weather}"]`);
   await settleUi(page);
+  if (spec.freeCam === false && await page.evaluate(() => !!window.__voxelDebug().freeCam)) {
+    await domClick(page, "#btn-freecam");
+  }
   if (spec.wormCell) {
     const moved = await page.evaluate(([x, y]) => window.__setWormCell(x, y), spec.wormCell);
     if (!moved) throw new Error(`could not reposition worm to ${spec.wormCell.join(",")}`);
@@ -435,19 +439,20 @@ async function applyCaseSetup(page, spec) {
 async function pumpAndProbe(page, spec) {
   // Deterministic pumps: fixed sim ticks, then fixed render frames on a pinned
   // clock. --blank skips the render pump on purpose (failure proof).
+  const renderFrames = spec.frames ?? (spec.freeCam === false ? RENDER_FRAMES + 60 : RENDER_FRAMES);
   if (spec.steps > 0) {
     await page.evaluate((n) => window.__stepWorm(n), spec.steps);
   }
   if (!spec.skipRenderPump) {
     await page.evaluate(
       ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
-      [spec.frames ?? RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
+      [renderFrames, RENDER_DT, RENDER_CLOCK_T0]
     );
     if (spec.cameraAfterSettle) {
       await page.evaluate((pose) => window.__setCamPose(pose), spec.cameraAfterSettle);
       await page.evaluate(
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
-        [2, RENDER_DT, RENDER_CLOCK_T0 + RENDER_FRAMES * RENDER_DT]
+        [2, RENDER_DT, RENDER_CLOCK_T0 + renderFrames * RENDER_DT]
       );
     }
     if (spec.focusAnchor) {
@@ -461,7 +466,7 @@ async function pumpAndProbe(page, spec) {
       await page.evaluate((p) => window.__setCamPose(p), pose);
       await page.evaluate(
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
-        [2, RENDER_DT, RENDER_CLOCK_T0 + (RENDER_FRAMES + 2) * RENDER_DT]
+        [2, RENDER_DT, RENDER_CLOCK_T0 + (renderFrames + 2) * RENDER_DT]
       );
     }
   }
@@ -498,7 +503,7 @@ async function runCase(browser, spec, opts, outDir) {
     focusAnchor: spec.focusAnchor || null,
     seed: spec.seed ?? WORLD_SEED,
     simSteps: spec.steps,
-    renderFrames: spec.skipRenderPump ? 0 : (spec.frames ?? RENDER_FRAMES),
+    renderFrames: spec.skipRenderPump ? 0 : (spec.frames ?? (spec.freeCam === false ? RENDER_FRAMES + 60 : RENDER_FRAMES)),
     renderClockT0: RENDER_CLOCK_T0,
     failures: [],
     errors: [],
@@ -565,6 +570,19 @@ async function runCase(browser, spec, opts, outDir) {
     }
     if (probe.sandbox.on !== (spec.mode === "sandbox") || probe.sandbox.seed !== (spec.seed ?? WORLD_SEED)) {
       entry.failures.push(`mode contract: sandbox=${probe.sandbox.on} seed=${probe.sandbox.seed} (expected ${spec.mode}/${spec.seed ?? WORLD_SEED})`);
+    }
+    if (spec.freeCam === false) {
+      const pose = probe.cameraPose;
+      const head = probe.dbg.headPos;
+      if (pose.owner !== "follow" || pose.free) {
+        entry.failures.push(`Free Cam Off contract: owner=${pose.owner} free=${pose.free} (expected follow)`);
+      }
+      if (pose.dist > 30) {
+        entry.failures.push(`Free Cam Off framing contract: dist=${pose.dist} (expected standard follow distance)`);
+      }
+      if (head && Math.hypot(pose.target.x - head[0], pose.target.z - head[1]) > 1.5) {
+        entry.failures.push(`Free Cam Off follow contract: target=[${pose.target.x}, ${pose.target.z}] head=[${head}]`);
+      }
     }
     if (probe.gameoverVisible) {
       entry.failures.push("game-over overlay visible at capture time — case parameters let the worm die; adjust steps/seed");
