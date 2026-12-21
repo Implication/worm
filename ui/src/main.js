@@ -4,7 +4,7 @@ import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTR
 import { resolveThemeHopWeather } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
-import { sfx, toggleSfx } from './audio.js';
+import { sfx, sfxButtonGesture } from './audio.js';
 import { showToast } from './toast.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled, gpuPacerDebug } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
@@ -413,11 +413,42 @@ document.getElementById("btn-pause").addEventListener("click", () => {
 document.getElementById("btn-reset").addEventListener("click", () => { sfx.play("reset"); resetGame(); });
 document.getElementById("btn-restart-overlay").addEventListener("click", () => { sfx.play("reset"); resetGame(); });
 
-document.getElementById("btn-sound").addEventListener("click", () => {
-  const sfxOn = toggleSfx();
-  document.getElementById("btn-sound").textContent = sfxOn ? "SFX: On" : "SFX: Off";
-  if (sfxOn) sfx.play("ui");
+// worm#345: honest SFX button state. Browsers suspend the audio context
+// until the first user gesture; while that lock is active the button shows a
+// click-to-enable state instead of falsely claiming "SFX: On". The first
+// gesture anywhere (or a click on this button) unlocks audio, fades the
+// ambient bed in smoothly, and flips the button to "SFX: On".
+const btnSound = /** @type {HTMLButtonElement} */ (document.getElementById("btn-sound"));
+const SFX_DEFAULT_TITLE = "Toggle synthesized sound";
+const SFX_PENDING_TITLE = "Browser paused audio until first click — click anywhere to enable sound";
+// Suspended-state sampled when a button gesture STARTS: audio.js's
+// document-level capture listener fires unlock() before this, but resume()
+// is async, so the state still reads suspended here. That sample is what
+// makes the first button click an unlock instead of a mute.
+let sfxGestureSuspended = false;
+
+function syncSfxButton() {
+  const pending = sfx.isSuspended();
+  const enabled = sfx.isEnabled();
+  btnSound.textContent = !enabled ? "SFX: Off" : pending ? "SFX: Click to enable" : "SFX: On";
+  btnSound.classList.toggle("w-btn-sfx-pending", pending);
+  btnSound.title = pending ? SFX_PENDING_TITLE : SFX_DEFAULT_TITLE;
+}
+
+const markSfxGesture = () => { sfxGestureSuspended = sfx.isSuspended(); };
+btnSound.addEventListener("pointerdown", markSfxGesture, true);
+btnSound.addEventListener("keydown", markSfxGesture, true);
+
+btnSound.addEventListener("click", () => {
+  const gestureWasSuspended = sfxGestureSuspended;
+  sfxGestureSuspended = false;
+  // null = consumed as an unlock (sound stays enabled, context resumes);
+  // otherwise the gesture was an explicit mute/unmute toggle.
+  sfxButtonGesture(gestureWasSuspended);
+  syncSfxButton();
 });
+
+sfx.onUnlock(syncSfxButton);
 
 // Master volume (accessibility): compact HUD slider. The persisted trim is
 // restored at module boot (sfx.loadMix), so the slider opens at the saved
@@ -430,7 +461,8 @@ if (masterVolEl) {
   });
 }
 
-// Reactive world: bus-driven scene reactions (CYBER-first), default OFF.
+// Reactive world: bus-driven theme-native scene reactions (worm#348 — every
+// active theme has its own reaction table), default OFF.
 // Pulse fires demo events so the lane is visible before the cluster source lands.
 const PULSE_CYCLE = ["critical", "warn", "info"];
 let pulseIdx = 0;
@@ -1624,7 +1656,10 @@ window.onload = async () => {
   if (arenaWrap && typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => resizeCanvas()).observe(arenaWrap);
   }
-  sfx.init();
+  // worm#345: once Tone.js has loaded and the boot unlock attempt settles,
+  // reflect the honest autoplay state on the SFX button (click-to-enable
+  // while the browser still holds the context suspended).
+  sfx.init().then(() => syncSfxButton()).catch(() => {});
   initReactive();
   // Debug/test hooks for the LLM drive lane.
   window.__llmToggle = () => document.getElementById("btn-llm").click();

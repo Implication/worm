@@ -70,15 +70,55 @@ const sfx = {
   _cues: { district: 0 },                         // fired-cue counters (headless probes)
   _src: "",                                       // sound name being played (fire() reads it)
   _unlockBound: false,
+  _unlockCbs: [],                                 // worm#345: fired when audio actually starts running
   masterVol: 1,
   sourceVol: { eat: 1, death: 1, theme: 1, weather: 1, district: 1, reset: 1, ui: 1 },
+
+  // --- Browser autoplay-policy state (worm#345) ---
+  // Browsers suspend the audio context until the first user gesture. While
+  // that lock is active with sound enabled, the UI must show an honest
+  // click-to-enable state instead of claiming "SFX: On" over silence.
+  /** @returns {boolean} true when the user has sound enabled. */
+  isEnabled() { return sfxEnabled; },
+
+  /**
+   * True while sfxEnabled but the active context (Tone.js when loaded,
+   * otherwise the raw WebAudio fallback) is held suspended by the browser's
+   * autoplay policy. False when sound is off, when audio runs, or when no
+   * context exists yet (Tone.js still loading — nothing to report honestly).
+   * @returns {boolean}
+   */
+  isSuspended() {
+    if (!sfxEnabled) return false;
+    const tctx = this.Tone && this.Tone.context;
+    if (tctx) return tctx.state !== "running";
+    if (audioCtx) return audioCtx.state === "suspended";
+    return false;
+  },
+
+  /**
+   * Register a callback fired whenever audio transitions to running (unlock
+   * or autoplay-permitted boot). The SFX button uses it to flip to "SFX: On".
+   * @param {() => void} cb
+   */
+  onUnlock(cb) {
+    if (typeof cb === "function") this._unlockCbs.push(cb);
+  },
+
+  _notifyUnlock() {
+    for (const cb of this._unlockCbs.slice()) { try { cb(); } catch (e) {} }
+  },
 
   // Attempt to unlock both WebAudio fallback and Tone.js contexts. Safe to call
   // repeatedly; once Tone's context is running, capture-phase gesture listeners
   // detach automatically.
   unlock() {
     try {
-      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().then(() => {
+          if (audioCtx && audioCtx.state === "running") this._notifyUnlock();
+        }).catch(() => {});
+      }
     } catch (e) {}
     const T = this.Tone;
     if (!T) return;
@@ -86,6 +126,7 @@ const sfx = {
       const ctx = T.context;
       if (ctx && ctx.state === "running") {
         this._unbindUnlock();
+        this._notifyUnlock();
         this.syncAmbient();
         return;
       }
@@ -97,6 +138,7 @@ const sfx = {
         p.then(() => {
           if (T.context && T.context.state === "running") {
             this._unbindUnlock();
+            this._notifyUnlock();
             this.syncAmbient();
           }
         }).catch(() => {});
@@ -540,4 +582,19 @@ function toggleSfx() {
   return sfxEnabled;
 }
 
-export { sfx, toggleSfx };
+// worm#345: SFX-button activation semantics. `wasSuspended` must be sampled
+// when the button gesture STARTS (pointerdown/keydown, before unlock side
+// effects): while the browser holds audio suspended, the first activation
+// unlocks sound instead of muting it. Returns the new sfxEnabled state, or
+// null when the gesture was consumed as an unlock (sfxEnabled unchanged).
+function sfxButtonGesture(wasSuspended) {
+  if (wasSuspended || sfx.isSuspended()) {
+    sfx.unlock();
+    return null;
+  }
+  const sfxOn = toggleSfx();
+  if (sfxOn) sfx.play("ui");
+  return sfxOn;
+}
+
+export { sfx, toggleSfx, sfxButtonGesture };
