@@ -317,13 +317,14 @@ export function createChristmasWeather(THREE, ctx) {
     weatherId = resolveThemeWeather(game.env.theme, game.env.weather);
     const snowy = weatherId === "SNOW" || weatherId === "SNOWSTORM";
     const reduced = reducedMotion();
+    const dts = dt > 0 ? Math.min(0.1, dt) : 0;
 
     if (!reduced) {
       if (snowy) {
         const rate = SETTLE_RATE * (weatherId === "SNOWSTORM" ? STORM_MUL : 1);
-        cover = Math.min(1, cover + rate * dt);
+        cover = Math.min(1, cover + rate * dts);
       } else {
-        cover = Math.max(0, cover - THAW_RATE * dt);
+        cover = Math.max(0, cover - THAW_RATE * dts);
       }
     }
 
@@ -335,7 +336,7 @@ export function createChristmasWeather(THREE, ctx) {
       if (smokeMesh.count !== 0) smokeMesh.count = 0;
       return;
     }
-    stepSmoke(dt, pool);
+    stepSmoke(dts, pool);
   }
 
   /** Compact live state for the headless harness (cf. __xmasTrainDebug). */

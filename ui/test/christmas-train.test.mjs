@@ -248,6 +248,34 @@ test("self-gating: leaving CHRISTMAS drops every instance", () => {
   assert.ok(rig.trainMesh.count > 0, "returns cleanly on theme return");
 });
 
+
+test("pause, visibility resume, and theme re-entry keep the train clock bounded", () => {
+  const { rig, game } = harness();
+  const { cruiseWindow, SPEED } = rig.state;
+  rig.update(1 / 60, cruiseWindow[0]);
+  const paused = rig.debug();
+  rig.update(0, cruiseWindow[0]);
+  assert.equal(rig.debug().locoZ, paused.locoZ, "zero dt must not advance the train");
+
+  rig.resume(cruiseWindow[0] + 30000);
+  rig.update(1 / 60, cruiseWindow[0] + 30000 + 1000 / 60);
+  const resumed = rig.debug();
+  assert.ok(Math.abs(resumed.locoZ - paused.locoZ) <= SPEED * 0.1 + 0.05,
+    `visibility resume jumped from ${paused.locoZ} to ${resumed.locoZ}`);
+
+  const fresh = harness().rig;
+  fresh.update(0, 0);
+  const authoredZ = fresh.debug().locoZ;
+  game.env.theme = "CYBER";
+  rig.update(0.1, cruiseWindow[0] + 30100);
+  assert.equal(rig.trainMesh.count, 0);
+  assert.equal(rig.smokeMesh.count, 0);
+  game.env.theme = "CHRISTMAS";
+  rig.update(0.1, cruiseWindow[0] + 30200);
+  assert.ok(Math.abs(rig.debug().locoZ - authoredZ) < 0.05,
+    `re-entry must restart at the authored phase, got ${rig.debug().locoZ} vs ${authoredZ}`);
+});
+
 test("update() allocates no per-instance meshes over a long run", () => {
   const { rig, scene } = harness();
   const added0 = scene.added.length;

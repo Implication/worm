@@ -264,6 +264,31 @@ test("reduced motion freezes the village: no puffs, no easing", () => {
   assert.equal(rig.slabMesh.count, 0, "nothing new is drawn");
 });
 
+test("pause, visibility resume, and repeated re-entry bound weather motion", () => {
+  const { rig, game } = harness({ weather: "SNOWSTORM" });
+  run(rig, 5);
+  const before = rig.debug();
+  rig.update(0, 5000);
+  assert.equal(rig.debug().cover, before.cover, "zero dt must not advance snow");
+
+  rig.update(30, 35000);
+  const resumed = rig.debug();
+  assert.ok(resumed.cover - before.cover <= 0.01,
+    `visibility resume advanced snow too far: ${before.cover} -> ${resumed.cover}`);
+
+  for (const ts of [35100, 35200]) {
+    game.env.theme = "CYBER";
+    rig.update(0.1, ts);
+    assert.equal(rig.slabMesh.count, 0);
+    assert.equal(rig.smokeMesh.count, 0);
+    assert.equal(rig.debug().cover, 0);
+    game.env.theme = "CHRISTMAS";
+    game.env.weather = "CLEAR";
+    rig.update(0.1, ts + 50);
+    assert.equal(rig.debug().cover, 0, "each re-entry starts from rest");
+  }
+});
+
 // ---- Allocation -----------------------------------------------------------
 
 test("update() is allocation-free over a long run", () => {

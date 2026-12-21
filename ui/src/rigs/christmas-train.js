@@ -222,6 +222,30 @@ export function createChristmasTrain(THREE, ctx) {
   let drawnLocoZ = RUN_FROM + sOfU(PHI);
   // Current speed along the run (units/sec) — zero while paused or reduced.
   let speed = 0;
+  let timeOffset = 0;
+  let lastTs = null;
+  let needsReset = false;
+  let previousU = null;
+  function resetState() {
+    previousU = null;
+    puffTimer = 0;
+    drawnLocoZ = RUN_FROM + sOfU(PHI);
+    for (const p of smoke) p.active = false;
+  }
+  function resume(ts) {
+    if (lastTs !== null && Number.isFinite(ts)) {
+      timeOffset += Math.max(0, ts - lastTs);
+    }
+    lastTs = ts;
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        const now = globalThis.performance?.now();
+        if (Number.isFinite(now)) resume(now);
+      }
+    });
+  }
   // World bounds of what the consist actually drew last frame, so a probe can
   // tell "not drawn" apart from "drawn somewhere unexpected".
   const bbox = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
@@ -233,14 +257,23 @@ export function createChristmasTrain(THREE, ctx) {
 
   function update(dt, ts) {
     if (game.env.theme !== "CHRISTMAS") {
+      needsReset = true;
+      lastTs = null;
       hideAll();
       return;
     }
+    if (needsReset) {
+      timeOffset = ts;
+      needsReset = false;
+      resetState();
+    }
+    if (lastTs === null) lastTs = ts;
 
     const moving = !reducedMotion();
-    // The renderer's clock arrives in milliseconds (every consumer here
-    // converts with *0.001); SPEED is units/second, so convert before use.
-    const clock = moving ? ts * 0.001 : 0;
+    // Keep the schedule continuous when a hidden tab resumes with a new ts.
+    const clock = moving ? (ts - timeOffset) * 0.001 : 0;
+    const dts = dt > 0 ? Math.min(0.1, dt) : 0;
+    lastTs = ts;
 
     // ---- Placement ---------------------------------------------------
     // Sandbox is cancelled (#306): the run axis came from the camera-relative
@@ -250,6 +283,8 @@ export function createChristmasTrain(THREE, ctx) {
     let locoZ, trackX, baseY;
     if (game.sandbox) {
       src = "off";
+      needsReset = true;
+      lastTs = null;
       hideAll();
       return;
     }
@@ -261,6 +296,12 @@ export function createChristmasTrain(THREE, ctx) {
     runBaseY = 0;
     // issue #251: the schedule — cruise, brake into the berth, dwell, depart.
     const u = (clock + PHI) % T_CYCLE;
+    if (previousU !== null && u < previousU) {
+      // The consist wraps off-route; do not leave the prior run's steam visible.
+      for (const p of smoke) p.active = false;
+      puffTimer = 0;
+    }
+    previousU = u;
     locoZ = RUN_FROM + sOfU(u);
     speed = moving ? vOfU(u) : 0;
     drawnLocoZ = locoZ;
@@ -303,7 +344,7 @@ export function createChristmasTrain(THREE, ctx) {
       // Paused at the platform the engine keeps working: softer, slower
       // puffs than at speed (issue #251).
       const every = speed < 0.01 ? SMOKE_EVERY_IDLE : SMOKE_EVERY;
-      puffTimer += dt;
+      puffTimer += dts;
       while (puffTimer >= every) {
         puffTimer -= every;
         spawnPuff(trackX + funnel.x, baseY + funnel.y, locoZ + funnel.z);
@@ -312,10 +353,10 @@ export function createChristmasTrain(THREE, ctx) {
     let k = 0;
     for (const p of smoke) {
       if (!p.active) continue;
-      p.age += dt;
+      p.age += dts;
       if (p.age >= SMOKE_LIFE) { p.active = false; continue; }
-      p.y += p.vy * dt;
-      p.z += p.drift * dt;
+      p.y += p.vy * dts;
+      p.z += p.drift * dts;
       const t = p.age / SMOKE_LIFE;
       // Bloom then thin out; never a hard pop at either end.
       const sc = 0.3 + 1.25 * Math.sin(Math.PI * Math.min(1, t));
@@ -367,6 +408,7 @@ export function createChristmasTrain(THREE, ctx) {
 
   return {
     update,
+    resume,
     debug,
     trainMesh,
     smokeMesh,
