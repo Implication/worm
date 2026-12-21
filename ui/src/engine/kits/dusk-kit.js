@@ -54,6 +54,23 @@ function addAnchor(anchors, record) {
     putDuskAnchor(anchors.gate, "gate", { ...base, kind: "arch", archY: surfaceY }, anchors.gen);
   } else if (kind === "chapel") {
     putDuskAnchor(anchors.chapel, "chapel", { ...base, kind: "belltower", towerY: surfaceY }, anchors.gen);
+    const scale = record.scale || 1;
+    const w = (record.w || 1) * scale, d = (record.d || 1) * scale;
+    const yaw = record.yaw || 0, c = Math.cos(yaw), s = Math.sin(yaw);
+    /** @type {Array<[string, number, number, number]>} */
+    const glass = [
+      ["front", 0, 1.05 * scale, d * 0.40],
+      ["tower", -w * 0.28, 2.15 * scale, d * 0.17],
+    ];
+    for (const [id, lx, ly, lz] of glass) {
+      if (anchors.chapel.n >= anchors.chapel.length) break;
+      const gx = item.x + lx * c + lz * s;
+      const gz = item.z - lx * s + lz * c;
+      putDuskAnchor(anchors.chapel, "chapel", {
+        ...base, id: `${item.id}:glass:${id}`, kind: "stainedGlass",
+        x: gx, y: gy, z: gz, ry: yaw, glassX: gx, glassY: gy + ly, glassZ: gz,
+      }, anchors.gen);
+    }
   } else if (kind === "lantern") {
     const waypoint = anchors.lanterns.n;
     putDuskAnchor(anchors.lanterns, "lanterns", {
