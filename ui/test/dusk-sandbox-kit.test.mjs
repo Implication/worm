@@ -6,7 +6,7 @@ import {
 } from "../src/architecture.js";
 import { sandboxSkin, THEME_REGISTRY } from "../src/data.js";
 import {
-  makeDuskSandboxAnchors, populateDuskSandboxAnchors, writeDuskHorizon, writeDuskKit,
+  makeDuskSandboxAnchors, populateDuskSandboxAnchors, writeDuskKit,
 } from "../src/engine/kits/dusk-kit.js";
 
 const SEED = 1337;
@@ -108,17 +108,17 @@ test("DUSK scatter never writes into SAFE_RADIUS", () => {
   }
 });
 
-test("DUSK kit writes voxels and horizon hills without touching simulation chunks", () => {
-  const solidPool = fakePool(), glowPool = fakePool(), horizonPool = fakePool();
+test("DUSK kit writes voxels without touching simulation chunks", () => {
+  const solidPool = fakePool(), glowPool = fakePool(), mistPool = fakePool();
   const anchors = anchorsFor(-36, -36);
   writeDuskKit({
     game: { env: { theme: "DUSK", weather: "FOG" }, sandbox: true, seed: SEED, renderArch: DUSK },
-    anchors, cx: 0, cz: 0, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
-    solidPool, glowPool, horizonPool,
+    anchors, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
+    solidPool, glowPool, mistPool,
   });
   assert.ok(solidPool.count > 0);
   assert.ok(glowPool.count > 0);
-  assert.ok(horizonPool.count > 0);
+  assert.ok(mistPool.count > 0);
   const source = readFileSync(new URL("../src/sandbox.js", import.meta.url), "utf8");
   assert.doesNotMatch(source, /dusk-kit|DUSK_KIT|renderArch/);
 });
@@ -134,7 +134,7 @@ test("DUSK bone skeletons use a low horizontal ivory/parchment profile", () => {
       items: [{ ...skeleton, x: 0, z: 0, gy: 0, yaw: 0, scale: 1 }],
     }),
     cx: 0, cz: 0, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
-    solidPool, glowPool: fakePool(), horizonPool: fakePool(),
+    solidPool, glowPool: fakePool(),
   });
   const boneBoxes = solidPool.boxes.filter((box) =>
     box[6] !== "#405747" && box[6] !== "#120b1d");
@@ -157,7 +157,7 @@ test("DUSK bone skeletons use a low horizontal ivory/parchment profile", () => {
       items: [{ ...skeleton, x: 0, z: 0, gy: 0, yaw: Math.PI / 2, scale: 1 }],
     }),
     cx: 0, cz: 0, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
-    solidPool: rotPool, glowPool: fakePool(), horizonPool: fakePool(),
+    solidPool: rotPool, glowPool: fakePool(),
   });
   const skull = rotPool.boxes.find((b) => b[6] === "#b5a8b2");
   const eyes = rotPool.boxes.filter((b) => b[6] === "#120b1d");
@@ -170,16 +170,16 @@ test("DUSK bone skeletons use a low horizontal ivory/parchment profile", () => {
 });
 
 test("inactive DUSK kit leaves the other theme pools alone", () => {
-  const solidPool = fakePool(), glowPool = fakePool(), horizonPool = fakePool();
-  solidPool.count = 7; glowPool.count = 5; horizonPool.count = 3;
+  const solidPool = fakePool(), glowPool = fakePool(), mistPool = fakePool();
+  solidPool.count = 7; glowPool.count = 5; mistPool.count = 3;
   writeDuskKit({
     game: { env: { theme: "CYBER", weather: "CLEAR" }, sandbox: true, seed: SEED },
-    anchors: makeDuskSandboxAnchors(), cx: 0, cz: 0,
-    solidPool, glowPool, horizonPool,
+    anchors: makeDuskSandboxAnchors(),
+    solidPool, glowPool, mistPool,
   });
   assert.equal(solidPool.count, 7);
   assert.equal(glowPool.count, 5);
-  assert.equal(horizonPool.count, 3);
+  assert.equal(mistPool.count, 3);
 });
 
 test("DUSK registry aliases draw their intended fence and wall geometry", () => {
@@ -189,7 +189,7 @@ test("DUSK registry aliases draw their intended fence and wall geometry", () => 
     const solidPool = fakePool();
     writeDuskKit({
       game: { env: { theme: "DUSK" }, sandbox: true, seed: SEED, renderArch: DUSK },
-      anchors, solidPool, glowPool: fakePool(), horizonPool: fakePool(),
+      anchors, solidPool, glowPool: fakePool(),
     });
     return solidPool.count;
   };
@@ -224,47 +224,16 @@ test("DUSK streamed pools expose skeletons, dead trees, lanterns and live mist",
   assert.ok(anchors.deadTrees.slice(0, anchors.deadTrees.n).every((a) => Number.isFinite(a.x) && Number.isFinite(a.z)));
 });
 
-test("DUSK horizon and mist follow a negative streamed focus", () => {
-  const writes = [];
-  const pool = fakePool();
-  pool.pushTaperedBox = (...args) => { writes.push(args); pool.count++; return true; };
-  writeDuskHorizon(pool, SEED, 0, 0, { r: 0.4, g: 0.35, b: 0.45 }, -120, -90);
-  assert.ok(writes.length > 0);
-  for (const w of writes) {
-    assert.ok([w[0], w[1], w[2], w[3], w[4], w[5]].every(Number.isFinite), "non-finite hill transform");
-    assert.ok(w[1] > 0, `hill fell below ground: ${w[1]}`);
-    assert.ok(Math.abs(w[0] + 120) < 60, `hill escaped focus: ${w[0]}`);
-    assert.ok(Math.abs(w[2] + 90) < 60, `hill escaped focus: ${w[2]}`);
-  }
+test("DUSK mist follows a negative streamed focus cleanly", () => {
   const anchors = anchorsFor(-156, -126, 72, 72, 0, 0);
   const mistWrites = [];
   const mistPool = fakePool();
   mistPool.pushTaperedBox = (...args) => { mistWrites.push(args); mistPool.count++; return true; };
   writeDuskKit({
     game: { env: { theme: "DUSK", weather: "FOG" }, sandbox: true, seed: SEED, renderArch: DUSK },
-    anchors, cx: 0, cz: 0, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
-    solidPool: fakePool(), glowPool: fakePool(), horizonPool: fakePool(), mistPool,
-    focusX: -120, focusZ: -90,
+    anchors, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
+    solidPool: fakePool(), glowPool: fakePool(), mistPool,
   });
   assert.equal(mistWrites.length, anchors.mist.n);
   assert.ok(mistWrites.every((w) => Math.abs(w[0] + 120) < 60 && Math.abs(w[2] + 90) < 60));
-});
-
-test("DUSK horizon hills stay invariant in relative offset as the streamed window moves", () => {
-  const capture = (fx, fz) => {
-    const writes = [];
-    const pool = fakePool();
-    pool.pushTaperedBox = (...args) => { writes.push(args); pool.count++; return true; };
-    writeDuskHorizon(pool, SEED, 0, 0, { r: 0.4, g: 0.35, b: 0.45 }, fx, fz);
-    return writes.map((w) => [
-      +(w[0] - fx).toFixed(4), +w[1].toFixed(4), +(w[2] - fz).toFixed(4),
-      +w[3].toFixed(4), +w[4].toFixed(4), +w[5].toFixed(4), w[6], +w[7].toFixed(4),
-    ]);
-  };
-  const atOrigin = capture(0, 0);
-  const afterStep = capture(3, 0);
-  const atNegative = capture(-120, -90);
-  assert.ok(atOrigin.length >= 30, "expected overlapping horizon rings");
-  assert.deepEqual(afterStep, atOrigin, "hills shifted on 3-cell window rebuild");
-  assert.deepEqual(atNegative, atOrigin, "hills shifted at negative chunk coordinates");
 });

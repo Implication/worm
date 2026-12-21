@@ -6,7 +6,6 @@ import { hashCell } from "../../chronicle.js";
 import { groundYAt } from "../../sandbox.js";
 import { clearDuskAnchorPools, makeDuskAnchors, putDuskAnchor } from "../../decor/dusk-anchors.js";
 import { P } from "../../decor/dusk-tables.js";
-import { collapseHillTemplate, hillTemplate } from "../../decor/dusk-hills.js";
 
 const MAX_ANCHORS = 1024;
 const SCATTER_KINDS = [
@@ -151,37 +150,6 @@ export function populateDuskSandboxAnchors(anchors, ctx) {
   return anchors;
 }
 
-export function writeDuskHorizon(pool, seed, cx, cz, horizonColor, focusX = cx, focusZ = cz) {
-  if (!pool) return;
-  pool.begin();
-  const centerX = focusX - cx, centerZ = focusZ - cz;
-  // Two staggered overlapping rings keyed only by (seed, ring, i) — never by
-  // moving world coords — so hills stay rock-steady as the window streams.
-  const rings = [
-    { count: 18, baseR: 37.5, jitter: 0.9, heightScale: 0.72, taper: 0.74, widthMul: 1.25, phase: 0 },
-    { count: 18, baseR: 44.5, jitter: 1.1, heightScale: 0.96, taper: 0.54, widthMul: 1.35, phase: Math.PI / 18 },
-  ];
-  for (let ringIdx = 0; ringIdx < rings.length; ringIdx++) {
-    const ring = rings[ringIdx];
-    for (let i = 0; i < ring.count; i++) {
-      const h = hashCell((seed | 0) ^ 0x71c5, i + ringIdx * 64, ringIdx + 1);
-      const angle = (i / ring.count) * Math.PI * 2 + ring.phase + (((h >>> 8) % 5) - 2) * 0.025;
-      const radius = ring.baseR + (h % 5) * ring.jitter;
-      const band = (i + ringIdx) % 3;
-      const [mound] = collapseHillTemplate(hillTemplate((seed + i * 37 + ringIdx * 193) | 0, band, ring.heightScale, 1));
-      if (!mound) continue;
-      pool.pushTaperedBox(
-        centerX + Math.cos(angle) * radius, mound.y + mound.sy / 2 - 0.35,
-        centerZ + Math.sin(angle) * radius,
-        mound.sx * ring.widthMul, mound.sy, mound.sz * 1.15,
-        mound.c, -angle + (mound.ry || 0), ring.taper, horizonColor,
-      );
-    }
-  }
-  pool.commit();
-  if (pool.mesh) pool.mesh.visible = pool.count > 0;
-}
-
 export function writeDuskMist(pool, anchors, horizonColor) {
   if (!pool) return;
   pool.begin();
@@ -201,8 +169,7 @@ export function writeDuskMist(pool, anchors, horizonColor) {
 
 /** Draw the streamed anchors into the shared sandbox solid/glow pools. */
 export function writeDuskKit(ctx) {
-  const { game, anchors, cx = 0, cz = 0, horizonColor, solidPool, glowPool,
-    horizonPool, mistPool, focusX = cx, focusZ = cz } = ctx;
+  const { game, anchors, horizonColor, solidPool, glowPool, mistPool } = ctx;
   const arch = game.renderArch || game.arch;
   const active = game.env.theme === "DUSK" && game.sandbox
     && arch?.dusk?.style === "valley-graveyard";
@@ -341,5 +308,4 @@ export function writeDuskKit(ctx) {
   solidPool.commit();
   glowPool.commit();
   writeDuskMist(mistPool, anchors, horizonColor);
-  writeDuskHorizon(horizonPool, game.seed, cx, cz, horizonColor, focusX, focusZ);
 }

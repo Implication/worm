@@ -559,15 +559,6 @@ const ARENA_CAST_SCALE = 0.8;
       sandGardenGlow.frustumCulled = false;
       sandGardenGlow.visible = false;
       sandGardenGlow.count = 0;
-      const matDuskHill = new THREE.MeshStandardMaterial({
-        color: 0xffffff, roughness: 1, metalness: 0, flatShading: true,
-        emissive: "#263334", emissiveIntensity: 0.28, fog: false,
-      });
-      const sandDuskHills = new THREE.InstancedMesh(hillGeometry, matDuskHill, 48);
-      sandDuskHills.name = "dusk-sandbox-hills";
-      sandDuskHills.frustumCulled = false;
-      sandDuskHills.visible = false;
-      sandDuskHills.count = 0;
       const matDuskMist = new THREE.MeshBasicMaterial({
         color: 0x8f849b, transparent: true, opacity: 0.16,
         depthWrite: false, fog: false, toneMapped: false,
@@ -593,7 +584,7 @@ const ARENA_CAST_SCALE = 0.8;
       // issue #256: ARCTIC polar-outpost facades are drawn by the arctic kit
       // writer (writeGardenKit batch) instead of the generic tier stacker.
       const ARCTIC_KIT_FACADES = new Set(["stilt-cabin", "prism-arch", "radio-mast", "glacial-ridge", "observatory", "lift-station"]);
-      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow, sandDuskHills, sandDuskMist, sandFairy);
+      scene.add(sandGround, sandBlocks, sandGlow, sandTowers, sandTowerCut, sandCaps, sandStrips, sandWindows, sandPlumes, sandCars, sandPeople, sandCarLights, sandLamps, sandMarks, sandTraffic, sandTrains, sandCables, sandWater, sandGarden, sandGardenGlow, sandDuskMist, sandFairy);
       const sandCA = new THREE.Color(), sandCB = new THREE.Color();
       const sandTrace = new THREE.Color(), sandRock = new THREE.Color(), sandGlowC = new THREE.Color(), sandWinC = new THREE.Color();
       const sandCarsC = new THREE.Color(), sandPeopleC = new THREE.Color(), sandTrainC = new THREE.Color(), sandTrafficC = new THREE.Color();
@@ -609,7 +600,6 @@ const ARENA_CAST_SCALE = 0.8;
         cables: createInstancedPool(sandCables, SAND_CABLE_MAX, { dummy, scratchColor: tmpColor }),
         garden: createInstancedPool(sandGarden, SAND_GARDEN_MAX, { dummy, scratchColor: sandGardenC }),
         gardenGlow: createInstancedPool(sandGardenGlow, SAND_GARDEN_GLOW_MAX, { dummy, scratchColor: sandGardenC }),
-        duskHills: createInstancedPool(sandDuskHills, 48, { dummy, scratchColor: sandGardenC }),
         duskMist: createInstancedPool(sandDuskMist, 64, { dummy, scratchColor: sandGardenC }),
         fairy: createInstancedPool(sandFairy, SAND_FAIRY_MAX, { dummy, scratchColor: sandGardenC }),
       };
@@ -918,7 +908,6 @@ const ARENA_CAST_SCALE = 0.8;
           });
         } else {
           resetDuskSandboxAnchors(sandDuskAnchors);
-          sandKitPools.duskHills.clear();
           sandKitPools.duskMist.clear();
           sandDuskMist.visible = false;
         }
@@ -2095,16 +2084,14 @@ const ARENA_CAST_SCALE = 0.8;
           if (sandDuskAnchors.items.length || sandDuskAnchors.surfaces.n || sandDuskAnchors.mist.n) {
             resetDuskSandboxAnchors(sandDuskAnchors);
           }
-          sandKitPools.duskHills.clear();
           sandKitPools.duskMist.clear();
           sandDuskMist.visible = false;
           return;
         }
         writeDuskKitBatch({
-          game, anchors: sandDuskAnchors, cx, cz, horizonColor: matHorizon.color,
+          game, anchors: sandDuskAnchors, horizonColor: matHorizon.color,
           solidPool: sandKitPools.garden, glowPool: sandKitPools.gardenGlow,
-          horizonPool: sandKitPools.duskHills, mistPool: sandKitPools.duskMist,
-          focusX: hx, focusZ: hy,
+          mistPool: sandKitPools.duskMist,
         });
       }
 
@@ -2714,7 +2701,7 @@ const ARENA_CAST_SCALE = 0.8;
         sandGround.visible = sandBlocks.visible = sandGlow.visible = on;
         // worm#61 district pools stream with the window — visible exactly
         // when the streamed sand world is.
-        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = sandWater.visible = sandGarden.visible = sandGardenGlow.visible = sandDuskHills.visible = sandDuskMist.visible = sandFairy.visible = on;
+        sandTowers.visible = sandTowerCut.visible = sandCaps.visible = sandStrips.visible = sandWindows.visible = sandPlumes.visible = sandCars.visible = sandPeople.visible = sandCarLights.visible = sandLamps.visible = sandMarks.visible = sandTraffic.visible = sandTrains.visible = sandCables.visible = sandWater.visible = sandGarden.visible = sandGardenGlow.visible = sandDuskMist.visible = sandFairy.visible = on;
         if (on) {
           ensureSandStream();
           sandOX = 1e9; sandOY = 1e9;   // force a window rebuild on next update
@@ -2735,7 +2722,6 @@ const ARENA_CAST_SCALE = 0.8;
           sun.position.set(11, 19, 8);
           sun.target.position.set(0, 0, 0);
           horizon.position.x = 0; horizon.position.z = 0;
-          sandDuskHills.position.set(0, 0, 0);
           sandDuskMist.position.set(0, 0, 0);
           skyClouds.group.position.set(0, 0, 0);
           weatherWX = 0; weatherWZ = 0;
@@ -4473,11 +4459,8 @@ const ARENA_CAST_SCALE = 0.8;
           sun.target.position.set(cam.target.x, 0, cam.target.z);
           horizon.position.x = cam.target.x;
           horizon.position.z = cam.target.z;
-          // Keep horizon hills and perimeter mist smoothly locked to cam.target
-          // so 3-cell sandbox window rebuilds never snap or shift the backdrop.
-          if (sandDuskHills.visible && sandOX !== 1e9) {
-            sandDuskHills.position.set(cam.target.x - (sandOX - cx), 0, cam.target.z - (sandOY - cz));
-          }
+          // Keep perimeter mist smoothly locked to cam.target so 3-cell
+          // sandbox window rebuilds never snap or shift the backdrop.
           if (sandDuskMist.visible && sandOX !== 1e9) {
             sandDuskMist.position.set(cam.target.x - (sandOX - cx), 0, cam.target.z - (sandOY - cz));
           }
@@ -5409,7 +5392,7 @@ const ARENA_CAST_SCALE = 0.8;
         }
         if (duskBackdropActive) scene.background = null;
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, matDuskHill, matDuskMist, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, matDuskMist, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();
@@ -5746,7 +5729,6 @@ const ARENA_CAST_SCALE = 0.8;
           return {
             built: duskDiorama.built,
             sandboxMeshes: {
-              hills: { count: sandKitPools.duskHills.count, visible: sandDuskHills.visible },
               mist: { count: sandKitPools.duskMist.count, visible: sandDuskMist.visible },
             },
             sandboxAnchors,
@@ -5868,7 +5850,6 @@ const ARENA_CAST_SCALE = 0.8;
               generation: sandDuskAnchors.gen,
               solid: sandGarden.count,
               glow: sandGardenGlow.count,
-              hills: sandDuskHills.count,
             },
             structures: { towers: structCount, landmarks: landmarkCount, cut: structCut },
             chronicle: game.chron && game.chron.stats ? game.chron.stats() : null,
