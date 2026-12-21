@@ -26,6 +26,8 @@ interface Window {
     list: any[];
   };
   __xmasTrainDebug?: () => any;
+  // issue #251: weather-recovery probe (snow cover, chimney puffs).
+  __xmasWeatherDebug?: () => any;
   __arcticDebug?: () => any;
   __arcticDay?: (phase?: number | null) => void;
   __worldFeed?: () => any;

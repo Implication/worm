@@ -21,6 +21,11 @@ const SRC = readFileSync(join(HERE, "../src/decor/christmas.js"), "utf8");
 // ---- Stub THREE (same discipline as garden-cedar.test.mjs) ---------------
 function fakeColor(initial) {
   const c = { r: 1, g: 1, b: 1, hex: initial };
+  c.setRGB = (r, g, b) => {
+    c.r = r; c.g = g; c.b = b;
+    c.hex = (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
+    return c;
+  };
   c.set = (v) => {
     if (v && typeof v === "object" && "r" in v) {
       c.r = v.r; c.g = v.g; c.b = v.b;
@@ -896,4 +901,51 @@ test("freestanding canopy festoon runs carry ground-to-wire support poles", () =
   assert.equal(poles.length, 2, `expected 2 ground-to-wire support poles, got ${poles.length}`);
   assert.ok(poles.some((p) => p.x < -3.5) && poles.some((p) => p.x > 3.5),
     "support poles must anchor both ends of the light run");
+});
+
+test("issue #251: warm facade glow is tagged at build time and breathes within +/-10%", () => {
+  buildVillage();
+  const wg = christmasMarket.warmGlow;
+  assert.ok(wg, "arena build must tag warm glow instances");
+  assert.ok(wg.records.length >= 6,
+    `chalet + station windows must be tagged, got ${wg.records.length}`);
+  const mesh = wg.mesh;
+  // Every recorded instance exists in the glow batch, and phases are staggered
+  // (position-derived) so neighbours never breathe in lockstep.
+  const phases = new Set();
+  for (const rec of wg.records) {
+    assert.ok(rec.instance >= 0 && rec.instance < mesh.count,
+      `instance ${rec.instance} vs mesh.count ${mesh.count} (records ${wg.records.length})`);
+    phases.add(Math.round(rec.phase * 1000));
+  }
+  assert.ok(phases.size >= 3, `warm glow phases must desynchronise, got ${phases.size}`);
+
+  // The breath: mul in [0.8, 1.0] — never above base (no over-bright), never
+  // below 0.8 (no strobe), and exactly the sine of the slow phase. Writes are
+  // snapshotted per call (the fake mesh stores color refs, THREE copies).
+  const written = [];
+  const origSetColorAt = mesh.setColorAt.bind(mesh);
+  mesh.setColorAt = (i, c) => {
+    written[i] = { r: c.r, g: c.g, b: c.b };
+    origSetColorAt(i, c);
+  };
+  for (const ts of [0, 1745, 3490, 6981]) {
+    christmasMarket.updateWarmGlow(ts);
+    for (const rec of wg.records) {
+      const mul = 0.9 + 0.1 * Math.sin(ts * 0.0009 + rec.phase);
+      assert.ok(mul >= 0.8 - 1e-12 && mul <= 1.0 + 1e-12, "breath band");
+      const w = written[rec.instance];
+      assert.ok(Math.abs(w.r - rec.r * mul) < 1e-9, "red channel");
+      assert.ok(Math.abs(w.g - rec.g * mul) < 1e-9, "green channel");
+      assert.ok(Math.abs(w.b - rec.b * mul) < 1e-9, "blue channel");
+    }
+  }
+  // Deterministic: same clock, same colours.
+  christmasMarket.updateWarmGlow(1234);
+  const first = { ...written[wg.records[0].instance] };
+  christmasMarket.updateWarmGlow(1234);
+  const second = written[wg.records[0].instance];
+  assert.equal(first.r, second.r);
+  assert.equal(first.g, second.g);
+  assert.equal(first.b, second.b);
 });

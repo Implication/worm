@@ -63,6 +63,24 @@ export function writeChristmasKit(ctx) {
     solidPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, yaw, taper, horizonColor);
   const putGlow = (px, py, pz, sx, sy, sz, col, taper) =>
     glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, true);
+  // issue #251 — window glow that breathes: record the fog-blended base colour
+  // at write time so the renderer can modulate it per frame without
+  // re-deriving the pool's taper/horizon blend (same formula as pushTaperedBox).
+  const warmWindows = [];
+  const writeAnchor = (list, values) => {
+    if (!list || list.n >= list.length) return;
+    Object.assign(list[list.n++], values);
+  };
+  const putWarmGlow = (px, py, pz, sx, sy, sz, col, taper) => {
+    if (!glowPool.pushTaperedBox(px, py, pz, sx, sy, sz, col, 0, taper, horizonColor, true)) return;
+    scratchColor.set(col).multiplyScalar(0.5 + 0.5 * taper);
+    if (taper < 1 && horizonColor) scratchColor.lerp(horizonColor, 1 - taper);
+    warmWindows.push({
+      instance: glowPool.count - 1,
+      r: scratchColor.r, g: scratchColor.g, b: scratchColor.b,
+      phase: (px * 0.7 + pz * 1.3) % 6.283185307179586,
+    });
+  };
   const fairyParts = [];
   const putFairy = (px, py, pz, sx, sy, sz, col, yaw = 0, pitch = 0, kind = "bulb") => {
     if (!fairyPool || !fairyPool.pushBox(px, py, pz, sx, sy, sz, col, 0, yaw, pitch)) return;
@@ -172,13 +190,19 @@ export function writeChristmasKit(ctx) {
       const winY = s.gy + 0.12 + wallH * 0.50;
       const winZ = ccz + D * 0.46;
       const winOx = W * 0.26;
-      putGlow(ccx - winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
-      putGlow(ccx + winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
-      putGlow(ccx - W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
-      putGlow(ccx + W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+      putWarmGlow(ccx - winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+      putWarmGlow(ccx + winOx, winY, winZ, 0.28, 0.26, 0.06, AMBER, tp);
+      putWarmGlow(ccx - W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
+      putWarmGlow(ccx + W * 0.45, winY, ccz, 0.06, 0.22, 0.22, AMBER, tp);
       put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
       put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.30, 0.04, TIMBER, 0, tp);
       putEaveLights(ccx, s.gy + 0.12 + wallH + 0.04, ccz + D * 0.52, W, 4, tp);
+      writeAnchor(christmasAnchors?.chalets, {
+        x: ccx, z: ccz, gy: s.gy, doorZ: ccz + 1.2,
+        roofY: rBase + 0.55,
+        chimneyX: ccx + chOx, chimneyY: rBase + 0.59, chimneyZ: ccz + chOz,
+        hasChimney: true,
+      });
       continue;
     }
 
@@ -219,11 +243,17 @@ export function writeChristmasKit(ctx) {
       const winY = s.gy + 0.12 + wallH * 0.52;
       const winZ = ccz + D * 0.46;
       const winOx = W * 0.28;
-      putGlow(ccx - winOx, winY, winZ, 0.26, 0.26, 0.06, AMBER, tp);
-      putGlow(ccx + winOx, winY, winZ, 0.26, 0.26, 0.06, AMBER, tp);
+      putWarmGlow(ccx - winOx, winY, winZ, 0.26, 0.26, 0.06, AMBER, tp);
+      putWarmGlow(ccx + winOx, winY, winZ, 0.26, 0.26, 0.06, AMBER, tp);
       put(ccx - winOx, winY, winZ + 0.02, 0.32, 0.32, 0.04, SNOW, 0, tp);
       put(ccx + winOx, winY, winZ + 0.02, 0.32, 0.32, 0.04, SNOW, 0, tp);
       putEaveLights(ccx, s.gy + 0.12 + wallH + 0.04, ccz + D * 0.52, W, 5, tp);
+      writeAnchor(christmasAnchors?.chalets, {
+        x: ccx, z: ccz, gy: s.gy, doorZ: ccz + 1.2,
+        roofY: rBase + 0.55,
+        chimneyX: ccx + chOx, chimneyY: rBase + 0.63, chimneyZ: ccz - D * 0.16,
+        hasChimney: true,
+      });
       continue;
     }
 
@@ -244,7 +274,7 @@ export function writeChristmasKit(ctx) {
       // Warm workshop windows + glowing eave lights
       const winY = s.gy + 0.16 + wallH * 0.50;
       for (let w = -1; w <= 1; w += 2) {
-        putGlow(ccx + w * W * 0.26, winY, ccz + D * 0.44, 0.32, 0.28, 0.06, GOLD, tp);
+        putWarmGlow(ccx + w * W * 0.26, winY, ccz + D * 0.44, 0.32, 0.28, 0.06, GOLD, tp);
         put(ccx + w * W * 0.26, winY, ccz + D * 0.46, 0.36, 0.32, 0.04, TIMBER_D, 0, tp);
       }
       putEaveLights(ccx, s.gy + 0.16 + wallH + 0.02, ccz + D * 0.50, W, 5, tp);
@@ -256,6 +286,12 @@ export function writeChristmasKit(ctx) {
       put(ccx - 0.22, s.gy + 0.48, bz, 0.16, 0.14, 0.16, CRIMSON, 0, tp);
       put(ccx + 0.02, s.gy + 0.47, bz, 0.14, 0.12, 0.14, SPRUCE_L, 0, tp);
       putGlow(ccx + 0.26, s.gy + 0.50, bz, 0.10, 0.14, 0.10, AMBER, tp);
+      writeAnchor(christmasAnchors?.chalets, {
+        x: ccx, z: ccz, gy: s.gy, doorZ: ccz + 1.2,
+        roofY: rBase + 0.43,
+        chimneyX: ccx, chimneyY: null, chimneyZ: ccz,
+        hasChimney: false,
+      });
       continue;
     }
 
@@ -285,6 +321,10 @@ export function writeChristmasKit(ctx) {
       }
       putEaveLights(ccx, canopyY - 0.05, ccz + D * 0.52, W, 3, tp);
       if ((hs & 1) === 0) putCandyCane(ccx + W * 0.46, s.gy, ccz + D * 0.44, tp);
+      writeAnchor(christmasAnchors?.stalls, {
+        x: ccx, z: ccz, gy: s.gy, facing: 0,
+        awningY: canopyY + 0.10, phase: (s.ax * 17 + s.ay * 31) % 1000,
+      });
       continue;
     }
 
@@ -308,17 +348,23 @@ export function writeChristmasKit(ctx) {
       const winY = s.gy + 0.20 + wallH * 0.48;
       const winZ = ccz + D * 0.45;
       for (let w = -1; w <= 1; w++) {
-        putGlow(ccx + w * W * 0.28, winY, winZ, 0.24, 0.22, 0.06, AMBER, tp);
+        putWarmGlow(ccx + w * W * 0.28, winY, winZ, 0.24, 0.22, 0.06, AMBER, tp);
         put(ccx + w * W * 0.28, winY, winZ + 0.02, 0.28, 0.26, 0.04, TIMBER, 0, tp);
       }
-      putGlow(ccx - W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
-      putGlow(ccx + W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+      putWarmGlow(ccx - W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
+      putWarmGlow(ccx + W * 0.46, winY, ccz, 0.06, 0.18, 0.18, AMBER, tp);
       const canopyPostH = H * 0.68;
       for (const sx of [-1, 1]) {
         put(ccx + sx * W * 0.36, s.gy + 0.18 + canopyPostH / 2, ccz + D * 0.52, 0.10, canopyPostH, 0.10, TIMBER, 0, tp);
       }
       put(ccx, s.gy + 0.18 + canopyPostH + 0.05, ccz + D * 0.30, W * 0.80, 0.08, D * 0.56, TIMBER_D, 0, tp);
       snowCap(ccx, s.gy + 0.18 + canopyPostH + 0.10, ccz + D * 0.30, W * 0.78, D * 0.54, tp);
+      writeAnchor(christmasAnchors?.station, {
+        x: ccx, z: ccz, gy: s.gy, kind: "station",
+        deckY: s.gy, canopyY: s.gy + H * 0.8,
+        signX: ccx, signY: s.gy + H, signZ: ccz,
+        berthX: ccx, berthZ: ccz + 1.5, facing: 0,
+      });
       continue;
     }
 
@@ -403,6 +449,10 @@ export function writeChristmasKit(ctx) {
 
   solidPool.commit();
   glowPool.commit();
+  // issue #251 — the kit's window glow breathes with the village: hand the
+  // renderer the recorded instances (refreshed on every kit write).
+  glowPool.mesh.userData = glowPool.mesh.userData || {};
+  glowPool.mesh.userData.warmWindows = warmWindows;
   let fairyAnimator = null;
   if (fairyPool) {
     fairyPool.commit();
