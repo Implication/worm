@@ -3,7 +3,7 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, DREAM_MOOD_INTENSITY, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf, meteorStyle } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
-import { makeDuskSandboxAnchors, populateDuskSandboxAnchors, writeDuskKit as writeDuskKitBatch } from './engine/kits/dusk-kit.js';
+import { makeDuskSandboxAnchors, populateDuskSandboxAnchors, resetDuskSandboxAnchors, writeDuskKit as writeDuskKitBatch } from './engine/kits/dusk-kit.js';
 import { storageKey } from './preview-base.js';
 import { overlayOf, OV } from './chronicle.js';
 import { COAT_CODE } from './world-ledger.js';
@@ -917,8 +917,7 @@ const ARENA_CAST_SCALE = 0.8;
             width: SAND_WIN, height: SAND_WIN, cx, cz, strata,
           });
         } else {
-          sandDuskAnchors.items.length = 0;
-          clearDuskAnchorPools(sandDuskAnchors, sandDuskAnchors.gen);
+          resetDuskSandboxAnchors(sandDuskAnchors);
           sandKitPools.duskHills.clear();
           sandKitPools.duskMist.clear();
           sandDuskMist.visible = false;
@@ -2093,6 +2092,9 @@ const ARENA_CAST_SCALE = 0.8;
         const active = game.env.theme === "DUSK" && game.sandbox
           && renderArch?.dusk?.style === "valley-graveyard";
         if (!active) {
+          if (sandDuskAnchors.items.length || sandDuskAnchors.surfaces.n || sandDuskAnchors.mist.n) {
+            resetDuskSandboxAnchors(sandDuskAnchors);
+          }
           sandKitPools.duskHills.clear();
           sandKitPools.duskMist.clear();
           sandDuskMist.visible = false;

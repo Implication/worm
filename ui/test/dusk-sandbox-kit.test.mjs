@@ -76,11 +76,22 @@ test("streamed DUSK anchors repopulate deterministically and expire with the win
   assert.ok(anchors.gen > 0);
   assert.ok(anchors.items.every((a) => a.gen === anchors.gen));
   const ids = anchors.items.map((a) => a.id);
+  const poolNames = ["gate", "chapel", "lanterns", "roosts", "mist", "surfaces", "skeletons", "deadTrees"];
+  const poolIds = () => Object.fromEntries(poolNames.map((name) => [name,
+    anchors[name].slice(0, anchors[name].n).map((a) => a.id)]));
+  const firstPools = poolIds();
   const firstGen = anchors.gen;
   populate(500, 500, 16, 16);
   assert.equal(anchors.items.some((a) => ids.includes(a.id)), false);
+  for (const name of poolNames) {
+    assert.ok(anchors[name].slice(0, anchors[name].n).every((a) => a.gen === anchors.gen),
+      `${name} retained a stale generation`);
+    assert.equal(anchors[name].slice(0, anchors[name].n).some((a) => firstPools[name].includes(a.id)), false,
+      `${name} retained an evicted anchor`);
+  }
   populate(-36, -36);
   assert.deepEqual(anchors.items.map((a) => a.id), ids);
+  assert.deepEqual(poolIds(), firstPools);
   assert.notEqual(anchors.gen, firstGen);
 });
 
@@ -149,8 +160,16 @@ test("DUSK streamed pools expose skeletons, dead trees, lanterns and live mist",
   const anchors = anchorsFor(-36, -36);
   assert.ok(anchors.skeletons.n > 0, "missing bone-skeleton anchors");
   assert.ok(anchors.deadTrees.n > 0, "missing dead-tree/cypress anchors");
+  assert.ok(anchors.roosts.n > 0, "missing tree perch anchors");
   assert.ok(anchors.lanterns.n > 0, "missing lantern anchors");
   assert.ok(anchors.mist.n > 0, "missing valley mist anchors");
+  assert.ok(anchors.items.some((a) => a.kind === "skeleton" || a.variant === "skeleton"),
+    "missing bone-skeleton scatter");
+  assert.ok(anchors.surfaces.slice(0, anchors.surfaces.n).some((a) =>
+    a.kind === "grave-headstone" || a.kind === "grave-cross" || a.kind === "grave-crypt"),
+  "missing living-rig grave surfaces");
+  assert.ok(anchors.mist.slice(0, anchors.mist.n).every((a) => a.axis === "x" || a.axis === "z"),
+    "mist banks must match the weather consumer axis contract");
   assert.ok(anchors.mist.slice(0, anchors.mist.n).every((a) => a.gen === anchors.gen));
   assert.ok(anchors.deadTrees.slice(0, anchors.deadTrees.n).every((a) => Number.isFinite(a.x) && Number.isFinite(a.z)));
 });

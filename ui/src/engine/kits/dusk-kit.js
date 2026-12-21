@@ -29,45 +29,55 @@ function addAnchor(anchors, record) {
   if (anchors.items.length >= MAX_ANCHORS) return;
   const item = { gen: anchors.gen, ...record };
   anchors.items.push(item);
+  const kind = record.kind === "scatter" ? record.variant : record.kind;
+  const gy = record.gy || 0;
   const base = {
-    id: item.id, x: item.x, y: item.gy || 0, z: item.z,
+    id: item.id, kind, x: item.x, y: gy, z: item.z,
     ry: item.yaw || 0, wx: item.wx, wz: item.wz, scale: item.scale || 1,
   };
-  const kind = item.kind === "scatter" ? item.variant : item.kind;
-  const surfaceY = (item.gy || 0) + (item.h || 1) * (item.scale || 1);
-  if (kind === "chapel") {
-    putDuskAnchor(anchors.chapel, "chapel", { ...base, kind: "belltower", towerY: surfaceY }, anchors.gen);
-  } else if (kind === "gate") {
-    putDuskAnchor(anchors.gate, "gate", { ...base, kind: "arch", archY: surfaceY }, anchors.gen);
+  const surfaceKind = kind === "tombstone" ? "grave-headstone"
+    : kind === "cross" ? "grave-cross"
+      : kind === "crypt" || kind === "mausoleum" ? "grave-crypt" : kind;
+  const surfaceY = gy + (record.h || 1) * (record.scale || 1);
+  putDuskAnchor(anchors.surfaces, "surfaces", {
+    ...base, kind: surfaceKind, surfaceY, w: record.w || 1, d: record.d || 1,
+  }, anchors.gen);
+  if (kind === "skeleton") {
+    putDuskAnchor(anchors.skeletons, "skeletons", {
+      ...base, kind: "bone-skeleton", surfaceY: gy + 0.28, w: record.w || 1, d: record.d || 1,
+    }, anchors.gen);
   } else if (kind === "dead-tree" || kind === "cypress") {
     putDuskAnchor(anchors.deadTrees, "deadTrees", { ...base, kind, canopyY: surfaceY }, anchors.gen);
-  } else if (kind === "skeleton") {
-    putDuskAnchor(anchors.skeletons, "skeletons", {
-      ...base, kind: "bone-skeleton", surfaceY: (item.gy || 0) + 0.28, w: item.w || 1, d: item.d || 1,
+    putDuskAnchor(anchors.roosts, "roosts", {
+      ...base, kind: "perch", perchY: surfaceY + 0.35,
     }, anchors.gen);
+  } else if (kind === "gate") {
+    putDuskAnchor(anchors.gate, "gate", { ...base, kind: "arch", archY: surfaceY }, anchors.gen);
+  } else if (kind === "chapel") {
+    putDuskAnchor(anchors.chapel, "chapel", { ...base, kind: "belltower", towerY: surfaceY }, anchors.gen);
   } else if (kind === "lantern") {
     const waypoint = anchors.lanterns.n;
     putDuskAnchor(anchors.lanterns, "lanterns", {
-      ...base, id: `dusk:sandbox:lantern:${waypoint}`, kind: "waypoint",
+      ...base, kind: "waypoint",
       waypoint, nextId: "", lanternY: surfaceY,
     }, anchors.gen);
   } else if (kind === "mist") {
     putDuskAnchor(anchors.mist, "mist", {
-      ...base, kind: "bank", width: item.w || 8, depth: item.d || 2, axis: item.axis || "x",
-    }, anchors.gen);
-  } else {
-    putDuskAnchor(anchors.surfaces, "surfaces", {
-      ...base, kind: `grave-${kind}`, surfaceY, w: item.w || 1, d: item.d || 1,
+      ...base, kind: "bank", width: record.w || 8, depth: record.d || 2, axis: record.axis || "x",
     }, anchors.gen);
   }
+}
+
+export function resetDuskSandboxAnchors(anchors) {
+  anchors.gen = (anchors.gen + 1) >>> 0;
+  anchors.items.length = 0;
+  clearDuskAnchorPools(anchors, anchors.gen);
 }
 
 /** Populate a fresh window identity; ids stay stable when the window is revisited. */
 export function populateDuskSandboxAnchors(anchors, ctx) {
   const { seed, arch, x0, y0, width, height, cx, cz, strata } = ctx;
-  anchors.gen = (anchors.gen + 1) >>> 0;
-  anchors.items.length = 0;
-  clearDuskAnchorPools(anchors, anchors.gen);
+  resetDuskSandboxAnchors(anchors);
   if (!arch || arch.dusk?.style !== "valley-graveyard") return anchors;
 
   const gyAt = (x, y) => strata ? groundYAt(seed, x, y, strata) : 0;
@@ -104,7 +114,7 @@ export function populateDuskSandboxAnchors(anchors, ctx) {
     const wz = focusZ + Math.sin(angle) * mistRadius;
     const h = hashCell((seed | 0) ^ 0x71c5, Math.round(wx), Math.round(wz));
     putDuskAnchor(anchors.mist, "mist", {
-      id: `dusk:sandbox:mist:${i}`, kind: "bank", gen: anchors.gen,
+      id: `dusk:sandbox:mist:${x0},${y0}:${i}`, kind: "bank", gen: anchors.gen,
       x: wx - cx, y: gyAt(wx, wz), z: wz - cz, ry: -angle,
       wx, wz, width: 7 + (h % 5), depth: 1.4 + (h % 3) * 0.5,
       axis: i % 2 ? "z" : "x",
