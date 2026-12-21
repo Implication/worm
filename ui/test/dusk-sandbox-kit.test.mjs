@@ -140,6 +140,31 @@ test("DUSK kit writes voxels and horizon hills without touching simulation chunk
   assert.doesNotMatch(source, /dusk-kit|DUSK_KIT|renderArch/);
 });
 
+test("DUSK bone skeletons use a low horizontal ivory/parchment profile", () => {
+  const anchors = anchorsFor(-36, -36);
+  const skeleton = anchors.items.find((a) => a.kind === "scatter" && a.variant === "skeleton");
+  assert.ok(skeleton, "missing skeleton anchor");
+  const solidPool = fakePool();
+  writeDuskKit({
+    game: { env: { theme: "DUSK", weather: "FOG" }, sandbox: true, seed: SEED, renderArch: DUSK },
+    anchors: Object.assign(makeDuskSandboxAnchors(), {
+      items: [{ ...skeleton, x: 0, z: 0, gy: 0, yaw: 0, scale: 1 }],
+    }),
+    cx: 0, cz: 0, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
+    solidPool, glowPool: fakePool(), horizonPool: fakePool(),
+  });
+  const boneBoxes = solidPool.boxes.filter((box) =>
+    box[6] !== "#405747" && box[6] !== "#120b1d");
+  assert.ok(boneBoxes.length >= 6);
+  for (const box of boneBoxes) {
+    const [, y, , sx, sy, sz, color] = box;
+    assert.ok(Math.max(sx, sz) >= sy * 2, `${color} bone must lie horizontally`);
+    assert.ok(y + sy / 2 <= 0.24, `${color} bone must hug the ground`);
+  }
+  assert.ok(boneBoxes.some((box) => box[6] === "#d8cfc2"), "missing ivory bones");
+  assert.ok(boneBoxes.some((box) => box[6] === "#b5a8b2"), "missing parchment skull");
+});
+
 test("DUSK horizon follows distant negative stream focus", () => {
   const anchors = anchorsFor(-36, -36);
   const capture = (focusX, focusZ) => {
