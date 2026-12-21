@@ -544,7 +544,7 @@
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <button id="btn-apply-env" type="button" class="w-btn w-btn-primary px-3 py-1.5 text-xs">
-                      <span>Apply via WASI</span>
+                      <span>Apply</span>
                       <span id="env-run-count" class="text-[10px] font-mono px-1 rounded" style="background:var(--w-inset)">#0</span>
                     </button>
                     <label class="inline-flex items-center gap-1.5 text-xs tx cursor-pointer select-none">
@@ -552,7 +552,6 @@
                       <span>Live</span>
                     </label>
                   </div>
-                  <span id="env-latency" class="text-[11px] font-mono tx-dim">--</span>
                 </div>
                 <div id="heard-chips" class="flex flex-wrap gap-1 text-[11px] min-h-[18px]"></div>
                 <div class="space-y-1.5">
@@ -712,7 +711,7 @@
           </div>
         </div>
 
-        <!-- TAB 4: Lab (Spectator, Cluster Reactive & WASI Inspector) -->
+        <!-- TAB 4: Lab (Spectator and Cluster Reactive) -->
         <div role="tabpanel" id="panel-lab" aria-labelledby="tab-lab" hidden>
           <div class="dock-panel-inner space-y-4">
             <div class="space-y-2">
@@ -731,21 +730,6 @@
               </div>
             </div>
 
-            <div class="pt-3 space-y-2.5 text-xs" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">WASI Sandbox Inspector</div>
-              <label class="flex items-center justify-between p-2 w-inset cursor-pointer" title="Turn off to block editor commands with EACCES">
-                <div>
-                  <div class="font-mono font-semibold text-[11px] tx">Allow stdin / stdout</div>
-                  <div class="text-[10px] tx-dim">Off blocks editor commands with EACCES</div>
-                </div>
-                <input id="cap-wasi-io" type="checkbox" checked class="w-4 h-4" />
-              </label>
-              <div>
-                <div class="text-[10.5px] tx-dim mb-1">Last WASI <code class="font-mono tx-accent">stdout</code> JSON:</div>
-                <pre id="wasi-stdout" class="w-inset p-2 text-[11px] font-mono whitespace-pre-wrap break-all max-h-36 overflow-y-auto" style="color:#34d399">{}</pre>
-              </div>
-              <div id="wasi-syscalls" class="flex flex-wrap gap-1 font-mono text-[10px]"></div>
-            </div>
           </div>
         </div>
       </div>

@@ -351,12 +351,6 @@ async function applyEnvironmentPrompt(showFeedback = true) {
   const res = await runWasiDirector(text, game.allowIo);
   game.envRuns++;
   document.getElementById("env-run-count").textContent = "#" + game.envRuns;
-  document.getElementById("env-latency").textContent = (res.elapsedNs / 1000).toFixed(1) + " µs in WASI";
-  document.getElementById("wasi-stdout").textContent = res.stdoutText || "(blocked — WASI I/O disabled, returned EACCES)";
-  document.getElementById("wasi-syscalls").innerHTML = res.syscalls.map(s => {
-    const cls = s.ok ? "color:#059669" : "color:#e11d48";
-    return `<span class="w-chip" style="${cls}">${s.fn}:${s.ok ? "OK" : "EACCES"}</span>`;
-  }).join("");
 
   const cues = heardCues(text);
   renderHeard(cues.hits, !res.parsed && cues.hits.length === 0);
@@ -1099,11 +1093,6 @@ setInterval(() => { updateSandboxStats(); updateChroniclePanel(); syncEcoControl
 syncSandboxBtn();
 updateChroniclePanel();
 syncEcoControls();
-
-document.getElementById("cap-wasi-io").addEventListener("change", (e) => {
-  game.allowIo = /** @type {HTMLInputElement} */ (e.target).checked;
-  applyEnvironmentPrompt(true);
-});
 
 document.querySelectorAll(".dpad-btn").forEach((/** @type {HTMLElement} */ btn) => {
   btn.addEventListener("click", () => {
