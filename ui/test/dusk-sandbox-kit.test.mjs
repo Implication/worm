@@ -138,6 +138,8 @@ test("DUSK bone skeletons use a low horizontal ivory/parchment profile", () => {
   });
   const boneBoxes = solidPool.boxes.filter((box) =>
     box[6] !== "#405747" && box[6] !== "#120b1d");
+  assert.equal(solidPool.boxes.some((box) => box[6] === "#405747"), false,
+    "skeleton must not sit on a rectangular moss slab");
   assert.ok(boneBoxes.length >= 6);
   for (const box of boneBoxes) {
     const [, y, , sx, sy, sz, color] = box;
@@ -146,6 +148,25 @@ test("DUSK bone skeletons use a low horizontal ivory/parchment profile", () => {
   }
   assert.ok(boneBoxes.some((box) => box[6] === "#d8cfc2"), "missing ivory bones");
   assert.ok(boneBoxes.some((box) => box[6] === "#b5a8b2"), "missing parchment skull");
+
+  // Rotating by 90 deg must rigidly rotate local offsets (skull & eyes travel together).
+  const rotPool = fakePool();
+  writeDuskKit({
+    game: { env: { theme: "DUSK", weather: "FOG" }, sandbox: true, seed: SEED, renderArch: DUSK },
+    anchors: Object.assign(makeDuskSandboxAnchors(), {
+      items: [{ ...skeleton, x: 0, z: 0, gy: 0, yaw: Math.PI / 2, scale: 1 }],
+    }),
+    cx: 0, cz: 0, horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
+    solidPool: rotPool, glowPool: fakePool(), horizonPool: fakePool(),
+  });
+  const skull = rotPool.boxes.find((b) => b[6] === "#b5a8b2");
+  const eyes = rotPool.boxes.filter((b) => b[6] === "#120b1d");
+  assert.ok(skull && eyes.length === 2, "missing rotated skull or eyes");
+  assert.ok(skull[0] < -0.35 && Math.abs(skull[2]) < 0.05, "skull offset did not rotate with yaw");
+  for (const eye of eyes) {
+    assert.ok(Math.hypot(eye[0] - skull[0], eye[2] - skull[2]) < 0.12,
+      "eye socket detached from rotated skull");
+  }
 });
 
 test("inactive DUSK kit leaves the other theme pools alone", () => {
@@ -227,4 +248,23 @@ test("DUSK horizon and mist follow a negative streamed focus", () => {
   });
   assert.equal(mistWrites.length, anchors.mist.n);
   assert.ok(mistWrites.every((w) => Math.abs(w[0] + 120) < 60 && Math.abs(w[2] + 90) < 60));
+});
+
+test("DUSK horizon hills stay invariant in relative offset as the streamed window moves", () => {
+  const capture = (fx, fz) => {
+    const writes = [];
+    const pool = fakePool();
+    pool.pushTaperedBox = (...args) => { writes.push(args); pool.count++; return true; };
+    writeDuskHorizon(pool, SEED, 0, 0, { r: 0.4, g: 0.35, b: 0.45 }, fx, fz);
+    return writes.map((w) => [
+      +(w[0] - fx).toFixed(4), +w[1].toFixed(4), +(w[2] - fz).toFixed(4),
+      +w[3].toFixed(4), +w[4].toFixed(4), +w[5].toFixed(4), w[6], +w[7].toFixed(4),
+    ]);
+  };
+  const atOrigin = capture(0, 0);
+  const afterStep = capture(3, 0);
+  const atNegative = capture(-120, -90);
+  assert.ok(atOrigin.length >= 30, "expected overlapping horizon rings");
+  assert.deepEqual(afterStep, atOrigin, "hills shifted on 3-cell window rebuild");
+  assert.deepEqual(atNegative, atOrigin, "hills shifted at negative chunk coordinates");
 });

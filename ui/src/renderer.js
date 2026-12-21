@@ -561,7 +561,7 @@ const ARENA_CAST_SCALE = 0.8;
       sandGardenGlow.count = 0;
       const matDuskHill = new THREE.MeshStandardMaterial({
         color: 0xffffff, roughness: 1, metalness: 0, flatShading: true,
-        emissive: "#2e4236", emissiveIntensity: 0.55, fog: false,
+        emissive: "#263334", emissiveIntensity: 0.28, fog: false,
       });
       const sandDuskHills = new THREE.InstancedMesh(hillGeometry, matDuskHill, 48);
       sandDuskHills.name = "dusk-sandbox-hills";
@@ -2735,6 +2735,8 @@ const ARENA_CAST_SCALE = 0.8;
           sun.position.set(11, 19, 8);
           sun.target.position.set(0, 0, 0);
           horizon.position.x = 0; horizon.position.z = 0;
+          sandDuskHills.position.set(0, 0, 0);
+          sandDuskMist.position.set(0, 0, 0);
           skyClouds.group.position.set(0, 0, 0);
           weatherWX = 0; weatherWZ = 0;
         }
@@ -4446,6 +4448,14 @@ const ARENA_CAST_SCALE = 0.8;
           sun.target.position.set(cam.target.x, 0, cam.target.z);
           horizon.position.x = cam.target.x;
           horizon.position.z = cam.target.z;
+          // Keep horizon hills and perimeter mist smoothly locked to cam.target
+          // so 3-cell sandbox window rebuilds never snap or shift the backdrop.
+          if (sandDuskHills.visible && sandOX !== 1e9) {
+            sandDuskHills.position.set(cam.target.x - (sandOX - cx), 0, cam.target.z - (sandOY - cz));
+          }
+          if (sandDuskMist.visible && sandOX !== 1e9) {
+            sandDuskMist.position.set(cam.target.x - (sandOX - cx), 0, cam.target.z - (sandOY - cz));
+          }
           skyClouds.group.position.set(cam.target.x, 0, cam.target.z);
           // worm#61: the static arena decorGroup NEVER mounts in Sandbox —
           decorGroup.visible = false;
