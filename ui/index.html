@@ -696,7 +696,12 @@
             <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
               <div class="flex items-center justify-between gap-2">
                 <span class="w-label">Timeline Scrubber</span>
-                <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
+                <div class="flex items-center gap-1.5">
+                  <button id="btn-replay-export" type="button" class="w-btn" title="Export this run as a portable local replay envelope (JSON download — nothing is uploaded)">Export</button>
+                  <button id="btn-replay-import" type="button" class="w-btn" title="Import a replay envelope and review that historical run in isolation">Import</button>
+                  <input id="replay-import-file" type="file" accept=".json,application/json" class="hidden" aria-label="Replay envelope file" />
+                  <button id="btn-scrub-live" type="button" class="w-btn" disabled title="Return to the living simulation">Live</button>
+                </div>
               </div>
               <div id="scrub-tick" class="text-[11px] font-mono tx-accent">LIVE · Tick 0</div>
               <div class="scrub-track-wrap">

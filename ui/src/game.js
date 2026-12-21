@@ -320,6 +320,7 @@ function recordRunEnd(deathPos, score, length) {
 }
 
 function resetGame() {
+  if (game.scrubber?.reviewing) return;
   // Stuck guard (worm#45): fold any open stuck episode into the corpus, then
   if (game.stuck) game.stuck.onReset(game.worm[0] || null);
   game.stuck = createStuckGuard({
@@ -1038,7 +1039,7 @@ function degradeLethalStep() {
   }
 }
 function stepGame() {
-  if (game.paused || game.gameOver) return;
+  if (game.paused || game.gameOver || game.scrubber?.reviewing) return;
   // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
   if (game.llmDrive && game.llmDrive.frozen) return;
   // Dream clock (worm#67): world-time — frozen with the world above, so a

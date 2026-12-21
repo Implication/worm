@@ -337,7 +337,9 @@ export function nearestStructureSlot(seed, arch, x, y, radius, entries) {
  *                                    state with footprint bounds) or null
  *   coatAt(seed, arch, x, y)        → { surface, depth } for a cell's slot or null
  *
- * @param {any} [opts] { storage, capacity }
+ * @param {any} [opts] { storage, capacity, entries } — `entries` preloads the
+ *   log from plain data (worm#150 isolated replay contexts; normalized with
+ *   the same contract as the persisted restore).
  */
 export function createWorldLedger(opts = {}) {
   const cap = clampInt(opts.capacity === undefined ? LEDGER_CAP : opts.capacity, 1, 4096);
@@ -352,6 +354,31 @@ export function createWorldLedger(opts = {}) {
     storage = s && typeof s.getItem === "function" ? s : null;
   } catch (e) {
     storage = null; // privacy mode can throw on property access
+  }
+
+  const indexSlot = (m) => {
+    const key = m.sx + "," + m.sy;
+    if (!bySlot.has(key)) bySlot.set(key, []);
+    bySlot.get(key).push(m);
+  };
+
+  // Preload (worm#150): seed the log from plain entries — the isolated
+  // read-only replay context path. Same normalization contract as restore,
+  // newest-first truncation mirrors the store's own eviction. `storage`
+  // (when present) stays authoritative on top of the seed.
+  if (Array.isArray(opts.entries)) {
+    for (const item of opts.entries) {
+      const m = normalizeStoredMutation(item);
+      if (!m) continue;
+      m.seq = seq++;
+      entries.push(m);
+      indexSlot(m);
+    }
+    if (entries.length > cap) {
+      entries.splice(0, entries.length - cap);
+      bySlot.clear();
+      for (const m of entries) indexSlot(m);
+    }
   }
 
   // Resolution cache: keyed by (rev, seed, arch reference). Any change drops

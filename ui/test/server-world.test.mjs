@@ -351,6 +351,32 @@ test("createServerWorldSync hydrates ledger + feed end to end", async () => {
   assert.equal(ledger.list().length, 1);
 });
 
+test("createServerWorldSync stays idle during sandbox historical review", async () => {
+  const ledger = createWorldLedger({ storage: memStorage() });
+  const chron = createChronicle({ storage: memStorage(), capacity: 64 });
+  const game = { sandbox: true, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
+  const snapshot = livingBlockFixture([serverEntry()], [serverFeedRow()]);
+  let calls = 0;
+  const sync = createServerWorldSync({
+    game,
+    isReplaying: () => true,
+    fetchImpl: async () => {
+      calls++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ theme: "CYBER", seed: SEED, living: snapshot }),
+      };
+    },
+  });
+
+  await sync.syncNow();
+  assert.equal(calls, 0);
+  assert.equal(ledger.list().length, 0);
+  assert.equal(chron.events().length, 0);
+  assert.equal(sync.state.syncs, 0);
+});
+
 test("createServerWorldSync fails open: errors leave the client world untouched", async () => {
   const ledger = createWorldLedger({ storage: memStorage() });
   const chron = createChronicle({ storage: memStorage(), capacity: 64 });
@@ -1227,7 +1253,7 @@ test("disconnect/reconnect keeps the last safe pose and recovers", async () => {
   assert.ok(rec.t >= 0 && rec.t < 1, "ease is in flight, not extrapolated");
 });
 
-test("historical replay suppresses landmark reads (arena: no fetch; sandbox: landmark skipped)", async () => {
+test("historical replay suppresses every server lane (arena and sandbox)", async () => {
   const ledger = createWorldLedger({ storage: memStorage() });
   const chron = createChronicle({ storage: memStorage(), capacity: 64 });
   const snapshot = worldSnapshot("CYBER", SEED, livingWithLandmark(
@@ -1247,8 +1273,7 @@ test("historical replay suppresses landmark reads (arena: no fetch; sandbox: lan
   assert.equal(calls, 0, "no live read while reviewing in arena");
   assert.equal(arenaSync.state.landmark, null);
 
-  // (b) Sandbox + reviewing: the ledger/feed poll keeps its existing
-  //     behavior, but the landmark lane never applies live data.
+  // (b) Sandbox + reviewing: ledger/feed catch-up is suppressed too.
   const sandboxGame = { sandbox: true, seed: SEED, env: { theme: "CYBER" }, ledger, chron };
   const sandboxSync = createServerWorldSync({
     game: sandboxGame,
@@ -1256,8 +1281,8 @@ test("historical replay suppresses landmark reads (arena: no fetch; sandbox: lan
     fetchImpl: async () => { calls++; return { ok: true, status: 200, json: async () => snapshot }; },
   });
   await sandboxSync.syncNow();
-  assert.equal(calls, 1);
-  assert.equal(sandboxSync.state.appliedLedger, 1, "sandbox ledger/feed sync is unchanged");
+  assert.equal(calls, 0, "no server catch-up while reviewing in sandbox");
+  assert.equal(sandboxSync.state.appliedLedger, 0);
   assert.equal(sandboxSync.state.landmark, null, "landmark suppressed during replay");
 
   // (c) Review entered DURING a sandbox fetch: same suppression at apply time.
@@ -1269,7 +1294,7 @@ test("historical replay suppresses landmark reads (arena: no fetch; sandbox: lan
   replaying = true; // viewer opens the scrubber while the fetch is in flight
   fx.resolveFirst(snapshot);
   await p;
-  assert.equal(raceSync.state.appliedLedger, 1);
+  assert.equal(raceSync.state.appliedLedger, 0, "an in-flight response cannot hydrate during review");
   assert.equal(raceSync.state.landmark, null, "a pose confirmed mid-review is not applied");
 });
 
