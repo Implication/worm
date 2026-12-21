@@ -98,7 +98,7 @@ function syncWorldUI() {
   syncWeatherHud(game.env.weather, game.env.theme);
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
   syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
-  syncFollowWormBtn(); // worm#342: DUSK Arena-only camera toggle
+  syncFreeCamBtn();
 }
 
 // Theme and weather buttons are generated from the registries, so a new
@@ -562,25 +562,6 @@ document.getElementById("btn-freecam").addEventListener("click", () => {
   reconcileSpectator();
 });
 
-// worm#342: the Follow Worm toggle only exists in DUSK Arena mode — hidden
-// (not disabled) everywhere else, so it never implies a capability the mode
-// does not have. The renderer re-arms the diorama default on every
-// theme/sandbox transition; this button just mirrors the state.
-function syncFollowWormBtn() {
-  const b = document.getElementById("btn-follow-worm");
-  if (!b) return;
-  const duskArena = game.env.theme === "DUSK" && !game.sandbox;
-  b.classList.toggle("hidden", !duskArena);
-  const on = !!(voxel3D && voxel3D.duskFollowWorm);
-  b.textContent = on ? "Follow Worm: On" : "Follow Worm: Off";
-  b.classList.toggle("w-btn-primary", on);
-}
-document.getElementById("btn-follow-worm").addEventListener("click", () => {
-  sfx.play("ui");
-  if (voxel3D) voxel3D.toggleDuskFollowWorm();
-  syncFollowWormBtn();
-});
-
 // Cloud-bank toggle (CYBER-only rig; the renderer gates the theme regardless).
 // Persisted under the same key the renderer reads at init.
 function cloudsPref() {
@@ -881,7 +862,6 @@ function updateDreamStatus() {
 function applySandbox(on, seed) {
   const res = setSandbox(on, seed);
   syncSandboxBtn();
-  syncFollowWormBtn(); // worm#342: sandbox mode retires the DUSK Arena follow toggle
   updateSandboxStats();
   sfx.play("ui");
   showToast(res.on ? `Sandbox on — infinite world, seed ${res.seed}` : "Sandbox off — arena restored");
@@ -1199,9 +1179,6 @@ window.__voxelDebug = () => ({
   // issue #256: streamed arctic anchor pool probe (live counts vs capacity).
   arctic: voxel3D && voxel3D.arcticDebug ? voxel3D.arcticDebug() : null,
   dusk: voxel3D && voxel3D.duskDebug ? voxel3D.duskDebug() : null,
-  // worm#342: DUSK Arena opt-in Follow Worm flag (readable off-theme too —
-  // the renderer re-arms it to false on every theme/sandbox transition).
-  duskFollowWorm: voxel3D ? voxel3D.duskFollowWorm : null,
   // worm#192 (H7): read-only loaded-site watch probe — stable site identity,
   // generation, live-change counters and the last published bounded candidate.
   // Null-safe when the renderer is not ready. (Distinct from `site` below,
