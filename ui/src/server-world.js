@@ -494,6 +494,8 @@ export function createServerWorldSync(opts = {}) {
     const forceJournal = Boolean(syncOpts && syncOpts.forceJournal);
     // Offline / client-only fallback: no game or no fetch.
     if (!game || !fetchFn) return state;
+    // Historical review must not catch up or hydrate either world.
+    if (isReplaying()) return state;
     const theme = game.env && typeof game.env.theme === "string" ? game.env.theme : null;
     const seed = Number.isFinite(+game.seed) ? Math.floor(+game.seed) : 0;
     if (!theme) return state;
@@ -504,12 +506,8 @@ export function createServerWorldSync(opts = {}) {
     observeKey(worldKey);
     const sandbox = Boolean(game.sandbox);
     const supported = landmarkSupported(theme);
-    // Historical replay suppresses live reads: the landmark lane is the
-    // arena's only reason to poll, so an arena sync stays fully idle while
-    // reviewing (sandbox keeps its ledger/feed poll, landmark skipped).
-    const wantsLandmark = supported && !isReplaying();
     // Arena lane (worm#175): supported themes poll the EXISTING snapshot
-    if (!sandbox && !forceJournal && !wantsLandmark) return state;
+    if (!sandbox && !forceJournal && !supported) return state;
     if (inFlight) {
       // Reuse the in-flight guard (no duplicate poll). When this call
       if (worldKey !== inFlightKey) pendingRefetch = true;
@@ -537,6 +535,12 @@ export function createServerWorldSync(opts = {}) {
       if (generation !== reqGen) {
         state.staleDrops++;
         pendingRefetch = true;
+        return state;
+      }
+      // The request may have started before review; never hydrate it into
+      // the swapped historical stores.
+      if (isReplaying()) {
+        state.staleDrops++;
         return state;
       }
       const living = livingBlock(snap);

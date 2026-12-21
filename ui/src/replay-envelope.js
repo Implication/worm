@@ -173,21 +173,31 @@ export function buildEnvelope(game) {
   };
   const seed = Number.isFinite(Number(cfg.seed)) ? Math.trunc(Number(cfg.seed)) : 0;
 
-  // Context snapshot: the full mutation log + chronicle log + arch spec, as
-  // plain bounded data. Newest-first truncation mirrors the stores' own
-  // eviction (oldest dropped) so an oversized log degrades the same way.
+  // Context snapshot: retain GitOps seeds and the newest local events without
+  // dropping the seed merely because local history filled the cap.
   const chronEvents = game.chron && typeof game.chron.events === "function"
     ? game.chron.events() : [];
+  const chronStats = game.chron && typeof game.chron.stats === "function" ? game.chron.stats() : null;
+  const chronSeedCount = chronStats
+    ? Math.max(0, Math.min(chronEvents.length, chronStats.gitops || 0)) : 0;
+  const chronSeeds = chronEvents.slice(0, chronSeedCount);
+  const chronLocal = chronEvents.slice(chronSeedCount);
+  const keptSeeds = chronSeeds.slice(0, MAX_CONTEXT_CHRON);
+  const localCap = MAX_CONTEXT_CHRON - keptSeeds.length;
+  const keptLocal = localCap > 0 ? chronLocal.slice(-localCap) : [];
+  const chronSnapshot = keptSeeds.concat(keptLocal);
   const ledgerEntries = game.ledger && typeof game.ledger.list === "function"
     ? game.ledger.list() : [];
   const arch = jsonSafeCopy(cfg.arch) || null;
 
   // Tick-0 anchor — derived with the captured context (same reads the replay
   // will make), so envelope.initial and the parse-time derivation agree.
+  const anchorChron = createChronicle({ storage: null, seedEvents: keptSeeds, entries: keptLocal });
+  const anchorLedger = createWorldLedger({ storage: null, entries: ledgerEntries.slice(-MAX_CONTEXT_LEDGER) });
   const anchor = sim.createWorld({
     seed, sandbox: config.sandbox, walls: config.walls, obstacles: config.obstacles,
     food: config.food, fruits: config.fruits, aiMode: config.aiMode, endless: config.endless,
-    chron: game.chron || null, arch: cfg.arch || null, ledger: game.ledger || null,
+    chron: anchorChron, arch, ledger: anchorLedger,
   });
   const initial = {
     worm: anchor.worm.map((s) => ({ x: s.x, y: s.y })),
@@ -217,7 +227,8 @@ export function buildEnvelope(game) {
     events,
     context: {
       ledger: ledgerEntries.slice(-MAX_CONTEXT_LEDGER),
-      chron: chronEvents.slice(-MAX_CONTEXT_CHRON),
+      chron: chronSnapshot,
+      chronSeedCount: keptSeeds.length,
       arch,
     },
   };
@@ -447,6 +458,10 @@ function parseContext(cx) {
   if (!Array.isArray(cx.chron) || cx.chron.length > MAX_CONTEXT_CHRON) {
     return fail("bad-context", `context.chron must be an array (≤ ${MAX_CONTEXT_CHRON})`);
   }
+  if (cx.chronSeedCount !== undefined
+      && (!Number.isInteger(cx.chronSeedCount) || cx.chronSeedCount < 0 || cx.chronSeedCount > cx.chron.length)) {
+    return fail("bad-context", "context.chronSeedCount must be within the chronicle array");
+  }
   const chron = [];
   for (const item of cx.chron) {
     const e = normalizeStored(item);
@@ -461,7 +476,7 @@ function parseContext(cx) {
     arch = jsonSafeCopy(cx.arch);
     if (!arch) return fail("bad-context", "context.arch is not JSON-safe");
   }
-  return { ok: true, value: { ledger, chron, arch } };
+  return { ok: true, value: { ledger, chron, chronSeedCount: cx.chronSeedCount, arch } };
 }
 
 // ---- isolated replay -------------------------------------------------------------
@@ -473,8 +488,15 @@ function parseContext(cx) {
  * @param {any} envelope validated envelope
  */
 export function resolveHistoryContext(envelope) {
+  const chron = envelope.context.chron || [];
+  const hasSeedSplit = Number.isInteger(envelope.context.chronSeedCount);
+  const seedCount = hasSeedSplit ? envelope.context.chronSeedCount : chron.length;
   return {
-    chron: createChronicle({ storage: null, seedEvents: envelope.context.chron }),
+    chron: createChronicle({
+      storage: null,
+      seedEvents: chron.slice(0, seedCount),
+      entries: hasSeedSplit ? chron.slice(seedCount) : [],
+    }),
     arch: envelope.context.arch || null,
     ledger: createWorldLedger({ storage: null, entries: envelope.context.ledger }),
   };

@@ -450,7 +450,7 @@ function normalizeStored(ev) {
  * `rev` bumps on
  * every mutation so consumers (chunk streams) can invalidate caches.
  *
- * @param {{ storage?: Pick<Storage, "getItem" | "setItem">|null, capacity?: number, seedEvents?: Record<string, any>[], enabled?: boolean }} [opts]
+ * @param {{ storage?: Pick<Storage, "getItem" | "setItem">|null, capacity?: number, seedEvents?: Record<string, any>[], entries?: Record<string, any>[], enabled?: boolean }} [opts]
  */
 function createChronicle(opts = {}) {
   const capacity = clampInt(opts.capacity === undefined ? CHRONICLE_CAP : opts.capacity, 1, 4096);
@@ -468,6 +468,24 @@ function createChronicle(opts = {}) {
   /** @type {{rev:number, safeRadius:number, map:Map}|null} */
   let idxCache = null;
   const ids = new Set(seedEvents.map((e) => e.id).filter(Boolean));
+
+  // Isolated replay snapshots use entries as local append-order data.
+  if (!storage && Array.isArray(opts.entries)) {
+    for (const item of opts.entries) {
+      const e = normalizeStored(item);
+      if (!e) continue;
+      if (!e.id) e.id = `auto-${String(seqCounter + 1).padStart(6, "0")}-${geometryHash(e).toString(36)}`;
+      if (ids.has(e.id)) continue;
+      ids.add(e.id);
+      e.seq = ++seqCounter;
+      local.push(e);
+    }
+    while (local.length > capacity) local.shift();
+    if (local.length) {
+      rev++;
+      idxCache = null;
+    }
+  }
 
   function load() {
     if (!storage) return;

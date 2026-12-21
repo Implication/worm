@@ -101,7 +101,7 @@ export function createScrubber(game, hooks = {}) {
     game.ledger = ctx.ledger;
   }
 
-  return {
+  const api = {
     get reviewing() { return reviewing; },
     get tick() { return reviewTick; },
     /** "history" while an envelope source is loaded, "run" for the live log. */
@@ -177,6 +177,8 @@ export function createScrubber(game, hooks = {}) {
       return true;
     },
   };
+  game.scrubber = api;
+  return api;
 }
 
 // ---- DOM layer -------------------------------------------------------------

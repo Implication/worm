@@ -419,6 +419,7 @@ document.getElementById("btn-endless").addEventListener("click", () => {
 });
 
 document.getElementById("btn-pause").addEventListener("click", () => {
+  if (game.scrubber?.reviewing) return;
   sfx.play("ui");
   game.paused = !game.paused;
   document.getElementById("btn-pause").textContent = game.paused ? "Resume" : "Pause";
@@ -619,6 +620,7 @@ function syncChronicleBtn() {
   b.className = on ? "w-btn w-btn-primary" : "w-btn";
 }
 document.getElementById("btn-chronicle").addEventListener("click", () => {
+  if (game.scrubber?.reviewing) return;
   sfx.play("ui");
   const on = !game.chron.isEnabled();
   game.chron.setEnabled(on);
@@ -628,6 +630,7 @@ document.getElementById("btn-chronicle").addEventListener("click", () => {
   showToast(on ? "World Scribe on — history layers back in" : "World Scribe off — base world");
 });
 document.getElementById("btn-chronicle-reset").addEventListener("click", () => {
+  if (game.scrubber?.reviewing) return;
   sfx.play("ui");
   const n = game.chron.clear();
   const m = game.ledger ? game.ledger.clear() : 0;

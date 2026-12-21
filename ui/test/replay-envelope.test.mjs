@@ -10,7 +10,7 @@ import * as sim from "../src/sim.js";
 import { createReplayLog } from "../src/replay.js";
 import { createScrubber } from "../src/chronicle-scrubber.js";
 import { createWorldLedger } from "../src/world-ledger.js";
-import { createChronicle } from "../src/chronicle.js";
+import { createChronicle, makeEvent } from "../src/chronicle.js";
 import {
   buildEnvelope,
   parseEnvelope,
@@ -132,6 +132,30 @@ test("buildEnvelope refuses a run with no governing config yet", () => {
   const res = buildEnvelope({ replay: createReplayLog(), _runConfig: null, chron: null, ledger: null, seed: 1 });
   assert.equal(res.ok, false);
   assert.equal(res.error.code, "no-run");
+});
+
+test("chronicle snapshot retains GitOps provenance and newest local events", () => {
+  const { g } = runSession(ARENA, 0, () => 0);
+  const seed = makeEvent("MERGED_PR", 10, 10, { pr: 2, title: "seed", author: "a", mergedAt: 1, lore: "seed" }, { id: "seed" });
+  const chron = createChronicle({ storage: null, seedEvents: [seed] });
+  for (let i = 0; i < 300; i++) {
+    chron.append(makeEvent("CRASH_SITE", i, 0, { intensity: 0.2 }, { id: `local-${i}` }));
+  }
+  g.chron = chron;
+  g._runConfig.chron = chron;
+
+  const env = envelopeOf(g);
+  assert.equal(env.context.chron.length, 256);
+  assert.equal(env.context.chron[0].id, "seed");
+  assert.equal(env.context.chron.at(-1).id, "local-299");
+
+  const parsed = parseReplayText(JSON.stringify(env));
+  assert.equal(parsed.ok, true);
+  const ctx = resolveHistoryContext(parsed.envelope);
+  assert.equal(ctx.chron.stats().gitops, 1);
+  assert.equal(ctx.chron.stats().local, 255);
+  assert.deepEqual(ctx.chron.events().slice(0, 2).map((e) => e.id), ["seed", "local-45"]);
+  assert.equal(ctx.chron.events().at(-1).id, "local-299");
 });
 
 // ---- parse / validate ---------------------------------------------------------
