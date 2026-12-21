@@ -61,16 +61,27 @@ const ARCTIC_DIST_MAX = 40;
 const ARCTIC_Y_LIFT = 1.8;
 const ARCTIC_MIN_SPAN = 8;
 
+// DUSK — gate-side reveal through the archway toward the chapel belltower.
+const DUSK_LEAD = 0.58;
+const DUSK_EL = 0.42;
+const DUSK_DIST_FACTOR = 0.8;
+const DUSK_DIST_MIN = 20;
+const DUSK_DIST_MAX = 40;
+const DUSK_Y_LIFT = 1.4;
+// Reject degenerate gate/chapel pairs while retaining the authored reveal scale.
+const DUSK_MIN_SPAN = 6;
+
 const SIG_EMPTY = Object.freeze([]);
 
 /**
  * @typedef {{ az?: number, el?: number, dist?: number }} SignatureFrame
- * @typedef {{ x: number, z: number, y?: number, gy?: number, sx?: number, kind?: string }} SigAnchor
+ * @typedef {{ x: number, z: number, y?: number, gy?: number, sx?: number, kind?: string, gen?: number }} SigAnchor
  * @typedef {{ n: number, length: number, [index: number]: SigAnchor }} SigPool
  * @typedef {{ torii?: SigPool, lanterns?: SigPool, waters?: SigPool }} SigGardenPools
  * @typedef {{ vents?: SigPool, paths?: SigPool }} SigVolcanoPools
  * @typedef {{ station?: SigPool, firs?: SigPool }} SigChristmasPools
  * @typedef {{ station?: SigPool, dome?: SigPool, cableLower?: SigPool, observatory?: SigPool }} SigArcticPools
+ * @typedef {{ gen?: number, gate?: SigPool, chapel?: SigPool }} SigDuskPools
  * @typedef {{ live?: boolean, avenueStep?: number }} SigCyber
  * @typedef {{ ox: number, oy: number, half: number }} SigWindow
  * @typedef {{
@@ -88,6 +99,7 @@ const SIG_EMPTY = Object.freeze([]);
  *   volcano?: SigVolcanoPools | null,
  *   christmas?: SigChristmasPools | null,
  *   arctic?: SigArcticPools | null,
+ *   dusk?: SigDuskPools | null,
  * }} SignatureInput
  * @typedef {{
  *   id: string, generation: number, theme: string, kind: string,
@@ -478,6 +490,68 @@ function arcticCandidate(input, generation, expiresAt) {
 }
 
 /**
+ * DUSK anchors carry their own pool generation; reject stale records before
+ * applying the common loaded-window gate.
+ * @param {SignatureInput} input
+ * @param {SigDuskPools} pools
+ * @param {SigAnchor} r
+ */
+function duskAnchorLive(input, pools, r) {
+  if (!r || !finiteNum(r.x) || !finiteNum(r.z)) return false;
+  const expected = finiteNum(pools.gen)
+    ? pools.gen
+    : (finiteNum(input.generation) ? input.generation : null);
+  if (finiteNum(r.gen) && expected !== null && r.gen !== expected) return false;
+  return loadedInWindow(input, r);
+}
+
+/**
+ * DUSK: the gate is the foreground subject and the chapel belltower is the
+ * reveal behind it. Both anchors must be current and loaded in the window.
+ * @param {SignatureInput} input
+ * @param {number} generation
+ * @param {number} expiresAt
+ * @returns {SignatureCandidate | null}
+ */
+function duskCandidate(input, generation, expiresAt) {
+  const d = input.dusk;
+  if (!d) return null;
+  const focus = input.focus || input.subject;
+  if (!focus || !finiteNum(focus.x) || !finiteNum(focus.z)) return null;
+  const isGate = (r) => r.kind === "arch" || r.kind === "gate";
+  const isChapel = (r) => r.kind === "belltower" || r.kind === "chapel";
+  const gate = nearestIn(d.gate, focus.x, focus.z,
+    (r) => isGate(r) && duskAnchorLive(input, d, r));
+  if (!gate) return null;
+  const chapel = nearestIn(d.chapel, gate.x, gate.z, (r) =>
+    isChapel(r) && duskAnchorLive(input, d, r)
+    && Math.hypot(gate.x - r.x, gate.z - r.z) >= DUSK_MIN_SPAN);
+  if (!chapel) return null;
+  const dx = gate.x - chapel.x;
+  const dz = gate.z - chapel.z;
+  const span = Math.hypot(dx, dz);
+  if (span < DUSK_MIN_SPAN) return null;
+  const gy = finiteNum(gate.y) ? gate.y : (finiteNum(gate.gy) ? gate.gy : 0.4);
+  return makeRecord({
+    id: `sig:dusk:reveal:${fmtCoord(gate.x)}:${fmtCoord(gate.z)}`,
+    generation,
+    theme: "DUSK",
+    kind: "reveal",
+    x: chapel.x + dx * DUSK_LEAD,
+    y: gy + DUSK_Y_LIFT,
+    z: chapel.z + dz * DUSK_LEAD,
+    radius: span / 2 + 4,
+    expiresAt,
+    frame: {
+      // Camera sits on the gate side, looking through the arch toward the chapel.
+      az: Math.atan2(dx, dz),
+      el: DUSK_EL,
+      dist: clampNum(span * DUSK_DIST_FACTOR, DUSK_DIST_MIN, DUSK_DIST_MAX),
+    },
+  });
+}
+
+/**
  * Collect this frame's signature candidates. Bounded (≤ 1 record), read-only,
  * frozen value copies; [] whenever the theme has no signature world, the
  * anchors are missing/evicted/stale, or the liveness gate is off. Never
@@ -498,6 +572,7 @@ export function collectSignatureCandidates(input) {
   else if (theme === "VOLCANO") candidate = volcanoCandidate(input, generation, expiresAt);
   else if (theme === "CHRISTMAS") candidate = christmasCandidate(input, generation, expiresAt);
   else if (theme === "ARCTIC") candidate = arcticCandidate(input, generation, expiresAt);
+  else if (theme === "DUSK") candidate = duskCandidate(input, generation, expiresAt);
   if (!candidate) return SIG_EMPTY;
   return Object.freeze([candidate]);
 }
