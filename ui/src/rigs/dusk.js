@@ -13,12 +13,12 @@ const BOARD_HALF_Z = 8.2;
 const MAX_GLOW = 384;
 const MAX_CORE = 32;
 const MAX_WILLOW = 192;
-const MAX_LIFE = 128;
+const MAX_LIFE = 256;
 const MAX_MIST = 128;
 const MAX_CAP = 128;
 const MAX_LEAF = 128;
-const MAX_SHEEN = 64;
-const MAX_HALO = 192;
+const MAX_SHEEN = 96;
+const MAX_HALO = 256;
 const MAX_ROUTE = 64;
 
 const PROCESSION_COUNT = 6;
@@ -72,6 +72,56 @@ function segmentClipsBoard(ax, az, bx, bz, hx, hz) {
   return t0 <= t1;
 }
 
+function makeSoftTexture(THREE, kind) {
+  if (typeof document === "undefined" || typeof THREE.CanvasTexture !== "function") return null;
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const c = canvas.getContext("2d");
+  if (!c) return null;
+  c.clearRect(0, 0, size, size);
+  if (kind === "mist") {
+    const puffs = [
+      [64, 64, 52, 0.42],
+      [42, 58, 38, 0.28],
+      [88, 68, 40, 0.26],
+      [58, 44, 34, 0.22],
+      [74, 84, 36, 0.20],
+    ];
+    for (const [px, py, pr, a] of puffs) {
+      const g = c.createRadialGradient(px, py, 0, px, py, pr);
+      g.addColorStop(0.0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.45, `rgba(255,255,255,${(a * 0.45).toFixed(3)})`);
+      g.addColorStop(1.0, "rgba(255,255,255,0)");
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(px, py, pr, 0, TAU);
+      c.fill();
+    }
+  } else {
+    // Smooth Gaussian-like radial light pool with zero hard edge.
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 62);
+    g.addColorStop(0.0, "rgba(255,255,255,0.92)");
+    g.addColorStop(0.18, "rgba(255,255,255,0.52)");
+    g.addColorStop(0.45, "rgba(255,255,255,0.18)");
+    g.addColorStop(0.75, "rgba(255,255,255,0.04)");
+    g.addColorStop(1.0, "rgba(255,255,255,0)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeFlatPlane(THREE, fallback) {
+  if (typeof THREE.PlaneGeometry !== "function") return fallback;
+  const geo = new THREE.PlaneGeometry(1, 1);
+  if (typeof geo.rotateX === "function") geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
 /**
  * Create the DUSK twilight chapel & graveyard live rig.
  * @param {any} THREE
@@ -99,14 +149,25 @@ export function createDuskRig(THREE, ctx) {
   const isReduced = typeof ctx.reducedMotion === "function" ? ctx.reducedMotion : () => false;
   const addBlend = THREE.AdditiveBlending != null ? { blending: THREE.AdditiveBlending } : {};
 
+  const radialTex = makeSoftTexture(THREE, "glow");
+  const mistTex = makeSoftTexture(THREE, "mist");
+  const textures = [radialTex, mistTex].filter(Boolean);
+  const flatGeo = makeFlatPlane(THREE, box);
+
   const matGlow = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.34, depthWrite: false, ...addBlend });
   const matCore = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const matWillow = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02 });
   const matLife = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.1 });
-  const matMist = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.14, depthWrite: false, fog: true });
+  const matMist = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: mistTex ? 0.34 : 0.12,
+    depthWrite: false, fog: true, ...(mistTex ? { map: mistTex } : {}),
+  });
   const matCap = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
   const matLeaf = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.76, metalness: 0.02 });
-  const matSheen = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false, ...addBlend });
+  const matSheen = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: radialTex ? 0.42 : 0.10,
+    depthWrite: false, toneMapped: false, ...(radialTex ? { map: radialTex } : {}), ...addBlend,
+  });
   const mats = [matGlow, matCore, matWillow, matLife, matMist, matCap, matLeaf, matSheen];
 
   const pools = [];
@@ -132,13 +193,11 @@ export function createDuskRig(THREE, ctx) {
   const corePool = makePool("duskRigLanternCores", matCore, MAX_CORE);
   const willowPool = makePool("duskRigWillows", matWillow, MAX_WILLOW);
   const lifePool = makePool("duskRigRavens", matLife, MAX_LIFE);
-  const mistPool = makePool("duskRigMist", matMist, MAX_MIST);
+  const mistPool = makePool("duskRigMist", matMist, MAX_MIST, flatGeo);
   const capPool = makePool("duskRigSnowCaps", matCap, MAX_CAP);
   const leafPool = makePool("duskRigLeaves", matLeaf, MAX_LEAF);
-  const sheenPool = makePool("duskRigSheen", matSheen, MAX_SHEEN);
-  const haloGeometry = typeof THREE.SphereGeometry === "function"
-    ? new THREE.SphereGeometry(1, 8, 6) : box;
-  const haloPool = makePool("duskRigHalos", matSheen, MAX_HALO, haloGeometry);
+  const sheenPool = makePool("duskRigSheen", matSheen, MAX_SHEEN, flatGeo);
+  const haloPool = makePool("duskRigHalos", matSheen, MAX_HALO, flatGeo);
   const weatherPools = { mist: mistPool, leaves: leafPool, caps: capPool, glow: glowPool, sheen: sheenPool };
 
   // Preallocated waypoint polyline & sorting buffers (rebuilt only on gen change).
@@ -390,11 +449,14 @@ export function createDuskRig(THREE, ctx) {
     }
   }
 
-  function wetHalo(x, y, z, size, ry = 0) {
+  function wetHalo(x, y, z, size, ry = 0, groundY = 0.04) {
     const amount = game.sandbox ? wState.wetAmt : 0;
     if (amount <= 0.01) return;
-    put(glowPool, x, y, z, size * 1.15, size * 1.15, size * 1.15, ROSE, ry, 0, 0, amount * 0.12);
-    put(haloPool, x, y, z, size * 2.0, size * 2.0, size * 2.0, VIOLET, ry, 0, 0, amount * 0.85);
+    // Soft ground-hugging damp light reflections instead of floating sphere orbs.
+    const gy = min(y - 0.15, groundY);
+    put(glowPool, x, y, z, 0.24, 0.28, 0.24, ROSE, ry, 0, 0, amount * 0.18);
+    put(haloPool, x, gy, z, size * 4.2, 1, size * 4.2, AMBER, ry, 0, 0, amount * 0.42);
+    put(haloPool, x, gy + 0.01, z, size * 6.8, 1, size * 6.8, VIOLET, ry, 0, 0, amount * 0.28);
   }
 
   function drawBreathingLights(active) {
@@ -410,7 +472,13 @@ export function createDuskRig(THREE, ctx) {
         // Compact halo nested inside the iron lantern cage (avoids blocky yellow dice up close).
         const s = 0.24 + 0.05 * flick;
         put(glowPool, l.x, l.y + 1.86, l.z, s, s * 1.08, s, AMBER, 0, 0, 0, 0.36 * flick * nightBoost * stormDip);
-        wetHalo(l.x, l.y + 1.86, l.z, 0.55);
+        if (game.sandbox) {
+          const groundCol = wState.eerieAmt > 0.25 ? 0xc4b5fd : AMBER;
+          put(haloPool, l.x, l.y + 0.04, l.z, 2.8, 1, 2.8, groundCol, 0, 0, 0, (0.28 + wState.wetAmt * 0.22) * flick);
+          wetHalo(l.x, l.y + 1.86, l.z, 0.62, 0, l.y + 0.045);
+        } else {
+          wetHalo(l.x, l.y + 1.86, l.z, 0.55);
+        }
         statLanternGlow++;
       }
     }
@@ -441,7 +509,7 @@ export function createDuskRig(THREE, ctx) {
           (c.glassX != null ? c.glassX : c.x) + (isSide ? 0.04 : 0),
           c.glassY != null ? c.glassY : c.y + 2.0,
           (c.glassZ != null ? c.glassZ : c.z) + (isSide ? 0 : 0.04),
-          isTower ? 0.85 : 0.62, c.ry || 0);
+          isTower ? 0.85 : 0.62, c.ry || 0, (c.y || 0) + 0.05);
         statGlassGlow++;
       }
     }
@@ -622,7 +690,10 @@ export function createDuskRig(THREE, ctx) {
     for (let i = 0; i < mats.length; i++) {
       if (typeof mats[i].dispose === "function") mats[i].dispose();
     }
-    if (haloGeometry !== box && typeof haloGeometry.dispose === "function") haloGeometry.dispose();
+    for (let i = 0; i < textures.length; i++) {
+      if (typeof textures[i].dispose === "function") textures[i].dispose();
+    }
+    if (flatGeo !== box && typeof flatGeo.dispose === "function") flatGeo.dispose();
   }
 
   return {

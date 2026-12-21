@@ -558,11 +558,33 @@ const ARENA_CAST_SCALE = 0.8;
       sandGardenGlow.frustumCulled = false;
       sandGardenGlow.visible = false;
       sandGardenGlow.count = 0;
+      const duskMistGeo = (() => {
+        const g = new THREE.PlaneGeometry(1, 1);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })();
+      const duskMistTex = (() => {
+        if (typeof document === "undefined") return null;
+        const c = document.createElement("canvas");
+        c.width = c.height = 128;
+        const ctx = c.getContext("2d");
+        if (!ctx) return null;
+        const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 60);
+        grad.addColorStop(0.0, "rgba(255,255,255,0.55)");
+        grad.addColorStop(0.45, "rgba(255,255,255,0.22)");
+        grad.addColorStop(1.0, "rgba(255,255,255,0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 128);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      })();
       const matDuskMist = new THREE.MeshBasicMaterial({
-        color: 0x8f849b, transparent: true, opacity: 0.16,
+        color: 0x8f849b, transparent: true, opacity: duskMistTex ? 0.34 : 0.14,
         depthWrite: false, fog: false, toneMapped: false,
+        ...(duskMistTex ? { map: duskMistTex } : {}),
       });
-      const sandDuskMist = new THREE.InstancedMesh(box, matDuskMist, 64);
+      const sandDuskMist = new THREE.InstancedMesh(duskMistGeo, matDuskMist, 64);
       sandDuskMist.name = "dusk-sandbox-mist";
       sandDuskMist.frustumCulled = false;
       sandDuskMist.visible = false;

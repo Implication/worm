@@ -1,14 +1,15 @@
 import { cellBlocked, groundYAt, SAND_HALF } from "../sandbox.js";
 
 const TAU = Math.PI * 2;
-const PRIEST_COUNT = 8;
-const SPAWN_R = 26;
+const PRIEST_COUNT = 10;
+const SPAWN_R = 24;
 const RECYCLE_R = SAND_HALF - 2;
 const MAX_OBSTACLES = 1024;
 const WALK_SPEED = 1.0;
 
 const CLOAK_DARK = 0x24192f;
 const CLOAK_TRIM = 0x3f2d4c;
+const CLOAK_IRON = 0x1b1622;
 const AMBER = 0xfbbf24;
 const GOLD = 0xfde68a;
 const RAVEN_BODY = 0x1b1724;
@@ -46,10 +47,12 @@ function putLocal(put, pool, x, z, y, c, s, ox, oy, oz, sx, sy, sz, color, yaw, 
     sx, sy, sz, color, yaw, pitch, roll, gain);
 }
 
-function wetHalo(put, glowPool, haloPool, x, y, z, size, amount, yaw = 0) {
+function wetHalo(put, glowPool, haloPool, x, y, z, size, amount, yaw = 0, groundY = 0.04) {
   if (amount <= 0.01) return;
-  put(glowPool, x, y, z, size * 1.15, size * 1.15, size * 1.15, ROSE, yaw, 0, 0, amount * 0.12);
-  put(haloPool, x, y, z, size * 2.0, size * 2.0, size * 2.0, VIOLET, yaw, 0, 0, amount * 0.85);
+  // Soft ground-hugging damp reflection rings (no floating faceted orbs).
+  put(glowPool, x, y, z, 0.22, 0.24, 0.22, ROSE, yaw, 0, 0, amount * 0.16);
+  put(haloPool, x, groundY, z, size * 6.5, 1, size * 6.5, AMBER, yaw, 0, 0, amount * 0.38);
+  put(haloPool, x, groundY + 0.01, z, size * 10.5, 1, size * 10.5, VIOLET, yaw, 0, 0, amount * 0.26);
 }
 
 function hasLifeAnchors(a) {
@@ -254,7 +257,7 @@ export function createDuskSandboxLife(put, pools, ctx) {
       p.rng = (0x340 + i * 0x9e3779b9) | 0;
       p.speed = WALK_SPEED * (0.84 + random(p) * 0.24);
       p.gait = random(p);
-      pickSpot(p, i % 3 === 0 ? 2.5 : 5, SPAWN_R, false);
+      pickSpot(p, i < 4 ? 2.5 : 5, i < 4 ? 14 : SPAWN_R, false);
     }
   }
 
@@ -297,26 +300,36 @@ export function createDuskSandboxLife(put, pools, ctx) {
     const moving = p.moving ? 1 : 0.25;
     const bob = sin(st.tSec * 1.9 + p.gait * TAU) * 0.045 * st.motion * moving;
     const ground = groundY(p.x, p.z);
-    const y = ground + 0.12 + bob;
+    const y = ground + 0.02 + bob;
+    const cs = cos(p.yaw), sn = sin(p.yaw);
+    const sway = sin(st.tSec * 2.2 + p.gait * TAU) * 0.04 * st.motion * moving;
     const flicker = 0.86 + 0.14 * sin(st.tSec * 4.1 + p.gait * TAU);
-    const lanternX = p.x + sin(p.yaw) * 0.22;
-    const lanternZ = p.z + cos(p.yaw) * 0.22;
+    const lanternX = p.x + sn * 0.34 + cs * (0.14 + sway);
+    const lanternZ = p.z + cs * 0.34 - sn * (0.14 + sway);
     const eerie = st.eerieAmt > 0.01;
     const wet = st.wetAmt || 0;
-    put(lifePool, p.x, y, p.z, 0.34, 0.72, 0.28, CLOAK_DARK, p.yaw);
-    put(lifePool, p.x, y + 0.43, p.z, 0.24, 0.22, 0.22, CLOAK_TRIM, p.yaw);
-    put(sheenPool, p.x, ground + 0.025, p.z, 0.9, 0.025, 0.9,
-      eerie ? GHOST : AMBER, p.yaw, 0, 0, (eerie ? 0.05 : 0.12) * flicker);
-    put(corePool, lanternX, y + 0.3, lanternZ, 0.13, 0.17, 0.13, GOLD, p.yaw, 0, 0, flicker);
-    put(glowPool, lanternX, y + 0.3, lanternZ, 0.26, 0.3, 0.26, eerie ? GHOST : AMBER, 0, 0, 0, (eerie ? 0.46 : 0.42) * flicker);
-    wetHalo(put, glowPool, haloPool, lanternX, y + 0.3, lanternZ, 0.30, wet, p.yaw);
+    // Layered gothic lantern-bearer: flared robe, torso, shoulder mantle, hood, arm + hanging lantern.
+    put(lifePool, p.x, y + 0.24, p.z, 0.42, 0.48, 0.38, CLOAK_DARK, p.yaw);
+    put(lifePool, p.x, y + 0.62, p.z, 0.30, 0.34, 0.26, CLOAK_DARK, p.yaw);
+    put(lifePool, p.x, y + 0.80, p.z, 0.44, 0.14, 0.34, CLOAK_TRIM, p.yaw);
+    put(lifePool, p.x, y + 1.00, p.z, 0.24, 0.24, 0.24, CLOAK_TRIM, p.yaw);
+    put(lifePool, p.x - sn * 0.10, y + 1.08, p.z - cs * 0.10, 0.20, 0.12, 0.18, CLOAK_TRIM, p.yaw);
+    put(lifePool, p.x + sn * 0.19 + cs * 0.14, y + 0.72, p.z + cs * 0.19 - sn * 0.14, 0.10, 0.10, 0.34, CLOAK_TRIM, p.yaw);
+    put(lifePool, lanternX, y + 0.70, lanternZ, 0.18, 0.05, 0.18, CLOAK_IRON, p.yaw);
+    put(lifePool, lanternX, y + 0.48, lanternZ, 0.18, 0.05, 0.18, CLOAK_IRON, p.yaw);
+    put(sheenPool, lanternX, ground + 0.035, lanternZ, eerie ? 2.8 : 2.3, 1, eerie ? 2.8 : 2.3,
+      eerie ? GHOST : AMBER, p.yaw, 0, 0, (eerie ? 0.36 : 0.28 + wet * 0.2) * flicker);
+    put(corePool, lanternX, y + 0.59, lanternZ, 0.12, 0.17, 0.12, eerie ? GHOST : GOLD, p.yaw, 0, 0, flicker);
+    put(glowPool, lanternX, y + 0.59, lanternZ, 0.24, 0.28, 0.24, eerie ? GHOST : AMBER, 0, 0, 0, (eerie ? 0.58 : 0.44) * flicker);
+    wetHalo(put, glowPool, haloPool, lanternX, y + 0.59, lanternZ, 0.34, wet, p.yaw, ground + 0.045);
     speedSum += p.speed * (1 - st.eerieAmt * 0.48) * (st.reduced ? 0.65 : 1);
     speedCount++;
     if (eerie) {
-      const sideX = cos(p.yaw) * 0.19, sideZ = -sin(p.yaw) * 0.19;
-      put(lifePool, p.x, y - 0.27, p.z, 0.36, 0.10, 0.30, BLOOD, p.yaw, 0, 0, st.eerieAmt * 0.65);
-      put(lifePool, p.x + sideX, y + 0.22, p.z + sideZ, 0.08, 0.18, 0.10, BLOOD_LIGHT, p.yaw, 0, 0, st.eerieAmt * 0.65);
-      put(lifePool, p.x - sideX, y + 0.22, p.z - sideZ, 0.08, 0.18, 0.10, BLOOD_LIGHT, p.yaw, 0, 0, st.eerieAmt * 0.65);
+      const sideX = cs * 0.22, sideZ = -sn * 0.22;
+      put(lifePool, p.x, y + 0.10, p.z, 0.44, 0.14, 0.40, BLOOD, p.yaw, 0, 0, 0.85);
+      put(lifePool, p.x + sn * 0.16, y + 0.36, p.z + cs * 0.16, 0.20, 0.28, 0.10, BLOOD, p.yaw, 0, 0, 0.85);
+      put(lifePool, p.x + sideX, y + 0.64, p.z + sideZ, 0.09, 0.22, 0.12, BLOOD_LIGHT, p.yaw, 0, 0, 0.9);
+      put(lifePool, p.x - sideX, y + 0.64, p.z - sideZ, 0.09, 0.22, 0.12, BLOOD_LIGHT, p.yaw, 0, 0, 0.9);
       bloodAccents++;
     }
     priestCount++;
@@ -362,33 +375,38 @@ export function createDuskSandboxLife(put, pools, ctx) {
     if (amount <= 0.01) return;
     const motion = amount * st.motion;
     const skeletons = active.skeletons;
-    const skeletonN = skeletons ? min(skeletons.n, 6) : 0;
+    const skeletonN = skeletons ? min(skeletons.n, 8) : 0;
     for (let i = 0; i < skeletonN; i++) {
       const a = skeletons[i];
       const scale = a.scale || 1;
       const yaw = a.ry || 0, c = cos(yaw), s = sin(yaw);
-      const sway = sin(st.tSec * 1.35 + i * 1.7) * 0.12 * motion;
-      const lift = (0.5 + 0.5 * sin(st.tSec * 1.1 + i)) * 0.07 * motion;
+      const sway = sin(st.tSec * 2.1 + i * 1.7) * 0.24 * motion;
+      const lift = (0.5 + 0.5 * sin(st.tSec * 1.6 + i)) * 0.14 * motion;
       const y = a.y || 0;
       skeletonMotion = max(skeletonMotion, abs(sway) + lift);
+      put(sheenPool, a.x, y + 0.03, a.z, 2.2 * scale, 1, 2.2 * scale, GHOST, yaw, 0, 0, 0.24 * amount);
       putLocal(put, willowPool, a.x, a.z, y, c, s, 0, 0.12 + lift, -0.46 * scale,
         0.24 * scale, 0.11 * scale, 0.26 * scale, SKULL, yaw + sway);
+      putLocal(put, glowPool, a.x, a.z, y, c, s, -0.06 * scale, 0.19 + lift, -0.48 * scale,
+        0.055 * scale, 0.04, 0.055 * scale, GHOST, yaw + sway, 0, 0, 0.72 * amount);
+      putLocal(put, glowPool, a.x, a.z, y, c, s, 0.06 * scale, 0.19 + lift, -0.48 * scale,
+        0.055 * scale, 0.04, 0.055 * scale, GHOST, yaw + sway, 0, 0, 0.72 * amount);
       putLocal(put, willowPool, a.x, a.z, y, c, s, 0, 0.04, -0.30 * scale,
         0.15 * scale, 0.06 * scale, 0.12 * scale, BONE_DARK, yaw);
       putLocal(put, willowPool, a.x, a.z, y, c, s, 0, 0.045, 0.02 * scale,
         0.065 * scale, 0.055 * scale, 0.52 * scale, BONE, yaw);
       for (let r = 0; r < 3; r++) {
         putLocal(put, willowPool, a.x, a.z, y, c, s, 0, 0.055, (-0.15 + r * 0.11) * scale,
-          (0.34 - r * 0.03) * scale, 0.05 * scale, 0.055 * scale, BONE, yaw + sway * 0.4);
+          (0.34 - r * 0.03) * scale, 0.05 * scale, 0.055 * scale, BONE, yaw + sway * 0.5);
       }
-      putLocal(put, willowPool, a.x, a.z, y, c, s, -0.28 * scale, 0.04 + lift, -0.01 * scale,
-        0.065 * scale, 0.05 * scale, 0.42 * scale, BONE, yaw + sway, sway, 0);
-      putLocal(put, willowPool, a.x, a.z, y, c, s, 0.28 * scale, 0.04 + lift, -0.01 * scale,
-        0.065 * scale, 0.05 * scale, 0.42 * scale, BONE, yaw - sway, -sway, 0);
+      putLocal(put, willowPool, a.x, a.z, y, c, s, -0.28 * scale, 0.05 + lift, -0.01 * scale,
+        0.065 * scale, 0.05 * scale, 0.42 * scale, BONE, yaw + sway * 1.1, sway * 0.8, 0);
+      putLocal(put, willowPool, a.x, a.z, y, c, s, 0.28 * scale, 0.05 + lift, -0.01 * scale,
+        0.065 * scale, 0.05 * scale, 0.42 * scale, BONE, yaw - sway * 1.1, -sway * 0.8, 0);
       putLocal(put, willowPool, a.x, a.z, y, c, s, -0.14 * scale, 0.04, 0.48 * scale,
-        0.07 * scale, 0.055 * scale, 0.44 * scale, BONE, yaw + sway * 0.5);
+        0.07 * scale, 0.055 * scale, 0.44 * scale, BONE, yaw + sway * 0.6);
       putLocal(put, willowPool, a.x, a.z, y, c, s, 0.14 * scale, 0.04, 0.48 * scale,
-        0.07 * scale, 0.055 * scale, 0.44 * scale, BONE, yaw - sway * 0.5);
+        0.07 * scale, 0.055 * scale, 0.44 * scale, BONE, yaw - sway * 0.6);
     }
 
     const trees = active.deadTrees;
@@ -397,8 +415,8 @@ export function createDuskSandboxLife(put, pools, ctx) {
       const a = trees[i];
       const scale = a.scale || 1;
       const yaw = a.ry || 0, c = cos(yaw), s = sin(yaw);
-      const sway = sin(st.tSec * 0.85 + i * 1.3) * 0.16 * motion;
-      const lag = sin(st.tSec * 0.85 + i * 1.3 - 0.55) * 0.22 * motion;
+      const sway = sin(st.tSec * 1.15 + i * 1.3) * 0.26 * motion;
+      const lag = sin(st.tSec * 1.15 + i * 1.3 - 0.55) * 0.34 * motion;
       const y = a.y || 0;
       deadTreeMotion = max(deadTreeMotion, abs(sway) + abs(lag));
       putLocal(put, willowPool, a.x, a.z, y, c, s, 0, 0.75 * scale, 0,

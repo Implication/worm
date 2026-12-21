@@ -7,10 +7,10 @@ const SNOW_COL = 0xddd6e8;
 const SNOW_EAVE = 0xeae4f2;
 const MIST_FOG = 0xb58a9d;
 const MIST_WET = 0x8a7188;
-const MIST_EERIE = 0xb8b6d4;
+const MIST_EERIE = 0x9aa6c8;
 const MIST_CLEAR = 0xb69db0;
 const SMOKE_COL = 0x8d849a;
-const SHEEN_WET = 0x7a88a8;
+const SHEEN_WET = 0x7e90b8;
 const LIGHTNING_COL = 0xb9b2e8;
 const LEAF_COLS = [0x9a3412, 0xc2410c, 0xdc2626, 0xfda4af, 0xfbbf24, 0x7f1d1d];
 const FIREFLY_COLS = [0xfbbf24, 0xf59e0b, 0xfde68a, 0xfda4af];
@@ -281,20 +281,21 @@ export function drawDuskWeather(put, pools, active, st, out) {
     }
   }
 
-  // Subtle moonlit wet sheen hugging terrace stones during rain/storm (strictly outside arena).
+  // Soft moonlit wet puddles hugging stone graves/paths during wet fog, rain, or storm.
   if (wetAmt > 0.01 && active.surfaces) {
-    const count = min(active.surfaces.n, 16);
+    const count = min(active.surfaces.n, 20);
     for (let i = 0; i < count; i++) {
       const s = active.surfaces[i];
       if (!st.sandbox && abs(s.x) < 12.5 && abs(s.z) < 9.5) continue;
       const scale = s.scale || 1;
       const shimmer = 0.55 + 0.45 * sin(tSec * 1.7 + i * 2.1);
-      put(sheenPool, s.x, s.y + 0.03, s.z, max(0.55, s.w * 0.65 * scale), 0.025, max(0.55, s.d * 0.65 * scale), SHEEN_WET, s.ry || 0, 0, 0, wetAmt * 0.18 * shimmer);
+      const poolR = st.sandbox ? max(1.8, (s.w + s.d) * 1.25 * scale) : max(0.55, s.w * 0.65 * scale);
+      put(sheenPool, s.x, s.y + 0.03, s.z, poolR, 0.025, poolR * (st.sandbox ? 0.85 : 1), SHEEN_WET, s.ry || 0, 0, 0, wetAmt * (st.sandbox ? 0.24 : 0.18) * shimmer);
       out.sheen++;
     }
   }
 
-  // Calm distant sheet-lightning silhouetting the belltower & gate (never in EERIE or reducedMotion).
+  // Calm distant sheet-lightning washing the misty horizon & silhouetting chapel/gate (never in EERIE or reducedMotion).
   let flash = 0;
   if (stormAmt > 0.05 && !reduced) {
     const slot = tSec % 9.0;
@@ -313,15 +314,10 @@ export function drawDuskWeather(put, pools, active, st, out) {
           if (chapels[i].kind === "belltower") { tower = chapels[i]; break; }
         }
       }
-      if (gate) {
-        put(sheenPool, gate.x - 4, (gate.archY != null ? gate.archY : gate.y + 3.8) + 4, gate.z - 12,
-          22, 12, 0.35, LIGHTNING_COL, gate.ry || 0, 0, 0, flash * 0.72);
-        out.lightning++;
-      } else if (tower) {
-        put(sheenPool, tower.x, (tower.towerY != null ? tower.towerY : tower.y + 8) + 2, tower.z - 14,
-          36, 18, 0.4, LIGHTNING_COL, 0, 0, 0, flash);
-        out.lightning++;
-      }
+      const lx = tower ? tower.x : gate ? gate.x : st.focusX;
+      const lz = tower ? tower.z : gate ? gate.z : st.focusZ;
+      put(sheenPool, lx, 0.12, lz - 6, 48, 1, 36, LIGHTNING_COL, 0, 0, 0, flash * 0.42);
+      out.lightning++;
     } else {
       put(sheenPool, st.hasBell ? st.bellX : 6, 12, st.hasBell ? st.bellZ - 14 : -34, 36, 18, 0.4, LIGHTNING_COL, 0, 0, 0, flash);
       out.lightning++;
