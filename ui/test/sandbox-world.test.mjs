@@ -145,7 +145,7 @@ test("phase-zone cells: solid + pylons/slabs phase, floor studs stay outside", (
 // custom phase treatments, and the groundY elevation hook is inert for flat
 // themes but deterministic + banded under a strata profile.
 
-const PHASE_MODES = ["glitch", "fade", "dissolve", "ember", "rustle", "wisp", "shatter"];
+const PHASE_MODES = ["glitch", "fade", "ember", "rustle", "shatter"];
 
 function assertSkinSchema(theme, skin) {
   assert.ok(skin && typeof skin === "object", `${theme}: skin missing`);
@@ -170,7 +170,7 @@ function assertSkinSchema(theme, skin) {
 }
 
 test("every theme ships its own sandbox skin (no CYBER-only code path)", () => {
-  assert.ok(ALL_THEMES.length >= 17, `expected the 17-theme catalog, got ${ALL_THEMES.length}`);
+  assert.ok(ALL_THEMES.length >= 7, `expected the 7-theme catalog, got ${ALL_THEMES.length}`);
   for (const t of ALL_THEMES) {
     assert.equal(sandboxSkin(t), SANDBOX_SKINS[t], `${t} must have its own skin entry`);
     assertSkinSchema(t, SANDBOX_SKINS[t]);
@@ -189,10 +189,8 @@ test("every theme ships its own sandbox skin (no CYBER-only code path)", () => {
 test("issue #63 custom phase treatments are per-theme data", () => {
   const expect = {
     CYBER: { mode: "glitch", shards: 3 },     // original glitch-hologram stays
-    MATRIX: { mode: "dissolve", shards: 3 },  // digital-code dissolve
     VOLCANO: { mode: "ember", shards: 3 },    // molten-ember rise
     GARDEN: { mode: "rustle", shards: 3 },    // leaf-rustle / grass-part
-    HALLOWEEN: { mode: "wisp", shards: 2 },   // spectral wisps
     ARCTIC: { mode: "shatter", shards: 3 },   // frost-shatter burst
   };
   for (const [t, want] of Object.entries(expect)) {
@@ -202,13 +200,11 @@ test("issue #63 custom phase treatments are per-theme data", () => {
     assert.ok(ph.color && ph.shard, `${t} phase needs tint colors`);
   }
   // Stutter-driven treatments animate off the 60ms quantum (flickerHz > 0);
-  // the smooth treatments (ember/rustle/wisp) deliberately don't.
+  // the smooth treatments (ember/rustle) deliberately don't.
   assert.ok(sandboxSkin("CYBER").phase.flickerHz > 0);
-  assert.ok(sandboxSkin("MATRIX").phase.flickerHz > 0);
   assert.ok(sandboxSkin("ARCTIC").phase.flickerHz > 0);
   assert.equal(sandboxSkin("VOLCANO").phase.flickerHz, 0);
   assert.equal(sandboxSkin("GARDEN").phase.flickerHz, 0);
-  assert.equal(sandboxSkin("HALLOWEEN").phase.flickerHz, 0);
 });
 
 test("groundY hook is inert without a strata profile (flat themes read 0)", () => {

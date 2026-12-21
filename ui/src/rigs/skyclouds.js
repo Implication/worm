@@ -11,7 +11,6 @@ const STREAK_N = 7;
 const DR_N = 56;          // cyberpunk data-rain columns
 const BOLT_POOL = 3;      // concurrent lightning bolts
 const BOLT_SEGS = 96;     // bolt segment instances (3 bolts x ~12 segs + splashes)
-const CYBER_THEMES = ["CYBER", "MATRIX"];
 
 // Per-weather drama: wind multiplier, swirl (hurricane), cast darkening and
 // whether voxel lightning strikes. Anything with flash:true gets bolts.
@@ -301,12 +300,12 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
 
     // Lightning color works on ANY palette: the weather's rainColor when it
     // has one (hurricane steel), else the theme's head accent (cyan on CYBER,
-    // orange on VOLCANO, green on MATRIX...).
+    // orange on VOLCANO...).
     boltColor.set(w.rainColor || pal.head || "#22d3ee").lerp(WHITE, 0.45);
     boltMat.color.copy(boltColor);
 
-    // Cyberpunk data-rain layer: CYBER/MATRIX only, when it's wet enough.
-    dataRainVis = CYBER_THEMES.includes(game.env.theme) && rain > 0.15 && !dim;
+    // Cyberpunk data-rain layer: CYBER only, when it's wet enough.
+    dataRainVis = game.env.theme === "CYBER" && rain > 0.15 && !dim;
     dataMat.color.set(pal.head || "#22d3ee");
     dataMat.opacity = 0.1 + 0.26 * rain;
 

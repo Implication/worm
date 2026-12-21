@@ -30,7 +30,7 @@ test("resolveArchitecture('ARCTIC') ships the outpost kit + glacier skin", () =>
 });
 
 test("ARCTIC kit is isolated: no other theme gains the arctic layer", () => {
-  for (const theme of ["CYBER", "GARDEN", "VOLCANO", "CHRISTMAS", "HALLOWEEN"]) {
+  for (const theme of ["CYBER", "GARDEN", "VOLCANO", "CHRISTMAS", "DUSK"]) {
     assert.equal(resolveArchitecture(theme, null).arctic, null, `${theme} leaked arctic layer`);
   }
 });

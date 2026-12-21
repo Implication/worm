@@ -466,7 +466,7 @@ test("cityLife is strictly isolated to CYBER (zero bleed into other themes)", ()
   assert.equal(CYBER.cityLife?.torii, true);
   assert.equal(CYBER.cityLife?.subways, true);
   assert.equal(CYBER.cityLife?.rooftopPeds, true);
-  for (const theme of ["DEFAULT", "ARCADE", "MATRIX", "GARDEN", "ARCTIC", "VOLCANO", "DESERT", "HALLOWEEN", "CHRISTMAS"]) {
+  for (const theme of ["DEFAULT", "ARCADE", "GARDEN", "ARCTIC", "VOLCANO", "DESERT", "DUSK", "CHRISTMAS"]) {
     const spec = resolveArchitecture(theme, null);
     assert.equal(spec.cityLife, null, `${theme} must not inherit CYBER cityLife`);
   }

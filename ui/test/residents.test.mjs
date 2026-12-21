@@ -123,7 +123,7 @@ test("cast data: every THEME_CASTS species override resolves to a real species",
 // ---------------------------------------------------------------------------
 
 test("arrivals: four ARRIVED milestones, pure (roster untouched)", () => {
-  const res = createResidents({ seed: 11, themeId: "MATRIX", focus: FOCUS });
+  const res = createResidents({ seed: 11, themeId: "GARDEN", focus: FOCUS });
   const before = JSON.stringify(res.residents);
   const arrivals = residentArrivals(res);
   assert.equal(arrivals.length, 4);
@@ -303,9 +303,9 @@ test("nearestLandmarkSlot: deterministic, radius-bounded, monotone", () => {
 test("determinism: two identical runs produce byte-identical timelines", () => {
   const script = (tick) => (tick < 200 ? "CLEAR" : tick < 450 ? "HURRICANE" : "CLEAR");
   const run = () => {
-    const res = createResidents({ seed: 77, themeId: "MATRIX", focus: FOCUS });
+    const res = createResidents({ seed: 77, themeId: "GARDEN", focus: FOCUS });
     const ledger = fakeLedger();
-    const ctx = (tick) => ({ seed: 77, themeId: "MATRIX", weather: script(tick), arch: resolveArchitecture("MATRIX", null), ledger });
+    const ctx = (tick) => ({ seed: 77, themeId: "GARDEN", weather: script(tick), arch: resolveArchitecture("GARDEN", null), ledger });
     const timeline = [];
     for (let i = 0; i < 600; i++) {
       if (i === 100) ledger.appendConstruct(2, -1); // a mutation mid-life

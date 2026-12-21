@@ -52,14 +52,14 @@ test("GARDEN facades stay inside the kit vocabulary and footprints clamp to the 
 test("garden layer is opt-in and theme-isolated (zero bleed, mirrors cityLife)", () => {
   assert.deepEqual(GARDEN.garden, { style: "zen" });
   assert.equal(GARDEN.cityLife, null, "garden world carries no city life");
-  for (const id of ["CYBER", "MATRIX", "ARCADE", null]) {
+  for (const id of ["CYBER", "ARCTIC", "ARCADE", null]) {
     const a = resolveArchitecture(id, null);
     assert.equal(a.garden, null, `${id ?? "DEFAULT"} never mounts the garden layer`);
   }
   assert.equal(defaultArchitecture().garden, null);
   // A partial override can turn the layer on but never renames the vocabulary
   // into something the renderer does not know.
-  const overridden = resolveArchitecture("MATRIX", { garden: { style: "zen" } });
+  const overridden = resolveArchitecture("ARCTIC", { garden: { style: "zen" } });
   assert.deepEqual(overridden.garden, { style: "zen" });
 });
 

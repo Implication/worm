@@ -1,5 +1,5 @@
 // worm#348: Reactive Pulse across every active theme. Contracts under test:
-//  - THEME_REACTIONS covers all 8 active themes; every reaction's weather sits
+//  - THEME_REACTIONS covers all 7 active themes; every reaction's weather sits
 //    inside the theme's weatherSupport roster (issue non-goal: never trigger
 //    an unsupported weather), with valid mood/flash/fog/burst shapes.
 //  - The CYBER gate is gone: events fire on every theme when enabled, and are
@@ -52,7 +52,7 @@ const { THEME_REGISTRY, MOODS, isWeatherSupported, resolveThemeWeather } = await
 const { createEventBus } = await import("../src/eventbus.js");
 const { SHAKE } = await import("../src/camera-shake.js");
 
-const ACTIVE = ["CYBER", "MATRIX", "GARDEN", "VOLCANO", "ARCTIC", "DESERT", "DUSK", "CHRISTMAS"];
+const ACTIVE = ["CYBER", "GARDEN", "VOLCANO", "ARCTIC", "DESERT", "DUSK", "CHRISTMAS"];
 const SEVERITIES = ["info", "warn", "critical"];
 
 /** Fresh injectable world + renderer mock + bus. */
@@ -108,7 +108,7 @@ function enable() { return window.__reactiveToggle(true); }
 // ---------------------------------------------------------------------------
 // 1. The table: full coverage, roster-safe weathers, valid shapes.
 // ---------------------------------------------------------------------------
-test("THEME_REACTIONS covers exactly the 8 active themes, all roster-safe", () => {
+test("THEME_REACTIONS covers exactly the 7 active themes, all roster-safe", () => {
   assert.deepEqual(Object.keys(THEME_REACTIONS).sort(), [...ACTIVE].sort());
   for (const theme of ACTIVE) {
     assert.ok(THEME_REGISTRY[theme], `${theme} missing from THEME_REGISTRY`);

@@ -167,11 +167,10 @@ const PRIOR_BLUEPRINTS = {
   CYBER:   { s: ["tier-tower", "slab-tower", "needle", "low-rise"], l: ["data-spire"] },
   GARDEN:  { s: ["teahouse", "wall", "torii", "ishidoro", "bamboo", "kaede", "sakura", "bonsai"], l: ["pagoda"] },
   VOLCANO: { s: ["basalt-stack", "fumarole", "stilt-hut", "onsen-hut", "lookout", "lava-arch", "palm-grove", "torch-post"], l: ["caldera-cone", "lighthouse"] },
-  MATRIX:  { s: ["code-column", "stack"], l: ["root-node"] },
   ARCADE:  { s: ["megablock", "arcade-pad"], l: ["totem"] },
 };
 
-test("CYBER/GARDEN/VOLCANO/MATRIX/ARCADE resolved blueprint ids are unchanged", () => {
+test("CYBER/GARDEN/VOLCANO/ARCADE resolved blueprint ids are unchanged", () => {
   for (const [theme, prior] of Object.entries(PRIOR_BLUEPRINTS)) {
     const a = resolveArchitecture(theme, null);
     assert.deepEqual(a.structures.map((b) => b.id), prior.s, `${theme} structures drifted`);
@@ -183,7 +182,7 @@ test("CYBER/GARDEN/VOLCANO/MATRIX/ARCADE resolved blueprint ids are unchanged", 
 
 test("the christmas layer flag is isolated to CHRISTMAS only", () => {
   assert.equal(resolveArchitecture("CHRISTMAS", null).christmas?.style, "alpine-market");
-  for (const theme of ["DEFAULT", "CYBER", "GARDEN", "VOLCANO", "MATRIX", "ARCADE"]) {
+  for (const theme of ["DEFAULT", "CYBER", "GARDEN", "VOLCANO", "ARCADE"]) {
     assert.equal(resolveArchitecture(theme, null).christmas, null, `${theme} must not carry a christmas layer`);
   }
 });

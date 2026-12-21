@@ -122,7 +122,7 @@ test("eruption and storm restore exact transforms, ash settles then clears, tear
   for (let i = 0; i < 70; i++) frame("CLEAR");
   assert.equal(frame("CLEAR").ashCover, 0);
   frame("ASHFALL");
-  game.env.theme = "MATRIX";
+  game.env.theme = "ARCTIC";
   assert.equal(frame("CLEAR").ashCover, 0);
   assert.ok(meshes.every((m) => m.count === 0 && !m.visible));
 });

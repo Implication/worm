@@ -28,7 +28,6 @@ import { findLandmarkSite, isCyberSiteArch, SITE_FOOTPRINT, SITE_HEIGHT } from '
 import { findGardenSite, isGardenSiteArch, GARDEN_SITE_FOOTPRINT, GARDEN_SITE_HEIGHT } from './garden-site.js';
 import { findVolcanoHeadland, isVolcanoHeadlandArch, VOLCANO_HEADLAND_FOOTPRINT, VOLCANO_HEADLAND_HEIGHT } from './volcano-headland.js';
 import { createCityLife } from './rigs/citylife.js';
-import { createFireworks } from './rigs/fireworks.js';
 import { createChristmasFolk } from './rigs/christmas-folk.js';
 import { christmasMarket } from './decor/christmas.js';
 import { createChristmasTrain } from './rigs/christmas-train.js';
@@ -2854,17 +2853,17 @@ const ARENA_CAST_SCALE = 0.8;
       function updatePhaseGhosts(ts) {
         applyPhaseSkinIfNeeded();
         const ph = phaseCfg;
-        const mode = ph.mode; // glitch | fade | dissolve | ember | rustle | wisp | shatter (issue #63)
+        const mode = ph.mode; // glitch | fade | ember | rustle | shatter (issue #63)
         const glitchy = ph.flickerHz > 0;
         // Freeze the 60ms stutter clock while paused/game-over so ghosts hold
         // their last state instead of shimmering on wall-clock time.
         if (!game.paused && !game.gameOver) phaseClockTs = ts;
         const q0 = Math.floor(phaseClockTs / 60);
         phaseGhostCount = 0;
-        // Only CYBER ("glitch") and MATRIX ("dissolve") render digital voxel
-        // hologram boxes/shards on phased segments. Other themes (GARDEN, etc.)
-        // glide cleanly without jarring boxy voxel glitches on the worm.
-        const showVoxelPhase = mode === "glitch" || mode === "dissolve";
+        // Only CYBER ("glitch") renders digital voxel hologram boxes/shards
+        // on phased segments. Other themes (GARDEN, etc.) glide cleanly
+        // without jarring boxy voxel glitches on the worm.
+        const showVoxelPhase = mode === "glitch";
         for (let g = 0; g < PHASE_MAX; g++) {
           const e = phasePool[g];
           const i = game.sandbox && showVoxelPhase && g < phaseIdx.length ? phaseIdx[g] : -1;
@@ -2887,12 +2886,8 @@ const ARENA_CAST_SCALE = 0.8;
           // Issue #63 per-theme core treatments: every rhythm is a hash of
           // the same 60ms quantum — no Math.random, no allocation.
           let coreOpacity = ph.coreOpacity * (glitchy ? 0.55 + 0.45 * flick : 1);
-          let swayX = 0, swayZ = 0, rise = 0;
-          if (mode === "dissolve") {
-            // MATRIX digital-code dissolve: quantized brightness bands sweep
-            // the core like a code-rain scanline.
-            coreOpacity *= 0.35 + 0.65 * (Math.floor(flick * 4) / 3);
-          } else if (mode === "ember") {
+          let swayX = 0, swayZ = 0;
+          if (mode === "ember") {
             // VOLCANO molten embers: slow warm pulse + breathing scale.
             coreOpacity = ph.coreOpacity * (0.72 + 0.28 * flick);
             sc *= 1 + 0.05 * flick;
@@ -2901,14 +2896,9 @@ const ARENA_CAST_SCALE = 0.8;
             const ns = hashCell(0x3d9a4c1f, q >> 2, i);
             swayX = (((ns % 100) / 100) - 0.5) * 0.1;
             swayZ = ((((ns >>> 7) % 100) / 100) - 0.5) * 0.1;
-          } else if (mode === "wisp") {
-            // HALLOWEEN spectral wisps: the core drifts up and fades out.
-            rise = (q % 10) / 10;
-            coreOpacity = ph.coreOpacity * (1 - rise * 0.55);
-            sc *= 1 - rise * 0.18;
           }
           // "shatter" (ARCTIC) rides the glitchy stutter base (flickerHz > 0):
-          const ghostY = (i === 0 ? 0.475 : 0.42) + sp.y + rise * 0.3;
+          const ghostY = (i === 0 ? 0.475 : 0.42) + sp.y;
           e.core.visible = true;
           e.core.position.set(sp.x + jx + swayX, ghostY, sp.z + jz + swayZ);
           e.core.scale.set(sc, sc, sc);
@@ -2927,14 +2917,7 @@ const ARENA_CAST_SCALE = 0.8;
               const ang = ((n2 % 360) / 360) * Math.PI * 2 + q * 0.13;
               const rad = 0.4 + ((n2 >>> 9) % 100) / 100 * 0.55 + (hit ? 0.35 : 0);
               m.visible = true;
-              if (mode === "dissolve") {
-                // Digital-code rain: shards fall past the segment in
-                // quantized steps, fading with depth.
-                const depth = (q * 2 + s * 5 + (n2 % 7)) % 12;
-                m.position.set(sp.x + Math.cos(ang) * rad * 0.45, sp.y + 0.9 - depth * 0.085, sp.z + Math.sin(ang) * rad * 0.45);
-                m.scale.setScalar(0.55 + ((n2 >>> 5) % 100) / 130);
-                m.material.opacity = 0.75 * (1 - depth / 16);
-              } else if (mode === "ember") {
+              if (mode === "ember") {
                 // Molten embers: buoyant shards rise, widen and cool with height.
                 const climb = (q + s * 4 + (n2 % 5)) % 10;
                 const er = rad * (0.5 + climb * 0.06);
@@ -2949,14 +2932,6 @@ const ARENA_CAST_SCALE = 0.8;
                 m.position.set(sp.x + Math.cos(ang) * (part + wob), sp.y + 0.1 + ((n2 >>> 17) % 100) / 400, sp.z + Math.sin(ang) * (part + wob));
                 m.scale.setScalar(0.45 + ((n2 >>> 5) % 100) / 150);
                 m.material.opacity = 0.5 + 0.3 * flick;
-              } else if (mode === "wisp") {
-                // Spectral wisps: a couple of pale motes drifting up, wandering.
-                const climb = (q + s * 6 + (n2 % 9)) % 12;
-                const wr = 0.18 + climb * 0.02;
-                const wand = Math.sin(q * 0.21 + s * 1.7) * 0.12;
-                m.position.set(sp.x + Math.cos(ang) * wr + wand, sp.y + 0.25 + climb * 0.075, sp.z + Math.sin(ang) * wr);
-                m.scale.setScalar(0.35 + ((n2 >>> 5) % 100) / 220);
-                m.material.opacity = 0.55 * (1 - climb / 16);
               } else if (mode === "shatter") {
                 // Frost shatter: crisp shards burst outward in expanding rings.
                 const ring = (q % 5) / 5;
@@ -3022,20 +2997,13 @@ const ARENA_CAST_SCALE = 0.8;
       // Fruit rendering: one InstancedMesh per color role, sized to the
       // worst-case part count of any FRUIT_SHAPES entry times the food cap.
       const matAppleLite = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.05, emissiveIntensity: 0.35 });
-      const matStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
-      // Apple-stem material kept separate from matStem (pumpkin head) so the
-      // fruit haze treatment never touches the worm (Dusk: fruit only).
+      // Apple-stem material: fruit stems only — the fruit haze treatment
+      // never touches the worm (Dusk: fruit only).
       const matAppleStem = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
       const matLeaf = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
       const matGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.35, emissive: 0xb45309, emissiveIntensity: 0.4 });
       const matChrome = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.28, metalness: 0.7 });
 
-      // Pumpkin stem: rides the head, visible only for headStyle "pumpkin".
-      const pumpkinStem = new THREE.Mesh(box, matStem);
-      pumpkinStem.scale.set(0.13, 0.2, 0.13);
-      pumpkinStem.position.set(0, 0.52, 0);
-      pumpkinStem.visible = false;
-      head.add(pumpkinStem);
       // Koi-spirit crown crest: rides the smooth rounded head (wormStyle === "smooth").
       const matKoiCrest = new THREE.MeshStandardMaterial({ color: "#e85d4a", roughness: 0.30, metalness: 0.05 });
       const koiCrest = new THREE.Mesh(smoothCrestGeo, matKoiCrest);
@@ -3346,7 +3314,6 @@ const ARENA_CAST_SCALE = 0.8;
         // treatment; creatureGlow (eerie/dark) already covers its own case.
         fruitHaze = !creatureGlow && (!!w.residue || (w.fogMul || 1) >= 1.5);
         const wetSheen = w.residue === "wet" || w.residue === "lava";
-        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
         // Animatronic horror pass (brokenCity): tarnished bruised shell,
         wormEerie = !!w.brokenCity;
         matSclera.color.set(wormEerie ? "#070907" : "#f8fafc");
@@ -3358,12 +3325,12 @@ const ARENA_CAST_SCALE = 0.8;
         matHead.metalness = wormEerie ? 0.28 : (smoothWorm ? 0.06 : 0.1);
         matHead.color.set(pal.head);
         if (wormEerie) matHead.color.lerp(EERIE_HEAD_MUD, 0.78);
-        matHead.emissive.set(pumpkin ? "#fb923c" : pal.head);
-        if (wormEerie && !pumpkin) matHead.emissive.lerp(EERIE_SICK_GLOW, 0.85);
+        matHead.emissive.set(pal.head);
+        if (wormEerie) matHead.emissive.lerp(EERIE_SICK_GLOW, 0.85);
         // The pass crushes the friendly glow so the town reads dead; the
         // spine wiring + flashlight beam carry readability instead.
         const glowLift = wormEerie ? 0.32 : 1;
-        glowBase.head = (pumpkin ? (creatureGlow ? 2.4 : 1.6) : (creatureGlow ? 1.8 : (w.blizzard ? 0.4 : 0.1))) * glowLift;
+        glowBase.head = (creatureGlow ? 1.8 : (w.blizzard ? 0.4 : 0.1)) * glowLift;
         matHead.emissiveIntensity = glowBase.head;
         matBody.emissive.set(pal.body);
         if (wormEerie) matBody.emissive.lerp(EERIE_SICK_GLOW, 0.8);
@@ -3985,7 +3952,6 @@ const ARENA_CAST_SCALE = 0.8;
       const headlandRig = createVolcanoHeadlandRig(THREE, { box, dummy, scene, game, tmpColor,
         reducedMotion: () => !!(reducedMql && reducedMql.matches), cx, cz });
       const cityLife = createCityLife(THREE, { box, dummy, scene, game, tmpColor, cx, cz, tune });
-      const fireworks = createFireworks(THREE, { box, dummy, scene, game, tmpColor });
       // issue #320: per-theme resident characters (CYBER HERO first).
       const castCharacters = createCastCharacters(THREE, { box, scene, game, cx, cz,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
@@ -3997,8 +3963,7 @@ const ARENA_CAST_SCALE = 0.8;
         },
       });
       // issue #251: gingerbread residents walk the Christmas village.
-      // Constructed once; self-gates to CHRISTMAS the same way fireworks
-      // gate to JULY4/NEWYEAR, so leaving the theme drops the count to zero.
+      // Constructed once; self-gates to CHRISTMAS, so leaving the theme drops the count to zero.
       // issue #289 adds the snack lane: cx/cz put the worm's head in the
       // village's own space, and chew() gives the bite its face.
       // issue #252 item 2: in Sandbox the folk bind to live anchors;
@@ -4153,22 +4118,20 @@ const ARENA_CAST_SCALE = 0.8;
         gridB.set(pal.grid).multiplyScalar(0.78);
         matHorizon.color.set(pal.grid).multiplyScalar(0.5);
         matWall.color.set(pal.border);
-        const pumpkin = (THEME_REGISTRY[game.env.theme] || {}).headStyle === "pumpkin";
         const smoothWorm = wormStyleOf(game.env.theme) === "smooth";
         head.geometry = smoothWorm ? smoothHeadGeo : box;
         body.geometry = smoothWorm ? smoothBodyGeo : box;
-        matHead.color.set(pumpkin ? "#f97316" : pal.head);
+        matHead.color.set(pal.head);
         head.scale.set(
-          pumpkin ? 1.05 : (smoothWorm ? 0.98 : 0.95),
-          pumpkin ? 0.88 : (smoothWorm ? 0.86 : 0.95),
-          pumpkin ? 1.05 : (smoothWorm ? 1.14 : 0.95)
+          smoothWorm ? 0.98 : 0.95,
+          smoothWorm ? 0.86 : 0.95,
+          smoothWorm ? 1.14 : 0.95
         );
         face.position.set(0, smoothWorm ? 0.08 : 0.1, smoothWorm ? 0.47 : 0.46);
-        pumpkinStem.visible = pumpkin;
-        koiCrest.visible = smoothWorm && !pumpkin;
-        matSclera.color.set(pumpkin ? "#fde047" : "#f8fafc");
-        matPupil.color.set(pumpkin ? "#431407" : "#0f172a");
-        matMouth.color.set(pumpkin ? "#fde047" : "#0f172a");
+        koiCrest.visible = smoothWorm;
+        matSclera.color.set("#f8fafc");
+        matPupil.color.set("#0f172a");
+        matMouth.color.set("#0f172a");
         matApple.color.set(pal.food);
         matApple.emissive.set(pal.food);
         matAppleLite.color.set(pal.food).lerp(WHITE, 0.45);
@@ -4719,7 +4682,7 @@ const ARENA_CAST_SCALE = 0.8;
             // Animatronic pass: bruised tarnish over the glossy palette.
             if (wormEerie) tmpColor.lerp(EERIE_BODY_MUD, 0.82);
             if (phased) {
-              if (game.env.theme === "CYBER" || game.env.theme === "MATRIX") {
+              if (game.env.theme === "CYBER") {
                 tmpColor.lerp(phaseTintC, 0.55).multiplyScalar(phaseCfg.bodyDim);
               } else {
                 tmpColor.multiplyScalar(0.88);
@@ -4986,7 +4949,6 @@ const ARENA_CAST_SCALE = 0.8;
         updatePockets(dt, ts);
         weatherFx.update(dt, ts);
         debrisRig.update(dt, ts);   // worm#218: voxel debris physics + damage lane
-        fireworks.update(dt);
         xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
         if (game.env.theme === "CHRISTMAS") {
           if (christmasMarket.updateTwinkle) christmasMarket.updateTwinkle(ts);
@@ -5392,7 +5354,7 @@ const ARENA_CAST_SCALE = 0.8;
         }
         if (duskBackdropActive) scene.background = null;
         renderer.dispose();
-        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matStem, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, matDuskMist, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...fireworks.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
+        for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, matDuskMist, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();
         volcanoRig.dispose();
         volcanoKit.dispose();

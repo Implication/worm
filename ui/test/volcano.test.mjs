@@ -150,7 +150,7 @@ test("worm#221: VOLCANO supports METEORS with a red/molten override", () => {
 test("worm#221: VOLCANO meteor rendering uses natural basalt rocks + crimson aura, isolated from CYBER neon", () => {
   const v = meteorStyle("VOLCANO");
   const c = meteorStyle("CYBER");
-  const d = meteorStyle("MATRIX"); // any non-pinned theme → classic amber default
+  const d = meteorStyle("DESERT"); // any non-pinned theme → classic amber default
   assert.equal(v, METEOR_STYLES.VOLCANO);
   assert.equal(c, METEOR_STYLES.CYBER);
   assert.equal(d, METEOR_STYLES.DEFAULT);

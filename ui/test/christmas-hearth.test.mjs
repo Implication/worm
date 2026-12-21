@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { THEME_REGISTRY, WEATHER_REGISTRY } from "../src/data.js";
+import { THEME_REGISTRY, DREAM_REGISTRY, WEATHER_REGISTRY } from "../src/data.js";
 import { SYNTH_PROFILES } from "../src/audio-profiles.js";
 import { AMBIENT_BEDS, ambientBedConfig, ambientTarget } from "../src/audio-ambient.js";
 
@@ -49,12 +49,14 @@ test("lofiHearth declares a mellow high-frequency rolloff", () => {
   assert.ok(f.Q <= 1.0, "no resonant peak — a peaked filter would add the hiss we are removing");
 });
 
-test("legacy musicbox stays untouched for VALENTINE", () => {
+test("legacy musicbox stays untouched for the BLOSSOM_MIGRATION dream", () => {
   assert.deepEqual(SYNTH_PROFILES.musicbox, {
     class: "FMSynth",
     params: { harmonicity: 4.2, modulationIndex: 12, envelope: { attack: 0.002, decay: 0.28, sustain: 0, release: 0.4 }, volume: -17 },
   });
-  assert.equal(THEME_REGISTRY.VALENTINE.audio.synth, "musicbox", "VALENTINE keeps the legacy voice");
+  // The voice outlived its holiday themes (issue #343): the dream rig is its
+  // only remaining consumer, so the golden now pins the dream instead.
+  assert.equal(DREAM_REGISTRY.BLOSSOM_MIGRATION.audio.synth, "musicbox", "the dream keeps the legacy voice");
 });
 
 test("CHRISTMAS bed is a brown-noise hearth, warmer than the ARCTIC breeze", () => {

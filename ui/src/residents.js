@@ -111,28 +111,6 @@ export const THEME_CASTS = Object.freeze({
       flavor: "a 1920s explorer with a map of a city that does not exist — and is making full use of the amenities.",
     }),
   }),
-  MATRIX: Object.freeze({
-    HERO: Object.freeze({
-      names: ["The Prodigal Script", "The Oracle's Regret", "Sati the Unbanned"],
-      color: "#22c55e", species: "SCAVENGER",
-      flavor: "reads every line of code and forgives most of them.",
-    }),
-    VILLAIN: Object.freeze({
-      names: ["Null the Unindexed", "The Recusant", "Agent Prism-9"],
-      color: "#ef4444", species: "SPRINT",
-      flavor: "has not been declared, and prefers it that way.",
-    }),
-    KEEPER: Object.freeze({
-      names: ["The Gardener of Roots", "Cache-Warden Osei"],
-      color: "#84cc16", species: "CAUTIOUS",
-      flavor: "waters the roots; prunes nothing.",
-    }),
-    ANOMALY: Object.freeze({
-      names: ["A Rubber Duck, Unrecruited", "The Doubt"],
-      color: "#fbbf24", species: "SCAVENGER",
-      flavor: "never took the red pill; insists the simulation has a terms-of-service violation.",
-    }),
-  }),
   GARDEN: Object.freeze({
     HERO: Object.freeze({
       names: ["The Heron Knight", "Lady Wisteria", "Sensei of the Short Path"],
@@ -175,28 +153,6 @@ export const THEME_CASTS = Object.freeze({
       names: ["The Swimmer", "Guest from the Cold Sea"],
       color: "#38bdf8", species: "SCAVENGER",
       flavor: "brought floaties. the lava is, by their lights, 'brisk'.",
-    }),
-  }),
-  HALLOWEEN: Object.freeze({
-    HERO: Object.freeze({
-      names: ["The Lantern Captain", "Marsh the Brave"],
-      color: "#fb923c", species: "APEX",
-      flavor: "walks the dark side of the street so the light side can sleep.",
-    }),
-    VILLAIN: Object.freeze({
-      names: ["The Candy Collector", "Baron Von Bramble"],
-      color: "#a855f7", species: "SCAVENGER",
-      flavor: "knows which houses are only spooky on weekdays.",
-    }),
-    KEEPER: Object.freeze({
-      names: ["The Patchwork Caretaker", "Old Fenwick"],
-      color: "#84cc16", species: "CAUTIOUS",
-      flavor: "re-stuffs the scarecrows; they never thank her.",
-    }),
-    ANOMALY: Object.freeze({
-      names: ["The Mailman", "The Caroler"],
-      color: "#38bdf8", species: "SCAVENGER",
-      flavor: "deliveries continue. the hours are negotiable.",
     }),
   }),
   ARCTIC: Object.freeze({

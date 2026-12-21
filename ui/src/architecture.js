@@ -100,24 +100,6 @@ export const ARCH_REGISTRY = {
     ],
     props: { salt: 0x2b6e1a03, pct: 8, mix: [[3, 4], [2, 6], [1, 8]], heightScale: 0.9 },
   },
-  // MATRIX — a second real theme-default (green code-column towers) so the
-  // "theme default" resolution path is exercised by more than one theme.
-  MATRIX: {
-    id: "MATRIX",
-    slot: 4,
-    salt: 0x0d15e5a3,
-    landmarkPct: 2,
-    structurePct: 30,
-    basePct: 3,
-    structures: [
-      bp("code-column", [[2, 2], [2, 3]], 2.6, 4.6, [2, 4], ["strips"], 5),
-      bp("stack", [[2, 2], [3, 3]], 1.6, 2.8, [1, 2], ["grid"], 3),
-    ],
-    landmarks: [
-      bp("root-node", [[2, 2]], 5.4, 6.8, [3, 4], ["spire"], 1, true),
-    ],
-    props: { salt: 0x4411aa22, pct: 10, mix: [[2, 4], [1, 7], [3, 10]], heightScale: 1.0 },
-  },
   // GARDEN — the Zen garden ward (worm#55): a low, spread-out kit instead of
   GARDEN: {
     id: "GARDEN",

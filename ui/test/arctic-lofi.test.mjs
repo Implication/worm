@@ -28,21 +28,10 @@ test("lofiFrost is a warm muted felt-piano/Rhodes voice, never a metallic ping",
   assert.ok(p.params.envelope.decay >= 0.7, "gentle bloom");
   assert.ok(p.params.envelope.release >= 1.0, "long soft release");
   assert.ok(p.params.volume <= -12, "sits softly in the mix");
-  assert.ok(p.params.envelope.attack > SYNTH_PROFILES.bell.params.envelope.attack);
-  assert.ok(p.params.modulationIndex < SYNTH_PROFILES.bell.params.modulationIndex);
-});
-
-test("legacy bell stays untouched for its unrelated holiday themes", () => {
-  assert.deepEqual(SYNTH_PROFILES.bell, {
-    class: "FMSynth",
-    params: { harmonicity: 3, modulationIndex: 8, envelope: { attack: 0.004, decay: 0.5, sustain: 0, release: 0.6 }, volume: -16 },
-  });
-  for (const id of ["DIWALI", "NEWYEAR", "EASTER", "JULY4"]) {
-    assert.equal(THEME_REGISTRY[id].audio.synth, "bell", `${id} keeps legacy bell`);
-  }
-  for (const key of ["musicbox", "eerie", "gong", "square", "lofiKoto", "pluck", "tideDrum", "membrane", "warm", "fat"]) {
-    assert.ok(SYNTH_PROFILES[key], `${key} voice must remain available`);
-  }
+  // lofiKoto is the warmest surviving FMSynth neighbour: frost attacks later
+  // and modulates softer (the old bell comparison went with issue #343).
+  assert.ok(p.params.envelope.attack > SYNTH_PROFILES.lofiKoto.params.envelope.attack);
+  assert.ok(p.params.modulationIndex < SYNTH_PROFILES.lofiKoto.params.modulationIndex);
 });
 
 test("ARCTIC ambient bed is a pink-noise low-passed mountain breeze", () => {

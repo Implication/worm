@@ -391,7 +391,7 @@ test("createServerWorldSync stays idle for unsupported worlds and orphan drivers
   // (a) sandbox off + a theme with NO landmark profile ⇒ idle (no fetch).
   //     worm#175: the arena landmark lane only polls supported themes
   //     (CYBER/GARDEN/VOLCANO); everything else keeps the old offline shape.
-  const game = { sandbox: false, seed: SEED, env: { theme: "MATRIX" }, ledger, chron: null };
+  const game = { sandbox: false, seed: SEED, env: { theme: "ARCTIC" }, ledger, chron: null };
   let calls = 0;
   const sync = createServerWorldSync({
     game,
@@ -463,7 +463,7 @@ test("landmark view: the supported list is explicit and site_id mirrors the Rust
   assert.equal(landmarkSupported("CYBER"), true);
   assert.equal(landmarkSupported("GARDEN"), true);
   assert.equal(landmarkSupported("VOLCANO"), true);
-  assert.equal(landmarkSupported("MATRIX"), false);
+  assert.equal(landmarkSupported("ARCTIC"), false);
   assert.equal(landmarkSupported(null), false);
   // Wire version parity: landmark::LANDMARK_VERSION in src/landmark.rs is 2
   // since worm#177 (weather-bay fields); worm#179 restores client parity.
