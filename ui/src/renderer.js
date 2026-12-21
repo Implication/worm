@@ -44,6 +44,7 @@ import { arcticDayNow, resetArcticDay, setArcticDayPhase } from './arctic-day.js
 import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON, cameraDistanceLimit } from './camera-owner.js';
+import { createDuskFollow, clampArenaTarget, duskFollowActive } from './dusk-follow.js';
 import { createCameraShake, SHAKE } from './camera-shake.js';
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
@@ -3444,8 +3445,14 @@ const ARENA_CAST_SCALE = 0.8;
       const DUSK_CAMERA = Object.freeze({
         az: 0.66, el: 0.30, dist: 82, target: Object.freeze({ x: 0, y: -5, z: -8 }),
       });
+      // worm#342: opt-in Follow Worm framing for DUSK Arena. The wide diorama
+      // stays the default; the toggle eases between the two framings.
+      const duskFollow = createDuskFollow({ followDist: DEFAULT_DIST, wideDist: DUSK_CAMERA.dist });
       function applyCameraPreset(theme, sandbox) {
         const dusk = theme === "DUSK" && !sandbox;
+        // worm#342: every theme/sandbox transition re-arms the diorama default —
+        // entering DUSK Arena never inherits a previous follow state.
+        duskFollow.reset();
         camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
         camera.far = dusk ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
@@ -3692,6 +3699,7 @@ const ARENA_CAST_SCALE = 0.8;
           const [a, b] = [...pointers.values()];
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           if (d > 10 && pinchDist > 10) {
+            if (duskFollow.animating) duskFollow.cancel(); // worm#342: pinch wins over a running framing transition
             cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), pinchCamDist * pinchDist / d));
           }
           return;
@@ -3712,13 +3720,22 @@ const ARENA_CAST_SCALE = 0.8;
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
         camOwner.userInput(CAMERA_REASON.USER_ZOOM, performance.now()); // zoom is user input — end any feed focus (worm#109/#120)
+        if (duskFollow.animating) duskFollow.cancel(); // worm#342: user zoom wins over a running framing transition
         cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), cam.dist * Math.exp(e.deltaY * 0.0012)));
       }, { passive: false });
       canvas.addEventListener("dblclick", () => {
         camOwner.userInput(CAMERA_REASON.RESET, performance.now()); // reset is user input — end any feed focus (worm#120)
         if (game.env.theme === "DUSK" && !game.sandbox) {
-          cam.az = DUSK_CAMERA.az; cam.el = DUSK_CAMERA.el; cam.dist = DUSK_CAMERA.dist;
-          cam.target.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
+          cam.az = DUSK_CAMERA.az; cam.el = DUSK_CAMERA.el;
+          if (duskFollow.enabled) {
+            // worm#342: dblclick settles onto the Follow Worm home framing;
+            // the head-follow branch keeps re-aiming the target.
+            duskFollow.finish();
+            cam.dist = duskFollow.followDist;
+          } else {
+            cam.dist = DUSK_CAMERA.dist;
+            cam.target.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
+          }
         } else {
           cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
         }
@@ -3740,7 +3757,13 @@ const ARENA_CAST_SCALE = 0.8;
           const weather = effectiveWeather(game.env.theme, game.env.weather);
           const density = (tune.fogDensity != null ? tune.fogDensity : baseFog * (weather.fogMul || 1))
             * (game.sandbox ? 1.18 : 1);
-          const wide = game.sandbox ? 1 + (1 - duskWideFogScale(dist)) * 0.18 : duskWideFogScale(dist);
+          let wide = game.sandbox ? 1 + (1 - duskWideFogScale(dist)) * 0.18 : duskWideFogScale(dist);
+          // worm#342: the Follow Worm view eases the haze toward a crisp
+          // close-range band — FOLLOW owner only, so Free Cam/Observe keep
+          // the distance-driven curve.
+          const followMix = !game.sandbox && camOwner.owner === CAMERA_OWNER.FOLLOW
+            ? duskFollow.fogAmount() : 0;
+          if (followMix > 0) wide += (duskFollow.fogScale - wide) * followMix;
           scene.fog.density = density * wide;
         }
       }
@@ -5239,7 +5262,12 @@ const ARENA_CAST_SCALE = 0.8;
           }
           cam.target.lerp(tmpVec, 1 - Math.exp(-dt * 4.2));
         } else if (camOwnerNow === CAMERA_OWNER.FOLLOW && n > 0 && segPos[0]) {
-          if (game.env.theme === "DUSK" && !game.sandbox) {
+          if (duskFollowActive(game.env.theme, game.sandbox, duskFollow.enabled)) {
+            // worm#342: opt-in DUSK Arena follow — track the clamped worm head
+            // just like the other arena themes.
+            const head = clampArenaTarget(segPos[0].x, segPos[0].z, COLS, ROWS);
+            tmpVec.set(head.x, 0.4, head.z);
+          } else if (game.env.theme === "DUSK" && !game.sandbox) {
             tmpVec.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
           } else if (sandOn) {
             // Infinite world: follow the head anywhere — no board clamp.
@@ -5349,6 +5377,25 @@ const ARENA_CAST_SCALE = 0.8;
           clampTarget();
           panDX = 0; panDY = 0;
         }
+        // worm#342: the eased DUSK Arena framing transition — only while
+        // FOLLOW owns the frame; any other owner yields the transition (the
+        // user zoom inputs cancel it at the source).
+        if (game.env.theme === "DUSK" && !game.sandbox) {
+          if (camOwnerNow === CAMERA_OWNER.FOLLOW) {
+            const wasAnimating = duskFollow.animating;
+            if (duskFollow.frame(dt)) {
+              const d = duskFollow.dist();
+              if (d !== null) cam.dist = d;
+            } else if (wasAnimating) {
+              // The frame the ease settles on no longer animates dist — land
+              // exactly on the intent endpoint once (wheel/pinch resume from
+              // there; a user zoom during the transition cancels instead).
+              cam.dist = duskFollow.enabled ? duskFollow.followDist : duskFollow.wideDist;
+            }
+          } else if (duskFollow.animating) {
+            duskFollow.cancel();
+          }
+        }
         // One final pose application per frame (worm#120): shake decay,
         // DUSK damps recoil to keep distant mountain/hill silhouettes rock-steady on death.
         applyCameraPose(dt, camOwnerNow !== CAMERA_OWNER.OBSERVE,
@@ -5436,6 +5483,11 @@ const ARENA_CAST_SCALE = 0.8;
           camOwner.setFree(!camOwner.free, performance.now());
           return camOwner.free;
         },
+        // worm#342: DUSK Arena opt-in Follow Worm — the wide diorama stays the
+        // default; toggling eases between the diorama and the head-follow view.
+        get duskFollowWorm() { return duskFollow.enabled; },
+        setDuskFollowWorm(on) { return duskFollow.setEnabled(!!on, cam.dist); },
+        toggleDuskFollowWorm() { return duskFollow.setEnabled(!duskFollow.enabled, cam.dist); },
         // Observe (worm#122): enter/exit the seeded cinematic shot session.
         setObserve(on) {
           const want = !!on;
@@ -5582,7 +5634,10 @@ const ARENA_CAST_SCALE = 0.8;
           const p = pose || {};
           if (Number.isFinite(p.az)) cam.az = p.az;
           if (Number.isFinite(p.el)) cam.el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, p.el));
-          if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), p.dist));
+          if (Number.isFinite(p.dist)) {
+            if (duskFollow.animating) duskFollow.cancel(); // worm#342: the QA seam writes dist — a running transition yields
+            cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), p.dist));
+          }
           if (Array.isArray(p.target) && p.target.length === 3 && p.target.every(Number.isFinite)) {
             // QA beauty-shot seam: hold free cam on an authored world point so
             // close-ups of a specific landmark are not pulled back to the worm.
@@ -5712,6 +5767,15 @@ const ARENA_CAST_SCALE = 0.8;
           };
           return {
             built: duskDiorama.built,
+            // worm#342: opt-in Follow Worm framing state (DUSK Arena only).
+            follow: {
+              enabled: duskFollow.enabled,
+              mix: +duskFollow.mix.toFixed(3),
+              animating: duskFollow.animating,
+              fogScale: duskFollow.fogScale,
+              followDist: duskFollow.followDist,
+              wideDist: duskFollow.wideDist,
+            },
             sandboxMeshes: {
               mist: { count: sandKitPools.duskMist.count, visible: sandDuskMist.visible },
             },
