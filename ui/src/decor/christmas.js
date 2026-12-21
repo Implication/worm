@@ -1939,6 +1939,11 @@ export const christmasMarket = {
   art: XMAS_ART,
 };
 
+// issue #251 — facades whose window/sign glow is "warm sanctuary" light: the
+// renderer modulates these instances on a slow breath (a hearth, never a
+// strobe). Fairy garlands breathe through the shared fairy animator instead.
+const WARM_GLOW_FACADES = new Set(["chalet", "station", "workshop", "gingerhouse"]);
+
 // ---- Builder -----------------------------------------------------------
 export function build(ctx) {
   const { THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
@@ -1954,21 +1959,25 @@ export function build(ctx) {
   }
   christmasMarket.meshes.length = 0;
   christmasMarket.batches.length = 0;
+  christmasMarket.warmGlow = null;
 
   const std = [], glow = [], ice = [], fairy = [];
 
   // Place a template box through a (scale, yaw, translate) transform.
   // `scheme` remaps fairy-slot colors so each house lights in its own
   // personality; wires and non-fairy kinds pass through untouched.
-  const emit = (rel, px, pz, ry, s, scheme) => {
+  // `name` (optional) tags warm facade glow so issue #251 can breathe it.
+  const emit = (rel, px, pz, ry, s, scheme, name) => {
     const out = placeBox(rel, px, pz, ry, s);
     // Blueprint props are normally axis-aligned. Fairy cable segments carry
     // their own local yaw/pitch; preserve those when placing the prop.
     if (rel.ry !== undefined) out.ry = ry + rel.ry;
     if (rel.rz !== undefined) out.rz = rel.rz;
     if (rel.fairyKind) out.fairyKind = rel.fairyKind;
-    if (rel.k === "g") glow.push(out);
-    else if (rel.k === "i") ice.push(out);
+    if (rel.k === "g") {
+      if (name && WARM_GLOW_FACADES.has(name)) out.warm = true;
+      glow.push(out);
+    } else if (rel.k === "i") ice.push(out);
     else if (rel.k === "f") {
       if (scheme && FAIRY_SLOTS.has(rel.c)) out.c = scheme[FAIRY_SLOTS.get(rel.c)];
       const kind = rel.fairyKind || (rel.c === WIRE || rel.c === WIRE_C
@@ -1992,7 +2001,7 @@ export function build(ctx) {
     if (!tmpl) throw new Error("christmas: unknown prop '" + name + "'");
     const ry = (deg * Math.PI) / 180;
     const scheme = houseScheme(x, z);
-    for (const rel of tmpl) emit(rel, x, z, ry, s, scheme);
+    for (const rel of tmpl) emit(rel, x, z, ry, s, scheme, name);
   }
 
   // Fairy strands across the square: the north lantern-walk is strung
@@ -2106,10 +2115,31 @@ export function build(ctx) {
 
   addBatch(std, "xmas-structure",
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.02, fog: false }));
-  addBatch(glow, "xmas-glow",
+  const glowMesh = addBatch(glow, "xmas-glow",
     new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
   addBatch(ice, "xmas-ice",
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.08, fog: false }));
+
+  // issue #251 — warm facade glow breathes: tag the instances once at build
+  // time (position-derived phase so neighbours desynchronise), then let the
+  // renderer modulate them per frame. The scratch colour rides along so the
+  // per-frame pass stays allocation-free.
+  christmasMarket.warmGlow = null;
+  if (glowMesh && glow.length) {
+    const records = [];
+    for (let i = 0; i < glow.length; i++) {
+      if (!glow[i].warm) continue;
+      tmpColor.set(glow[i].c);
+      records.push({
+        instance: i,
+        phase: (glow[i].x * 0.7 + glow[i].z * 1.3) % 6.283185307179586,
+        r: tmpColor.r, g: tmpColor.g, b: tmpColor.b,
+      });
+    }
+    if (records.length) {
+      christmasMarket.warmGlow = { mesh: glowMesh, records, color: new THREE.Color() };
+    }
+  }
   const fairyMesh = addBatch(fairy, "xmas-fairy",
     new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }));
   let fairyHalo = null;
@@ -2145,6 +2175,21 @@ export function build(ctx) {
     christmasMarket.updateTwinkle = null;
     christmasMarket.twinkleDebug = null;
   }
+
+  // issue #251 — the warm window glow breathes on a slow phase (period ≈ 7 s,
+  // ±10 %): a hearth, never a strobe. Allocation-free; no-op when the build
+  // tagged no warm glow.
+  christmasMarket.updateWarmGlow = (ts) => {
+    const wg = christmasMarket.warmGlow;
+    if (!wg) return;
+    for (let i = 0; i < wg.records.length; i++) {
+      const rec = wg.records[i];
+      const mul = 0.9 + 0.1 * Math.sin(ts * 0.0009 + rec.phase);
+      wg.color.setRGB(rec.r * mul, rec.g * mul, rec.b * mul);
+      wg.mesh.setColorAt(rec.instance, wg.color);
+    }
+    if (wg.mesh.instanceColor) wg.mesh.instanceColor.needsUpdate = true;
+  };
 
   christmasMarket.instances = std.length + glow.length + ice.length + fairy.length;
   christmasMarket.built = true;
@@ -2195,6 +2240,9 @@ function writeAnchors(ctx) {
       put(a.chalets, {
         x, z, gy: G, doorZ: z + 1.97 * s, roofY: G + 4.58 * s,
         chimneyX: x - 1.3 * s, chimneyY: G + 5.13 * s,
+        // The template chimney sits at local z -0.7 and every arena chalet is
+        // yaw 0 — issue #251's chimney smoke anchors to the real stack.
+        chimneyZ: z - 0.7 * s,
       });
     } else if (name === "snowman") {
       put(a.snowmen, { x, z, gy: G, h: 2.42 * s, headY: G + 1.79 * s });

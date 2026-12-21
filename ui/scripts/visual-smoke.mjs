@@ -93,6 +93,10 @@ const RANDOM_SEED = 0x5eed128;  // seeded Math.random override (test-only)
 const BLANK_MAX_UNIQUE_COLORS = 8; // canvas PNGs below this are "blank"
 const TRANSITION_SETTLE_MS = 4000; // ceiling for the CSS-transition wait
 const PAGE_TIMEOUT_MS = 60_000;
+// Screenshots of a heavy scene right after a long synchronous pump can stall
+// the SwiftShader compositor for minutes (the capture waits out a raster
+// backlog); goto keeps the tight budget, captures get room to drain it.
+const SCREENSHOT_TIMEOUT_MS = 300_000;
 const BOOT_TIMEOUT_MS = 90_000; // CDN-loaded Three.js gets a generous budget
 // Round-trip pixel guard: NOT a precision contract — the streamed scene stays
 // alive in-session (ambient dust/particles keep spawning; measured in-session
@@ -139,6 +143,15 @@ const CASES = [
     camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
   { name: "dusk-petals", theme: "DUSK", mode: "arena", weather: "PETALS", steps: SIM_STEPS,
     camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
+  // issue #251: the Christmas market — wide, close (station + train berth),
+  // portrait, and the settled-SNOWSTORM key state.
+  { name: "arena-christmas", theme: "CHRISTMAS", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
+  { name: "arena-christmas-close", theme: "CHRISTMAS", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
+    camera: { az: 0.9, el: 0.42, dist: 20, target: [13, 2, 11] } },
+  { name: "arena-christmas-portrait", theme: "CHRISTMAS", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
+    viewport: { width: 720, height: 1280 } },
+  { name: "arena-christmas-snowstorm", theme: "CHRISTMAS", mode: "arena", weather: "SNOWSTORM", steps: SIM_STEPS,
+    frames: 900 },
 ];
 // Theme round trip: CYBER → GARDEN → CYBER inside one context, zero sim steps.
 // No stepping means no milestone events, so the ledger/chronicle stay empty and
@@ -178,6 +191,37 @@ const DUSK_ROUNDTRIP = {
   probeCells: [[0, 0], [12, -7], [-20, 33], [40, 40], [7, 7]],
 };
 
+// issue #251 acceptance strips. Every phase pumps the SAME frame count so the
+// render clock ends identically in a1 and a2 — train phase, fairy/warm-glow
+// breathing and particle systems all land on the same state, and the residual
+// isolates the theme/weather excursion (exactly what the noise floor meters).
+// The weather strip's a2 phase is 3300 frames (55 s): the SNOWSTORM ground
+// residue (weatherfx, 52 s decay life) must fully fade before the closing
+// capture, or the a1/a2 residual measures the residue system, not the theme.
+// 900 frames (15 s) of SNOWSTORM settles the roof/awning/crown blanket to
+// ~2/3 coverage — clearly visible, mid-stagger.
+const CHRISTMAS_WEATHER_ROUNDTRIP = {
+  name: "christmas-weather-roundtrip",
+  mode: "arena",
+  phases: [
+    { theme: "CHRISTMAS", weather: "CLEAR", frames: 3300 },
+    { theme: "CHRISTMAS", weather: "SNOWSTORM", frames: 900 },
+    { theme: "CHRISTMAS", weather: "CLEAR", frames: 3300 },
+  ],
+  probeCells: [[0, 0], [12, -7], [-20, 33], [40, 40], [7, 7]],
+};
+
+const CHRISTMAS_THEME_ROUNDTRIP = {
+  name: "christmas-theme-roundtrip",
+  mode: "arena",
+  phases: [
+    { theme: "CHRISTMAS", weather: "SNOW", frames: 900 },
+    { theme: "CYBER", weather: "CLEAR", frames: 900 },
+    { theme: "CHRISTMAS", weather: "SNOW", frames: 900 },
+  ],
+  probeCells: [[0, 0], [12, -7], [-20, 33], [40, 40], [7, 7]],
+};
+
 // In-session noise floor (the meter, not a contract): two captures 60 render
 // frames apart in ONE context, no theme excursion, no stream reset between.
 // Measures how much the live scene drifts by itself (ambient dust/particles
@@ -206,6 +250,7 @@ function parseArgs(argv) {
     blank: process.env.WORM_SMOKE_BLANK === "1",
     injectError: process.env.WORM_SMOKE_INJECT_ERROR === "1",
     duskRoundTrip: false,
+    christmasRoundTrip: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -219,6 +264,7 @@ function parseArgs(argv) {
     else if (a === "--blank") opts.blank = true;
     else if (a === "--inject-error") opts.injectError = true;
     else if (a === "--dusk-roundtrip") opts.duskRoundTrip = true;
+    else if (a === "--christmas-roundtrip") opts.christmasRoundTrip = true;
     else if (a === "--help" || a === "-h") { printUsage(); process.exit(0); }
     else throw new UsageError(`unknown argument: ${a}`);
   }
@@ -241,7 +287,10 @@ function printUsage() {
   --force-fallback    FAILURE PROOF: load /?renderer=2d (must fail loudly)
   --blank             FAILURE PROOF: skip the render pump (must fail loudly)
   --inject-error      FAILURE PROOF: inject a console error (must fail loudly)
-  --dusk-roundtrip    run DUSK → CYBER → DUSK cleanup and restoration checks`);
+  --dusk-roundtrip    run DUSK → CYBER → DUSK cleanup and restoration checks
+  --christmas-roundtrip  run the issue #251 acceptance strips (CLEAR →
+                         SNOWSTORM → CLEAR weather strip + CHRISTMAS → CYBER →
+                         CHRISTMAS residue return)`);
 }
 
 // Browser resolution, Spin preflight, and gitCommit live in ../e2e/lib/spin-harness.mjs.
@@ -322,7 +371,7 @@ function whitelistedConsoleError(text) {
 async function capturePngs(page, outDir, stem) {
   const pagePath = join(outDir, `${stem}.page.png`);
   const canvasPath = join(outDir, `${stem}.canvas.png`);
-  await page.screenshot({ path: pagePath, timeout: PAGE_TIMEOUT_MS });
+  await page.screenshot({ path: pagePath, timeout: SCREENSHOT_TIMEOUT_MS });
   // In the 2D fallback the voxel canvas is display:none — there is no 3D
   // artifact to capture. The renderer contract (C1) already fails those runs;
   // record canvasScreenshot: null instead of a confusing element error.
@@ -330,7 +379,7 @@ async function capturePngs(page, outDir, stem) {
   if (!(await canvasLoc.isVisible())) {
     return { pagePath, canvasPath: null, canvasImg: null, pageSha256: sha256File(pagePath), canvasSha256: null, stats: null };
   }
-  await canvasLoc.screenshot({ path: canvasPath, timeout: PAGE_TIMEOUT_MS });
+  await canvasLoc.screenshot({ path: canvasPath, timeout: SCREENSHOT_TIMEOUT_MS });
   const canvasImg = decodePNG(readFileSync(canvasPath));
   return {
     pagePath, canvasPath, canvasImg,
@@ -392,7 +441,7 @@ async function pumpAndProbe(page, spec) {
   if (!spec.skipRenderPump) {
     await page.evaluate(
       ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
-      [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
+      [spec.frames ?? RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
     );
     if (spec.cameraAfterSettle) {
       await page.evaluate((pose) => window.__setCamPose(pose), spec.cameraAfterSettle);
@@ -449,7 +498,7 @@ async function runCase(browser, spec, opts, outDir) {
     focusAnchor: spec.focusAnchor || null,
     seed: spec.seed ?? WORLD_SEED,
     simSteps: spec.steps,
-    renderFrames: spec.skipRenderPump ? 0 : RENDER_FRAMES,
+    renderFrames: spec.skipRenderPump ? 0 : (spec.frames ?? RENDER_FRAMES),
     renderClockT0: RENDER_CLOCK_T0,
     failures: [],
     errors: [],
@@ -596,7 +645,7 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
       // world must come back identical. Render pump only.
       await page.evaluate(
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
-        [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
+        [ph.frames ?? RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
       );
       const state = await page.evaluate(() => {
         const dbg = window.__voxelDebug();
@@ -608,6 +657,9 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
           decorBatches: window.__decorBatches(),
           weatherFx: dbg.weatherFx,
           dusk: dbg.dusk,
+          // issue #251: instance-pool deltas across the strip.
+          xmasTrain: window.__xmasTrainDebug ? window.__xmasTrainDebug() : null,
+          xmasWeather: window.__xmasWeatherDebug ? window.__xmasWeatherDebug() : null,
         };
       });
       const probes = await page.evaluate(
@@ -811,7 +863,7 @@ body{margin:0;background:#0b0e17;font-family:'JetBrains Mono',ui-monospace,monos
   await page.evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))));
   await page.evaluate(() => document.fonts.ready);
   const sheetPath = join(outDir, "contact-sheet.png");
-  await page.locator("#grid").screenshot({ path: sheetPath, timeout: PAGE_TIMEOUT_MS });
+  await page.locator("#grid").screenshot({ path: sheetPath, timeout: SCREENSHOT_TIMEOUT_MS });
   await context.close().catch(() => {});
   return sheetPath;
 }
@@ -933,6 +985,10 @@ async function main() {
   }
   if (wantDuskRoundTrip) {
     tasks.push({ label: `${DUSK_ROUNDTRIP.name} (A→B→A)`, run: () => runRoundTrip(browser, opts, outDir, DUSK_ROUNDTRIP) });
+  }
+  if (opts.christmasRoundTrip || opts.full) {
+    tasks.push({ label: `${CHRISTMAS_WEATHER_ROUNDTRIP.name} (CLEAR→SNOWSTORM→CLEAR)`, run: () => runRoundTrip(browser, opts, outDir, CHRISTMAS_WEATHER_ROUNDTRIP) });
+    tasks.push({ label: `${CHRISTMAS_THEME_ROUNDTRIP.name} (CHRISTMAS→CYBER→CHRISTMAS)`, run: () => runRoundTrip(browser, opts, outDir, CHRISTMAS_THEME_ROUNDTRIP) });
   }
   if (wantNoiseFloor) {
     tasks.push({ label: `${NOISE_FLOOR.name} (in-session drift meter)`, run: () => runNoiseFloor(browser, opts, outDir) });

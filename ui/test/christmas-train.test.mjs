@@ -1,9 +1,12 @@
 // issue #250 — the through train runs instead of standing parked.
+// issue #251 — the run is a scheduled pause: the train decelerates into the
+// timber-station berth, dwells with soft steam, then departs.
 //
 // The consist used to be four static props on the ridge. This pins the
 // properties that make it a train rather than a diorama: it starts where it
-// was authored, it travels, the couplings hold, the plume appears, and the
-// whole thing vanishes the moment the theme is not CHRISTMAS.
+// was authored, it travels, the couplings hold, the plume appears, it pulls
+// into and out of the station berth smoothly, and the whole thing vanishes
+// the moment the theme is not CHRISTMAS.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -83,26 +86,86 @@ test("the run starts where the consist was authored", () => {
   assert.ok(leadZ > locoZ, "the locomotive leads the consist");
 });
 
-test("ts is milliseconds: one second of clock moves the loco exactly SPEED units", () => {
+test("ts is milliseconds: one second of cruise moves the loco exactly SPEED units", () => {
   // Guards the renderer clock convention. Treating ts as seconds would make
   // this delta 1000x larger and the train would teleport instead of run.
+  // Measured inside a cruise segment: the station pause legitimately bends
+  // the speed profile near the berth, so the window must sit away from it.
   const { rig } = harness();
-  rig.update(1 / 60, 0);
+  const { cruiseWindow } = rig.state;
+  rig.update(1 / 60, cruiseWindow[0]);
   const a = rig.debug().locoZ;
-  rig.update(1 / 60, 1000);
+  rig.update(1 / 60, cruiseWindow[0] + 1000);
   const b = rig.debug().locoZ;
   const moved = b - a;
   assert.ok(Math.abs(moved - rig.state.SPEED) < 0.01,
-    `1s of clock must move ${rig.state.SPEED}u, moved ${moved.toFixed(3)}`);
+    `1s of cruise must move ${rig.state.SPEED}u, moved ${moved.toFixed(3)}`);
 });
 
 test("the train travels: position advances with elapsed time", () => {
   const { rig } = harness();
-  rig.update(0.016, 0);
+  const [w0, w1] = rig.state.cruiseWindow;
+  rig.update(0.016, w0);
   const a = rig.debug().locoZ;
-  rig.update(0.016, 4000);
+  rig.update(0.016, w1);
   const b = rig.debug().locoZ;
-  assert.ok(b > a + 20, `4s at 7u/s should move ~28 units, moved ${(b - a).toFixed(2)}`);
+  assert.ok(b > a + 20, `4s at cruise speed should move ~28 units, moved ${(b - a).toFixed(2)}`);
+});
+
+// ---- issue #251: the station pause ---------------------------------------
+
+test("the train decelerates into the berth and comes to a full stop", () => {
+  const { rig } = harness();
+  const { BERTH_Z, BRAKE_T, DWELL } = rig.state;
+  // Brake completes at BRAKE_T-ish after the first brake segment; by ts=3s
+  // the train must be parked at the platform edge, not crawling past it.
+  rig.update(1 / 60, 3000);
+  const parked = rig.debug().locoZ;
+  assert.ok(Math.abs(parked - BERTH_Z) < 0.05, `parked at the berth z=${BERTH_Z}, got ${parked}`);
+  assert.ok(rig.debug().speed < 0.01, `fully stopped at the platform, speed ${rig.debug().speed}`);
+  // The pause holds: position is constant through the dwell.
+  const z1 = rig.debug().locoZ;
+  rig.update(1 / 60, 3000 + (DWELL - 1.5) * 1000);
+  assert.ok(Math.abs(rig.debug().locoZ - z1) < 1e-6, "the train waits at the platform");
+  assert.ok(Math.abs(rig.debug().locoZ - BERTH_Z) < 0.05, "still at the berth after the dwell");
+  // And it departs: full cruise speed is recovered after the pause.
+  rig.update(1 / 60, 9000);
+  assert.ok(Math.abs(rig.debug().speed - rig.state.SPEED) < 0.01,
+    `departs back to cruise speed, got ${rig.debug().speed}`);
+  assert.ok(rig.debug().locoZ > BERTH_Z + 5, "the train has left the platform behind");
+});
+
+test("the approach is gentle: no teleport, speed only decreases into the stop", () => {
+  const { rig } = harness();
+  const dt = 1 / 60;
+  rig.update(dt, 0);
+  let prevSpeed = rig.debug().speed;
+  // Walk the first brake segment frame by frame: speed must decrease
+  // monotonically (smoothstep brake) and per-frame travel must stay bounded.
+  let prevZ = rig.debug().locoZ;
+  for (let t = dt * 1000; t <= 2600; t += dt * 1000) {
+    rig.update(dt, t);
+    const d = rig.debug();
+    assert.ok(d.speed <= prevSpeed + 1e-9,
+      `speed must not increase while braking into the stop (t=${t})`);
+    assert.ok(Math.abs(d.locoZ - prevZ) <= rig.state.SPEED * dt + 1e-6,
+      `per-frame travel exceeds cruise speed — teleporting (t=${t})`);
+    prevSpeed = d.speed;
+    prevZ = d.locoZ;
+  }
+});
+
+test("steam keeps rising while the train is paused at the platform", () => {
+  const { rig } = harness();
+  // Smoke accumulates on dt, not on ts — step the frames up to the pause
+  // rather than jumping the clock in one update.
+  for (let t = 0; t < 3000; t += 1000 / 60) rig.update(1 / 60, t + 1000 / 60);
+  assert.ok(rig.debug().speed < 0.01, "parked first");
+  assert.ok(rig.smokeMesh.count > 0, "the idle engine still puffs steam at the platform");
+  // Puffs rise above the funnel even while the train sits still.
+  const { funnel } = rig.state;
+  assert.ok(rig.debug().puffMaxY > funnel.y + 0.3,
+    `steam rises above the funnel while paused (maxY ${rig.debug().puffMaxY})`);
 });
 
 test("couplings hold: the consist keeps its length while moving", () => {
@@ -145,7 +208,11 @@ function run(rig, seconds, dt = 1 / 60) {
 
 test("smoke appears and is left behind by the train", () => {
   const { rig } = harness();
-  run(rig, 3);
+  // Cruise window: the train is actually moving, so puffs dropped earlier
+  // must trail behind it. (At the station pause the loco is still, and the
+  // trailing test below covers that state separately.)
+  const [w0] = rig.state.cruiseWindow;
+  for (let t = w0; t < w0 + 3000; t += 1000 / 60) rig.update(1 / 60, t + 1000 / 60);
   assert.ok(rig.smokeMesh.count > 0, "the funnel should be puffing");
   assert.ok(rig.smokeMesh.count <= 32, "puff pool is bounded");
   // A puff dropped earlier must not have travelled with the train: its z is

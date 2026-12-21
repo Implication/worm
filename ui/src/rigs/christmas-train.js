@@ -1,5 +1,7 @@
 // issue #250 — the through train actually runs.
-import { PROPS, TRAIN } from "../decor/christmas.js";
+// issue #251 — the run is a schedule, not a conveyor: the train brakes into
+// the timber-station berth, dwells with soft steam, then departs.
+import { PROPS, TRAIN, XMAS_ART } from "../decor/christmas.js";
 
 const TRACK_X = 16.6;          // TRACK.v.x
 const RUN_FROM = -112;         // loco z at cycle start: fully off the visible run
@@ -10,12 +12,96 @@ const SPEED = 7.0;             // units/sec — a slow freight, not an express
 const LEAD_Z = Math.max(...TRAIN.map(([, , z]) => z));
 const CONSIST = TRAIN.map(([kind]) => kind);
 const COUPLING = TRAIN.map(([, , z]) => LEAD_Z - z);
-// Start where the consist was authored so the first frame matches the still
-// everyone has already reviewed.
-const PHASE = (LEAD_Z - RUN_FROM) / CYCLE;
+
+// --- issue #251: the station pause ----------------------------------------
+// The berth is the art contract (XMAS_ART.station.berthZ), so the pause lands
+// on the platform the blueprint placed, wherever it moves the station.
+// Velocity profiles are smoothstep ramps — zero acceleration at both ends, so
+// there is no jerk where the segments join — and a ramp over T covers exactly
+// SPEED·T/2, which keeps the brake and accel segments symmetric around the
+// berth and the whole schedule periodic.
+const BERTH_Z = XMAS_ART.station.berthZ;
+const BRAKE_T = 2.4;            // s spent decelerating into the platform
+const DWELL_T = 4.0;            // s parked — long enough to read as a stop
+const ACCEL_T = 2.4;            // s spent accelerating back to cruise
+const BRAKE_D = (SPEED * BRAKE_T) / 2;
+
+const S_BERTH = BERTH_Z - RUN_FROM;      // berth position along the run
+const S_BRAKE = S_BERTH - BRAKE_D;       // brake segment starts here
+const S_ACCEL = S_BERTH + BRAKE_D;       // cruise resumes here
+const T_CRUISE1 = S_BRAKE / SPEED;
+const T_CRUISE2 = (CYCLE - S_ACCEL) / SPEED;
+const T_CYCLE = T_CRUISE1 + BRAKE_T + DWELL_T + ACCEL_T + T_CRUISE2;
+
+/** Smoothstep 0→1. @param {number} u @returns {number} */
+function smooth(u) { return u * u * (3 - 2 * u); }
+
+/**
+ * Distance along the run at cycle time u (seconds). Piecewise: cruise →
+ * smoothstep brake → dwell → smoothstep accel → cruise.
+ * @param {number} u @returns {number}
+ */
+function sOfU(u) {
+  u %= T_CYCLE;
+  if (u < T_CRUISE1) return SPEED * u;
+  if (u < T_CRUISE1 + BRAKE_T) {
+    const t = u - T_CRUISE1;
+    const x = t / BRAKE_T;
+    return S_BRAKE + SPEED * (t - BRAKE_T * (x * x * x - (x * x * x * x) / 2));
+  }
+  if (u < T_CRUISE1 + BRAKE_T + DWELL_T) return S_BERTH;
+  if (u < T_CRUISE1 + BRAKE_T + DWELL_T + ACCEL_T) {
+    const t = u - (T_CRUISE1 + BRAKE_T + DWELL_T);
+    const x = t / ACCEL_T;
+    return S_BERTH + SPEED * ACCEL_T * (x * x * x - (x * x * x * x) / 2);
+  }
+  return S_ACCEL + SPEED * (u - (T_CRUISE1 + BRAKE_T + DWELL_T + ACCEL_T));
+}
+
+/**
+ * Speed along the run at cycle time u.
+ * @param {number} u @returns {number}
+ */
+function vOfU(u) {
+  u %= T_CYCLE;
+  if (u < T_CRUISE1 || u >= T_CRUISE1 + BRAKE_T + DWELL_T + ACCEL_T) return SPEED;
+  if (u < T_CRUISE1 + BRAKE_T) return SPEED * (1 - smooth((u - T_CRUISE1) / BRAKE_T));
+  if (u < T_CRUISE1 + BRAKE_T + DWELL_T) return 0;
+  return SPEED * smooth((u - (T_CRUISE1 + BRAKE_T + DWELL_T)) / ACCEL_T);
+}
+
+// Start where the consist was authored (loco z = 6.0), already easing into
+// the brake ramp: with clock = 0 the first frame matches the still everyone
+// has already reviewed. Solved once at construction by bisection on the brake
+// ramp — construction-time only, never per frame.
+const PHI = (() => {
+  const target = LEAD_Z - RUN_FROM - S_BRAKE;   // distance into the brake ramp
+  let lo = 0;
+  let hi = BRAKE_T;
+  for (let i = 0; i < 48; i++) {
+    const mid = (lo + hi) / 2;
+    const x = mid / BRAKE_T;
+    const travelled = SPEED * (mid - BRAKE_T * (x * x * x - (x * x * x * x) / 2));
+    if (travelled < target) lo = mid;
+    else hi = mid;
+  }
+  return T_CRUISE1 + (lo + hi) / 2;
+})();
+
+/**
+ * A 5 s window inside the first post-wrap cruise segment (ms since theme
+ * entry), clear of the station pause. Probes that need "the train is simply
+ * running" measure here.
+ * @type {[number, number]}
+ */
+const CRUISE_WINDOW = [
+  (T_CYCLE - PHI + 0.5) * 1000,
+  (T_CYCLE - PHI + 5.5) * 1000,
+];
 
 const SMOKE_MAX = 32;
-const SMOKE_EVERY = 0.2;       // seconds between puffs
+const SMOKE_EVERY = 0.2;       // seconds between puffs while running
+const SMOKE_EVERY_IDLE = 0.34; // softer, slower puffs while paused (#251)
 const SMOKE_LIFE = 2.8;        // seconds a puff hangs around
 const SMOKE_RISE = 1.9;        // units/sec upward
 const SMOKE_DRIFT = -0.5;      // units/sec, against the run: wind off the train
@@ -108,6 +194,7 @@ export function createChristmasTrain(THREE, ctx) {
     if (trainMesh.count !== 0) trainMesh.count = 0;
     if (smokeMesh.count !== 0) smokeMesh.count = 0;
     for (const p of smoke) p.active = false;
+    speed = 0;
   }
 
   function spawnPuff(x, y, z) {
@@ -132,7 +219,9 @@ export function createChristmasTrain(THREE, ctx) {
   // Where the loco is actually drawn. Reported by debug() rather than being
   // recomputed from raw ts, so the hook cannot claim a position the reduced
   // motion path deliberately is not drawing.
-  let drawnLocoZ = RUN_FROM + PHASE * CYCLE;
+  let drawnLocoZ = RUN_FROM + sOfU(PHI);
+  // Current speed along the run (units/sec) — zero while paused or reduced.
+  let speed = 0;
   // World bounds of what the consist actually drew last frame, so a probe can
   // tell "not drawn" apart from "drawn somewhere unexpected".
   const bbox = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
@@ -170,7 +259,10 @@ export function createChristmasTrain(THREE, ctx) {
     trackX = runX;
     baseY = 0;
     runBaseY = 0;
-    locoZ = RUN_FROM + (((clock * SPEED / CYCLE) + PHASE) % 1) * CYCLE;
+    // issue #251: the schedule — cruise, brake into the berth, dwell, depart.
+    const u = (clock + PHI) % T_CYCLE;
+    locoZ = RUN_FROM + sOfU(u);
+    speed = moving ? vOfU(u) : 0;
     drawnLocoZ = locoZ;
 
     // ---- Consist ------------------------------------------------------
@@ -208,9 +300,12 @@ export function createChristmasTrain(THREE, ctx) {
 
     // ---- Smoke --------------------------------------------------------
     if (moving) {
+      // Paused at the platform the engine keeps working: softer, slower
+      // puffs than at speed (issue #251).
+      const every = speed < 0.01 ? SMOKE_EVERY_IDLE : SMOKE_EVERY;
       puffTimer += dt;
-      while (puffTimer >= SMOKE_EVERY) {
-        puffTimer -= SMOKE_EVERY;
+      while (puffTimer >= every) {
+        puffTimer -= every;
         spawnPuff(trackX + funnel.x, baseY + funnel.y, locoZ + funnel.z);
       }
     }
@@ -230,8 +325,9 @@ export function createChristmasTrain(THREE, ctx) {
         unitS.set(sc, sc * 0.85, sc),
       );
       smokeMesh.setMatrixAt(k, tmpM);
-      const grey = 0.62 + 0.3 * p.seed;
-      col.setRGB(grey, grey, grey * 1.02);
+      // Pale steam, not soot (#251): a warm toy train, not a coalburner.
+      const grey = 0.8 + 0.16 * p.seed;
+      col.setRGB(grey, grey, grey * 1.03);
       smokeMesh.setColorAt(k, col);
       k++;
     }
@@ -242,12 +338,20 @@ export function createChristmasTrain(THREE, ctx) {
 
   /** Compact live state for the headless harness (cf. __xmasFolkDebug). */
   function debug() {
+    let puffMaxY = 0;
+    let activePuffs = 0;
+    for (const p of smoke) {
+      if (!p.active) continue;
+      activePuffs++;
+      if (p.y > puffMaxY) puffMaxY = p.y;
+    }
     return {
       theme: game.env.theme,
       src,
       instances: trainMesh.count,
       smoke: smokeMesh.count,
       locoZ: Math.round(drawnLocoZ * 100) / 100,
+      speed: Math.round(speed * 1000) / 1000,
       trackX: Math.round(runX * 100) / 100,
       stationIdx,
       consist: CONSIST.length,
@@ -256,7 +360,8 @@ export function createChristmasTrain(THREE, ctx) {
         y: [Math.round(bbox.minY * 100) / 100, Math.round(bbox.maxY * 100) / 100],
         z: [Math.round(bbox.minZ * 100) / 100, Math.round(bbox.maxZ * 100) / 100],
       },
-      activePuffs: smoke.filter((p) => p.active).length,
+      activePuffs,
+      puffMaxY: Math.round(puffMaxY * 100) / 100,
     };
   }
 
@@ -266,7 +371,11 @@ export function createChristmasTrain(THREE, ctx) {
     trainMesh,
     smokeMesh,
     mats: [trainMat, smokeMat],
-    state: { RUN_FROM, RUN_TO, CYCLE, SPEED, PHASE, COUPLING, funnel,
+    state: { RUN_FROM, RUN_TO, CYCLE, SPEED, COUPLING, funnel,
+      // issue #251 pause contract — the berth is the art's, the schedule is
+      // the rig's.
+      BERTH_Z, BRAKE_T, ACCEL_T, DWELL: DWELL_T, T_CYCLE,
+      cruiseWindow: CRUISE_WINDOW,
       get src() { return src; }, get trackX() { return runX; },
       get stationIdx() { return stationIdx; } },
   };

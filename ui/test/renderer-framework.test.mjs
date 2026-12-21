@@ -217,6 +217,7 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     cx: 0,
     cz: 0,
     horizonColor: horizon,
+    scratchColor,
     solidPool: gardenPool,
     glowPool,
     christmasAnchors: xmasAnchors,
@@ -225,6 +226,16 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
   assert.equal(xmasAnchors.firs[0].starY, 5.16);
   assert.equal(xmasAnchors.firs.n, 1);
   assert.equal(xmasAnchors.firs[0].star, 1);
+  // issue #251: the kit records its breathing window glow — the chalet's four
+  // windows, with the fog-blended base colour captured at write time.
+  const warmWin = glowMesh.userData.warmWindows;
+  assert.ok(Array.isArray(warmWin), "kit must record warm window instances");
+  assert.equal(warmWin.length, 4, "the chalet contributes its four windows");
+  for (const rec of warmWin) {
+    assert.ok(rec.instance >= 0 && rec.instance < glowMesh.count, "instance in range");
+    assert.ok(rec.r > 0 && rec.g > 0 && rec.b > 0, "base colour captured");
+    assert.ok(rec.phase >= -6.2832 && rec.phase <= 6.2832, "phase in range");
+  }
 
   // Inactive theme leaves the shared GARDEN/ARCTIC pool intact (#257).
   const prevSolid = gardenMesh.count;
@@ -263,6 +274,7 @@ test("extracted kit writers emit deterministic instances and clean up on inactiv
     cx: 0,
     cz: 0,
     horizonColor: horizon,
+    scratchColor,
     solidPool: gardenPool,
     glowPool,
     gardenAnchors,

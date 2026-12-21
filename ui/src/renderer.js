@@ -31,6 +31,7 @@ import { createCityLife } from './rigs/citylife.js';
 import { createChristmasFolk } from './rigs/christmas-folk.js';
 import { christmasMarket } from './decor/christmas.js';
 import { createChristmasTrain } from './rigs/christmas-train.js';
+import { createChristmasWeather } from './rigs/christmas-weather.js';
 import { createSkyClouds } from './rigs/skyclouds.js';
 import { createHurricaneStorm } from './rigs/hurricane.js';
 import { createWeatherFx } from './rigs/weatherfx.js';
@@ -644,7 +645,7 @@ const ARENA_CAST_SCALE = 0.8;
           firs: xmasSlots(8, { h: 0, crownY: 0, star: 0, starY: 0, lights: 0 }),  // decorated great fir
           lanterns: xmasSlots(48, { capY: 0, flameY: 0, phase: 0 }),    // lantern walk (raised from 32 for density)
           stalls: xmasSlots(12, { facing: 0, awningY: 0, phase: 0 }),   // market stalls (raised from 8)
-          chalets: xmasSlots(12, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0 }),  // (raised from 8)
+          chalets: xmasSlots(12, { doorZ: 0, roofY: 0, chimneyX: 0, chimneyY: 0, chimneyZ: 0 }),  // (raised from 8)
           snowmen: xmasSlots(8, { h: 0, headY: 0 }),                    // (raised from 4)
           station: xmasSlots(4, {                                       // the M2 train berth (raised from 2)
             deckY: 0, canopyY: 0, signX: 0, signY: 0, signZ: 0, berthX: 0, berthZ: 0, facing: 0,
@@ -3984,6 +3985,15 @@ const ARENA_CAST_SCALE = 0.8;
         anchors: christmasAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
+      // issue #251: theme-native weather recovery — snow settling on the
+      // village during SNOW/SNOWSTORM, a clean thaw on CLEAR, and the
+      // chimneys' curling steam. Same arena/streamed duality as the folk rig.
+      const xmasWeather = createChristmasWeather(THREE, {
+        box, scene, game,
+        anchors: christmasAnchors,
+        arenaAnchors: arenaChristmasAnchors,
+        reducedMotion: () => !!(reducedMql && reducedMql.matches),
+      });
       // issue #254 follow-up: living arctic outpost — wildlife, residents,
       // ice fishers, sled team, lift cabins, balloon, growing tower, sun/moon.
       const arcticRig = createArcticRig(THREE, { box, scene, game,
@@ -4043,6 +4053,7 @@ const ARENA_CAST_SCALE = 0.8;
       };
       window.__castCharactersDebug = () => castCharacters.debug();
       window.__xmasTrainDebug = () => xmasTrain.debug();
+      window.__xmasWeatherDebug = () => xmasWeather.debug();
       window.__arcticDebug = () => arcticRig.debug();
       window.__arcticDay = (phase) => setArcticDayPhase(phase);
       window.__duskRigDebug = () => duskRig.debug();
@@ -4952,13 +4963,27 @@ const ARENA_CAST_SCALE = 0.8;
         xmasFolk.update(dt, ts);   // issue #251: walking gingerbread residents (self-gating)
         if (game.env.theme === "CHRISTMAS") {
           if (christmasMarket.updateTwinkle) christmasMarket.updateTwinkle(ts);
+          // issue #251: the warm window glow breathes — arena batch, then the
+          // kit's recorded windows in Sandbox (same slow phase, ±10 %).
+          if (christmasMarket.updateWarmGlow) christmasMarket.updateWarmGlow(ts);
           if (game.sandbox) {
             const fairyAnimator = sandKitPools.fairy.mesh.userData.fairyAnimator;
             if (fairyAnimator) fairyAnimator.update(ts);
+            const warmWin = sandKitPools.gardenGlow.mesh.userData.warmWindows;
+            if (warmWin && warmWin.length) {
+              for (let i = 0; i < warmWin.length; i++) {
+                const rec = warmWin[i];
+                const mul = 0.9 + 0.1 * Math.sin(ts * 0.0009 + rec.phase);
+                tmpColor.setRGB(rec.r * mul, rec.g * mul, rec.b * mul);
+                sandKitPools.gardenGlow.mesh.setColorAt(rec.instance, tmpColor);
+              }
+              sandKitPools.gardenGlow.mesh.instanceColor.needsUpdate = true;
+            }
           }
         }
         arcticRig.update(dt, ts);  // issue #254: living arctic outpost (self-gating)
-        xmasTrain.update(dt, ts);  // issue #250: the through train runs (self-gating)
+        xmasTrain.update(dt, ts);  // issue #250/#251: the through train runs + pauses at the station (self-gating)
+        xmasWeather.update(dt, ts); // issue #251: snow settling/thaw + chimney steam (self-gating)
         cityLife.update(dt, ts, hurricane.twisters);
         volcanoRig.update(dt, ts);
         gardenRig.update(dt, ts);   // worm#55: garden living layer (self-gating)
