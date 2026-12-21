@@ -153,6 +153,8 @@ const CASES = [
     viewport: { width: 720, height: 1280 } },
   { name: "arena-christmas-snowstorm", theme: "CHRISTMAS", mode: "arena", weather: "SNOWSTORM", steps: SIM_STEPS,
     frames: 900 },
+  { name: "sandbox-christmas", theme: "CHRISTMAS", mode: "sandbox", weather: "SNOWSTORM", steps: SIM_STEPS,
+    frames: 900 },
 ];
 // Theme round trip: CYBER → GARDEN → CYBER inside one context, zero sim steps.
 // No stepping means no milestone events, so the ledger/chronicle stay empty and
@@ -164,8 +166,7 @@ const CASES = [
 // (chunk origin re-centering, LRU eviction, city-life agent generations —
 // measured at ~72% pixel drift / meanΔ~31 across the excursion), which would
 // conflate streaming evolution with theme-switch restoration. Arena isolates
-// the theme-switch effect; the eight per-case captures already cover the
-// streamed sandbox lane.
+// the theme-switch effect; the per-case captures cover the streamed sandbox lane.
 const DEFAULT_ROUNDTRIP = {
   name: "roundtrip",
   mode: "arena",
@@ -661,10 +662,12 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
       await settleUi(page);
       // Zero sim steps: no milestone events, so the ledger stays empty and the
       // world must come back identical. Render pump only.
+      const pumpStarted = performance.now();
       await page.evaluate(
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
         [ph.frames ?? RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
       );
+      const pumpMs = performance.now() - pumpStarted;
       const state = await page.evaluate(() => {
         const dbg = window.__voxelDebug();
         return {
@@ -696,6 +699,8 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
         drawCalls: state.dbg.drawCalls, triangles: state.dbg.triangles,
         scene: state.scene, decorBatches: state.decorBatches,
         cameraPose: state.cameraPose,
+        renderFrames: ph.frames ?? RENDER_FRAMES, pumpMs,
+        xmasTrain: state.xmasTrain, xmasWeather: state.xmasWeather,
       });
     }
     const [a1, , a2] = phases;
