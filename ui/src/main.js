@@ -391,7 +391,7 @@ document.getElementById("btn-mode").addEventListener("click", () => {
   sfx.play("ui");
   game.aiMode = !game.aiMode;
   const btn = document.getElementById("btn-mode");
-  btn.textContent = game.aiMode ? "Mode: WASI AI Pilot" : "Mode: Manual Play";
+  btn.textContent = game.aiMode ? "Mode: AI Pilot" : "Mode: Manual Play";
   btn.className = game.aiMode ? "w-btn w-btn-primary" : "w-btn w-btn-warn";
   document.getElementById("manual-controls").classList.toggle("hidden", game.aiMode);
   if (game.gameOver) resetGame();

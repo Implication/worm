@@ -22,8 +22,12 @@ test("Lab removes WASI inspector chrome and keeps product controls", () => {
   assert.ok(!html.includes("Apply via WASI"));
 });
 
-test("WASI pilot and wasm download wiring remain intact", () => {
-  assert.ok(html.includes("Mode: WASI AI Pilot"));
+test("AI pilot and wasm download wiring remain intact", () => {
+  assert.ok(html.includes("Mode: AI Pilot"));
+  assert.ok(!html.includes("WASI AI Pilot"));
+  assert.ok(!html.includes("WASI Worm Lab"));
+  assert.ok(main.includes("Mode: AI Pilot"));
+  assert.ok(!main.includes("WASI AI Pilot"));
   assert.ok(main.includes("runWasiDirector(text, game.allowIo)"));
   assert.ok(main.includes('getElementById("btn-download").addEventListener("click"'));
 });
