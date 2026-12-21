@@ -3,13 +3,14 @@
 // allocation-free and strictly gated to game.env.theme === "DUSK".
 import { effectiveWeather } from "../data.js";
 import { drawDuskWeather } from "./dusk-weather.js";
+import { createDuskSandboxLife } from "./dusk-priests.js";
 
 const TAU = Math.PI * 2;
 const MAX_DT = 0.25;
 const BOARD_HALF_X = 11.2;
 const BOARD_HALF_Z = 8.2;
 
-const MAX_GLOW = 160;
+const MAX_GLOW = 384;
 const MAX_CORE = 32;
 const MAX_WILLOW = 192;
 const MAX_LIFE = 128;
@@ -17,6 +18,7 @@ const MAX_MIST = 128;
 const MAX_CAP = 128;
 const MAX_LEAF = 128;
 const MAX_SHEEN = 64;
+const MAX_HALO = 192;
 const MAX_ROUTE = 64;
 
 const PROCESSION_COUNT = 6;
@@ -50,6 +52,12 @@ function insideBoard(x, z) {
   return abs(x) < BOARD_HALF_X && abs(z) < BOARD_HALF_Z;
 }
 
+function hasSandboxAnchors(a) {
+  return !!(a && ((a.items && a.items.length) || a.gate?.n || a.chapel?.n ||
+    a.lanterns?.n || a.roosts?.n || a.surfaces?.n || a.mist?.n ||
+    a.skeletons?.n || a.deadTrees?.n));
+}
+
 function segmentClipsBoard(ax, az, bx, bz, hx, hz) {
   let t0 = 0, t1 = 1;
   const dx = bx - ax, dz = bz - az;
@@ -74,6 +82,8 @@ function segmentClipsBoard(ax, az, bx, bz, hx, hz) {
  *   game: any,
  *   tmpColor?: any,
  *   cam?: any,
+ *   cx?: number,
+ *   cz?: number,
  *   tune?: any,
  *   anchors?: any,
  *   arenaAnchors?: any,
@@ -100,8 +110,8 @@ export function createDuskRig(THREE, ctx) {
   const mats = [matGlow, matCore, matWillow, matLife, matMist, matCap, matLeaf, matSheen];
 
   const pools = [];
-  function makePool(name, material, limit) {
-    const mesh = new THREE.InstancedMesh(box, material, limit);
+  function makePool(name, material, limit, geometry = box) {
+    const mesh = new THREE.InstancedMesh(geometry, material, limit);
     mesh.name = name;
     mesh.visible = false;
     mesh.count = 0;
@@ -126,6 +136,9 @@ export function createDuskRig(THREE, ctx) {
   const capPool = makePool("duskRigSnowCaps", matCap, MAX_CAP);
   const leafPool = makePool("duskRigLeaves", matLeaf, MAX_LEAF);
   const sheenPool = makePool("duskRigSheen", matSheen, MAX_SHEEN);
+  const haloGeometry = typeof THREE.SphereGeometry === "function"
+    ? new THREE.SphereGeometry(1, 8, 6) : box;
+  const haloPool = makePool("duskRigHalos", matSheen, MAX_HALO, haloGeometry);
   const weatherPools = { mist: mistPool, leaves: leafPool, caps: capPool, glow: glowPool, sheen: sheenPool };
 
   // Preallocated waypoint polyline & sorting buffers (rebuilt only on gen change).
@@ -139,13 +152,14 @@ export function createDuskRig(THREE, ctx) {
   let bellX = 0, bellY = 8, bellZ = -20, hasBell = false;
 
   // Rig clock, anchor cache, and smooth eased weather state (reused per frame).
-  let tSec = 0, lastGen = -1, lastActiveRef = null, currentWeather = "";
+  let tSec = 0, lastGen = -1, lastActiveRef = null, lastSandboxMode = null, currentWeather = "";
   let statActive = false, statProcession = 0, statValleyWalkers = 0, statLanternGlow = 0, statGlassGlow = 0;
   let statCottageGlow = 0, statRavens = 0, statFronds = 0;
   const wState = {
     tSec: 0, motion: 1, reduced: false,
     fogAmt: 0, wetAmt: 0, stormAmt: 0, petalAmt: 0, snowAmt: 0, fireflyAmt: 0, eerieAmt: 0,
     hasBell: false, bellX: 0, bellZ: -20,
+    sandbox: false, focusX: 0, focusZ: 0,
   };
   const wOut = { mist: 0, valleyMist: 0, smoke: 0, leaves: 0, caps: 0, fireflies: 0, sheen: 0, lightning: 0, stormFlash: 0 };
 
@@ -162,7 +176,14 @@ export function createDuskRig(THREE, ctx) {
     mesh.count = idx + 1;
   }
 
+  const sandboxLife = createDuskSandboxLife(put, {
+    life: lifePool, cores: corePool, glow: glowPool, willows: willowPool, halos: haloPool, sheen: sheenPool,
+  }, {
+    game, cam: ctx.cam, cx: ctx.cx || 0, cz: ctx.cz || 0,
+  });
+
   function hideAll() {
+    sandboxLife.reset();
     for (let i = 0; i < pools.length; i++) {
       pools[i].count = 0;
       pools[i].visible = false;
@@ -234,6 +255,7 @@ export function createDuskRig(THREE, ctx) {
     lastActiveRef = active;
     routeN = routeLen = gravePerchN = 0;
     hasBell = false;
+    if (game.sandbox) return;
 
     const chapel = active.chapel;
     if (chapel) {
@@ -368,6 +390,13 @@ export function createDuskRig(THREE, ctx) {
     }
   }
 
+  function wetHalo(x, y, z, size, ry = 0) {
+    const amount = game.sandbox ? wState.wetAmt : 0;
+    if (amount <= 0.01) return;
+    put(glowPool, x, y, z, size * 1.15, size * 1.15, size * 1.15, ROSE, ry, 0, 0, amount * 0.12);
+    put(haloPool, x, y, z, size * 2.0, size * 2.0, size * 2.0, VIOLET, ry, 0, 0, amount * 0.85);
+  }
+
   function drawBreathingLights(active) {
     const breathe = 0.78 + 0.22 * sin(tSec * 1.35);
     const stormDip = 1 - wState.stormAmt * 0.22;
@@ -381,6 +410,7 @@ export function createDuskRig(THREE, ctx) {
         // Compact halo nested inside the iron lantern cage (avoids blocky yellow dice up close).
         const s = 0.24 + 0.05 * flick;
         put(glowPool, l.x, l.y + 1.86, l.z, s, s * 1.08, s, AMBER, 0, 0, 0, 0.36 * flick * nightBoost * stormDip);
+        wetHalo(l.x, l.y + 1.86, l.z, 0.55);
         statLanternGlow++;
       }
     }
@@ -407,6 +437,11 @@ export function createDuskRig(THREE, ctx) {
           isSide ? 0.10 : isTower ? 0.52 : 0.42,
           isTower ? 0.80 : 0.78,
           isSide ? 0.42 : 0.10, col, c.ry || 0, 0, 0, 0.34 * pulse);
+        wetHalo(
+          (c.glassX != null ? c.glassX : c.x) + (isSide ? 0.04 : 0),
+          c.glassY != null ? c.glassY : c.y + 2.0,
+          (c.glassZ != null ? c.glassZ : c.z) + (isSide ? 0 : 0.04),
+          isTower ? 0.85 : 0.62, c.ry || 0);
         statGlassGlow++;
       }
     }
@@ -511,6 +546,15 @@ export function createDuskRig(THREE, ctx) {
       }
       return;
     }
+    const sandboxMode = !!game.sandbox;
+    if (sandboxMode !== lastSandboxMode) {
+      sandboxLife.reset();
+      lastSandboxMode = sandboxMode;
+    }
+    if (game.sandbox && !hasSandboxAnchors(active)) {
+      hideAll();
+      return;
+    }
 
     const reduced = !!isReduced();
     const motion = reduced ? 0.35 : 1.0;
@@ -532,6 +576,10 @@ export function createDuskRig(THREE, ctx) {
     wState.hasBell = hasBell;
     wState.bellX = bellX;
     wState.bellZ = bellZ;
+    wState.sandbox = !!game.sandbox;
+    const camTarget = ctx.cam && ctx.cam.target;
+    wState.focusX = camTarget && Number.isFinite(camTarget.x) ? camTarget.x : 0;
+    wState.focusZ = camTarget && Number.isFinite(camTarget.z) ? camTarget.z : 0;
     wState.fogAmt = easeLinear(wState.fogAmt, isFog ? 1 : isWetFog ? 0.85 : isEerie ? 0.72 : MIST_BASE_CLEAR, safeDt * 0.9);
     wState.wetAmt = easeLinear(wState.wetAmt, isWet ? 1 : 0, safeDt * (isWet ? 0.95 : 1.9));
     wState.stormAmt = easeLinear(wState.stormAmt, isStorm ? 1 : 0, safeDt * (isStorm ? 1.1 : 2.0));
@@ -543,11 +591,16 @@ export function createDuskRig(THREE, ctx) {
     for (let i = 0; i < pools.length; i++) pools[i].count = 0;
     statProcession = statValleyWalkers = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
 
-    drawProcession(motion);
-    drawValleyWalkers(active, motion);
-    drawBreathingLights(active);
-    drawRavens(active, motion);
-    drawWillows(active, motion);
+    if (game.sandbox) {
+      sandboxLife.update(active, wState, safeDt);
+      drawBreathingLights(active);
+    } else {
+      drawProcession(motion);
+      drawValleyWalkers(active, motion);
+      drawBreathingLights(active);
+      drawRavens(active, motion);
+      drawWillows(active, motion);
+    }
     drawDuskWeather(put, weatherPools, active, wState, wOut);
 
     for (let i = 0; i < pools.length; i++) {
@@ -569,6 +622,7 @@ export function createDuskRig(THREE, ctx) {
     for (let i = 0; i < mats.length; i++) {
       if (typeof mats[i].dispose === "function") mats[i].dispose();
     }
+    if (haloGeometry !== box && typeof haloGeometry.dispose === "function") haloGeometry.dispose();
   }
 
   return {
@@ -577,8 +631,10 @@ export function createDuskRig(THREE, ctx) {
     reset,
     dispose,
     mats,
-    meshes: { glow: glowPool, cores: corePool, willows: willowPool, life: lifePool, mist: mistPool, caps: capPool, leaves: leafPool, sheen: sheenPool },
-    debug: () => ({
+    meshes: { glow: glowPool, cores: corePool, willows: willowPool, life: lifePool, mist: mistPool, caps: capPool, leaves: leafPool, sheen: sheenPool, halos: haloPool },
+    debug: () => {
+      const sandboxStats = sandboxLife.debug();
+      return {
       active: statActive, gen: lastGen, weather: currentWeather, clock: tSec,
       routePoints: routeN, routeLength: routeLen,
       procession: statProcession, valleyWalkers: statValleyWalkers, lanternGlow: statLanternGlow, glassGlow: statGlassGlow,
@@ -589,8 +645,19 @@ export function createDuskRig(THREE, ctx) {
       petalAmt: wState.petalAmt, snowAmt: wState.snowAmt, fireflyAmt: wState.fireflyAmt, eerieAmt: wState.eerieAmt,
       counts: {
         glow: glowPool.count, cores: corePool.count, willows: willowPool.count, life: lifePool.count,
-        mist: mistPool.count, caps: capPool.count, leaves: leafPool.count, sheen: sheenPool.count,
+        mist: mistPool.count, caps: capPool.count, leaves: leafPool.count, sheen: sheenPool.count, halos: haloPool.count,
       },
-    }),
+      sandboxPriests: sandboxStats.priests,
+      sandboxRavens: sandboxStats.ravens,
+      priestSpeed: sandboxStats.priestSpeed,
+      skeletonMotion: sandboxStats.skeletonMotion,
+      deadTreeMotion: sandboxStats.deadTreeMotion,
+      bloodAccents: sandboxStats.bloodAccents,
+      anchorTargets: sandboxStats.anchorTargets,
+      originFallbacks: sandboxStats.originFallbacks,
+      sandboxFocusX: sandboxStats.focusX,
+      sandboxFocusZ: sandboxStats.focusZ,
+      };
+    },
   };
 }

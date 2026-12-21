@@ -5,8 +5,8 @@
 const TAU = Math.PI * 2;
 const SNOW_COL = 0xddd6e8;
 const SNOW_EAVE = 0xeae4f2;
-const MIST_FOG = 0xc4b5c9;
-const MIST_WET = 0x9ea5ba;
+const MIST_FOG = 0xb58a9d;
+const MIST_WET = 0x8a7188;
 const MIST_EERIE = 0xb8b6d4;
 const MIST_CLEAR = 0xb69db0;
 const SMOKE_COL = 0x8d849a;
@@ -27,6 +27,7 @@ const { sin, cos, abs, min, max, floor } = Math;
  *   fogAmt: number, wetAmt: number, stormAmt: number,
  *   petalAmt: number, snowAmt: number, fireflyAmt: number, eerieAmt: number,
  *   hasBell: boolean, bellX: number, bellZ: number,
+ *   sandbox?: boolean, focusX?: number, focusZ?: number,
  * }} st
  * @param {{ mist: number, valleyMist: number, smoke: number, leaves: number, caps: number, fireflies: number, sheen: number, lightning: number, stormFlash: number }} out
  */
@@ -53,7 +54,7 @@ export function drawDuskWeather(put, pools, active, st, out) {
           const ox = across ? drift : part * m.width * 0.26;
           const oz = across ? part * m.depth * 0.26 : drift;
           const px = m.x + ox, pz = m.z + oz;
-          if (abs(px) < 11.4 && abs(pz) < 8.4) continue;
+          if (!st.sandbox && abs(px) < 11.4 && abs(pz) < 8.4) continue;
           const sx = across ? 4.8 + density * 2.4 : 2.6 + density * 1.5;
           const sz = across ? 2.2 + density * 1.4 : 4.8 + density * 2.2;
           const y = 0.32 + r * 0.18 + sin(tSec * 0.35 * motion + ph) * 0.08;
@@ -62,14 +63,16 @@ export function drawDuskWeather(put, pools, active, st, out) {
         }
       }
     }
-    const ringR = 34;
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * TAU + tSec * 0.025 * motion;
-      const breath = 1 + sin(tSec * 0.28 * motion + i * 1.3) * 0.07;
-      const ry = -4.2 + (i % 3) * 0.65 + sin(tSec * 0.3 + i) * 0.25;
-      put(mistPool, cos(ang) * ringR * breath, ry, sin(ang) * ringR * breath,
-        10.5 + density * 4.5, 0.55 + density * 0.55, 6.2 + density * 2.5, mistCol, -ang, 0, 0, 0.48 + density * 0.42);
-      out.mist++;
+    if (!st.sandbox) {
+      const ringR = 34;
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * TAU + tSec * 0.025 * motion;
+        const breath = 1 + sin(tSec * 0.28 * motion + i * 1.3) * 0.07;
+        const ry = -4.2 + (i % 3) * 0.65 + sin(tSec * 0.3 + i) * 0.25;
+        put(mistPool, cos(ang) * ringR * breath, ry, sin(ang) * ringR * breath,
+          10.5 + density * 4.5, 0.55 + density * 0.55, 6.2 + density * 2.5, mistCol, -ang, 0, 0, 0.48 + density * 0.42);
+        out.mist++;
+      }
     }
     // Haunted graveyard tendrils hugging upper crypts/headstones outside the playable board.
     const surfaces = active.surfaces;
@@ -77,7 +80,7 @@ export function drawDuskWeather(put, pools, active, st, out) {
       let gc = 0;
       for (let i = 0; i < surfaces.n && gc < 8; i++) {
         const s = surfaces[i];
-        if (abs(s.x) < 11.8 && abs(s.z) < 8.8) continue;
+        if (!st.sandbox && abs(s.x) < 11.8 && abs(s.z) < 8.8) continue;
         if (s.kind !== "grave-crypt" && !(s.kind === "grave-headstone" && i % 4 === 0)) continue;
         const ph = i * 1.7;
         put(mistPool,
@@ -174,6 +177,8 @@ export function drawDuskWeather(put, pools, active, st, out) {
   // Drifting copper/crimson autumn leaves settling softly across mossy stones.
   if (petalAmt > 0.01) {
     const driftCount = floor(48 * petalAmt);
+    const driftX = st.sandbox ? st.focusX : 0;
+    const driftZ = st.sandbox ? st.focusZ : 0;
     for (let i = 0; i < driftCount; i++) {
       const ph = i * 2.399963;
       const life = ((tSec * (0.42 + (i % 5) * 0.09) * 0.38 * motion) + i * 0.193) % 1;
@@ -181,9 +186,9 @@ export function drawDuskWeather(put, pools, active, st, out) {
       const baseAng = ph + tSec * 0.08 * motion;
       const spin = tSec * (1.8 + (i % 4) * 0.4) * motion + ph;
       put(leafPool,
-        cos(baseAng) * radius + sin(tSec * 1.1 + ph) * 1.8,
+        driftX + cos(baseAng) * radius + sin(tSec * 1.1 + ph) * 1.8,
         11.5 * (1 - life) + 0.18,
-        sin(baseAng) * radius + cos(tSec * 0.9 + ph) * 1.8,
+        driftZ + sin(baseAng) * radius + cos(tSec * 0.9 + ph) * 1.8,
         0.28, 0.06, 0.18, LEAF_COLS[i % LEAF_COLS.length], spin, sin(spin) * 0.55, cos(spin * 0.7) * 0.48);
       out.leaves++;
     }
@@ -249,20 +254,30 @@ export function drawDuskWeather(put, pools, active, st, out) {
   if (fireflyAmt > 0.01) {
     const willows = active.willows;
     const wN = willows ? willows.n : 0;
-    const count = floor(32 * fireflyAmt);
-    for (let i = 0; i < count; i++) {
-      const ph = i * 2.399963;
-      const bx = wN > 0 ? willows[i % wN].x + cos(ph) * (1.8 + (i % 4) * 1.1) : cos(ph) * (14 + (i % 5) * 2.0);
-      const bz = wN > 0 ? willows[i % wN].z + sin(ph) * (1.8 + (i % 4) * 1.1) : sin(ph) * (12 + (i % 4) * 2.0);
-      const by = (wN > 0 ? willows[i % wN].y + 0.9 : 1.4) + (i % 5) * 0.45;
-      const pulse = max(0, sin(tSec * 2.1 * motion + ph * 2.3));
-      const sz = 0.14 + 0.12 * pulse;
-      put(glowPool,
-        bx + sin(tSec * 0.65 * motion + ph) * 0.85,
-        by + sin(tSec * 0.95 * motion + ph * 1.7) * 0.42,
-        bz + cos(tSec * 0.58 * motion + ph * 1.3) * 0.85,
-        sz, sz, sz, FIREFLY_COLS[i % FIREFLY_COLS.length], 0, 0, 0, fireflyAmt * (0.35 + 0.85 * pulse));
-      out.fireflies++;
+    const surfaces = active.surfaces;
+    const liveN = st.sandbox && wN === 0 && surfaces ? surfaces.n : 0;
+    if (!st.sandbox || wN > 0 || liveN > 0) {
+      const count = floor(32 * fireflyAmt);
+      for (let i = 0; i < count; i++) {
+        const ph = i * 2.399963;
+        const bx = wN > 0 ? willows[i % wN].x + cos(ph) * (1.8 + (i % 4) * 1.1)
+          : st.sandbox ? surfaces[i % liveN].x + cos(ph) * (1.8 + (i % 4) * 1.1)
+            : cos(ph) * (14 + (i % 5) * 2.0);
+        const bz = wN > 0 ? willows[i % wN].z + sin(ph) * (1.8 + (i % 4) * 1.1)
+          : st.sandbox ? surfaces[i % liveN].z + sin(ph) * (1.8 + (i % 4) * 1.1)
+            : sin(ph) * (12 + (i % 4) * 2.0);
+        const by = wN > 0 ? willows[i % wN].y + 0.9 + (i % 5) * 0.45
+          : st.sandbox ? surfaces[i % liveN].y + 0.9 + (i % 5) * 0.45
+            : 1.4 + (i % 5) * 0.45;
+        const pulse = max(0, sin(tSec * 2.1 * motion + ph * 2.3));
+        const sz = 0.14 + 0.12 * pulse;
+        put(glowPool,
+          bx + sin(tSec * 0.65 * motion + ph) * 0.85,
+          by + sin(tSec * 0.95 * motion + ph * 1.7) * 0.42,
+          bz + cos(tSec * 0.58 * motion + ph * 1.3) * 0.85,
+          sz, sz, sz, FIREFLY_COLS[i % FIREFLY_COLS.length], 0, 0, 0, fireflyAmt * (0.35 + 0.85 * pulse));
+        out.fireflies++;
+      }
     }
   }
 
@@ -271,9 +286,10 @@ export function drawDuskWeather(put, pools, active, st, out) {
     const count = min(active.surfaces.n, 16);
     for (let i = 0; i < count; i++) {
       const s = active.surfaces[i];
-      if (abs(s.x) < 12.5 && abs(s.z) < 9.5) continue;
+      if (!st.sandbox && abs(s.x) < 12.5 && abs(s.z) < 9.5) continue;
+      const scale = s.scale || 1;
       const shimmer = 0.55 + 0.45 * sin(tSec * 1.7 + i * 2.1);
-      put(sheenPool, s.x, s.y + 0.03, s.z, max(0.55, s.w * 0.65), 0.025, max(0.55, s.d * 0.65), SHEEN_WET, s.ry || 0, 0, 0, wetAmt * 0.18 * shimmer);
+      put(sheenPool, s.x, s.y + 0.03, s.z, max(0.55, s.w * 0.65 * scale), 0.025, max(0.55, s.d * 0.65 * scale), SHEEN_WET, s.ry || 0, 0, 0, wetAmt * 0.18 * shimmer);
       out.sheen++;
     }
   }
@@ -287,12 +303,33 @@ export function drawDuskWeather(put, pools, active, st, out) {
   }
   out.stormFlash = flash;
   if (flash > 0.01) {
-    put(sheenPool, st.hasBell ? st.bellX : 6, 12, st.hasBell ? st.bellZ - 14 : -34, 36, 18, 0.4, LIGHTNING_COL, 0, 0, 0, flash);
-    out.lightning++;
-    if (active.gate && active.gate.n > 0) {
-      const g = active.gate[0];
-      put(sheenPool, g.x - 4, 8, g.z - 12, 22, 12, 0.35, LIGHTNING_COL, g.ry || 0, 0, 0, flash * 0.72);
+    if (st.sandbox) {
+      const gates = active.gate;
+      const gate = gates && gates.n > 0 ? gates[0] : null;
+      const chapels = active.chapel;
+      let tower = null;
+      if (chapels) {
+        for (let i = 0; i < chapels.n; i++) {
+          if (chapels[i].kind === "belltower") { tower = chapels[i]; break; }
+        }
+      }
+      if (gate) {
+        put(sheenPool, gate.x - 4, (gate.archY != null ? gate.archY : gate.y + 3.8) + 4, gate.z - 12,
+          22, 12, 0.35, LIGHTNING_COL, gate.ry || 0, 0, 0, flash * 0.72);
+        out.lightning++;
+      } else if (tower) {
+        put(sheenPool, tower.x, (tower.towerY != null ? tower.towerY : tower.y + 8) + 2, tower.z - 14,
+          36, 18, 0.4, LIGHTNING_COL, 0, 0, 0, flash);
+        out.lightning++;
+      }
+    } else {
+      put(sheenPool, st.hasBell ? st.bellX : 6, 12, st.hasBell ? st.bellZ - 14 : -34, 36, 18, 0.4, LIGHTNING_COL, 0, 0, 0, flash);
       out.lightning++;
+      if (active.gate && active.gate.n > 0) {
+        const g = active.gate[0];
+        put(sheenPool, g.x - 4, 8, g.z - 12, 22, 12, 0.35, LIGHTNING_COL, g.ry || 0, 0, 0, flash * 0.72);
+        out.lightning++;
+      }
     }
   }
 }

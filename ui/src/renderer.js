@@ -4022,8 +4022,8 @@ const ARENA_CAST_SCALE = 0.8;
         reducedMotion: () => !!(reducedMql && reducedMql.matches) });
       // Issue #259: DUSK cozy-gothic chapel & graveyard live rig (strictly DUSK-gated).
       duskRig = createDuskRig(THREE, {
-        box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam, tune,
-        arenaAnchors: arenaDuskAnchors,
+        box, dummy: new THREE.Object3D(), scene, game, tmpColor, cam, cx, cz, tune,
+        anchors: sandDuskAnchors, arenaAnchors: arenaDuskAnchors,
         reducedMotion: () => !!(reducedMql && reducedMql.matches),
       });
       // Voxel-faithful post-processing (worm#60): thresholded bloom + weather/
