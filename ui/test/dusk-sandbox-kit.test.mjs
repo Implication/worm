@@ -19,7 +19,11 @@ function fakePool() {
     clear() { this.count = 0; },
     commit() {},
     pushBox() { this.count++; return true; },
-    pushTaperedBox() { this.count++; return true; },
+    pushTaperedBox(...args) {
+      this.count++;
+      (this.boxes ||= []).push(args);
+      return true;
+    },
   };
 }
 
@@ -36,7 +40,7 @@ test("DUSK ships an isolated valley-graveyard render layer", () => {
   assert.equal(DUSK.dusk?.style, "valley-graveyard");
   assert.equal(DUSK.props.pct, 0);
   assert.deepEqual(DUSK.structures.map((b) => b.id), [
-    "tombstone", "cross", "dead-tree", "iron-fence", "mausoleum",
+    "tombstone", "cross", "dead-tree", "cypress", "skeleton", "low-wall", "lantern", "iron-fence", "mausoleum",
   ]);
   assert.deepEqual(DUSK.landmarks.map((b) => b.id), ["chapel", "gate"]);
   assert.equal(ARCH_REGISTRY.DUSK.dusk.style, "valley-graveyard");
@@ -75,12 +79,41 @@ test("streamed DUSK anchors repopulate deterministically and expire with the win
   assert.ok(anchors.gen > 0);
   assert.ok(anchors.items.every((a) => a.gen === anchors.gen));
   const ids = anchors.items.map((a) => a.id);
+  const poolNames = ["gate", "chapel", "lanterns", "roosts", "mist", "surfaces", "skeletons", "deadTrees"];
+  const poolIds = () => Object.fromEntries(poolNames.map((name) => [name,
+    anchors[name].slice(0, anchors[name].n).map((a) => a.id)]));
+  const firstPools = poolIds();
   const firstGen = anchors.gen;
   populate(500, 500, 16, 16);
   assert.equal(anchors.items.some((a) => ids.includes(a.id)), false);
+  for (const name of poolNames) {
+    assert.ok(anchors[name].slice(0, anchors[name].n).every((a) => a.gen === anchors.gen),
+      `${name} retained a stale generation`);
+    assert.equal(anchors[name].slice(0, anchors[name].n).some((a) => firstPools[name].includes(a.id)), false,
+      `${name} retained an evicted anchor`);
+  }
   populate(-36, -36);
   assert.deepEqual(anchors.items.map((a) => a.id), ids);
+  assert.deepEqual(poolIds(), firstPools);
   assert.notEqual(anchors.gen, firstGen);
+});
+
+test("DUSK streamed window exposes live graveyard anchor pools", () => {
+  const anchors = anchorsFor(-36, -36);
+  for (const name of ["gate", "chapel", "lanterns", "roosts", "mist", "surfaces", "skeletons", "deadTrees"]) {
+    assert.ok(anchors[name], `missing ${name} pool`);
+    assert.ok(anchors[name].n > 0, `empty ${name} pool`);
+    assert.ok(anchors[name].slice(0, anchors[name].n).every((a) =>
+      a.gen === anchors.gen && Number.isFinite(a.x) && Number.isFinite(a.z)),
+    `${name} contains stale or non-finite anchors`);
+  }
+  assert.ok(anchors.items.some((a) => a.kind === "skeleton" || a.variant === "skeleton"),
+    "missing bone-skeleton scatter");
+  assert.ok(anchors.surfaces.slice(0, anchors.surfaces.n).some((a) =>
+    a.kind === "grave-headstone" || a.kind === "grave-cross" || a.kind === "grave-crypt"),
+  "missing living-rig grave surfaces");
+  assert.ok(anchors.mist.slice(0, anchors.mist.n).every((a) => a.axis === "x" || a.axis === "z"),
+    "mist banks must match the weather consumer axis contract");
 });
 
 test("DUSK scatter never writes into SAFE_RADIUS", () => {
@@ -105,6 +138,28 @@ test("DUSK kit writes voxels and horizon hills without touching simulation chunk
   assert.ok(horizonPool.count > 0);
   const source = readFileSync(new URL("../src/sandbox.js", import.meta.url), "utf8");
   assert.doesNotMatch(source, /dusk-kit|DUSK_KIT|renderArch/);
+});
+
+test("DUSK horizon follows distant negative stream focus", () => {
+  const anchors = anchorsFor(-36, -36);
+  const capture = (focusX, focusZ) => {
+    const horizonPool = fakePool();
+    writeDuskKit({
+      game: { env: { theme: "DUSK", weather: "FOG" }, sandbox: true, seed: SEED, renderArch: DUSK },
+      anchors, cx: 11.5, cz: 11.5, focusX, focusZ,
+      horizonColor: { r: 0.4, g: 0.35, b: 0.45 },
+      solidPool: fakePool(), glowPool: fakePool(), horizonPool,
+    });
+    return horizonPool.boxes.map((box) => [box[0], box[2]]);
+  };
+  const near = capture(-120, -90);
+  const distant = capture(500, -710);
+  assert.equal(near.length, distant.length);
+  assert.ok(near.length > 0);
+  for (let i = 0; i < near.length; i++) {
+    assert.ok(Math.abs(distant[i][0] - near[i][0] - 620) < 1e-6);
+    assert.ok(Math.abs(distant[i][1] - near[i][1] + 620) < 1e-6);
+  }
 });
 
 test("inactive DUSK kit leaves the other theme pools alone", () => {

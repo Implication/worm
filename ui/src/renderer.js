@@ -3,7 +3,7 @@
 import { COLS, ROWS, DIRS, THEME_PALETTES, THEME_ATMOSPHERE, THEME_REGISTRY, WEATHER_REGISTRY, FRUIT_SHAPES, MOODS, DREAM_MOODS, DREAM_MOOD_INTENSITY, sandboxSkin, effectiveWeather, wormStyleOf, defaultCutawayOf, meteorStyle } from './data.js';
 import { createChunkStream, hashCell, cellAt, CHUNK, phasingSegments, cellBlocked, groundYAt, bandAt, bridgeAt, BAND, SAND_WIN, SAND_HALF, SAFE_RADIUS, createTrailField, districtActive, districtOf, avenueStep, structureAt, towerAt, monorailDeckAt, archStructureAt, DIST, ST, MONORAIL } from './sandbox.js';
 import { hasArchitecture, cyberNeighborhood } from './architecture.js';
-import { makeDuskSandboxAnchors, populateDuskSandboxAnchors, writeDuskKit as writeDuskKitBatch } from './engine/kits/dusk-kit.js';
+import { makeDuskSandboxAnchors, populateDuskSandboxAnchors, resetDuskSandboxAnchors, writeDuskKit as writeDuskKitBatch } from './engine/kits/dusk-kit.js';
 import { storageKey } from './preview-base.js';
 import { overlayOf, OV } from './chronicle.js';
 import { COAT_CODE } from './world-ledger.js';
@@ -599,7 +599,7 @@ const ARENA_CAST_SCALE = 0.8;
         duskHills: createInstancedPool(sandDuskHills, 48, { dummy, scratchColor: sandGardenC }),
         fairy: createInstancedPool(sandFairy, SAND_FAIRY_MAX, { dummy, scratchColor: sandGardenC }),
       };
-      const sandDuskAnchors = makeDuskSandboxAnchors();
+      const sandboxDuskAnchors = makeDuskSandboxAnchors();
       const sandMossC = new THREE.Color("#44704a");                            // moss terrace tint (worm#55)
       const sandRakedC = new THREE.Color("#c5bca8");                           // karesansui raked gravel (worm#55)
       const sandSnowC = new THREE.Color("#e8eef5");                            // drifted snow floor (issue #301)
@@ -898,12 +898,12 @@ const ARENA_CAST_SCALE = 0.8;
         // window rebuild so consumers can prove staleness across evictions.
         if (arcticKitOn) resetArcticAnchors(arcticAnchors);
         if (duskKitOn) {
-          populateDuskSandboxAnchors(sandDuskAnchors, {
+          populateDuskSandboxAnchors(sandboxDuskAnchors, {
             seed: game.seed, arch: duskRenderArch, x0, y0,
-            width: SAND_WIN, height: SAND_WIN, cx, cz,
+            width: SAND_WIN, height: SAND_WIN, cx, cz, strata,
           });
         } else {
-          sandDuskAnchors.items.length = 0;
+          resetDuskSandboxAnchors(sandboxDuskAnchors);
           sandKitPools.duskHills.clear();
         }
         const winChunks = sandStream.chunksInRect(x0, y0, SAND_WIN, SAND_WIN);
@@ -2076,11 +2076,15 @@ const ARENA_CAST_SCALE = 0.8;
         const active = game.env.theme === "DUSK" && game.sandbox
           && renderArch?.dusk?.style === "valley-graveyard";
         if (!active) {
+          if (sandboxDuskAnchors.items.length || sandboxDuskAnchors.surfaces.n || sandboxDuskAnchors.mist.n) {
+            resetDuskSandboxAnchors(sandboxDuskAnchors);
+          }
           sandKitPools.duskHills.clear();
           return;
         }
         writeDuskKitBatch({
-          game, anchors: sandDuskAnchors, cx, cz, horizonColor: matHorizon.color,
+          game, anchors: sandboxDuskAnchors, cx, cz, horizonColor: matHorizon.color,
+          focusX: sandOX, focusZ: sandOY,
           solidPool: sandKitPools.garden, glowPool: sandKitPools.gardenGlow,
           horizonPool: sandKitPools.duskHills,
         });
@@ -5651,8 +5655,20 @@ const ARENA_CAST_SCALE = 0.8;
             n: pool.n, len: pool.length,
             records: pool.slice(0, pool.n).map((record) => ({ ...record })),
           });
+          const sandboxAnchors = {
+            gen: sandboxDuskAnchors.gen,
+            gate: snapshot(sandboxDuskAnchors.gate),
+            chapel: snapshot(sandboxDuskAnchors.chapel),
+            lanterns: snapshot(sandboxDuskAnchors.lanterns),
+            roosts: snapshot(sandboxDuskAnchors.roosts),
+            surfaces: snapshot(sandboxDuskAnchors.surfaces),
+            mist: snapshot(sandboxDuskAnchors.mist),
+            skeletons: snapshot(sandboxDuskAnchors.skeletons),
+            deadTrees: snapshot(sandboxDuskAnchors.deadTrees),
+          };
           return {
             built: duskDiorama.built,
+            sandboxAnchors,
             instances: duskDiorama.instances,
             batches: duskDiorama.batches.slice(),
             features: { ...duskDiorama.features },
@@ -5687,6 +5703,9 @@ const ARENA_CAST_SCALE = 0.8;
               willows: snapshot(arenaDuskAnchors.willows),
               surfaces: snapshot(arenaDuskAnchors.surfaces),
               mist: snapshot(arenaDuskAnchors.mist),
+              skeletons: snapshot(arenaDuskAnchors.skeletons),
+              deadTrees: snapshot(arenaDuskAnchors.deadTrees),
+              sandbox: sandboxAnchors,
             },
           };
         },
@@ -5761,8 +5780,14 @@ const ARENA_CAST_SCALE = 0.8;
             duskSandbox: {
               active: game.env.theme === "DUSK" && game.sandbox
                 && (game.renderArch || game.arch)?.dusk?.style === "valley-graveyard",
-              anchors: sandDuskAnchors.items.length,
-              generation: sandDuskAnchors.gen,
+              anchors: sandboxDuskAnchors.items.length,
+              generation: sandboxDuskAnchors.gen,
+              pools: {
+                gate: sandboxDuskAnchors.gate.n, chapel: sandboxDuskAnchors.chapel.n,
+                lanterns: sandboxDuskAnchors.lanterns.n, roosts: sandboxDuskAnchors.roosts.n,
+                mist: sandboxDuskAnchors.mist.n, surfaces: sandboxDuskAnchors.surfaces.n,
+                skeletons: sandboxDuskAnchors.skeletons.n, deadTrees: sandboxDuskAnchors.deadTrees.n,
+              },
               solid: sandGarden.count,
               glow: sandGardenGlow.count,
               hills: sandDuskHills.count,
