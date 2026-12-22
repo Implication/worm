@@ -45,6 +45,7 @@ import { arcticDayNow, resetArcticDay, setArcticDayPhase } from './arctic-day.js
 import { createGardenWorksRig } from './rigs/garden-works.js';
 import { createPostFx } from './postfx.js';
 import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON, cameraDistanceLimit } from './camera-owner.js';
+import { captureBookmark, TUNE_KEYS } from './tuner-bookmarks.js';
 import { createCameraShake, SHAKE } from './camera-shake.js';
 import { createObserveSession, OBSERVE_EVENT } from './observe.js';
 import { MOTION } from './shot-planner.js';
@@ -3421,10 +3422,14 @@ const ARENA_CAST_SCALE = 0.8;
       const camOwner = createCameraOwner();
       let cameraPresetReady = false;
       let wasDuskArena = false;
+      // worm#148: camera-only bookmark freeze session (declared early —
+      // applyCameraPreset reads it on every theme hop). See bookmarkFreeze.
+      /** @type {{wasObserve: boolean, prevFree: boolean, pose: {az: number, el: number, dist: number, target: {x: number, y: number, z: number}}, worldPaused: boolean} | null} */
+      let bookmarkSession = null;
       function applyCameraPreset(theme, sandbox) {
         const dusk = theme === "DUSK" && !sandbox;
         // Keep DUSK Arena's wide opening view without changing other modes.
-        if ((!cameraPresetReady || dusk || wasDuskArena) && !camOwner.observe) {
+        if ((!cameraPresetReady || dusk || wasDuskArena) && !camOwner.observe && !bookmarkSession) {
           camOwner.setFree(dusk, performance.now());
         }
         cameraPresetReady = true;
@@ -3432,6 +3437,9 @@ const ARENA_CAST_SCALE = 0.8;
         camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
         camera.far = dusk ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
+        // worm#148: a frozen bookmark composition keeps its pose across a
+        // theme hop — near/far still follow the world, the pose does not.
+        if (bookmarkSession) return;
         cam.az = dusk ? DUSK_CAMERA.az : DEFAULT_AZ;
         cam.el = dusk ? DUSK_CAMERA.el : DEFAULT_EL;
         cam.dist = dusk ? DUSK_CAMERA.dist : DEFAULT_DIST;
@@ -5417,6 +5425,167 @@ const ARENA_CAST_SCALE = 0.8;
         cam.target.set(preObservePose.target.x, preObservePose.target.y, preObservePose.target.z);
         preObservePose = null;
       }
+
+      // ---- Bookmark freeze (worm#148): camera-only composition freeze ----
+      // The session suspends CAMERA ownership (Observe included) without
+      // pausing the world — a frozen camera is not a paused world. The
+      // recorded worldPaused flag is informational; the freeze never writes
+      // game.paused. Cancel restores the pre-freeze owner + pose.
+      //
+      // worm#122: enter/exit the seeded cinematic session — shared by the
+      // public Observe toggle and the bookmark thaw-restore path.
+      function observeEnter(now) {
+        // worm#122: remember the viewer's pose so exit restores their zoom.
+        preObservePose = {
+          az: cam.az, el: cam.el, dist: cam.dist,
+          target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+        };
+        observeSession.enter(now);
+        camOwner.setObserve(true, now);
+        // worm#122: the planner's pose contract is display space (its wide
+        // cap is a framing ratio, not a world distance) — widen once.
+        cam.dist *= Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
+      }
+      function observeExit(now) {
+        camOwner.setObserve(false, now);
+        observeSession.exit(now);
+        // worm#122: hand the previous framing back (the planner may have
+        // pulled out to its wide cap); head-follow re-aims the target.
+        restorePreObservePose();
+        // worm#125 (A6): the session ended — its story episode ends with
+        // it (grants keep their cooldown pacing; re-entry stays paced).
+        storyEpisode = null;
+      }
+
+      /**
+       * Suspend camera ownership for bookmark editing. Idempotent: an active
+       * session is returned as-is. Observe is retired via the normal exit
+       * path (logical framing handed back), Free Cam granted so orbit/zoom
+       * editing works; the world keeps stepping either way.
+       * @returns {boolean} false when a session was already active
+       */
+      function bookmarkFreeze() {
+        if (bookmarkSession) return false;
+        const now = performance.now();
+        const wasObserve = observeSession.active;
+        if (wasObserve) observeExit(now);
+        const prevFree = camOwner.free;
+        if (!prevFree) camOwner.setFree(true, now);
+        bookmarkSession = {
+          wasObserve,
+          prevFree,
+          pose: {
+            az: cam.az, el: cam.el, dist: cam.dist,
+            target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+          },
+          worldPaused: game.paused === true,
+        };
+        return true;
+      }
+      /**
+       * End the freeze session. With `restore` (default), the pre-freeze pose
+       * and owner are handed back — Observe re-enters through the normal
+       * path, so cancel genuinely restores the original view.
+       * @param {boolean} [restore]
+       * @returns {Object|null} the ended session (null when none was active)
+       */
+      function bookmarkThaw(restore) {
+        const s = bookmarkSession;
+        if (!s) return null;
+        bookmarkSession = null;
+        if (restore === false) return s;
+        const now = performance.now();
+        cam.az = s.pose.az;
+        cam.el = s.pose.el;
+        cam.dist = s.pose.dist;
+        cam.target.set(s.pose.target.x, s.pose.target.y, s.pose.target.z);
+        if (s.wasObserve) observeEnter(now);
+        else if (!s.prevFree) camOwner.setFree(false, now);
+        return s;
+      }
+      /**
+       * Capture the current composition as a versioned bookmark envelope
+       * (see tuner-bookmarks.js). Read-only: capture never changes state and
+       * does not require an active freeze session.
+       * @param {string} name author label (bounded, no personal data)
+       * @param {{kind: string, id: string, x: number, y: number, z: number} | null} [subject]
+       * @returns {import('./tuner-bookmarks.js').TunerBookmark}
+       */
+      function bookmarkCapture(name, subject) {
+        const size = renderer.getSize(new THREE.Vector2());
+        const overrides = {};
+        for (const k of TUNE_KEYS) {
+          if (k === "fx") continue; // fx params ride under their own key
+          if (tune[k] != null) overrides[k] = tune[k];
+        }
+        overrides.fx = postfx.params();
+        return captureBookmark({
+          name,
+          pose: {
+            az: cam.az, el: cam.el, dist: cam.dist,
+            target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+          },
+          aspect: camera.aspect,
+          aspectWidth: size.x,
+          aspectHeight: size.y,
+          theme: game.env.theme,
+          weather: game.env.weather,
+          sandbox: game.sandbox === true,
+          seed: game.seed,
+          worldPaused: game.paused === true,
+          presentation: {
+            clouds: !!(skyClouds.group.visible || skyClouds.gardenCloudGroup.visible),
+            cutaway: !!cutawayEnabled,
+          },
+          tune: overrides,
+          subject: subject || null,
+        });
+      }
+      /**
+       * Write a validated pose into the live camera. Import already range-
+       * checked the envelope; this clamps to the LIVE world's limits (the
+       * DUSK arena may pull farther out than the default orbit) and reports
+       * what it actually applied.
+       * @param {{az: number, el: number, dist: number, target: {x: number, y: number, z: number}}} pose
+       */
+      function bookmarkApplyPose(pose) {
+        /** @type {{az?: number, el?: number, dist?: number, target?: {x?: number, y?: number, z?: number}}} */
+        const p = pose || {};
+        const limit = cameraDistanceLimit(game.env.theme);
+        const az = Number.isFinite(p.az) ? p.az : cam.az;
+        const el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, Number.isFinite(p.el) ? p.el : cam.el));
+        const dist = Math.max(9, Math.min(limit, Number.isFinite(p.dist) ? p.dist : cam.dist));
+        const tgt = p.target
+          && Number.isFinite(p.target.x) && Number.isFinite(p.target.y) && Number.isFinite(p.target.z)
+          ? p.target
+          : { x: cam.target.x, y: cam.target.y, z: cam.target.z };
+        cam.az = az;
+        cam.el = el;
+        cam.dist = dist;
+        cam.target.set(tgt.x, tgt.y, tgt.z);
+        return { az, el, dist, target: { x: tgt.x, y: tgt.y, z: tgt.z } };
+      }
+      /**
+       * Anchor inspector feed: a fresh bounded scan of the live signature
+       * pool (the same collector the Observe planner consumes), frozen for
+       * read-only display. Empty when the world has no anchors — never a
+       * fabricated candidate.
+       * @returns {Array<{id: string, kind: string, theme: string, generation: number, x: number, y: number, z: number, radius: number, frame: {az: number, el: number, dist: number}}>}
+       */
+      function bookmarkAnchors() {
+        return signatureCandidates().map((c) => Object.freeze({
+          id: c.id,
+          kind: c.kind,
+          theme: c.theme,
+          generation: c.generation,
+          x: c.x,
+          y: c.y,
+          z: c.z,
+          radius: c.radius,
+          frame: Object.freeze({ az: c.frame.az, el: c.frame.el, dist: c.frame.dist }),
+        }));
+      }
+
       applyWorldLook();
       return {
         ready: true, renderer, scene, camera,
@@ -5455,26 +5624,10 @@ const ARENA_CAST_SCALE = 0.8;
           const want = !!on;
           if (want === observeSession.active) return observeSession.active;
           const now = performance.now();
-          if (want) {
-            // worm#122: remember the viewer's pose so exit restores their zoom.
-            preObservePose = {
-              az: cam.az, el: cam.el, dist: cam.dist,
-              target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
-            };
-            observeSession.enter(now);
-            camOwner.setObserve(true, now);
-            // worm#122: the planner's pose contract is display space (its
-            cam.dist *= Math.max(1, 1.45 / Math.max(0.4, camera.aspect));
-          } else {
-            camOwner.setObserve(false, now);
-            observeSession.exit(now);
-            // worm#122: hand the previous framing back (the planner may have
-            // pulled out to its wide cap); head-follow re-aims the target.
-            restorePreObservePose();
-            // worm#125 (A6): the session ended — its story episode ends with
-            // it (grants keep their cooldown pacing; re-entry stays paced).
-            storyEpisode = null;
-          }
+          // worm#148: enter/exit live in shared helpers — the bookmark
+          // freeze/thaw path re-enters Observe through the same code.
+          if (want) observeEnter(now);
+          else observeExit(now);
           return observeSession.active;
         },
         get observe() { return observeSession.active; },
@@ -5648,6 +5801,25 @@ const ARENA_CAST_SCALE = 0.8;
         },
         // Live tuner + post-processing surface (worm#60 ?tune=1 / Shift+G).
         applyTune, getTune,
+        // Camera bookmarks (worm#148): camera-only freeze session + capture +
+        // validated pose write + anchor inspector feed. The freeze never
+        // pauses the world; cancel restores the pre-freeze owner + pose.
+        bookmarkFreeze, bookmarkThaw, bookmarkCapture, bookmarkApplyPose,
+        anchors: bookmarkAnchors,
+        get bookmarkSession() {
+          if (!bookmarkSession) return null;
+          return Object.freeze({
+            wasObserve: bookmarkSession.wasObserve,
+            prevFree: bookmarkSession.prevFree,
+            worldPaused: bookmarkSession.worldPaused,
+            pose: Object.freeze({
+              az: bookmarkSession.pose.az,
+              el: bookmarkSession.pose.el,
+              dist: bookmarkSession.pose.dist,
+              target: Object.freeze({ ...bookmarkSession.pose.target }),
+            }),
+          });
+        },
         postfxDebug: () => postfx.debug(),
         gpuGuardDebug: () => ({ ...gpuBudget, contextLost }),
         fxJolt: (s) => { postfx.jolt(s || 0.6); },
