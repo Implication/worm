@@ -5,7 +5,7 @@ WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2`
 ## Agent safety contract — read first
 
 - Read root/scoped rules before edits and after compaction. Public app contributions use these public rules. Platform/deployment work also requires the [platform governance contract](https://github.com/Implication/local-platform-docs/blob/main/src/content/docs/governance/documentation-contract.mdx) and affected guide; a missing or inaccessible reference blocks that affected work, not all public app work.
-- Use an isolated worktree from fresh `origin/main`; branch → PR → human merge. Do not switch shared checkouts, self-merge, push `main`, bypass hooks/checks, or discard other workers' files.
+- Use an isolated worktree from fresh `origin/main`; branch → PR → human merge for human contributions. Do not switch shared checkouts, self-merge, bypass hooks/checks, or discard other workers' files. The Image Updater service account is the sole exception for direct deployment-digest commits to `main`.
 - Deployment manifests are reconciled through GitOps. App/UI work does not authorize live cluster writes, Helm installs, manual syncs, service changes, or destructive operations; those need separate exact owner authorization.
 - Admission, RBAC, authentication, or approval denial means stop the denied operation and report the actor, target, denial, and next owner decision. A request to fix the problem is not permission to bypass a control.
 - Agents have no break-glass. Never retry via another credential, impersonation, privileged kubeconfig, alternate API/client, weakened policy/RBAC/webhook, removed finalizer, or disabled validation.
@@ -19,7 +19,7 @@ WASI Worm Lab is a dual-MLP snake/diorama micro-game compiled to `wasm32-wasip2`
 - `train/` — Deterministic Python/Node training scripts that regenerate committed NN weights and baselines. See [`train/AGENTS.md`](train/AGENTS.md).
 - `deploy/` — Kustomize manifests synced by Argo CD (`local-platform-worm-lab`) and links to companion platform repos (`local-platform-control`, `local-platform-docs`). See [`deploy/AGENTS.md`](deploy/AGENTS.md).
 - Root config: `spin.toml`, `Dockerfile` (`FROM scratch`), `Cargo.toml`, `renovate.json`, `.rgignore`, `repomix.config.json`.
-- CI: `.github/workflows/build.yaml` (main branch build, GHCR push, pins sha256 digest into `deploy/deployment.yaml`), `.github/workflows/preview-worm-image.yaml` (PR preview `pr-<N>-<headSha>` -> `https://worm-preview.alligator-darter.ts.net/pr/<N>/`).
+- CI: `.github/workflows/build.yaml` (main branch build, GHCR `production`/latest/commit pushes, Image Updater direct Git digest updates), `.github/workflows/preview-worm-image.yaml` (PR preview `pr-<N>-<headSha>` -> `https://worm-preview.alligator-darter.ts.net/pr/<N>/`).
 
 ## Build and test
 
@@ -51,14 +51,14 @@ cargo build --target wasm32-wasip2 --release  # compile WASI Spin component
 ## Cross-cutting invariants
 
 - **Compile-time asset embedding:** `src/lib.rs` embeds `ui/index.html` and `ui/dist/bundle.js` into the `.wasm` binary.
-- **Generated files (do not hand-edit):** `src/weights.rs`, `ui/src/autopilot-weights.js`, `src/autopilot_selftest.rs` (`train/build_autopilot_brain.py`); `src/weights_director.rs` (`train/build_worm_brains.py`); `train/baselines.md`; `deploy/deployment.yaml` image digest (`build.yaml`).
+- **Generated files (do not hand-edit):** `src/weights.rs`, `ui/src/autopilot-weights.js`, `src/autopilot_selftest.rs` (`train/build_autopilot_brain.py`); `src/weights_director.rs` (`train/build_worm_brains.py`); `train/baselines.md`. Deployment image overrides are managed by Image Updater direct Git commits, not feature branches.
 - **Autopilot contract:** 12-dim sensor vector (v2) → 16 ReLU → 3 actions; server (`src/brains.rs::step`) and client (`ui/src/pilot.js::runPilotStep`) share bit-identical weights and f32 math.
 - **Terrain parity:** `ui/src/sandbox.js` and `src/world_sim.rs` must produce identical terrain hashes (`ui/test/hash-parity.json`).
 - **Director axis contract:** The 9 director heads in `src/lib.rs` (`HEADS`) and `src/brains.rs` (`ENV_SLICES`) stay in lockstep with `train/build_worm_brains.py`.
 
 ## Contribution rules
 
-1. **Branch → PR → human merge.** Never push directly to `main`.
+1. **Branch → PR → human merge for human changes.** The Image Updater service account is the sole exception for direct deployment-digest commits to `main`.
 2. **Start from fresh `main`:** Fetch `origin`, then create an isolated worktree/branch from `origin/main`; never switch or reset a shared checkout.
 3. **Verify before pushing:** Run the full build/test commands above plus `cargo check --target wasm32-wasip2`.
 4. **Keep working trees clean:** Never commit `ui/dist/`, `ui/visual-out/`, screenshots, or secrets.

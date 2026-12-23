@@ -33,6 +33,12 @@
       "description": "Group GitHub Actions updates",
       "matchManagers": ["github-actions"],
       "groupName": "github-actions"
+    },
+    {
+      "description": "Argo CD Image Updater owns the production deployment pin; Renovate keeps source and build dependencies.",
+      "matchManagers": ["kubernetes"],
+      "matchPackageNames": ["ghcr.io/implication/worm-lab-spin"],
+      "enabled": false
     }
   ]
 }

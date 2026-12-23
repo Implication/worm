@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   packages: write
 
 jobs:
@@ -50,16 +50,10 @@ jobs:
       - name: Build and push image
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build -t ghcr.io/implication/worm-lab-spin:latest .
-          docker push ghcr.io/implication/worm-lab-spin:latest
-
-      - name: Pin digest in deploy manifests
-        run: |
-          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/implication/worm-lab-spin:latest | sed -E 's/.*@sha256://')
-          sed -i -E "s#(ghcr.io/implication/worm-lab-spin@sha256:)[a-f0-9]{64}#\1${DIGEST}#" deploy/deployment.yaml
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -am "chore(deploy): pin image digest sha256:${DIGEST}"
-            git push
-          fi
+          docker build \
+            -t ghcr.io/implication/worm-lab-spin:production \
+            -t ghcr.io/implication/worm-lab-spin:latest \
+            -t ghcr.io/implication/worm-lab-spin:${{ github.sha }} .
+          for tag in production latest "${{ github.sha }}"; do
+            docker push "ghcr.io/implication/worm-lab-spin:${tag}"
+          done
