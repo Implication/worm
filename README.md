@@ -21,14 +21,14 @@ the `containerd-shim-spin` runtime class.
 - `Dockerfile` — scratch image carrying `spin.toml` + the compiled wasm
 - `deploy/` — kustomize manifests consumed by Argo CD (app `local-platform-worm-lab`
   in [local-platform-control](https://github.com/Implication/local-platform-control))
-- `.github/workflows/build.yaml` — builds wasm, pushes `ghcr.io/implication/worm-lab-spin:latest`,
-  pins the resulting digest into `deploy/deployment.yaml`
+- `.github/workflows/build.yaml` — builds wasm and pushes `ghcr.io/implication/worm-lab-spin:production`, `latest`, and the commit tag
 
 ## GitOps flow
 
 ```
-push to main -> GitHub Actions builds image -> pins digest in deploy/
-             -> Argo CD (control repo) syncs deploy/ -> spin pod rolls
+push to main -> GitHub Actions builds and publishes production
+             -> Image Updater commits the digest override directly to main
+             -> Argo CD syncs deploy/ -> spin pod rolls
 ```
 
 The namespace (`app-local-platform-worm-lab`), runtime class and tailscale ingress
