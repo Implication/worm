@@ -514,17 +514,15 @@ async function bootPage(page, baseUrl) {
   });
 }
 
-// Segment setup: pinned seed + mode + signature weather (B2's applyCaseSetup,
-// plus the arena seed re-apply that resets the run deterministically).
+// Segment setup: mode + signature weather (+ arena SOLID walls), then the
+// pinned seed LAST through the production control — worm#365: boot, theme
+// hops and mode flips all re-roll the world seed (B2's applyCaseSetup order).
 async function applySegmentSetup(page, seg) {
   await page.evaluate(() => window.__wormPerfResetRandom && window.__wormPerfResetRandom());
-  await page.fill("#sandbox-seed", String(WORLD_SEED));
   const st = await page.evaluate(() => window.__sandboxState());
   const wantSandbox = seg.mode === "sandbox";
   if (wantSandbox !== st.on) {
     await page.click("#btn-sandbox");
-  } else if (!wantSandbox) {
-    await page.click("#btn-sandbox-seed"); // arena: re-apply pinned seed (resetGame)
   }
   if (seg.mode === "arena") {
     // worm#206: the death lane's always-straight drive needs LETHAL bounds.
@@ -532,11 +530,13 @@ async function applySegmentSetup(page, seg) {
     // never kill and "straight into the bounds" silently laps the torus while
     // the worm keeps eating (no death). Pin SOLID so the arena bounds are
     // actually lethal and the driven-death premise holds. `walls` is part of
-    // simConfigKey, so the next tick starts a fresh run on the pinned world.
+    // simConfigKey, so the pinned rebuild below starts a fresh run on it.
     await page.click(`[data-attr="walls"] [data-val="SOLID"]`);
   }
   await page.click(`[data-attr="theme"] [data-val="${seg.theme}"]`);
   await page.click(`[data-attr="weather"] [data-val="${seg.weather}"]`);
+  await page.fill("#sandbox-seed", String(WORLD_SEED));
+  await page.click("#btn-sandbox-seed"); // explicit pin: rebuild on WORLD_SEED
   await settleUi(page);
   // The renderer must be 3D-ready before the watch (S1).
   await page.waitForFunction(() => {

@@ -407,24 +407,25 @@ async function applyCaseSetup(page, spec) {
   // Rewind the seeded-random stream so setup + pump consume from a fixed
   // position (no-op drift protection for multi-phase sessions).
   await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
-  // 1. Pin the seed through the production control, then rebuild the world.
-  await page.evaluate((seed) => {
-    document.getElementById("sandbox-seed").value = seed;
-  }, String(spec.seed ?? WORLD_SEED));
-  // 2. Mode through the real buttons (clicks count as user gestures for audio;
+  // 1. Mode through the real buttons (clicks count as user gestures for audio;
   //    __sandboxToggle is the same applySandbox path but hook-only).
   const st = await page.evaluate(() => window.__sandboxState());
   const wantSandbox = spec.mode === "sandbox";
   if (wantSandbox !== st.on) {
     await domClick(page, "#btn-sandbox");
-  } else if (!wantSandbox) {
-    // Arena at boot already: re-apply the pinned seed via Rebuild (resetGame).
-    await domClick(page, "#btn-sandbox-seed");
   }
-  // 3. Theme + weather through the real registry buttons (delegated applyWorld).
+  // 2. Theme + weather through the real registry buttons (delegated applyWorld).
   await domClick(page, `[data-attr="theme"] [data-val="${spec.theme}"]`);
   await domClick(page, `[data-attr="weather"] [data-val="${spec.weather}"]`);
   await settleUi(page);
+  // 3. Pin the seed through the production control LAST (worm#365): boot,
+  //    theme hops and mode flips all re-roll the world seed, so the explicit
+  //    Rebuild click is the only deterministic pin — it also covers the
+  //    no-op case (arena at boot, same theme) via resetGame.
+  await page.evaluate((seed) => {
+    document.getElementById("sandbox-seed").value = seed;
+  }, String(spec.seed ?? WORLD_SEED));
+  await domClick(page, "#btn-sandbox-seed");
   if (spec.freeCam === false && await page.evaluate(() => !!window.__voxelDebug().freeCam)) {
     await domClick(page, "#btn-freecam");
   }
@@ -646,7 +647,8 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
   });
   try {
     await bootCase(page, opts);
-    await page.fill("#sandbox-seed", String(WORLD_SEED));
+    // worm#365: boot re-rolls the world seed; each phase below re-pins
+    // WORLD_SEED through the production control after its theme hop.
     const st = await page.evaluate(() => window.__sandboxState());
     if (ROUNDTRIP.mode === "sandbox" && !st.on) await domClick(page, "#btn-sandbox");
     await settleUi(page);
@@ -659,6 +661,12 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
       await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
       await domClick(page, `[data-attr="theme"] [data-val="${ph.theme}"]`);
       await domClick(page, `[data-attr="weather"] [data-val="${ph.weather}"]`);
+      await settleUi(page);
+      // worm#365: theme hops re-roll the world seed — re-pin through the
+      // production control so every phase (and the A→A return) lands on
+      // WORLD_SEED and terrain parity stays a pure function of the seed.
+      await page.fill("#sandbox-seed", String(WORLD_SEED));
+      await domClick(page, "#btn-sandbox-seed");
       await settleUi(page);
       // Zero sim steps: no milestone events, so the ledger stays empty and the
       // world must come back identical. Render pump only.
@@ -704,6 +712,13 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
       });
     }
     const [a1, , a2] = phases;
+    // worm#365 seed contract: every phase must have landed on WORLD_SEED via
+    // the per-phase re-pin above — a drift here means the pin path broke.
+    for (const ph of phases) {
+      if (ph.state.sandbox.seed !== WORLD_SEED) {
+        entry.failures.push(`round trip: phase ${ph.stem} seed drifted to ${ph.state.sandbox.seed} (expected ${WORLD_SEED})`);
+      }
+    }
     // Terrain parity across the round trip: base cells are pure functions of
     // (seed, chronicle, obstacles, arch) — they must be bit-identical.
     const terrainEqual = JSON.stringify(a1.probes) === JSON.stringify(a2.probes);

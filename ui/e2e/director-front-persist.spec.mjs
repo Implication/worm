@@ -19,10 +19,13 @@ const step = (page, n = 1) => page.evaluate((k) => window.__stepWorm(k), n);
 const forceFront = (page) => page.evaluate(() => window.__directorForce("WEATHER_FRONT"));
 
 async function enterSandbox(page, bootWorm, seed) {
-  await page.fill("#sandbox-seed", String(seed));
+  // worm#365: boot re-rolls the world seed and the mode flip re-rolls again —
+  // settle the mode first, then pin the ledger seed through the production
+  // control (the only explicit-seed path).
   const st = await page.evaluate(() => window.__sandboxState());
   if (!st.on) await page.click("#btn-sandbox");
-  else if (st.seed !== (seed | 0)) await page.click("#btn-sandbox-seed");
+  await page.fill("#sandbox-seed", String(seed));
+  await page.click("#btn-sandbox-seed");
   await bootWorm.settleUi();
   const after = await page.evaluate(() => window.__sandboxState());
   expect(after.on).toBe(true);

@@ -528,16 +528,18 @@ async function bootPage(page, baseUrl) {
 
 async function applyCaseSetup(page, spec) {
   await page.evaluate(() => window.__wormPerfResetRandom && window.__wormPerfResetRandom());
-  await page.fill("#sandbox-seed", String(WORLD_SEED));
+  // worm#365: boot, theme hops and mode flips re-roll the world seed —
+  // world-identity actions first, explicit pin LAST through the production
+  // control so the trial runs on WORLD_SEED (workload determinism).
   const st = await page.evaluate(() => window.__sandboxState());
   const wantSandbox = spec.mode === "sandbox";
   if (wantSandbox !== st.on) {
     await page.click("#btn-sandbox");
-  } else if (!wantSandbox) {
-    await page.click("#btn-sandbox-seed"); // arena: re-apply pinned seed (resetGame)
   }
   await page.click(`[data-attr="theme"] [data-val="${spec.theme}"]`);
   await page.click(`[data-attr="weather"] [data-val="${spec.weather}"]`);
+  await page.fill("#sandbox-seed", String(WORLD_SEED));
+  await page.click("#btn-sandbox-seed"); // explicit pin: rebuild on WORLD_SEED
   await settleUi(page);
 }
 
@@ -755,7 +757,8 @@ async function runCycleTrial(browser, opts, trial, gpuOut, threeSource) {
   newErrorListeners(page, entry);
   try {
     await bootPage(page, opts.baseUrl);
-    await page.fill("#sandbox-seed", String(WORLD_SEED));
+    // worm#365: boot re-rolls the world seed; each cycle phase below re-pins
+    // WORLD_SEED through the production control after its theme hop.
     const st = await page.evaluate(() => window.__sandboxState());
     if (st.on) await page.click("#btn-sandbox"); // leak lane is arena-only
     await settleUi(page);
@@ -775,6 +778,11 @@ async function runCycleTrial(browser, opts, trial, gpuOut, threeSource) {
       await page.evaluate(() => window.__wormPerfResetRandom && window.__wormPerfResetRandom());
       await page.click(`[data-attr="theme"] [data-val="${ph.theme}"]`);
       await page.click(`[data-attr="weather"] [data-val="${weather}"]`);
+      await settleUi(page);
+      // worm#365: theme hops re-roll the seed — re-pin so every phase samples
+      // the pinned WORLD_SEED world (cross-phase timing comparability).
+      await page.fill("#sandbox-seed", String(WORLD_SEED));
+      await page.click("#btn-sandbox-seed");
       await settleUi(page);
       // Theme-switch cost data point: one timed render immediately after the
       // switch (decor rebuild happens inside it), then warmup + steady samples.

@@ -260,12 +260,10 @@ export function setupRun(cfg) {
     if (!r.on) throw new Error(`sandbox blocked (seed ${cfg.seed}): ${JSON.stringify(r)}`);
   } else {
     // Arena worlds are seeded (worm#68 determinism: food placement rides
-    // createRng(game.seed), ecosystem too). setSandbox(false) does NOT touch
-    // game.seed, so without this every arena run would inherit the previous
-    // run's seed (or the 1337 default) — order-dependent worlds. Pin it to
-    // the combo's own seed: per-combo diversity, order-independent replay.
-    game.seed = cfg.seed | 0;
-    setSandbox(false);
+    // createRng(game.seed), ecosystem too). A bare setSandbox(false) re-rolls
+    // the seed on the flip (worm#365), so the arena branch passes the combo
+    // seed explicitly: per-combo diversity, order-independent replay.
+    setSandbox(false, cfg.seed | 0);
   }
   // Fresh ecosystem + dream timeline every run: setSandbox only rebuilds the
   // schedule when the world CHANGES, so repeat same-seed runs would inherit

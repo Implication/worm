@@ -46,9 +46,9 @@ function clientDigest(page) {
 }
 
 async function enterWorld(page, seed, expectedTheme = "CYBER") {
-  await page.fill("#sandbox-seed", String(seed));
-  await page.click("#btn-sandbox-seed");
-  await settleUi(page);
+  // worm#365: boot, mode flips and theme hops all re-roll the world seed —
+  // settle mode + theme first, then pin the seed through the production
+  // control (the only explicit-seed path) so the server-world key lands on it.
   let cur = await page.evaluate(() => window.__sandboxState());
   if (cur.on) {
     await page.click("#btn-sandbox");
@@ -60,6 +60,10 @@ async function enterWorld(page, seed, expectedTheme = "CYBER") {
     await settleUi(page);
     cur = await page.evaluate(() => window.__sandboxState());
   }
+  await page.fill("#sandbox-seed", String(seed));
+  await page.click("#btn-sandbox-seed");
+  await settleUi(page);
+  cur = await page.evaluate(() => window.__sandboxState());
   expect(cur.seed).toBe(seed | 0);
   expect(cur.on).toBe(false);
   expect(cur.theme).toBe(expectedTheme);

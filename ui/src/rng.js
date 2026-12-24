@@ -16,6 +16,25 @@ const TWO_POW_24 = 16777216;        // 1 << 24 — normalizer for next()
  */
 
 /**
+ * Roll a fresh world-identity seed (worm#365): positive 31-bit integer, wide
+ * enough that two loads never land in the same world by accident. Crypto-
+ * backed when available; Math.random fallback for restricted contexts. This
+ * is the ONLY non-deterministic seed source — pinned harnesses keep passing
+ * explicit seeds, so determinism tests never ride this stream.
+ * @returns {number} integer in [1, 2^31 - 1]
+ */
+export function randomSeed() {
+  let u32;
+  if (typeof crypto !== "undefined" && crypto && typeof crypto.getRandomValues === "function") {
+    u32 = crypto.getRandomValues(new Uint32Array(1))[0];
+  } else {
+    u32 = (Math.random() * 0x100000000) >>> 0;
+  }
+  const s = u32 >>> 1; // [0, 2^31)
+  return s === 0 ? 1 : s; // never 0 — a visible 0 reads as "unset"
+}
+
+/**
  * Create a splitmix64 generator seeded deterministically.
  * Mirrors Rust `Rng::seeded`: the seed is forced odd (`seed | 1`) so a seed
  * of 0 still produces a full-period stream.
