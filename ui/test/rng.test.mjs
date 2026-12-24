@@ -4,7 +4,7 @@
 // bit-identical to the Rust client and to any earlier run.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRng } from "../src/rng.js";
+import { createRng, randomSeed } from "../src/rng.js";
 
 // splitmix64 stream for seed 42 (Rust Rng::seeded(42)), first 5 draws.
 const REF_FLOATS = [0.7281787395477295, 0.6127715110778809, 0.4327108860015869, 0.8305662870407104, 0.0017085075378417969];
@@ -84,4 +84,39 @@ test("seed 0 still produces a full stream (forced odd)", () => {
   const seen = new Set();
   for (let i = 0; i < 100; i++) seen.add(r.next());
   assert.ok(seen.size > 90, "seed 0 must not degenerate to a constant");
+});
+
+// ---- randomSeed (worm#365): world-identity rolls ---------------------------
+
+test("randomSeed() yields positive 31-bit integers with real variance", () => {
+  const seen = new Set();
+  for (let i = 0; i < 500; i++) {
+    const s = randomSeed();
+    assert.ok(Number.isInteger(s), `not an integer: ${s}`);
+    assert.ok(s >= 1 && s <= 0x7fffffff, `out of positive 31-bit range: ${s}`);
+    seen.add(s);
+  }
+  assert.ok(seen.size > 450, `rolls must vary (got ${seen.size} distinct of 500)`);
+});
+
+test("randomSeed() falls back to Math.random without crypto.getRandomValues", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const restore = (desc) => {
+    if (desc) Object.defineProperty(globalThis, "crypto", desc);
+    else delete globalThis.crypto;
+  };
+  try {
+    // Exercise the no-webcrypto branch (older engines / restricted contexts).
+    // Node's crypto global is getter-only — defineProperty is the only stub.
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true, value: { getRandomValues: undefined },
+    });
+    for (let i = 0; i < 50; i++) {
+      const s = randomSeed();
+      assert.ok(Number.isInteger(s) && s >= 1 && s <= 0x7fffffff,
+        `fallback seed out of range: ${s}`);
+    }
+  } finally {
+    restore(saved);
+  }
 });

@@ -6,7 +6,7 @@ import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, sfxButtonGesture } from './audio.js';
 import { showToast } from './toast.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled, gpuPacerDebug } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, reseedWorld, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled, gpuPacerDebug } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
@@ -320,9 +320,14 @@ function applyWorld(patch, showFeedback = true) {
     if (resolved !== game.env.weather) patch = { ...patch, weather: resolved };
   }
   game.env = { ...game.env, ...patch };
-  // Issue #63: the sandbox is theme-agnostic — switching themes mid-run keeps
+  // Issue #63: the sandbox is theme-agnostic — a mid-run theme switch keeps
+  // the sandbox mode; worm#365 re-rolls the world identity (fresh seed) below.
   if (patch.theme && prevTheme !== game.env.theme) {
     refreshArch();
+    // worm#365: a theme hop is a new world — roll a fresh seed and rebuild
+    // (the same new-world lane a sandbox flip takes). Death keeps its seed;
+    // this branch never fires for a respawn.
+    reseedWorld();
     // worm#175: one-shot re-sync on EVERY theme hop (not just sandbox): the
     serverWorldSync.syncNow();
     // worm#120: drop a live feed focus synchronously on the hop; the
@@ -871,7 +876,9 @@ function applySandbox(on, seed) {
   serverWorldSync.syncNow();
   return res;
 }
-document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox, sandboxSeedValue()));
+// worm#365: the mode toggle rolls a fresh world seed (it no longer reads the
+// seed input — the input + Rebuild below is the only explicit-seed path).
+document.getElementById("btn-sandbox").addEventListener("click", () => applySandbox(!game.sandbox));
 document.getElementById("btn-sandbox-seed").addEventListener("click", () => applySandbox(game.sandbox, sandboxSeedValue()));
 
 // Generate direct species/brain picker buttons from SPECIES_IDS so adding new
@@ -1821,7 +1828,9 @@ window.onload = async () => {
   // rAF never fires under --virtual-time-budget, so headless drivers pump
   // stepGame() + voxel3D.render() directly through __stepSandbox(n).
   window.__sandboxToggle = (on) => {
-    applySandbox(on === undefined ? !game.sandbox : !!on, sandboxSeedValue());
+    // worm#365: mirrors the HUD button — a flip rolls a fresh seed unless the
+    // caller pins one through the seed input + Rebuild path.
+    applySandbox(on === undefined ? !game.sandbox : !!on);
     return window.__sandboxState();
   };
   window.__sandboxState = () => ({
@@ -1966,8 +1975,10 @@ window.onload = async () => {
   // Audio folder drives the sfx per-source volume mixer (passed as opts.audio).
   initTuner(() => voxel3D, { audio: sfx });
   resizeCanvas();
+  // worm#365: boot rolls a fresh world seed (the 1337 library default never
+  // reaches a screen) — reseedWorld = random seed + new-world lane + input sync.
+  reseedWorld();
   syncWorldUI();
-  resetGame();
   mountTimelineUI();
   await applyEnvironmentPrompt(false);
   if (game.rafId) cancelAnimationFrame(game.rafId);

@@ -4,7 +4,6 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "./fixtures/worm.mjs";
 
-const WORLD_SEED = 1337;
 const IDLE_SHORT_MS = 800;
 const IDLE_PARAM_MS = 1200;
 const SETTLE_MS = 1200;
@@ -50,6 +49,7 @@ const probeDom = (page) => page.evaluate(() => {
     observeActive: !!(dbg.observe && dbg.observe.active),
     plannerMotion: dbg.observe && dbg.observe.motion ? dbg.observe.motion : null,
     seed: (document.getElementById("sandbox-seed") || {}).value ?? null,
+    liveSeed: window.__sandboxState().seed,
   };
 });
 
@@ -69,7 +69,9 @@ async function bootAmbient(page, bootWorm, { path = "/", setIdle = true } = {}) 
   }
   await page.waitForTimeout(SETTLE_MS);
   const dom = await probeDom(page);
-  if (dom.seed !== null) expect(dom.seed).toBe(String(WORLD_SEED));
+  // worm#365: boot rolls a fresh world seed — the seed input must mirror the
+  // live seed (never show a stale hardcoded default).
+  if (dom.seed !== null) expect(dom.seed).toBe(String(dom.liveSeed));
 }
 
 async function waitAmbient(page, state, timeout = 20_000) {

@@ -11,6 +11,7 @@ import { createWorldDirector } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { GITOPS_CHRONICLE } from './chronicle-gitops.js';
 import { runPilotStep, runClassicPilotStep } from './pilot.js';
+import { randomSeed } from './rng.js';
 import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
@@ -55,6 +56,10 @@ const game = {
   sandbox: false,
   // Endless mode (worm#99): a feature flag INDEPENDENT of aiMode/llmDrive —
   endless: false,
+  // World seed (worm#365): the deterministic library default for headless
+  // probes and the harvest harness. The browser boot re-rolls via
+  // reseedWorld(); theme hops and sandbox flips re-roll too unless an
+  // explicit seed is applied. Death/respawn keeps the seed.
   seed: 1337,
   // Living World Feed camera focus (worm#109), 2D fallback only: { x, y,
   // until } centers the sandbox viewport on a world cell until the TTL
@@ -852,7 +857,9 @@ function refreshArch() {
   return resolved;
 }
 
-// Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run:
+// Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run.
+// worm#365: a mode flip WITHOUT an explicit seed rolls a fresh world seed —
+// the seed input (+ Rebuild) is the only explicit-seed path.
 function setSandbox(on, seed) {
   const want = !!on;
   let seedChanged = false;
@@ -860,6 +867,9 @@ function setSandbox(on, seed) {
     const next = (+seed) | 0;
     seedChanged = next !== game.seed;
     if (seedChanged) game.seed = next;
+  } else if (game.sandbox !== want) {
+    game.seed = randomSeed();
+    seedChanged = true;
   }
   const changed = game.sandbox !== want;
   game.sandbox = want;
@@ -870,7 +880,30 @@ function setSandbox(on, seed) {
     newWorldSchedule();
   }
   resetGame();
+  syncSeedInput();
   return { on: game.sandbox, seed: game.seed, changed };
+}
+
+// worm#365 world-identity roll: theme hops and boot funnel here — a fresh
+// random seed + the full new-world lane (dreams, schedule, run reset). The
+// seed input mirrors the new seed. Death/respawn deliberately never calls
+// this: a respawn stays in the world it died in.
+function reseedWorld() {
+  game.seed = randomSeed();
+  resolveDream();
+  newWorldSchedule();
+  resetGame();
+  syncSeedInput();
+  return game.seed;
+}
+
+// Mirror the live world seed into the #sandbox-seed input (display + the
+// explicit Rebuild path reads it). Guarded: headless probes import this
+// module without a DOM.
+function syncSeedInput() {
+  if (typeof document === "undefined") return;
+  const el = /** @type {HTMLInputElement | null} */ (document.getElementById("sandbox-seed"));
+  if (el) el.value = String(game.seed);
 }
 
 // ---- Collision / sensor helpers delegate to sim.js (worm#68) --------------
@@ -1536,6 +1569,7 @@ newWorldSchedule();
 
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
+  reseedWorld,
   refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval, gpuPacerDebug,
   // worm#108: World Director control seams (main.js debug hooks + headless
   // probes): force one proposal, reset the clock, toggle the lane.
