@@ -334,6 +334,111 @@ test("hide drops activation; reset drops the cached placement; dispose frees eve
   assert.equal(d.active, false);
 });
 
+// ---- Departure content contract (worm#368) ------------------------------------
+// The bay pool is scene-permanent BY DESIGN (membership never leaves the scene —
+// the perf contract), but the CONTENT must drop with the activation: after a
+// theme departure a non-CYBER theme must never render frozen CYBER geometry, and
+// re-activation must restore every pool from built state (never resurrect a stale
+// transform). The scene/decorBatches probes key on content (count), not scene
+// membership — the same discipline as the visual-smoke departure guards.
+
+/** Independent bay-count formula (same discipline as the staging test above). */
+function baysForStage(stage) {
+  const faceCount = (f) => {
+    const cols = Math.max(1, Math.floor((2 * f.half - 0.2) / 0.9) + 1);
+    const rows = Math.max(1, Math.floor((f.y1 - f.y0 - 0.2) / 1.15) + 1);
+    return cols * rows;
+  };
+  return ARC_BAY_FACES
+    .filter((f) => (f.tier ?? 0) <= ARC_STAGES.indexOf(stage))
+    .reduce((sum, f) => sum + faceCount(f), 0);
+}
+
+test("boot-in-CYBER holds zero arcology content until the activation trigger fires", () => {
+  const { rig } = makeCtx();   // CYBER theme + arch from boot, no phase history
+  const d0 = rig.debug();
+  assert.equal(d0.built, false, "nothing is constructed before the first active frame");
+  assert.equal(d0.bayCount, 0, "no bay instances exist before activation");
+  assert.equal(d0.partCount, 0, "no pool meshes exist before activation");
+  rig.update(0.016, 100, sandboxState());   // the trigger: the first gated frame
+  assert.ok(rig.debug().bayCount > 0, "the first active frame lights the pool");
+});
+
+test("theme departure zeroes the bay pool content (no frozen CYBER instances)", () => {
+  const { rig, game } = makeCtx();   // CYBER theme + CYBER arch, sandbox world
+  rig.update(0.016, 100, sandboxState());
+  const partCountBefore = rig.debug().partCount;
+  assert.ok(rig.debug().bayCount > 0, "the active rig lights its bay pool");
+
+  // Production theme departure: the self-gate drops on the next frame.
+  game.env.theme = "CHRISTMAS";
+  rig.update(0.016, 200, sandboxState());
+  const d = rig.debug();
+  assert.equal(d.active, false, "departure drops the activation state");
+  assert.equal(d.groupVisible, false);
+  assert.equal(d.bayCount, 0,
+    "departure zeroes the bay pool instances — a non-CYBER theme renders no frozen CYBER geometry (worm#368)");
+  assert.equal(d.partCount, partCountBefore, "the pool stays scene-permanent (membership unchanged)");
+});
+
+test("explicit hide() and reset() take the same zeroed-content path", () => {
+  const { rig } = makeCtx();
+  rig.update(0.016, 100, sandboxState());
+  rig.hide();
+  assert.equal(rig.debug().bayCount, 0, "hide() zeroes the pool content (window eviction / theme retire)");
+  rig.update(0.016, 200, sandboxState());
+  assert.ok(rig.debug().bayCount > 0, "re-activation restores the pool from built state");
+  rig.reset();
+  assert.equal(rig.debug().bayCount, 0, "reset() zeroes the pool content");
+});
+
+test("CYBER→X→CYBER re-activates with fresh growth state (no stale-transform resurrection)", () => {
+  const { rig, game } = makeCtx();
+  rig.update(0.016, 100, sandboxState({ stage: "active" }));
+  const before = rig.debug().bayCount;
+  assert.equal(before, baysForStage("active"));
+
+  game.env.theme = "GARDEN";
+  rig.update(0.016, 200, sandboxState({ stage: "active" }));
+  assert.equal(rig.debug().bayCount, 0, "the departed theme renders no arcology instances");
+
+  // Return leg at a DIFFERENT stage + anchor: the count re-tiers from the
+  // requested pose — it never resurrects the frozen pre-departure value.
+  game.env.theme = "CYBER";
+  const anchor2 = { x: -12, y: 44, gy: 1 };
+  rig.update(0.016, 300, sandboxState({ stage: "early", anchor: anchor2 }));
+  const d = rig.debug();
+  assert.equal(d.active, true);
+  assert.equal(d.bayCount, baysForStage("early"),
+    "re-activation re-tiers the pool for the new pose (fresh growth state)");
+  assert.ok(d.bayCount < before, "the early pose lights fewer bays than the frozen active count");
+  assert.deepEqual(d.anchoredAt, { x: anchor2.x, y: anchor2.y, gy: anchor2.gy });
+});
+
+test("the story lane departs dark too: story group hidden + occupy pool zeroed, restored on re-activation", () => {
+  const { rig, game } = makeCtx({ landmarkView: { pose: () => poseAt(2, 0.6) } });
+  rig.update(0.016, 100, sandboxState());
+  assert.equal(rig.debug().story.visible, true, "the live story lane is visible while CYBER");
+  const occupy = storyMesh(rig, "arcology-occupy");
+  assert.ok(occupy && occupy.count > 0, "the occupy pool is populated while active");
+  const activeBays = rig.debug().bayCount;
+
+  game.env.theme = "CHRISTMAS";
+  rig.update(0.016, 200, sandboxState());
+  const d = rig.debug();
+  assert.equal(d.story.visible, false, "departure hides the story group (no frozen hoist/occupancy)");
+  assert.equal(occupy.count, 0, "departure zeroes the occupy pool content");
+  assert.equal(d.bayCount, 0);
+
+  game.env.theme = "CYBER";
+  rig.update(0.016, 300, sandboxState());
+  const d2 = rig.debug();
+  assert.equal(d2.story.visible, true, "re-activation re-shows the story lane");
+  assert.ok(occupy.count > 0, "re-activation restores the occupy pool from built state");
+  assert.ok(d2.bayCount > 0 && d2.bayCount <= activeBays,
+    "the story lane re-tiers to the confirmed pose after re-activation");
+});
+
 // ---- Scenery-only contract --------------------------------------------------------
 
 test("the rig never reads the worm (throwing proxy proves it)", () => {
