@@ -136,6 +136,7 @@ export function createShotPlanner(opts = {}) {
   let lastTracked = null;
   let pendingReframe = null;
   let reduced = null;
+  /** @type {string} */
   let motionNow = MOTION.FULL;
 
   function nextId() {

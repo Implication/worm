@@ -253,9 +253,10 @@ function footprints(seed) {
 PROPS.footprints = footprints(1);
 PROPS.footprints2 = footprints(7);
 
-const PLAN = xmasData.plan;
-const FILL = xmasData.fill;
-const TRAIN = xmasData.train;
+/** @typedef {[string, number, number, number, number, number?]} XmasPlacement */
+const PLAN = /** @type {XmasPlacement[]} */ (xmasData.plan);
+const FILL = /** @type {XmasPlacement[]} */ (xmasData.fill);
+const TRAIN = /** @type {XmasPlacement[]} */ (xmasData.train);
 
 const RANGE_BANDS = [
   { r: 56, n: 64, sMin: 1.15, sMax: 2.10, northBoost: 0.30, jit: 3 },
@@ -283,6 +284,7 @@ function rangeRecords() {
   return out;
 }
 
+/** @returns {XmasPlacement[]} */
 function rangePlacements() {
   return rangeRecords().map((p) => ["mountain", p.x, p.z, p.rot, p.s]);
 }
@@ -346,6 +348,7 @@ function walk(name, x0, z0, x1, z1, n, deg, base) {
   return out;
 }
 
+/** @returns {XmasPlacement[]} */
 function crowdPlacements() {
   return [
     ...walk("n", -13.4, -9.6, 13.4, -9.6, 15, 180, 1.08),
@@ -991,6 +994,7 @@ function trackBoxes() {
   return out;
 }
 
+/** @returns {XmasPlacement[]} */
 function sleeperPlacements() {
   const out = [];
   for (let z = TRACK.v.z0 + 0.4; z < TRACK.v.z1; z += 0.85) out.push(["sleeper", TRACK.v.x, z, 0, 1]);
@@ -1015,6 +1019,7 @@ const RIDGE = [
   [24.5, -2.0, 1.2], [-21.0, -3.6, 1.1], [-20.6, 3.2, 1.3], [19.6, 6.6, 1.05],
 ];
 
+/** @returns {XmasPlacement[]} */
 function pathPlacements() {
   return [
     ...pathRun(-13.0, -11.6, -29.5, -22.0, 2.2),
@@ -1024,6 +1029,7 @@ function pathPlacements() {
   ];
 }
 
+/** @returns {XmasPlacement[]} */
 function portalPlacements() {
   const out = [];
   const band = RANGE_BANDS[0];
@@ -1063,7 +1069,7 @@ function allPlacements() {
     pathPlacements(),
     portalPlacements(),
     sleeperPlacements(),
-    RIDGE.map(([x, z, s]) => ["firFar", x, z, 0, s]),
+    RIDGE.map(([x, z, s]) => /** @type {XmasPlacement} */ (["firFar", x, z, 0, s])),
   );
   const fp = footprintsFromPlacements(placements);
   const sep = separateBuildings(fp);
@@ -1089,6 +1095,7 @@ function footprintsFromPlacements(placements) {
   return out;
 }
 
+/** @returns {XmasPlacement[]} */
 function grovePlacements() {
   const out = [];
   for (let x = -22; x <= 22; x += 3) {
@@ -1111,6 +1118,7 @@ function grovePlacements() {
 const COUNTRY = { inner: 23, outer: 53 };
 const WORKSHOP = { x: -31, z: -27, deg: 22, s: 1.0 };
 
+/** @returns {XmasPlacement[]} */
 function countryPlacements() {
   const out = [];
   for (let x = -52; x <= 52; x += 4) {
@@ -1137,14 +1145,16 @@ function countryPlacements() {
   return out;
 }
 
-const CROFT_TABLE = xmasData.croftTable;
+const CROFT_TABLE = /** @type {XmasPlacement[]} */ (xmasData.croftTable);
 
 function workshopYard() {
+  /** @type {XmasPlacement[]} */
   const out = [["workshop", WORKSHOP.x, WORKSHOP.z, WORKSHOP.deg, WORKSHOP.s]];
   const ry = WORKSHOP.deg * Math.PI / 180;
   const fwd = [Math.sin(ry), Math.cos(ry)];
   const side = [Math.cos(ry), -Math.sin(ry)];
   const at = (f, s) => [WORKSHOP.x + fwd[0] * f + side[0] * s, WORKSHOP.z + fwd[1] * f + side[1] * s];
+  /** @type {[number, number, string, number][]} */
   const freight = [
     [9, -4, "crateStack", 12], [9, 0, "crateStack", -18], [9, 4, "barrel", 0],
     [12, -2, "crateStack", 30], [12, 5, "barrel", 22], [7, 8, "crateStack", -8],
