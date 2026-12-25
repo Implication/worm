@@ -8,7 +8,9 @@ import { duskWideFogScale, insideIsland, terraceCourseRecords, innerDetailRecord
 test("DUSK wide framing retains fog without changing the gameplay baseline", () => {
   assert.equal(duskWideFogScale(23), 1);
   assert.equal(duskWideFogScale(60), 1);
-  assert.ok(duskWideFogScale(82) < 0.7, "the default diorama camera must reveal the mountain layers");
+  // 82 is the legacy wide-diorama distance (pre-worm#381); narrow-viewport
+  // widening can still push the effective render distance past the 60 cap.
+  assert.ok(duskWideFogScale(82) < 0.7, "wide views must reveal the mountain layers");
   assert.ok(duskWideFogScale(100) > 0.4, "wide framing must retain valley fog");
   assert.ok(Math.abs(duskWideFogScale(145) - 0.08) < 1e-9);
   assert.equal(duskWideFogScale(500), 0.08);

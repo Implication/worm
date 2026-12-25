@@ -17,10 +17,9 @@ import { createCameraOwner, CAMERA_OWNER, CAMERA_REASON, cameraDistanceLimit } f
 
 const T0 = 1000; // synthetic clock origin
 
-test("DUSK can frame its authored landscape without widening other themes", () => {
-  assert.equal(cameraDistanceLimit("DUSK"), 160);
-  assert.equal(cameraDistanceLimit("CYBER"), 60);
-  assert.equal(cameraDistanceLimit(undefined), 60);
+test("every theme shares one free-camera distance ceiling (worm#381)", () => {
+  // DUSK's former 160-wide range was unified with the standard themes.
+  assert.equal(cameraDistanceLimit(), 60);
 });
 
 test("owner and reason vocabularies are frozen and complete", () => {
