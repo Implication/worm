@@ -1,60 +1,6 @@
 #!/usr/bin/env node
-// worm#128 — repeatable Chromium contact sheet against the built Spin client.
-//
-// Gives reviewers comparable pictures of the product client (`/`, JS/Three.js)
-// across themes, modes and weather, with every non-product variable pinned:
-// viewport, world seed, camera state (Free Cam off), simulation step count,
-// render clock, weather, and the browser's Math.random stream (seeded
-// test-only override — see makeInitScript). Captures are written as named
-// PNGs plus a contact sheet and a JSON manifest (git SHA, served-vs-built
-// bundle hash, browser, seeds, per-case state and errors) into a gitignored
-// output directory. Nothing here touches production behavior: the only
-// product-side change is the optional pinned render clock argument on the
-// existing __voxelStep headless hook (src/main.js).
-//
-// Reproduction (from a fresh main checkout, repo root):
-//   npm --prefix ui ci
-//   npm --prefix ui run build                              # ui/dist/bundle.js
-//   cargo build --target wasm32-wasip2 --release           # embeds the bundle
-//   spin up --listen 127.0.0.1:3000 &                      # loopback Spin
-//   npm --prefix ui run smoke:visual                       # one happy-path capture
-//   npm --prefix ui run smoke:visual -- --full             # complete matrix + diagnostics
-//   npm --prefix ui run smoke:visual -- --out visual-out/run2
-//   npm --prefix ui run smoke:visual -- --compare visual-out/run1 visual-out/run2
-//
-// The browser binary is resolved from (first match wins):
-//   1. $WORM_UI_BROWSER
-//   2. newest ~/.cache/ms-playwright/chromium_headless_shell-* (installed by
-//      playwright-core), then any other cached chromium build
-//   3. system chromium / chromium-browser
-// Install one with:  npx playwright-core install chromium-headless-shell
-// (or `chromium`). WebGL runs through SwiftShader (--use-angle=swiftshader),
-// so captures are software-rasterized but deterministic per machine.
-//
-// Capture contracts (all must hold or the run exits 1):
-//   C1 renderer   real WebGL (mode "3d", ready true) — never the 2D fallback
-//   C2 draw       drawCalls/triangles > 0 after the pinned pump
-//   C3 world      pinned theme/weather/mode/seed took effect; no game-over
-//   C4 blank      captured canvas PNG has >= BLANK_MAX_UNIQUE_COLORS colors
-//   C5 errors     zero page errors and zero unwhitelisted console errors
-// The default run captures only arena-cyber. The optional --full matrix also
-// includes the theme round trip (A→B→A): terrain parity + state restoration are
-// HARD contracts; its A-vs-A2 pixel diff is reported as evidence against the
-// in-session noise floor (the live scene keeps spawning ambient particles, so
-// byte-identity within one session is not a valid contract — see the
-// ROUNDTRIP_MAX_* bounds and the noise-floor case).
-//
-// Failure-proof knobs (each MUST make the run exit non-zero — the harness
-// asserts the contract, these knobs violate it on purpose):
-//   --force-fallback  load /?renderer=2d → the WebGL contract must fail
-//   --blank           skip the render pump → blank-canvas + drawCalls must fail
-//   --inject-error    emit a console error at page init → error contract fails
-// Env equivalents: WORM_SMOKE_FORCE_FALLBACK / WORM_SMOKE_BLANK /
-// WORM_SMOKE_INJECT_ERROR (=1). There is deliberately no baseline-update
-// mode: generated screenshots are never committed, and --compare is read-only.
-//
-// Exit codes: 0 = all contracts held, 1 = contract failure(s), 2 = setup error
-// (Spin unreachable, stale bundle, missing browser, bad args).
+// Deterministic headless Chromium visual smoke harness against the built Spin client.
+// Exit codes: 0 = pass, 1 = contract failure, 2 = setup/usage error.
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -77,42 +23,25 @@ import {
 const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const UI_DIR = resolve(SCRIPT_DIR, "..");
 
-// ---- Pinned capture parameters (the whole point of the harness) ----------
 const VIEWPORT = { width: 1280, height: 800 };
 const DEVICE_SCALE = 1;
-const WORLD_SEED = 1337;        // pinned world seed (the UI default)
-const SIM_STEPS = 24;           // deterministic __stepWorm ticks per case
-// 60 render frames: the follow-camera damping converges by ~60 frames
-// (measured: 30-frame captures still carry a camera transient worth ~40%
-// pixel delta vs a converged frame; 60+ frames plateau). Dust/particle
-// counts also plateau near 60-120 frames.
+const WORLD_SEED = 1337;
+const SIM_STEPS = 24;
+// 60 frames lets follow-camera damping and particle counts plateau.
 const RENDER_FRAMES = 60;
-const RENDER_CLOCK_T0 = 1000;   // pinned render-clock base (ms) for __voxelStep
+const RENDER_CLOCK_T0 = 1000;
 const RENDER_DT = 1 / 60;
-const RANDOM_SEED = 0x5eed128;  // seeded Math.random override (test-only)
-const BLANK_MAX_UNIQUE_COLORS = 8; // canvas PNGs below this are "blank"
-const TRANSITION_SETTLE_MS = 4000; // ceiling for the CSS-transition wait
+const RANDOM_SEED = 0x5eed128;
+const BLANK_MAX_UNIQUE_COLORS = 8;
+const TRANSITION_SETTLE_MS = 4000;
 const PAGE_TIMEOUT_MS = 60_000;
-// Screenshots of a heavy scene right after a long synchronous pump can stall
-// the SwiftShader compositor for minutes (the capture waits out a raster
-// backlog); goto keeps the tight budget, captures get room to drain it.
+// Generous budget so SwiftShader can drain raster backlog after long pumps.
 const SCREENSHOT_TIMEOUT_MS = 300_000;
-const BOOT_TIMEOUT_MS = 90_000; // CDN-loaded Three.js gets a generous budget
-// Round-trip pixel guard: NOT a precision contract — the streamed scene stays
-// alive in-session (ambient dust/particles keep spawning; measured in-session
-// drift is ~35-38% pixels / mean Δ~10-11 even with NO theme excursion), so
-// byte-identity across a theme round trip is unattainable without freezing
-// the product. These loose bounds catch catastrophic breakage (wrong theme
-// rendered ≈ 90%+ delta) while the exact numbers are reported as evidence.
+const BOOT_TIMEOUT_MS = 90_000;
+// Loose catastrophic-break guard (in-session ambient drift is ~35-38% / mean delta ~10-11).
 const ROUNDTRIP_MAX_DIFFERING_PCT = 55;
 const ROUNDTRIP_MAX_MEAN_DELTA = 20;
 
-// Shared CONSOLE_ALLOWLIST imported from ../e2e/lib/spin-harness.mjs.
-
-// ---- Case table: CYBER/GARDEN/VOLCANO × Arena/Sandbox ---------------------
-// Weather is pinned per theme to that theme's signature weather (all are in
-// the theme's supported roster: CYBER accepts every weather, GARDEN supports
-// RAIN, VOLCANO supports EMBERFALL).
 const CASES = [
   { name: "arena-cyber", theme: "CYBER", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
   { name: "arena-garden", theme: "GARDEN", mode: "arena", weather: "RAIN", steps: SIM_STEPS },
@@ -144,8 +73,6 @@ const CASES = [
     camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
   { name: "dusk-petals", theme: "DUSK", mode: "arena", weather: "PETALS", steps: SIM_STEPS,
     camera: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
-  // issue #251: the Christmas market — wide, close (station + train berth),
-  // portrait, and the settled-SNOWSTORM key state.
   { name: "arena-christmas", theme: "CHRISTMAS", mode: "arena", weather: "CLEAR", steps: SIM_STEPS },
   { name: "arena-christmas-close", theme: "CHRISTMAS", mode: "arena", weather: "CLEAR", steps: SIM_STEPS,
     camera: { az: 0.9, el: 0.42, dist: 20, target: [13, 2, 11] } },
@@ -156,17 +83,7 @@ const CASES = [
   { name: "sandbox-christmas", theme: "CHRISTMAS", mode: "sandbox", weather: "SNOWSTORM", steps: SIM_STEPS,
     frames: 900 },
 ];
-// Theme round trip: CYBER → GARDEN → CYBER inside one context, zero sim steps.
-// No stepping means no milestone events, so the ledger/chronicle stay empty and
-// the return to CYBER must restore the exact world (terrain parity is probed
-// via __chronicleWorld base cells; food is NOT re-rolled because syncFoodCount
-// only tops up/trims to the target count).
-//
-// Arena, not sandbox: the streamed sandbox world evolves in-session on its own
-// (chunk origin re-centering, LRU eviction, city-life agent generations —
-// measured at ~72% pixel drift / meanΔ~31 across the excursion), which would
-// conflate streaming evolution with theme-switch restoration. Arena isolates
-// the theme-switch effect; the per-case captures cover the streamed sandbox lane.
+// Arena (not sandbox) isolates theme-switch restoration from streamed chunk evolution.
 const DEFAULT_ROUNDTRIP = {
   name: "roundtrip",
   mode: "arena",
@@ -175,7 +92,6 @@ const DEFAULT_ROUNDTRIP = {
     { theme: "GARDEN", weather: "RAIN" },
     { theme: "CYBER", weather: "CLEAR" },
   ],
-  // Fixed cells probed before/after the round trip for terrain parity.
   probeCells: [
     [0, 0], [12, -7], [-20, 33], [40, 40], [7, 7],
   ],
@@ -193,15 +109,7 @@ const DUSK_ROUNDTRIP = {
   probeCells: [[0, 0], [12, -7], [-20, 33], [40, 40], [7, 7]],
 };
 
-// issue #251 acceptance strips. Every phase pumps the SAME frame count so the
-// render clock ends identically in a1 and a2 — train phase, fairy/warm-glow
-// breathing and particle systems all land on the same state, and the residual
-// isolates the theme/weather excursion (exactly what the noise floor meters).
-// The weather strip's a2 phase is 3300 frames (55 s): the SNOWSTORM ground
-// residue (weatherfx, 52 s decay life) must fully fade before the closing
-// capture, or the a1/a2 residual measures the residue system, not the theme.
-// 900 frames (15 s) of SNOWSTORM settles the roof/awning/crown blanket to
-// ~2/3 coverage — clearly visible, mid-stagger.
+// 3300 frames (55 s) lets SNOWSTORM ground residue (52 s decay) fully clear before closing capture.
 const CHRISTMAS_WEATHER_ROUNDTRIP = {
   name: "christmas-weather-roundtrip",
   mode: "arena",
@@ -224,11 +132,6 @@ const CHRISTMAS_THEME_ROUNDTRIP = {
   probeCells: [[0, 0], [12, -7], [-20, 33], [40, 40], [7, 7]],
 };
 
-// In-session noise floor (the meter, not a contract): two captures 60 render
-// frames apart in ONE context, no theme excursion, no stream reset between.
-// Measures how much the live scene drifts by itself (ambient dust/particles
-// keep spawning). The round-trip residual is only meaningful against this
-// floor: excursion residual ≈ floor ⇒ theme switching leaks no pixel state.
 const NOISE_FLOOR = {
   name: "noise-floor",
   theme: "CYBER",
@@ -236,9 +139,6 @@ const NOISE_FLOOR = {
   weather: "CLEAR",
 };
 
-// Shared BROWSER_ARGS imported from ../e2e/lib/spin-harness.mjs.
-
-// ---- CLI -------------------------------------------------------------------
 function parseArgs(argv) {
   const defaultConc = Math.min(4, Math.max(2, cpus().length));
   const opts = {
@@ -295,17 +195,9 @@ function printUsage() {
                          CHRISTMAS residue return)`);
 }
 
-// Browser resolution, Spin preflight, and gitCommit live in ../e2e/lib/spin-harness.mjs.
-
-// ---- In-page test-only adapters --------------------------------------------
 function makeInitScript({ injectError }) {
   return `(() => {
-  // worm#128 test-only: seeded Math.random. Food spots/shapes/phases draw from
-  // it (see sandboxFoodSpot/syncFoodCount in src/game.js); a fixed stream makes
-  // captures a pure function of (seed, theme, mode, weather, steps). Production
-  // code is untouched — the override lives only in this browser context.
-  // __wormSmokeResetRandom rewinds the stream so multi-phase sessions (theme
-  // round trip, noise floor) start each phase from the same position.
+  // Deterministic Math.random + stubbed rAF so captures depend only on pinned inputs.
   {
     const SEED = ${RANDOM_SEED} >>> 0;
     let a = SEED;
@@ -317,31 +209,18 @@ function makeInitScript({ injectError }) {
     };
     window.__wormSmokeResetRandom = () => { a = SEED; };
   }
-  // worm#128: freeze the wall-clock frame loop. The harness pumps simulation
-  // (__stepWorm) and rendering (__voxelStep with a pinned clock) deterministically
-  // instead — the repo's established headless pattern (see src/main.js hook docs).
   window.requestAnimationFrame = function wormSmokeRafStub() { return 0; };
   window.cancelAnimationFrame = function wormSmokeCafStub() {};
   ${injectError ? `console.error("WORM_SMOKE_INJECTED_ERROR: this run is expected to fail the error contract");
-  // Deferred uncaught exception — proves the pageerror channel as well. The
-  // setTimeout keeps it off the boot path: the init script itself must not
-  // break loading; the error contract is what has to catch it.
   setTimeout(() => { throw new Error("WORM_SMOKE_INJECTED_UNCAUGHT: this run is expected to fail the error contract"); }, 0);` : ""}
 })();`;
 }
 
-// Wait for deterministic end states — resources and transitions, not sleeps.
 async function settleUi(page) {
-  // Toasts auto-hide on a timer; wait for the hidden class rather than guessing.
   await page.waitForFunction(() => {
     const t = document.getElementById("toast");
     return !t || t.classList.contains("hidden");
-  }, null, { polling: 100, timeout: 10_000 }).catch(() => {
-    // A stuck toast is not a capture blocker by itself; the error contract and
-    // transition wait below still apply. Record nothing — screenshots show it.
-  });
-  // All finite CSS transitions (chrome recolor, vignette fades) must finish;
-  // infinite CSS animations (pulse dots) are excluded — they never finish.
+  }, null, { polling: 100, timeout: 10_000 }).catch(() => {});
   await page.evaluate((timeoutMs) => Promise.race([
     Promise.all(
       document.getAnimations()
@@ -350,17 +229,13 @@ async function settleUi(page) {
     ),
     new Promise((res) => setTimeout(res, timeoutMs)),
   ]), TRANSITION_SETTLE_MS);
-  // Web fonts: capture only after font loading settles.
   await page.evaluate(() => document.fonts.ready);
 }
 
-// ---- Per-case execution ----------------------------------------------------
 async function bootCase(page, opts) {
   const url = opts.forceFallback ? opts.baseUrl + "/?renderer=2d" : opts.baseUrl + "/";
   await page.goto(url, { waitUntil: "load", timeout: PAGE_TIMEOUT_MS });
-  // onload installs every debug hook last (__serverWorld is the final statement
-  // of window.onload), so its presence means boot completed. polling: a number
-  // because requestAnimationFrame is stubbed in this context.
+  // Numeric polling required because requestAnimationFrame is stubbed.
   await page.waitForFunction(() => typeof window.__serverWorld === "function", null, {
     polling: 250, timeout: BOOT_TIMEOUT_MS,
   });
@@ -374,9 +249,6 @@ async function capturePngs(page, outDir, stem) {
   const pagePath = join(outDir, `${stem}.page.png`);
   const canvasPath = join(outDir, `${stem}.canvas.png`);
   await page.screenshot({ path: pagePath, timeout: SCREENSHOT_TIMEOUT_MS });
-  // In the 2D fallback the voxel canvas is display:none — there is no 3D
-  // artifact to capture. The renderer contract (C1) already fails those runs;
-  // record canvasScreenshot: null instead of a confusing element error.
   const canvasLoc = page.locator("#voxel-canvas");
   if (!(await canvasLoc.isVisible())) {
     return { pagePath, canvasPath: null, canvasImg: null, pageSha256: sha256File(pagePath), canvasSha256: null, stats: null };
@@ -404,24 +276,16 @@ async function domClick(page, selector) {
 }
 
 async function applyCaseSetup(page, spec) {
-  // Rewind the seeded-random stream so setup + pump consume from a fixed
-  // position (no-op drift protection for multi-phase sessions).
   await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
-  // 1. Mode through the real buttons (clicks count as user gestures for audio;
-  //    __sandboxToggle is the same applySandbox path but hook-only).
   const st = await page.evaluate(() => window.__sandboxState());
   const wantSandbox = spec.mode === "sandbox";
   if (wantSandbox !== st.on) {
     await domClick(page, "#btn-sandbox");
   }
-  // 2. Theme + weather through the real registry buttons (delegated applyWorld).
   await domClick(page, `[data-attr="theme"] [data-val="${spec.theme}"]`);
   await domClick(page, `[data-attr="weather"] [data-val="${spec.weather}"]`);
   await settleUi(page);
-  // 3. Pin the seed through the production control LAST (worm#365): boot,
-  //    theme hops and mode flips all re-roll the world seed, so the explicit
-  //    Rebuild click is the only deterministic pin — it also covers the
-  //    no-op case (arena at boot, same theme) via resetGame.
+  // Pin seed last because theme hops and mode flips re-roll the world seed.
   await page.evaluate((seed) => {
     document.getElementById("sandbox-seed").value = seed;
   }, String(spec.seed ?? WORLD_SEED));
@@ -439,8 +303,6 @@ async function applyCaseSetup(page, spec) {
 }
 
 async function pumpAndProbe(page, spec) {
-  // Deterministic pumps: fixed sim ticks, then fixed render frames on a pinned
-  // clock. --blank skips the render pump on purpose (failure proof).
   const renderFrames = spec.frames ?? (spec.freeCam === false ? RENDER_FRAMES + 60 : RENDER_FRAMES);
   if (spec.steps > 0) {
     await page.evaluate((n) => window.__stepWorm(n), spec.steps);
@@ -488,11 +350,6 @@ async function pumpAndProbe(page, spec) {
   });
 }
 
-/**
- * Run one theme×mode×weather case in a fresh isolated context.
- * Returns a manifest entry; contract violations are recorded in `failures`
- * (the run continues so every case reports, then the process exits 1).
- */
 async function runCase(browser, spec, opts, outDir) {
   const entry = {
     name: spec.name,
@@ -512,8 +369,7 @@ async function runCase(browser, spec, opts, outDir) {
     consoleErrors: [],
   };
   const context = await browser.newContext({ viewport: spec.viewport || VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
-  // Test-only isolation: block the server-world bridge so a capture is a pure
-  // function of the pinned case parameters — no server checkpoint state.
+  // Isolate captures from server-world checkpoint state.
   await context.route("**/api/world/**", (route) => route.abort());
   await context.addInitScript(makeInitScript({ injectError: opts.injectError }));
   const page = await context.newPage();
@@ -556,17 +412,12 @@ async function runCase(browser, spec, opts, outDir) {
       weatherFx: probe.weatherFx,
       dusk: probe.dusk,
     };
-    // C1 — real WebGL, not the 2D fallback.
     if (probe.dbg.mode !== "3d" || probe.dbg.ready !== true) {
       entry.failures.push(`renderer contract: mode=${probe.dbg.mode} ready=${probe.dbg.ready} badge="${probe.badge}" (expected 3D WebGL)`);
     }
-    // C2 — the renderer actually drew (blank-canvas guard, renderer side).
-    // NOTE: no skipRenderPump exemption — in --blank proof mode the missing
-    // pump MUST trip this contract (that is the proof).
     if (probe.dbg.drawCalls <= 0 || probe.dbg.triangles <= 0) {
       entry.failures.push(`draw contract: drawCalls=${probe.dbg.drawCalls} triangles=${probe.dbg.triangles} (expected > 0 after pump)`);
     }
-    // C3 — the pinned world parameters took effect.
     if (probe.dbg.theme !== spec.theme || probe.dbg.weather !== spec.weather) {
       entry.failures.push(`world contract: theme=${probe.dbg.theme} weather=${probe.dbg.weather} (expected ${spec.theme}/${spec.weather})`);
     }
@@ -593,7 +444,6 @@ async function runCase(browser, spec, opts, outDir) {
         && probe.sandbox.sandbox.chunks.loaded <= 0) {
       entry.failures.push("sandbox contract: no terrain chunks loaded after pump");
     }
-    // Captures (page context + canvas element).
     const caps = await capturePngs(page, outDir, spec.name);
     entry.screenshot = caps.pagePath;
     entry.canvasScreenshot = caps.canvasPath;
@@ -603,12 +453,9 @@ async function runCase(browser, spec, opts, outDir) {
       entry.canvasPixels = { width: caps.canvasImg.width, height: caps.canvasImg.height };
     }
     entry.stats = caps.stats;
-    // C4 — blank-canvas contract on the captured artifact itself (no
-    // skipRenderPump exemption: --blank proof mode must trip this loudly).
     if (caps.stats && caps.stats.uniqueColors < BLANK_MAX_UNIQUE_COLORS) {
       entry.failures.push(`blank-canvas contract: canvas PNG has ${caps.stats.uniqueColors} unique colors (< ${BLANK_MAX_UNIQUE_COLORS}), topColorFraction=${caps.stats.topColorFraction}`);
     }
-    // C5 — error contract: no page errors, no unwhitelisted console errors.
     const badConsole = entry.consoleErrors.filter((t) => !whitelistedConsoleError(t));
     if (entry.errors.length || badConsole.length) {
       entry.failures.push(`error contract: ${entry.errors.length} page error(s), ${badConsole.length} console error(s)`);
@@ -623,7 +470,6 @@ async function runCase(browser, spec, opts, outDir) {
   return entry;
 }
 
-// ---- Theme round trip (A → B → A) ------------------------------------------
 async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP) {
   const entry = {
     name: ROUNDTRIP.name,
@@ -647,29 +493,19 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
   });
   try {
     await bootCase(page, opts);
-    // worm#365: boot re-rolls the world seed; each phase below re-pins
-    // WORLD_SEED through the production control after its theme hop.
     const st = await page.evaluate(() => window.__sandboxState());
     if (ROUNDTRIP.mode === "sandbox" && !st.on) await domClick(page, "#btn-sandbox");
     await settleUi(page);
-    /** @type {Array<{ theme: string, weather: string, state: any, caps: any, probes: any }>} */
     const phases = [];
     for (let i = 0; i < ROUNDTRIP.phases.length; i++) {
       const ph = ROUNDTRIP.phases[i];
-      // Rewind the stream per phase: decor/city rebuilds on theme entry draw
-      // from Math.random, so each phase starts from the same stream position.
       await page.evaluate(() => window.__wormSmokeResetRandom && window.__wormSmokeResetRandom());
       await domClick(page, `[data-attr="theme"] [data-val="${ph.theme}"]`);
       await domClick(page, `[data-attr="weather"] [data-val="${ph.weather}"]`);
       await settleUi(page);
-      // worm#365: theme hops re-roll the world seed — re-pin through the
-      // production control so every phase (and the A→A return) lands on
-      // WORLD_SEED and terrain parity stays a pure function of the seed.
       await page.fill("#sandbox-seed", String(WORLD_SEED));
       await domClick(page, "#btn-sandbox-seed");
       await settleUi(page);
-      // Zero sim steps: no milestone events, so the ledger stays empty and the
-      // world must come back identical. Render pump only.
       const pumpStarted = performance.now();
       await page.evaluate(
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
@@ -686,7 +522,6 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
           decorBatches: window.__decorBatches(),
           weatherFx: dbg.weatherFx,
           dusk: dbg.dusk,
-          // issue #251: instance-pool deltas across the strip.
           xmasTrain: window.__xmasTrainDebug ? window.__xmasTrainDebug() : null,
           xmasWeather: window.__xmasWeatherDebug ? window.__xmasWeatherDebug() : null,
         };
@@ -712,15 +547,11 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
       });
     }
     const [a1, , a2] = phases;
-    // worm#365 seed contract: every phase must have landed on WORLD_SEED via
-    // the per-phase re-pin above — a drift here means the pin path broke.
     for (const ph of phases) {
       if (ph.state.sandbox.seed !== WORLD_SEED) {
         entry.failures.push(`round trip: phase ${ph.stem} seed drifted to ${ph.state.sandbox.seed} (expected ${WORLD_SEED})`);
       }
     }
-    // Terrain parity across the round trip: base cells are pure functions of
-    // (seed, chronicle, obstacles, arch) — they must be bit-identical.
     const terrainEqual = JSON.stringify(a1.probes) === JSON.stringify(a2.probes);
     if (!terrainEqual) {
       entry.failures.push(`terrain parity: base cells differ across round trip ${JSON.stringify(a1.probes)} vs ${JSON.stringify(a2.probes)}`);
@@ -769,12 +600,6 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
         || a1.state.dbg.score !== a2.state.dbg.score) {
       entry.failures.push("round trip changed run state (headPos/score) — zero-step captures must not");
     }
-    // Pixel fidelity A vs A2 — a loose catastrophic-break guard, NOT a
-    // precision contract. Measured in-session drift (ambient dust/particles
-    // keep spawning; ~35-38% pixels / mean Δ~10-11 even with no theme
-    // excursion) sets the noise floor; the excursion residual sits at that
-    // floor, i.e. theme switching leaks no measurable pixel state beyond it.
-    // Exact numbers are recorded as evidence (manifest.roundTripPixelNoise).
     entry.roundTripDiff = pngDiff(a1.caps.canvasImg, a2.caps.canvasImg);
     entry.roundTripPixelNoise = {
       ...entry.roundTripDiff,
@@ -799,7 +624,6 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
   return entry;
 }
 
-// ---- In-session noise floor (meter) ----------------------------------------
 async function runNoiseFloor(browser, opts, outDir) {
   const entry = {
     name: NOISE_FLOOR.name,
@@ -831,8 +655,6 @@ async function runNoiseFloor(browser, opts, outDir) {
     await settleUi(page);
     const shots = [];
     for (const stem of ["noise-floor-a", "noise-floor-b"]) {
-      // First stem: capture after setup. Second: 60 frames later — no stream
-      // reset, no excursion: pure in-session aliveness drift.
       await page.evaluate(
         ([n, dt, t0]) => window.__voxelStep(n, dt, t0),
         [RENDER_FRAMES, RENDER_DT, RENDER_CLOCK_T0]
@@ -859,7 +681,6 @@ async function runNoiseFloor(browser, opts, outDir) {
   return entry;
 }
 
-// ---- Contact sheet ----------------------------------------------------------
 async function buildContactSheet(browser, entries, outDir) {
   const tiles = [];
   for (const e of entries) {
@@ -906,22 +727,19 @@ body{margin:0;background:#0b0e17;font-family:'JetBrains Mono',ui-monospace,monos
   return sheetPath;
 }
 
-// ---- Compare mode (read-only noise quantification) --------------------------
 function runCompare(dirA, dirB) {
   const manA = JSON.parse(readFileSync(join(dirA, "manifest.json"), "utf8"));
   const manB = JSON.parse(readFileSync(join(dirB, "manifest.json"), "utf8"));
   const byNameB = new Map(manB.cases.map((c) => [c.name, c]));
   const rows = [];
   for (const a of manA.cases) {
-    if (a.captures && a.captures.length) continue; // handled below
+    if (a.captures && a.captures.length) continue;
     const b = byNameB.get(a.name);
     if (!b) { rows.push({ name: a.name, status: "missing-in-B" }); continue; }
     if (!a.canvasSha256 || !b.canvasSha256) { rows.push({ name: a.name, status: "no-capture-in-one-run" }); continue; }
     const diff = pngDiff(decodePNG(readFileSync(a.canvasScreenshot)), decodePNG(readFileSync(b.canvasScreenshot)));
     rows.push({ name: a.name, status: "ok", ...diff });
   }
-  // Multi-capture entries (round trip, noise floor): diff same-stem captures
-  // across the two runs.
   for (const a of manA.cases) {
     if (!a.captures || !a.captures.length) continue;
     const b = byNameB.get(a.name);
@@ -953,7 +771,6 @@ function runCompare(dirA, dirB) {
   return rows.some((r) => r.status !== "ok") ? 1 : 0;
 }
 
-// ---- Main --------------------------------------------------------------------
 async function main() {
   let opts;
   try {
@@ -971,8 +788,6 @@ async function main() {
     noiseFloor: NOISE_FLOOR.name,
   });
 
-  // playwright-core is a pinned devDependency (no browser auto-download — the
-  // binary is resolved explicitly below, keeping `npm ci` in CI lightweight).
   let chromium;
   try {
     ({ chromium } = await import("playwright-core"));
@@ -1011,7 +826,6 @@ async function main() {
   const wantDuskRoundTrip = !opts.blank && (opts.duskRoundTrip || opts.full);
   const wantNoiseFloor = !opts.blank && capturePlan.noiseFloor;
 
-  /** @type {{ label: string, run: () => Promise<any> }[]} */
   const tasks = cases.map((spec) => {
     const runSpec = opts.blank ? { ...spec, skipRenderPump: true } : spec;
     return { label: spec.name, run: () => runCase(browser, runSpec, opts, outDir) };
@@ -1036,7 +850,6 @@ async function main() {
 
   const workers = Math.min(opts.concurrency, Math.max(1, tasks.length));
   console.log(`running ${tasks.length} capture(s) with concurrency=${workers}`);
-  /** @type {any[]} */
   const entries = new Array(tasks.length);
   let nextIdx = 0;
   await Promise.all(Array.from({ length: workers }, async () => {

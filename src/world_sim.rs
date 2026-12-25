@@ -1,4 +1,4 @@
-//! Headless in-cluster world simulation (worm#65).
+//! Headless in-cluster world simulation.
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -6,22 +6,19 @@ use serde_json::json;
 
 use crate::{brains, landmark, world_journal};
 
-/// Checkpoint schema version. Bump on any incompatible state-shape change;
+/// Checkpoint schema version. Bump on any incompatible state-shape change.
 pub const CHECKPOINT_VERSION: u8 = 2;
 
-// ---------------------------------------------------------------------------
 // Terrain — exact parity with ui/src/sandbox.js (pinned by hash-parity.json)
-// ---------------------------------------------------------------------------
 
 pub const CHUNK: i32 = 8;
 pub const SAFE_RADIUS: i32 = 3;
 const SOLID_PCT: u32 = 6;
 const PROP_PCT: u32 = 10;
-/// Prop terrain is hashed under `seed ^ PROP_SEED_XOR` so obstacles and
-/// solids never share a hash stream — same as the client.
+/// XOR salt so prop hashes stay independent of solid terrain hashes (matches client).
 const PROP_SEED_XOR: i32 = 0x5f3a7c11;
 
-/// Exact port of `hashCell` in `ui/src/sandbox.js`: 32-bit integer math only
+/// Exact 32-bit integer port of `hashCell` in `ui/src/sandbox.js`.
 pub fn hash_cell(seed: i32, x: i32, y: i32) -> u32 {
     let mut h = (seed ^ x.wrapping_mul(0x27d4eb2fu32 as i32)) ^ y.wrapping_mul(0x9e3779b1u32 as i32);
     h = (h ^ ((h as u32) >> 15) as i32).wrapping_mul(0x85ebca6bu32 as i32);
@@ -35,11 +32,8 @@ pub struct Cell {
     pub variant: u32,
 }
 
-/// Port of `cellAt`: the spawn safe zone is always open; otherwise solidity
-/// is `hash % 100 < 6` and the variant rides the high bits.
 pub fn cell_at(seed: i32, x: i32, y: i32) -> Cell {
-    // i64 so the i32::MIN extreme cannot overflow abs() (the client's
-    // Math.abs never overflows either).
+    // i64 avoids i32::MIN overflow in abs() (matches JS Math.abs).
     if (x as i64).abs().max((y as i64).abs()) <= SAFE_RADIUS as i64 {
         return Cell { solid: false, variant: 0 };
     }
@@ -58,9 +52,7 @@ pub struct Prop {
     pub h: f64,
 }
 
-/// Port of `propAt` — including its quirk that tint/hue are computed (and
-/// returned) even for empty cells, so the renderer's per-cell color jitter
-/// matches between client and server.
+/// Port of `propAt`: computes tint/hue even for empty cells to match client color jitter.
 pub fn prop_at(seed: i32, x: i32, y: i32) -> Prop {
     if cell_at(seed, x, y).solid {
         return Prop { kind: 0, tint: 0, h: 0.0 };
@@ -76,8 +68,6 @@ pub fn prop_at(seed: i32, x: i32, y: i32) -> Prop {
     Prop { kind, tint, h: hue }
 }
 
-/// Port of `cellBlocked`: solids and blocking props (pylon/slab) stop food
-/// placement; floor studs stay walkable.
 pub fn cell_blocked(seed: i32, x: i32, y: i32) -> bool {
     if cell_at(seed, x, y).solid {
         return true;
@@ -85,12 +75,9 @@ pub fn cell_blocked(seed: i32, x: i32, y: i32) -> bool {
     matches!(prop_at(seed, x, y).kind, 1 | 3)
 }
 
-/// Heading table — identical to `DIRS` in `ui/src/game.js` (index 0 = RIGHT,
-/// +y is down, matching screen-space cell coords).
+/// Heading table (0 = RIGHT, +y is down; matches `DIRS` in `ui/src/game.js`).
 pub const DIRS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 pub const DIR_NAMES: [&str; 4] = ["RIGHT", "DOWN", "LEFT", "UP"];
-
-// Simulation constants — the headless world runs the client's TURBO cadence
 
 pub const TICK_MS: u64 = 52;
 pub const MAX_CATCHUP_TICKS: u64 = 1152;
@@ -101,19 +88,17 @@ pub const WORMS_PER_WORLD: usize = 3;
 pub const CHRONICLE_CAP: usize = 96;
 pub const DISTRICT_CAP: usize = 256;
 pub const MONUMENT_CAP: usize = 64;
-/// Food further than this (Manhattan) from every worm head gets re-homed
-/// nearer, mirroring `REHOME_MANHATTAN` in ui/src/game.js.
+/// Re-home food farther than this (Manhattan) from every worm head.
 const REHOME_MANHATTAN: i32 = 22;
-/// District maturity thresholds on `visits + meals * 8`; tier = count passed.
+/// District maturity thresholds on `visits + meals * 8`.
 const TIER_THRESHOLDS: [u64; 5] = [12, 36, 80, 160, 320];
-/// A district that reaches this tier raises a monument (one per district).
 const MONUMENT_TIER: u8 = 3;
 
 fn manhattan(a: (i32, i32), b: (i32, i32)) -> i32 {
     (a.0 - b.0).abs() + (a.1 - b.1).abs()
 }
 
-// Deterministic PRNG — xorshift64*, state persisted in the checkpoint so food
+// Deterministic xorshift64* PRNG (persisted in checkpoint).
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rng(u64);
@@ -142,7 +127,7 @@ impl Rng {
     }
 }
 
-// Stuck guard — port of ui/src/stuck-guard.js (worm#45). The client keeps a
+// Stuck guard — port of ui/src/stuck-guard.js.
 
 const GUARD_FRUIT_TICKS: u64 = 110;
 const GUARD_DISP_WINDOW: u64 = 40;
@@ -155,8 +140,7 @@ const GUARD_MAX_RUN: u64 = 6;
 pub struct StuckGuard {
     ticks: u64,
     ticks_since_fruit: u64,
-    /// Head positions (pre-move), `GUARD_DISP_WINDOW + 1` slots indexed by
-    /// `ticks % (GUARD_DISP_WINDOW + 1)` — same ring as the client.
+    /// Pre-move head ring (`GUARD_DISP_WINDOW + 1` slots).
     ring: Vec<(i32, i32)>,
     escaping: bool,
     escape_dir: u8,
@@ -168,8 +152,6 @@ pub struct StuckGuard {
     episode_start: u64,
 }
 
-/// One tick of detection: an optional heading override plus chronicle-worthy
-/// episode transitions (open trigger / close resolution).
 #[derive(Debug, Clone)]
 pub struct GuardTick {
     pub dir: Option<u8>,
@@ -194,7 +176,6 @@ impl StuckGuard {
         }
     }
 
-    /// Ticks since the worm last ate — the client's fruit-stuck signal.
     pub fn ticks_since_fruit(&self) -> u64 {
         self.ticks_since_fruit
     }
@@ -203,9 +184,7 @@ impl StuckGuard {
         self.escaping
     }
 
-    /// One detection tick. `head` is the pre-move head (as in the client),
-    /// `body` the worm's segments, `seed` the world seed; danger is terrain
-    /// solidity plus the worm's own body (tail tip excluded — it vacates).
+    /// Pre-move detection tick; danger excludes the vacating tail tip.
     pub fn tick(&mut self, head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) -> GuardTick {
         self.ticks += 1;
         self.ticks_since_fruit += 1;
@@ -226,9 +205,7 @@ impl StuckGuard {
         let disp_stuck = disp_valid && disp < GUARD_DISP_THRESHOLD;
 
         if self.escaping {
-            // Escape mode: hold the escape heading, re-pick only if it walls
-            // in, end after GUARD_ESCAPE_TICKS (episode closes later, once
-            // displacement reads healthy — exactly like the client).
+            // Hold escape heading unless blocked; episode closes later once displacement recovers.
             self.escape_ticks_left = self.escape_ticks_left.saturating_sub(1);
             let mut d = self.escape_dir;
             if blocked_ahead(head, d, seed, body, 1) {
@@ -269,7 +246,6 @@ impl StuckGuard {
         GuardTick { dir: None, opened: None, closed }
     }
 
-    /// The worm ate: clears the fruit counter and closes any open episode.
     pub fn on_fruit(&mut self) -> Option<String> {
         self.ticks_since_fruit = 0;
         let closed = if self.episode_open { Some(self.close_episode("ate")) } else { None };
@@ -280,7 +256,6 @@ impl StuckGuard {
         closed
     }
 
-    /// The worm died mid-episode.
     pub fn on_death(&mut self) -> Option<String> {
         if self.episode_open {
             Some(self.close_episode("died"))
@@ -300,8 +275,7 @@ impl StuckGuard {
     }
 }
 
-/// Danger at a cell: solid terrain or the worm's own body (tail tip excluded,
-/// matching `hitsBody` in ui/src/game.js).
+/// Solid terrain or own body (tail tip excluded, matching client `hitsBody`).
 fn danger_at(seed: i32, body: &[(i32, i32)], x: i32, y: i32) -> bool {
     cell_at(seed, x, y).solid || hits_body(body, x, y)
 }
@@ -311,11 +285,9 @@ fn hits_body(body: &[(i32, i32)], x: i32, y: i32) -> bool {
     body[..n].iter().any(|&(bx, by)| bx == x && by == y)
 }
 
-/// Bounded self-body flood-fill cap — mirrors FLOOD_CAP in ui/src/sim.js
-/// (worm#58), aliased into the v2 sensor contract by worm#64.
+/// Bounded self-body flood-fill cap (mirrors `FLOOD_CAP` in `ui/src/sim.js`).
 const FLOOD_CAP: usize = 48;
 
-/// Bounded self-body flood-fill (worm#58, sensor split worm#64): how much
 fn open_area(body: &[(i32, i32)], head: (i32, i32), dir: u8) -> usize {
     let (dx, dy) = DIRS[dir as usize];
     let start = (head.0 + dx, head.1 + dy);
@@ -357,7 +329,6 @@ fn blocked_ahead(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)], step
     false
 }
 
-/// Consecutive open cells ahead, capped at GUARD_MAX_RUN (client: openSpace).
 fn open_space(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) -> u64 {
     let mut score = 0u64;
     while score < GUARD_MAX_RUN && !blocked_ahead(head, dir, seed, body, score + 1) {
@@ -366,8 +337,7 @@ fn open_space(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) -> u64 
     score
 }
 
-/// Candidate order right, left, straight — first max wins (client:
-/// pickEscapeDir), so ties resolve identically on both sides.
+/// Candidate order right, left, straight (first max wins, matching client `pickEscapeDir`).
 fn pick_escape_dir(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) -> u8 {
     let mut best = (dir + 1) % 4;
     let mut best_score = -1i64;
@@ -381,97 +351,63 @@ fn pick_escape_dir(head: (i32, i32), dir: u8, seed: i32, body: &[(i32, i32)]) ->
     best
 }
 
-// Living World bridge (worm#111)
+// Living World bridge
 
-/// Ledger store cap — mirrors the client's LEDGER_CAP.
 pub const LEDGER_CAP: usize = 512;
-/// Living World Feed cap — mirrors the client's FEED_CAP.
 pub const LIVING_FEED_CAP: usize = 160;
-/// Director proposal history cap (client `HISTORY_CAP`).
 const DIRECTOR_HISTORY_CAP: usize = 8;
-/// First proposal delay (director-clock ticks) — client FIRST_DELAY_*.
 const FIRST_DELAY_MIN_TICKS: u64 = 70;
 const FIRST_DELAY_MAX_TICKS: u64 = 160;
-/// Gap between proposals — client GAP_MIN/GAP_MAX.
 const GAP_MIN_TICKS: u64 = 140;
 const GAP_MAX_TICKS: u64 = 340;
-/// Retry delay after a lane found nothing actionable (client SKIP_RETRY).
 const SKIP_RETRY_TICKS: u64 = 60;
-/// Weather-front duration range — client FRONT_MIN/FRONT_MAX.
 const FRONT_MIN_TICKS: u64 = 220;
 const FRONT_MAX_TICKS: u64 = 480;
-/// Calm window between fronts (worm#202): drawn per front expiry — the next
 const FRONT_COOLDOWN_MIN_TICKS: u64 = 1400;
 const FRONT_COOLDOWN_MAX_TICKS: u64 = 2800;
-/// Cells per ledger slot / slots per district (default architecture: slot 8).
 const SLOT_CELLS: i32 = 8;
 const DISTRICT_SPAN: i32 = 8;
-/// Per-district caps — client MAX_DISTRICT_BUILT/DAMAGED/COATED.
 const MAX_DISTRICT_BUILT: u32 = 8;
 const MAX_DISTRICT_DAMAGED: u32 = 6;
 const MAX_DISTRICT_COATED: u32 = 12;
-/// Director build window: ±4 slots around the focus slot (client RADIUS).
 const DIRECTOR_RADIUS_SLOTS: i32 = 4;
-/// Maturation ring: ±8 slots around the focus district (client RING_SLOTS).
 const MATURATION_RING_SLOTS: i32 = 8;
-/// Districts inspected per maturation proposal (client MATURATION_SCAN_CAP).
 const MATURATION_SCAN_CAP: usize = 4;
-/// Construction-candidate density: part-per-thousand of window slots
-/// (client BUILD_CANDIDATE_PPM).
+/// Construction-candidate density in parts-per-thousand of window slots.
 const BUILD_CANDIDATE_PPM: u32 = 260;
-/// Coat-lane cadence while a front is active (ticks).
 const COAT_EVERY_TICKS: u64 = 30;
-/// Peak-damage cadence during peak fronts (ticks).
 const PEAK_DAMAGE_EVERY_TICKS: u64 = 150;
-/// Peak-front onset impact burst (worm#202): a major front chips this many
-/// undamaged built slots when it fires — the consequential blow on top of
-/// the trickle lane. Client PEAK_IMPACT_* constants.
+/// Peak-front onset burst budgets (undamaged built slots chipped on front start).
 const PEAK_IMPACT_STORM: usize = 3;
 const PEAK_IMPACT_SNOWSTORM: usize = 4;
 const PEAK_IMPACT_HURRICANE: usize = 5;
-/// Salt for the impact-burst slot ranking (client PEAK_IMPACT_SALT).
 const PEAK_IMPACT_SALT: i32 = 0x2b7f41d9;
 /// Resident wander radius around home (Chebyshev cells).
 const HOME_RADIUS: i32 = 26;
-/// Resident visit check cadence + cooldown (world ticks ≈ 2 s / 3 min at the
-/// 19 Hz server cadence — the client's millisecond clocks scale to ticks).
 const VISIT_CHECK_EVERY: i64 = 40;
 const VISIT_COOLDOWN_TICKS: i64 = 3600;
-/// Investigated-entry id cap per resident (server-side simplification of the
-/// client's 32-entry list — enough to stop re-investigating hot spots).
 const INVESTIGATED_CAP: usize = 8;
 /// Salt for the Living World RNG stream (independent of the food RNG).
 const LIVING_SALT: i32 = 0x51d5eed1;
-/// Build/mature candidate salts — mirror the client's DIRECTOR_BUILD_SALT /
-/// DIRECTOR_MATURE_SALT so candidate density feels the same on both sides.
 const BUILD_SALT: i32 = 0x2f6a91c3;
 const MATURE_SALT: i32 = 0x71a35c09;
-/// Front weather pool — the subset of client weathers the coat plans cover.
 const FRONT_WEATHER: [&str; 9] = [
     "RAIN", "SNOW", "SNOWSTORM", "STORM", "HURRICANE", "PETALS", "ASHFALL", "WETFOG", "LAVARAIN",
 ];
 
-/// One ledger entry. The client's wire shape is `{v, id, kind, sx, sy, t,
-/// seed, data, seq}`; the checkpoint stores the flat fields and the snapshot
-/// re-materializes the wire shape for hydration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LedgerEntry {
     pub id: String,
-    /// CONSTRUCT | DAMAGE | COLLAPSE | REPAIR | COAT (client MUTATION_KINDS).
     pub kind: String,
     pub sx: i32,
     pub sy: i32,
-    /// Director-clock tick at append (client `t` — metadata only).
     pub t: u64,
-    /// Store-assigned sequence (residents' seenSeq high-water rides on it).
     pub seq: u64,
-    /// CONSTRUCT blueprint id (None ⇒ the client resolves one deterministically).
+    /// CONSTRUCT blueprint id (`None` lets the client resolve deterministically).
     #[serde(default)]
     pub bp: Option<String>,
-    /// DAMAGE amount (1; 0 for other kinds).
     #[serde(default)]
     pub amount: u8,
-    /// COAT surface: water | snow | petals | ash | scorch (client COAT_SURFACES).
     #[serde(default)]
     pub surface: Option<String>,
     /// COAT depth 0..=1 (0 = removal tombstone).
@@ -479,8 +415,7 @@ pub struct LedgerEntry {
     pub depth: f64,
 }
 
-/// Derived per-slot mark — the fold the client's `slotState()` performs, kept
-/// incrementally server-side so director targeting never re-folds the log.
+/// Incremental per-slot fold of the ledger so director targeting never re-folds.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SlotMark {
     pub built: bool,
@@ -489,18 +424,14 @@ pub struct SlotMark {
     pub coat: Option<String>,
 }
 
-/// One Living World Feed row (becomes a client chronicle event on hydration).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeedRow {
     pub id: String,
-    /// World tick at append.
     pub tick: u64,
     pub kind: String,
     pub x: i32,
     pub y: i32,
-    /// Wall-clock ms at append — display metadata for the client's feed stamp
-    /// (never geometry; excluded from same-seed checkpoint equality like
-    /// `wall_ms`).
+    /// Display metadata only; excluded from same-seed checkpoint equality.
     pub wall_ms: u64,
     #[serde(default)]
     pub bp: Option<String>,
@@ -516,12 +447,10 @@ pub struct FeedRow {
     pub milestone: Option<String>,
     #[serde(default)]
     pub detail: Option<String>,
-    /// Journal entry provenance ("llm" | "template") for WORLD_JOURNAL rows.
     #[serde(default)]
     pub source: Option<String>,
 }
 
-/// An active weather front (client director front).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Front {
     pub weather: String,
@@ -530,7 +459,6 @@ pub struct Front {
     pub ends_at: u64,
 }
 
-/// One director proposal (history ring).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
     pub lane: String,
@@ -547,7 +475,6 @@ pub struct Proposal {
     pub district: Option<String>,
 }
 
-/// Autonomous director clock + lane state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectorState {
     pub clock: u64,
@@ -559,23 +486,19 @@ pub struct DirectorState {
     pub history: Vec<Proposal>,
 }
 
-/// A Named NPC Resident (server witness cast — the client re-casts its own
-/// themed roster locally; see `cast_residents`).
+/// Server witness-cast NPC resident (client re-casts themed rosters locally).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Resident {
     pub id: u8,
     pub name: String,
-    /// HERO | VILLAIN | KEEPER | ANOMALY.
     pub archetype: String,
     pub x: i32,
     pub y: i32,
     pub home_x: i32,
     pub home_y: i32,
-    /// Heading 0=N 1=E 2=S 3=W (client DIRS).
+    /// Heading 0=N 1=E 2=S 3=W.
     pub dir_idx: u8,
-    /// IDLE | WANDER | SHELTER | INVESTIGATE | VISIT.
     pub state: String,
-    /// CALM | CURIOUS | DELIGHTED | ALARMED.
     pub mood: String,
     pub visited: u64,
     pub sheltered: bool,
@@ -590,51 +513,38 @@ pub struct Resident {
     pub investigated: Vec<String>,
 }
 
-/// The full Living World state (checkpointed + served).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LivingWorld {
     pub ledger: Vec<LedgerEntry>,
     pub feed: Vec<FeedRow>,
     pub director: DirectorState,
     pub residents: Vec<Resident>,
-    /// Derived slot marks keyed "sx,sy" (BTreeMap ⇒ deterministic order).
+    /// Derived slot marks keyed `"sx,sy"` (`BTreeMap` for deterministic order).
     pub marks: BTreeMap<String, SlotMark>,
-    /// Living World RNG stream (director draws, coats, wander).
     pub rng: Rng,
-    /// Highest ledger seq residents have reacted to (client seenSeq).
+    /// Highest ledger seq residents have reacted to.
     pub seen_seq: u64,
     pub next_entry_seq: u64,
     pub feed_seq: u64,
     pub coat_cd: u64,
     pub damage_cd: u64,
-    /// Calm window (worm#202): no WEATHER_FRONT proposal fires before this
     #[serde(default)]
     pub front_cooldown_until: u64,
-    /// NPC World Journal cache (worm#112): the once-per-world-day entry ring
     #[serde(default)]
     pub journal: world_journal::JournalState,
-    /// Bounded landmark project (worm#174, epic H leaf 2): the H1 landmark
     #[serde(default)]
     pub landmark: Option<landmark::LandmarkState>,
-    /// Stable work rotation (worm#176, epic H leaf 4): how many landmark
     #[serde(default)]
     pub work_rotation: u64,
-    /// Ticks left in a capped VILLAIN diversion delay (worm#176): while
     #[serde(default)]
     pub landmark_delay_ticks: u64,
-    /// Cycle at which the last VILLAIN shipment diversion landed (worm#176):
     #[serde(default)]
     pub diverted_cycle: u64,
-    /// Cycle at which the last ANOMALY odd detail landed (worm#176): at most
-    /// one harmless oddity per cycle (`0` = never). Additive serde(default)
-    /// field; pre-#176 blobs parse with 0.
     #[serde(default)]
     pub odd_detail_cycle: u64,
 }
 
 impl LivingWorld {
-    /// Fresh Living World state for a new world: deterministic cast + first
-    /// proposal delay drawn from the Living World RNG stream.
     pub fn new(seed: i32, theme: &str, focus: (i32, i32)) -> Self {
         let mut rng = Rng::new(seed ^ LIVING_SALT);
         let first = (FIRST_DELAY_MIN_TICKS as f64
@@ -661,11 +571,8 @@ impl LivingWorld {
             damage_cd: 0,
             front_cooldown_until: 0,
             journal: Default::default(),
-            // Landmark project (worm#174): genesis at world birth for
             landmark: landmark::landmark_profile_for(theme)
                 .map(|p| landmark::genesis(&p, theme, seed)),
-            // Work-record bookkeeping (worm#176): rotation starts at the
-            // cast head; no diversion or odd detail has landed yet.
             work_rotation: 0,
             landmark_delay_ticks: 0,
             diverted_cycle: 0,
@@ -674,22 +581,17 @@ impl LivingWorld {
     }
 }
 
-/// Server witness-cast archetypes (client ARCHETYPE_IDS order).
 const CAST_ARCHETYPES: [&str; 4] = ["HERO", "VILLAIN", "KEEPER", "ANOMALY"];
-/// Name pools mirroring the client's default registry pools. The client
-/// re-casts per-theme rosters locally (THEME_CASTS); the headless server keeps
-/// the default pools — the cast is a witness, not a rendering input.
+/// Default witness-cast name pools (client re-casts themed rosters locally).
 const CAST_NAME_POOLS: [&[&str]; 4] = [
     &["Captain Meridian", "The Warden", "Solene the Steadfast", "Bram Token"],
     &["The Ash Broker", "Vex of the Short Cut", "Marrow", "The Quiet Tenant"],
     &["The Lantern Tender", "Keeper of the Moss", "Old Basalt", "The Gatekeeper"],
     &["The Uninvited Guest", "The Tourist", "Someone's Lost Mittens", "The Doubt"],
 ];
-/// Per-archetype investigation radius (cells) — client ARCHETYPE_REGISTRY.
 const CAST_INVESTIGATE_RADIUS: [i32; 4] = [16, 20, 12, 28];
-/// Per-archetype visit radius (cells).
 const CAST_VISIT_RADIUS: [i32; 4] = [32, 20, 44, 64];
-/// Per-archetype sheltering (the ANOMALY delights in storms instead).
+/// ANOMALY never shelters (delights in storms instead).
 const CAST_SHELTERS: [bool; 4] = [true, true, true, false];
 
 fn archetype_index(archetype: &str) -> usize {
@@ -699,10 +601,8 @@ fn archetype_index(archetype: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Capped VILLAIN diversion delay (worm#176): ticks whose landmark elapsed
 const LANDMARK_DIVERSION_DELAY_TICKS: u64 = 4;
 
-/// The ANOMALY's odd harmless details (worm#176): site-local scenery
 const ODD_DETAILS: [&str; 4] = [
     "left a bolt facing the wrong way, and it looks right that way",
     "painted one brick the color of tomorrow",
@@ -710,12 +610,10 @@ const ODD_DETAILS: [&str; 4] = [
     "angled a shadow to point at something not there yet",
 ];
 
-/// Whether a resident can be assigned site work (worm#176). Sheltered
 fn resident_available(r: &Resident) -> bool {
     !r.sheltered && matches!(r.state.as_str(), "IDLE" | "WANDER")
 }
 
-/// Stable rotation (worm#176): scan the cast forward from `start` (bounded
 fn pick_work_actor(residents: &[Resident], start: u64) -> Option<usize> {
     let n = residents.len();
     if n == 0 {
@@ -727,24 +625,16 @@ fn pick_work_actor(residents: &[Resident], start: u64) -> Option<usize> {
         .find(|idx| resident_available(&residents[*idx]))
 }
 
-/// Which real project transition a work outcome is recorded against
-/// (worm#176). Derived from the reducer's own state delta — never from
-/// time alone, so pure elapsed catch-up can never invent a trigger.
+/// Landmark transition kind derived from reducer state delta (never time alone).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WorkTrigger {
-    /// Cycle work complete — the quiet occupied hold begins.
     Hold,
-    /// A bounded storm repair finished (scar provenance stays on the
-    /// scar; a repair is never credited to villainy).
     Repair,
-    /// A mid-cycle stage target was met.
     Stage,
-    /// The site renewed for a new cycle.
     Renew,
 }
 
-/// FNV-1a(theme) — mirrors `default_seed` in lib.rs (kept local so world_sim
-/// stays pure std).
+/// FNV-1a(theme), mirroring `default_seed` in lib.rs.
 fn theme_salt(theme: &str) -> i32 {
     let mut h: u32 = 2166136261;
     for b in theme.as_bytes() {
@@ -753,9 +643,6 @@ fn theme_salt(theme: &str) -> i32 {
     h as i32
 }
 
-/// Deterministic 4-resident cast for (seed, theme): HERO/VILLAIN/KEEPER + the
-/// universal ANOMALY, homed on a seeded ring around the focus (the client's
-/// ringSpot construction).
 fn cast_residents(seed: i32, theme: &str, focus: (i32, i32)) -> Vec<Resident> {
     let mut rng = Rng::new(seed ^ theme_salt(theme));
     let mut out = Vec::with_capacity(4);
@@ -788,7 +675,6 @@ fn cast_residents(seed: i32, theme: &str, focus: (i32, i32)) -> Vec<Resident> {
     out
 }
 
-/// Weather → COAT surface (mirrors WEATHER_COAT_PLANS in weather-coats.js).
 fn coat_surface(weather: &str) -> Option<&'static str> {
     Some(match weather {
         "RAIN" | "STORM" | "HURRICANE" | "WETFOG" => "water",
@@ -800,21 +686,15 @@ fn coat_surface(weather: &str) -> Option<&'static str> {
     })
 }
 
-/// Peak fronts chip structures (client plan.peak: STORM/HURRICANE/SNOWSTORM).
 fn is_peak_weather(weather: &str) -> bool {
     weather == "STORM" || weather == "HURRICANE" || weather == "SNOWSTORM"
 }
-
-// ---------------------------------------------------------------------------
-// World state
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Worm {
     pub id: u64,
     /// Head first.
     pub body: Vec<(i32, i32)>,
-    /// Index into DIRS.
     pub dir: u8,
     pub meals: u64,
     pub ticks_alive: u64,
@@ -825,7 +705,6 @@ pub struct Worm {
 pub struct District {
     pub cx: i32,
     pub cy: i32,
-    /// Worm cell-entries into the district.
     pub visits: u64,
     pub meals: u64,
     pub last_visit: u64,
@@ -866,30 +745,22 @@ pub struct World {
     pub seed: i32,
     pub tick: u64,
     pub worms: Vec<Worm>,
-    /// (x, y) pairs — serializes as [[x,y],...].
     pub foods: Vec<(i32, i32)>,
-    /// Keyed "{cx},{cy}"; bounded (DISTRICT_CAP), least-recently-visited evicted.
+    /// Keyed "{cx},{cy}"; bounded (`DISTRICT_CAP`), LRU evicted.
     pub districts: BTreeMap<String, District>,
     pub monuments: Vec<Monument>,
-    /// Bounded ring (CHRONICLE_CAP) — the persistent world history.
     pub chronicle: Vec<ChronicleEvent>,
     pub rng: Rng,
     pub next_worm_id: u64,
     pub totals: Totals,
-    /// Living World bridge state (worm#111): mutation ledger, director clock,
-    /// resident cast, feed and derived slot marks. Checkpointed — this is what
-    /// bumped `CHECKPOINT_VERSION` to 2.
     pub living: LivingWorld,
-    /// Monotonic anchor for lazy ticks — runtime only, re-anchored on load
-    /// (the monotonic epoch is not stable across processes).
+    /// Monotonic anchor for lazy ticks (runtime only; epoch not stable across processes).
     #[serde(skip)]
     last_tick_ms: u64,
-    /// Wall-clock (epoch ms) anchor of the checkpoint — persisted. The
+    /// Persisted wall-clock (epoch ms) anchor of the checkpoint.
     pub wall_ms: u64,
-    /// Registry bookkeeping (eviction), runtime only.
     #[serde(skip)]
     pub last_seen_ms: u64,
-    /// Landmark changed since the last checkpoint serialization (worm#174),
     #[serde(skip)]
     pub landmark_dirty: bool,
 }
@@ -909,9 +780,7 @@ impl World {
             rng: Rng::new(seed),
             next_worm_id: 1,
             totals: Totals::default(),
-            // Placeholder — replaced right below once the worms (and thus the
-            // focus anchor) exist. `LivingWorld::new` is pure, so the literal
-            // still type-checks; the assignment is the real initialization.
+            // Placeholder until worms are spawned to determine focus.
             living: LivingWorld::new(seed, theme, (0, 0)),
             last_tick_ms: now_ms,
             wall_ms,
@@ -927,9 +796,6 @@ impl World {
             let worm = w.spawn_worm(head);
             w.worms.push(worm);
         }
-        // Living World cast (worm#111): homed around the first worm's head —
-        // the same anchor the client uses (focus = head). Replaces the
-        // placeholder cast above with the real one.
         let focus = w
             .worms
             .first()
@@ -937,8 +803,6 @@ impl World {
             .map(|h| (h.0, h.1))
             .unwrap_or((0, 0));
         w.living = LivingWorld::new(seed, theme, focus);
-        // Arrival milestones: the client logs the same ARRIVED milestone when
-        // it spawns its cast (feed rows, once per world creation).
         for r in w.living.residents.clone() {
             w.resident_milestone(&r, "ARRIVED", "takes up residence in the district");
         }
@@ -946,14 +810,12 @@ impl World {
         w
     }
 
-    /// Deserialize a persisted checkpoint; rejects foreign schema versions so
-    /// the caller can degrade to a fresh world instead of panicking.
+    /// Deserialize a persisted checkpoint; rejects foreign schema versions.
     pub fn from_checkpoint(text: &str) -> anyhow::Result<World> {
         let mut w: World = serde_json::from_str(text)?;
         if w.v != CHECKPOINT_VERSION {
             anyhow::bail!("unsupported checkpoint version {}", w.v);
         }
-        // Landmark block validation (worm#174): the persisted project must
         if let Some(lm) = &w.living.landmark {
             let valid = lm.version == landmark::LANDMARK_VERSION
                 && landmark::landmark_profile_for(&w.theme).is_some_and(|p| p.name == lm.profile)
@@ -970,7 +832,7 @@ impl World {
         Ok(serde_json::to_string(self)?)
     }
 
-    /// Re-anchor after a checkpoint load and catch the world up on the
+    /// Re-anchor after checkpoint load and catch up downtime (clamped to `MAX_CATCHUP_TICKS`).
     pub fn recover(&mut self, now_ms: u64, wall_now_ms: u64) -> u64 {
         let tick = self.tick;
         let downtime_ms = wall_now_ms.saturating_sub(self.wall_ms);
@@ -993,7 +855,7 @@ impl World {
         delta
     }
 
-    /// Lazy advance: whole ticks implied by elapsed monotonic time, clamped
+    /// Lazy advance by elapsed monotonic ticks, clamped to `MAX_CATCHUP_TICKS`.
     pub fn advance_to(&mut self, now_ms: u64) -> u64 {
         if now_ms < self.last_tick_ms {
             self.last_tick_ms = now_ms;
@@ -1012,7 +874,6 @@ impl World {
         delta
     }
 
-    /// Whether any chronicle event is newer than `since` (stream gate).
     pub fn has_events_since(&self, since: u64) -> bool {
         self.chronicle.iter().any(|e| e.tick > since)
     }
@@ -1044,30 +905,21 @@ impl World {
         }
     }
 
-    /// One simulation tick — the headless mirror of `stepGame` in
     pub fn step(&mut self) {
         self.tick += 1;
         self.rehome_food();
         for i in 0..self.worms.len() {
             self.step_worm(i);
         }
-        // Living World evolution rides the same tick — lazy catch-up included
-        // (the director clock and residents advance with world time).
         self.step_living_director();
-        // Landmark project (worm#174): after the director work, so this
-        // tick's front overlap (started/expired included) is what the
-        // reducer sees.
+        // Run landmark after director so this tick's front overlap is visible.
         self.step_living_landmark();
         self.step_resident_routines();
     }
 
     fn step_worm(&mut self, i: usize) {
-        // 1. The exact v2 12-sensor contract from computeSensors() in game.js
-        //    (worm#64: lethal/phaseable split, fruit frame, drought, coil).
         let sensors = self.compute_sensors(i);
-        // 2. The same autopilot MLP the browser pilot runs (12 → 16 → 3).
         let (action, _probs) = brains::step(&sensors);
-        // 3. Turn.
         {
             let w = &mut self.worms[i];
             w.dir = match action {
@@ -1076,7 +928,6 @@ impl World {
                 _ => w.dir,
             };
         }
-        // 4. Stuck guard (pre-move head, as in the client).
         let id = self.worms[i].id;
         let guard_outcome = {
             let w = &mut self.worms[i];
@@ -1098,7 +949,7 @@ impl World {
         if let Some(d) = guard_outcome.dir {
             self.worms[i].dir = d;
         }
-        // 5. Move — phase-through terrain; only self-collision kills.
+        // Phase-through terrain; only self-collision kills.
         let next = {
             let w = &self.worms[i];
             let (dx, dy) = DIRS[w.dir as usize];
@@ -1117,7 +968,6 @@ impl World {
                 format!("worm #{id} died at ({},{}) — {meals} meals, {ticks} ticks", head.0, head.1),
             );
             self.totals.deaths += 1;
-            // Death mutation (worm#111, client rule from game.js): a crash
             let intensity = ((meals as f64) / 40.0).clamp(0.0, 1.0);
             let radius = 1 + (intensity * 2.0).round() as i32;
             if let Some(slot) = self.nearest_built_slot(head.0, head.1, radius.max(1)) {
@@ -1147,7 +997,6 @@ impl World {
             return;
         }
         self.worms[i].body.insert(0, next);
-        // 6. Eat or grow-shrink.
         let ate = match self.foods.iter().position(|f| f.0 == next.0 && f.1 == next.1) {
             Some(idx) => {
                 self.foods.remove(idx);
@@ -1167,27 +1016,20 @@ impl World {
         } else {
             self.worms[i].body.pop();
         }
-        // 7. District maturity (successful moves only).
         self.tally_district(next, ate);
     }
 
-    /// The v2 12-sensor contract (worm#64) — mirrors computeSensors() in
     fn compute_sensors(&self, i: usize) -> [f32; 12] {
         let w = &self.worms[i];
         let head = w.body[0];
         let d_s = w.dir as usize;
         let d_l = ((w.dir + 3) % 4) as usize;
         let d_r = ((w.dir + 1) % 4) as usize;
-        // v2 domain split: sandbox lethality is the self-body ONLY (movement
-        // phases through terrain), so `danger` reads hits_body — never the v1
-        // solid-terrain conflation.
+        // Lethality is self-body only; terrain is reported separately as phaseable.
         let danger = |p: (i32, i32)| hits_body(&w.body, p.0, p.1);
-        // Phaseable matter: solid district blocks + cell-occupying props
-        // (cell_blocked) — the worm moves through them, the sensors report.
         let phase = |p: (i32, i32)| cell_blocked(self.seed, p.0, p.1);
         let step = |d: usize| (head.0 + DIRS[d].0, head.1 + DIRS[d].1);
-        // Nearest food by Manhattan (first minimum wins, like the client's
-        // strict `<` scan); the client defaults to (10,8) with no food.
+        // Nearest food by Manhattan (first min wins; client defaults to (10, 8) when empty).
         let target = self
             .foods
             .iter()
@@ -1198,11 +1040,8 @@ impl World {
         let dy = target.1 - head.1;
         let fwd = dx * DIRS[d_s].0 + dy * DIRS[d_s].1;
         let right = dx * DIRS[d_r].0 + dy * DIRS[d_r].1;
-        // Drought pressure on the guard's clock (client: stuck.state() with
-        // fruitTicks = GUARD_FRUIT_TICKS = 110 on both sides).
         let drought =
             (w.guard.ticks_since_fruit() as f32 / GUARD_FRUIT_TICKS as f32).min(1.0);
-        // Body-coil clearance: bounded self-body flood-fill ahead / cap.
         let coil = open_area(&w.body, head, w.dir) as f32 / FLOOD_CAP as f32;
         [
             danger(step(d_s)) as u8 as f32,
@@ -1220,8 +1059,6 @@ impl World {
         ]
     }
 
-    /// Keep food reachable: anything farther than REHOME_MANHATTAN from every
-    /// head is re-homed near the nearest head (client: sandboxFoodSpot).
     fn rehome_food(&mut self) {
         for fi in 0..self.foods.len() {
             let nearest = self.nearest_head(self.foods[fi]);
@@ -1244,8 +1081,6 @@ impl World {
         best
     }
 
-    /// Deterministic stand-in for sandboxFoodSpot: ring 3..12 around a head,
-    /// blocked/occupied cells rejected, bounded attempts.
     fn food_spot(&mut self, head: (i32, i32)) -> Option<(i32, i32)> {
         for _ in 0..60 {
             let ang = self.rng.next_f64() * 2.0 * std::f64::consts::PI;
@@ -1267,8 +1102,6 @@ impl World {
             || self.foods.iter().any(|&(fx, fy)| fx == x && fy == y)
     }
 
-    /// Maintain FOOD_COUNT apples around the primary head (client:
-    /// syncFoodCount; headless worlds keep the FEAST count fixed).
     fn sync_food(&mut self) {
         let head = self.worms[0].body[0];
         for _ in 0..200 {
@@ -1282,8 +1115,6 @@ impl World {
         }
     }
 
-    /// Visit/meal tally + tier progression + monument raising for the
-    /// district containing `cell`.
     fn tally_district(&mut self, cell: (i32, i32), ate: bool) {
         let cx = cell.0.div_euclid(CHUNK);
         let cy = cell.1.div_euclid(CHUNK);
@@ -1312,7 +1143,6 @@ impl World {
                 }
             }
         }
-        // Bound the map: evict the least recently visited district.
         if self.districts.len() > DISTRICT_CAP {
             if let Some((k, _)) = self.districts.iter().min_by_key(|(_, d)| d.last_visit) {
                 let k = k.clone();
@@ -1321,9 +1151,7 @@ impl World {
         }
     }
 
-    /// Raise a monument in a district: the first unblocked cell ordered by
-    /// distance from the district centre (then x, then y) — deterministic,
-    /// no PRNG involved.
+    /// Deterministic placement: nearest unblocked cell to district centre (tie-break x, y).
     fn raise_monument(&mut self, cx: i32, cy: i32, tier: u8) {
         let centre = (cx * CHUNK + 4, cy * CHUNK + 4);
         let mut candidates: Vec<(i64, i32, i32)> = Vec::new();
@@ -1357,12 +1185,7 @@ impl World {
                 return;
             }
         }
-        // Fully blocked district (astronomically rare): no monument this time.
     }
-
-    // -------------------------------------------------------------------------
-    // Living World methods (worm#111)
-    // -------------------------------------------------------------------------
 
     fn living_focus(&self) -> (i32, i32) {
         self.worms
@@ -1372,12 +1195,10 @@ impl World {
             .unwrap_or((0, 0))
     }
 
-    /// "sx,sy" mark key (same addressing the client ledger uses).
     fn mark_key(sx: i32, sy: i32) -> String {
         format!("{sx},{sy}")
     }
 
-    /// District key of a slot: the fixed 8×8-slot block it belongs to.
     fn district_key(sx: i32, sy: i32) -> String {
         format!(
             "{},{}",
@@ -1405,8 +1226,6 @@ impl World {
         }
     }
 
-    /// Stamp a feed row id + append, enforcing LIVING_FEED_CAP (oldest evicted
-    /// — the client's feed does the same).
     fn push_feed(&mut self, mut row: FeedRow) {
         let seq = self.living.feed_seq;
         self.living.feed_seq += 1;
@@ -1418,11 +1237,6 @@ impl World {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // NPC World Journal (worm#112) — once per world day, server-cached
-    // -------------------------------------------------------------------------
-
-    /// Journal generation plan: `Some((day, facts))` when a new entry is due
     pub fn journal_plan(&self, wall_now_ms: u64) -> Option<(u64, world_journal::JournalFacts)> {
         if self.living.residents.is_empty() {
             return None;
@@ -1445,9 +1259,7 @@ impl World {
         Some((day, self.journal_facts(day, author)))
     }
 
-    /// On-demand journal plan (explicit user click via `?journal=1`): bypasses
-    /// the once-per-day and ledger-material gates so a player can trigger or
-    /// refresh an entry immediately, rotating through the resident cast.
+    /// On-demand journal plan (`?journal=1`), bypassing daily/material gates.
     pub fn journal_plan_forced(&self, wall_now_ms: u64) -> Option<(u64, world_journal::JournalFacts)> {
         if self.living.residents.is_empty() {
             return None;
@@ -1465,8 +1277,6 @@ impl World {
         Some((day, self.journal_facts(day, author)))
     }
 
-    /// Bounded prompt material: recent ledger events + resident states +
-    /// world-wide mark aggregates + the active weather front.
     fn journal_facts(&self, day: u64, author: &Resident) -> world_journal::JournalFacts {
         let weather = self
             .living
@@ -1523,17 +1333,13 @@ impl World {
         }
     }
 
-    /// Commit a generated entry: a WORLD_JOURNAL feed row (author name +
     pub fn push_journal_entry(&mut self, entry: world_journal::JournalEntry) {
         if self.living.journal.last_day >= entry.day {
-            return; // already written today
+            return;
         }
         self.commit_journal_entry(entry);
     }
 
-    /// Commit an explicit on-demand journal entry (user clicked Write Entry):
-    /// appends even if today already has an entry, while never regressing
-    /// `last_day`.
     pub fn push_journal_entry_forced(&mut self, entry: world_journal::JournalEntry) {
         self.commit_journal_entry(entry);
     }
@@ -1582,7 +1388,6 @@ impl World {
         self.push_feed(row);
     }
 
-    /// Append a ledger entry: stamp id/seq, cap the log at LEDGER_CAP and
     fn living_append(
         &mut self,
         kind: &str,
@@ -1623,7 +1428,6 @@ impl World {
         }
     }
 
-    /// Incremental mark update for one appended entry (the client's fold,
     fn apply_mark(&mut self, kind: &str, sx: i32, sy: i32, surface: Option<String>, depth: f64) {
         let key = Self::mark_key(sx, sy);
         let existing = self.living.marks.get(&key).cloned();
@@ -1682,7 +1486,6 @@ impl World {
         }
     }
 
-    /// Re-fold the whole log into marks (after eviction).
     fn rebuild_marks(&mut self) {
         self.living.marks.clear();
         let ledger = std::mem::take(&mut self.living.ledger);
@@ -1692,8 +1495,7 @@ impl World {
         self.living.ledger = ledger;
     }
 
-    /// Per-district aggregates from marks: (built, damaged, coated,
-    /// damaged_slots). BTreeMap ⇒ deterministic key order.
+    /// Per-district aggregates from marks: `(built, damaged, coated, damaged_slots)`.
     fn scan_districts(&self) -> BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)> {
         let mut out: BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)> = BTreeMap::new();
         for (key, m) in &self.living.marks {
@@ -1726,9 +1528,6 @@ impl World {
         out
     }
 
-    /// Nearest built slot within `radius` Chebyshev cells of (x, y) — nearest
-    /// first, ties by slot order. Server approximation of the client's
-    /// footprint-rect distance: measured to the slot anchor cell.
     fn nearest_built_slot(&self, x: i32, y: i32, radius: i32) -> Option<(i32, i32)> {
         let mut best: Option<((i32, i32), i32)> = None;
         for (key, m) in &self.living.marks {
@@ -1766,7 +1565,6 @@ impl World {
         best.map(|(s, _)| s)
     }
 
-    /// worm#202 major-weather impact: chip up to `budget` undamaged built
     fn peak_impact_burst(&mut self, focus: (i32, i32), budget: usize) {
         let fsx = focus.0.div_euclid(SLOT_CELLS);
         let fsy = focus.1.div_euclid(SLOT_CELLS);
@@ -1793,7 +1591,7 @@ impl World {
             }
             cands.push((hash_cell(self.seed ^ PEAK_IMPACT_SALT, sx, sy), sx, sy));
         }
-        cands.sort(); // (rank, sx, sy) — deterministic; ties break on slot order
+        cands.sort();
         for (_, sx, sy) in cands.iter().take(budget) {
             self.living_append("DAMAGE", *sx, *sy, None, 1, None, 0.0);
         }
@@ -1817,13 +1615,12 @@ impl World {
         best.map(|(p, _)| p)
     }
 
-    /// One director-clock tick: front expiry, weather lanes, proposal due.
     fn step_living_director(&mut self) {
         self.living.director.clock += 1;
         if let Some(f) = self.living.director.front.clone() {
             if self.living.director.clock >= f.ends_at {
                 self.living.director.front = None;
-                // worm#202 calm window: arm the drawn cooldown BEFORE the
+                // Arm calm cooldown before proposal work runs.
                 let span = (FRONT_COOLDOWN_MAX_TICKS - FRONT_COOLDOWN_MIN_TICKS) as f64;
                 self.living.front_cooldown_until = self.living.director.clock
                     + (FRONT_COOLDOWN_MIN_TICKS as f64 + self.living.rng.next_f64() * span)
@@ -1836,18 +1633,14 @@ impl World {
         }
     }
 
-    /// Record one bounded assignment/outcome against a real project
     fn record_landmark_outcome(&mut self, trigger: WorkTrigger, change: &landmark::Change) {
         let Some(idx) = pick_work_actor(&self.living.residents, self.living.work_rotation) else {
-            return; // No eligible cast: ordinary progress, no fabricated actor.
+            return;
         };
-        // The transition identity, read from the landmark state this tick
-        // produced (assigned before this call) — deterministic, no clock.
         let (cycle, revision, at_ms) = match self.living.landmark.as_ref() {
             Some(lm) => (lm.cycle, lm.revision, landmark::processed_elapsed_ms(lm)),
             None => return,
         };
-        // What this transition actually is (the role-neutral base).
         let mut action = match trigger {
             WorkTrigger::Hold => landmark::OutcomeAction::SecuredHold,
             WorkTrigger::Repair => landmark::OutcomeAction::CompletedRepair,
@@ -1862,7 +1655,6 @@ impl World {
         };
         let mut delay_ms = 0u64;
         match self.living.residents[idx].archetype.as_str() {
-            // VILLAIN: divert one decorative shipment — capped delay, at
             "VILLAIN"
                 if matches!(trigger, WorkTrigger::Stage | WorkTrigger::Renew)
                     && self.living.diverted_cycle != cycle =>
@@ -1873,9 +1665,6 @@ impl World {
                 self.living.diverted_cycle = cycle;
                 self.living.landmark_delay_ticks = LANDMARK_DIVERSION_DELAY_TICKS;
             }
-            // ANOMALY: occasionally leave an odd harmless detail — any
-            // trigger, at most once per cycle, deterministic from the
-            // transition's own identity (no RNG draw).
             "ANOMALY" if self.living.odd_detail_cycle != cycle => {
                 action = landmark::OutcomeAction::OddDetail;
                 let pick = (cycle + revision) as usize % ODD_DETAILS.len();
@@ -1901,15 +1690,13 @@ impl World {
         if let Some(lm) = self.living.landmark.as_mut() {
             *lm = landmark::record_outcome(lm, outcome);
         }
-        // The rotation advances only when an outcome is recorded — an
-        // unavailable cast never burns a resident's turn.
+        // Advance rotation only on recorded outcome so unavailable casts don't burn turns.
         self.living.work_rotation = self.living.work_rotation.wrapping_add(1);
     }
 
-    /// Landmark project step (worm#174): advance the bounded landmark clock
     fn step_living_landmark(&mut self) {
         let Some(profile) = landmark::landmark_profile_for(&self.theme) else {
-            return; // theme-policy seam: unrelated themes stay absent
+            return;
         };
         let before = match self.living.landmark.take() {
             Some(s) => s,
@@ -1917,7 +1704,7 @@ impl World {
         };
         let elapsed = if self.living.landmark_delay_ticks > 0 {
             self.living.landmark_delay_ticks -= 1;
-            0 // diversion window: withhold this tick's elapsed (bounded).
+            0 // Withhold elapsed during capped diversion delay.
         } else {
             TICK_MS
         };
@@ -1928,7 +1715,6 @@ impl World {
         self.commit_landmark_advance(before, after);
     }
 
-    /// Commit a landmark advance and record the bounded work outcome for a
     fn commit_landmark_advance(
         &mut self,
         before: landmark::LandmarkState,
@@ -1944,7 +1730,6 @@ impl World {
             } else if change.kind == landmark::ChangeKind::Renewal {
                 WorkTrigger::Renew
             } else if after.phase == landmark::Phase::Holding {
-                // Cycle-complete stage bump: the quiet occupied hold begins.
                 WorkTrigger::Hold
             } else {
                 WorkTrigger::Stage
@@ -1952,7 +1737,6 @@ impl World {
         });
         self.living.landmark = Some(after);
         self.landmark_dirty = true;
-        // Record after the state is in place: the bounded ring lives inside
         if let Some(trigger) = trigger {
             if let Some(change) = transition.as_ref() {
                 self.record_landmark_outcome(trigger, change);
@@ -1961,7 +1745,7 @@ impl World {
         transition
     }
 
-    /// worm#274: force a weather front right now (debug/harness seam). This
+    /// Force a weather front immediately (debug/harness seam).
     pub fn force_front(&mut self, weather: &str) -> Result<Front, String> {
         if !FRONT_WEATHER.contains(&weather) {
             return Err(format!("unknown front weather '{weather}'"));
@@ -1974,8 +1758,6 @@ impl World {
             ends_at: clock + FRONT_MAX_TICKS,
         };
         self.living.director.front = Some(front.clone());
-        // Chronicle + history mirror the autonomous path (exec_front) so the
-        // spectator feed and director history stay honest about the front.
         let mut row = self.feed_row("WORLD_FRONT", 0, 0);
         row.weather = Some(weather.to_string());
         self.push_feed(row);
@@ -1992,7 +1774,7 @@ impl World {
         Ok(front)
     }
 
-    /// worm#274: force the landmark's next visible change right now
+    /// Force the landmark's next visible change immediately (debug/harness seam).
     pub fn force_next_landmark_event(&mut self) -> Option<landmark::Change> {
         let profile = landmark::landmark_profile_for(&self.theme)?;
         let before = match self.living.landmark.take() {
@@ -2007,8 +1789,6 @@ impl World {
         self.commit_landmark_advance(before, after)
     }
 
-    /// Coat + peak-damage lanes while a front is active (bounded writes —
-    /// the headless mirror of the client's weather-coats driver).
     fn living_weather_lanes(&mut self) {
         let front = match self.living.director.front.clone() {
             Some(f) => f,
@@ -2020,8 +1800,6 @@ impl World {
         let scan = self.scan_districts();
         let dk = Self::district_key(fsx, fsy);
         let (_, damaged, coated, _) = scan.get(&dk).cloned().unwrap_or((0, 0, 0, Vec::new()));
-        // Coat lane: one bounded write every COAT_EVERY_TICKS while the
-        // district is below its coat cap.
         self.living.coat_cd = self.living.coat_cd.saturating_sub(1);
         if self.living.coat_cd == 0 {
             self.living.coat_cd = COAT_EVERY_TICKS;
@@ -2036,8 +1814,6 @@ impl World {
                 }
             }
         }
-        // Peak-damage lane: chip one built slot per cooldown during peak
-        // fronts (client plan.peak: STORM/HURRICANE).
         if is_peak_weather(&front.weather) {
             self.living.damage_cd = self.living.damage_cd.saturating_sub(1);
             if self.living.damage_cd == 0 {
@@ -2055,13 +1831,10 @@ impl World {
         }
     }
 
-    /// Fire one director proposal: weighted lane draw among ACTIONABLE lanes
-    /// (client LANE_WEIGHTS + repair tilt), then execute it.
     fn director_propose(&mut self) {
         let focus = self.living_focus();
         let scan = self.scan_districts();
         let total_damaged: u32 = scan.values().map(|d| d.1).sum();
-        // Actionability pre-checks — a lane with nothing to do never draws.
         let construct_cands = self.build_candidates(focus, &scan);
         let repair_ok = total_damaged > 0;
         let front_ok = !self.front_candidates(focus, &scan).is_empty();
@@ -2074,7 +1847,6 @@ impl World {
             lanes.push(("CONSTRUCT", 3.0));
         }
         if repair_ok {
-            // Client: REPAIR weight += min(6, damagedTotal).
             lanes.push(("REPAIR", 2.0 + (total_damaged.min(6)) as f64));
         }
         if front_ok {
@@ -2084,14 +1856,13 @@ impl World {
             lanes.push(("MATURATION", 3.0));
         }
         if lanes.is_empty() {
-            // Nothing actionable — retry shortly (client SKIP_RETRY).
             self.living.director.skipped += 1;
             self.living.director.next_at = self.living.director.clock + SKIP_RETRY_TICKS;
             return;
         }
         let total: f64 = lanes.iter().map(|(_, w)| *w).sum();
         let mut roll = self.living.rng.next_f64() * total;
-        let mut lane = lanes[lanes.len() - 1].0; // float edge ⇒ last
+        let mut lane = lanes[lanes.len() - 1].0; // Float edge fallback to last lane.
         for (name, w) in &lanes {
             roll -= w;
             if roll < 0.0 {
@@ -2117,7 +1888,6 @@ impl World {
         }
     }
 
-    /// Construction candidates: window slots that pass the density gate, are
     fn build_candidates(
         &self,
         focus: (i32, i32),
@@ -2149,8 +1919,6 @@ impl World {
         cands
     }
 
-    /// Weather-front candidates: the pool minus gated weathers (fully coated
-    /// district ⇒ none; damaged-cap district ⇒ non-peak only).
     fn front_candidates(
         &self,
         focus: (i32, i32),
@@ -2159,8 +1927,6 @@ impl World {
         if self.living.director.front.is_some() {
             return Vec::new();
         }
-        // worm#202: the calm window withholds scheduled fronts until it
-        // elapses (the client's force() debug seam has no server counterpart).
         if self.living.director.clock < self.living.front_cooldown_until {
             return Vec::new();
         }
@@ -2181,8 +1947,6 @@ impl World {
         out
     }
 
-    /// Maturation candidates: ring districts ranked by (built desc, jitter
-    /// desc, dx asc, dy asc) — the client's execMature ordering.
     fn maturation_ranks(
         &self,
         focus: (i32, i32),
@@ -2225,7 +1989,7 @@ impl World {
         let cx = sx * SLOT_CELLS + SLOT_CELLS / 2;
         let cy = sy * SLOT_CELLS + SLOT_CELLS / 2;
         let dk = Self::district_key(sx, sy);
-        // bp: None ⇒ the client resolves the blueprint deterministically.
+        // bp: None lets client resolve blueprint deterministically.
         self.living_append("CONSTRUCT", sx, sy, None, 0, None, 0.0);
         let mut row = self.feed_row("WORLD_BUILD", cx, cy);
         row.bp = Some(String::new());
@@ -2245,8 +2009,6 @@ impl World {
     }
 
     fn exec_repair(&mut self, scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>) -> bool {
-        // District with the most damaged slots (ties ⇒ lowest key —
-        // BTreeMap order, like the client's sorted-key scan).
         let mut best: Option<(String, Vec<(i32, i32)>)> = None;
         for (dk, d) in scan {
             if d.3.is_empty() {
@@ -2319,9 +2081,6 @@ impl World {
             weather: Some(weather.clone()),
             district: Some(dk),
         });
-        // worm#202 major-weather impact: a peak front's onset chips a bounded
-        // cluster of undamaged built slots around the focus (the client's
-        // coat-driver onset burst mirrors this).
         if is_peak_weather(&weather) {
             let budget = match weather.as_str() {
                 "HURRICANE" => PEAK_IMPACT_HURRICANE,
@@ -2340,8 +2099,6 @@ impl World {
         scan: &BTreeMap<String, (u32, u32, u32, Vec<(i32, i32)>)>,
     ) -> bool {
         let ranks = self.maturation_ranks(focus, scan);
-        // Scan the top-ranked districts for an empty slot (client
-        // MATURATION_SCAN_CAP).
         let mut empties: Vec<(i32, i32)> = Vec::new();
         let mut dk_best = String::new();
         for (dk, dx, dy, _, _) in ranks.iter().take(MATURATION_SCAN_CAP) {
@@ -2388,11 +2145,7 @@ impl World {
         true
     }
 
-    /// Resident routines: the client's priority ladder (SHELTER →
-    /// INVESTIGATE → VISIT → IDLE/WANDER), headless-mirrored per world tick.
     fn step_resident_routines(&mut self) {
-        // Forward-only reaction window: CONSTRUCT entries appended since the
-        // last high-water seq (client seenSeq contract).
         let new_constructs: Vec<(String, i32, i32)> = self
             .living
             .ledger
@@ -2420,8 +2173,7 @@ impl World {
         }
     }
 
-    /// Greedy one-cell step toward the resident's target (client
-    /// stepToward). Returns true on arrival.
+    /// Greedy one-cell step toward target; returns true on arrival.
     fn resident_step_toward(r: &mut Resident) -> bool {
         let (tx, ty) = match r.target {
             Some(t) => t,
@@ -2454,7 +2206,7 @@ impl World {
         let a = archetype_index(&r.archetype);
         let at_home = r.x == r.home_x && r.y == r.home_y;
 
-        // 1) SHELTER — storms call everyone home except the ANOMALY.
+        // 1) SHELTER
         if shelter_weather && CAST_SHELTERS[a] {
             if at_home && !r.sheltered {
                 r.sheltered = true;
@@ -2501,13 +2253,11 @@ impl World {
         if r.state == "SHELTER" {
             r.state = "IDLE".to_string();
         }
-        // The ANOMALY takes storms as a show (mood only — the client's
-        // moodTicks decay has no headless equivalent).
         if shelter_weather && !CAST_SHELTERS[a] {
             r.mood = "DELIGHTED".to_string();
         }
 
-        // 2) INVESTIGATE — freshly built slots near the resident (forward-only).
+        // 2) INVESTIGATE
         if r.state != "INVESTIGATE" && !new_constructs.is_empty() {
             let radius = CAST_INVESTIGATE_RADIUS[a];
             let mut best: Option<(usize, i32)> = None;
@@ -2558,8 +2308,7 @@ impl World {
             return;
         }
 
-        // 3) VISIT — monuments are the pilgrimage landmarks (server
-        //    stand-in for the client's landmark footprints).
+        // 3) VISIT
         if r.state != "VISIT"
             && (tick + (r.id as i64) * 7) % VISIT_CHECK_EVERY == 0
             && tick - r.last_visit_tick >= VISIT_COOLDOWN_TICKS
@@ -2608,8 +2357,6 @@ impl World {
         } else {
             r.target = None;
             r.target_kind = None;
-            // Wander: keep heading 65% of the time, turn otherwise (client
-            // 0.35/0.175 split).
             let roll = self.living.rng.next_f64();
             if roll < 0.35 {
                 r.dir_idx = (r.dir_idx + if roll < 0.175 { 1 } else { 3 }) % 4;
@@ -2621,8 +2368,6 @@ impl World {
         self.living.residents[idx] = r;
     }
 
-    /// Wire ledger entry — the client's normalizeStoredMutation shape
-    /// (`{v, id, kind, sx, sy, t, seed, data, seq}`).
     fn ledger_entry_wire(&self, e: &LedgerEntry) -> serde_json::Value {
         let data = match e.kind.as_str() {
             "CONSTRUCT" => match &e.bp {
@@ -2646,7 +2391,6 @@ impl World {
         })
     }
 
-    /// Wire feed row — the client chronicle-event shape for makeEvent.
     fn feed_row_wire(&self, r: &FeedRow) -> serde_json::Value {
         let data = match r.kind.as_str() {
             "WORLD_BUILD" | "WORLD_MATURE" => json!({
@@ -2661,8 +2405,7 @@ impl World {
                 "milestone": r.milestone.clone().unwrap_or_default(),
                 "detail": r.detail.clone().unwrap_or_default(),
             }),
-            // worm#112 NPC World Journal: the entry text rides `detail`
-            // server-side and is re-wired as `text` for the client feed.
+            // WORLD_JOURNAL stores entry text in `detail` server-side, wired as `text`.
             "WORLD_JOURNAL" => json!({
                 "resident": r.resident.clone().unwrap_or_default(),
                 "archetype": r.archetype.clone().unwrap_or_default(),
@@ -2713,8 +2456,6 @@ impl World {
                 "starts_at": f.starts_at,
                 "ends_at": f.ends_at,
             })),
-            // worm#202: calm-window bookkeeping — director ticks until the
-            // next scheduled front is allowed (0 = ready now).
             "front_cooldown_ticks": self.living.front_cooldown_until.saturating_sub(d.clock),
             "history": d.history.iter().map(|p| json!({
                 "lane": p.lane,
@@ -2733,14 +2474,12 @@ impl World {
         })
     }
 
-    /// Bounded landmark block for `living.landmark` (worm#174): O(1) wire
     fn landmark_wire(&self) -> serde_json::Value {
         let Some(lm) = &self.living.landmark else {
             return serde_json::Value::Null;
         };
         let profile = landmark::landmark_profile_for(&self.theme);
         let stage = profile.as_ref().and_then(|p| p.stages.get(lm.stage));
-        // worm#177: consolidated "current impact" view — the affected bay,
         let affected_bay = lm
             .repair
             .as_ref()
@@ -2781,7 +2520,6 @@ impl World {
                 "weather": r.weather,
                 "bay": r.bay,
             })),
-            // worm#177: bounded prep step in flight (thaw/clean; worm#184:
             "prep": lm.prep.as_ref().map(|p| json!({
                 "weather": p.weather,
                 "kind": profile.as_ref().and_then(|pr| pr.prep_for(p.weather)),
@@ -2796,24 +2534,19 @@ impl World {
                 "bay": s.bay,
                 "seam": s.seam,
             })),
-            // worm#184 (J3) GARDEN: the durable festival mark on a ready
             "dedication_marked": lm.dedication_marked,
-            // worm#187 (K2) VOLCANO: the one previous cooled shelf retained
             "last_shelf": lm.last_shelf.as_ref().map(|sh| json!({
                 "id": sh.id,
                 "channel": sh.channel,
                 "cycle": sh.cycle,
                 "revision": sh.revision,
             })),
-            // worm#177: the affected bay / reason / phase / repair seam.
             "affected": {
                 "bay": affected_bay,
                 "reason": affected_reason,
                 "phase": lm.phase,
                 "seam": affected_seam,
             },
-            // worm#177: the named-bay vocabulary (fixed skyline envelope) and
-            // the module renewed this cycle — stable keys for I3/I4.
             "bays": profile.as_ref().map(|p| json!(p.bays)).unwrap_or_else(|| json!([])),
             "renewed_module": profile
                 .as_ref()
@@ -2825,7 +2558,6 @@ impl World {
                 "cycle": c.cycle,
                 "revision": c.revision,
             })),
-            // worm#176: who changed the project and what they actually did —
             "recent_outcomes": lm.recent_outcomes.iter().map(|o| json!({
                 "id": o.id,
                 "action": o.action,
@@ -2839,16 +2571,10 @@ impl World {
                 "at_ms": o.at_ms,
                 "delay_ms": o.delay_ms,
             })).collect::<Vec<_>>(),
-            // worm#293: the most recent rolled (non-final) stage completion
-            // — additive (null before the first roll; parity: the state's
-            // serde-default), so clients can observe the completion instant
-            // the same-call stage roll hides.
             "last_stage_complete": lm.last_stage_complete.as_ref().map(|c| json!({
                 "stage": c.stage,
                 "cycle": c.cycle,
             })),
-            // Visual crew-activity beat (H1 contract): derived from processed
-            // elapsed only — never gates work.
             "crew_beat": profile
                 .as_ref()
                 .map(|p| landmark::crew_activity_index(lm, p))
@@ -2856,9 +2582,6 @@ impl World {
         })
     }
 
-    /// Full Living World hydration block (GET /api/world/:theme) — everything
-    /// ui/src/server-world.js needs to rehydrate ledger + feed + director +
-    /// residents client-side.
     fn living_wire(&self) -> serde_json::Value {
         json!({
             "ledger": {
@@ -2869,8 +2592,6 @@ impl World {
             "feed": self.living.feed.iter().map(|r| self.feed_row_wire(r)).collect::<Vec<_>>(),
             "director": self.director_wire(),
             "residents": self.residents_wire(),
-            // worm#112: the cached journal ring (debug + client display);
-            // the live entry also rides the feed as a WORLD_JOURNAL row.
             "journal": {
                 "last_day": self.living.journal.last_day,
                 "cooldown_ms": world_journal::JOURNAL_COOLDOWN_MS,
@@ -2883,7 +2604,6 @@ impl World {
                     "source": e.source,
                 })).collect::<Vec<_>>(),
             },
-            // worm#174: the bounded landmark project (null on unrelated themes).
             "landmark": self.landmark_wire(),
         })
     }
@@ -2931,14 +2651,11 @@ impl World {
                 "monuments": self.totals.monuments, "recoveries": self.totals.recoveries,
             }),
             "chronicle": self.chronicle.iter().rev().take(12).rev().collect::<Vec<_>>(),
-            // Living World hydration block (worm#111): ledger + feed +
-            // director + residents for ui/src/server-world.js.
             "living": self.living_wire(),
         })
     }
 
-    /// Spectator feed for `GET /api/world/:theme/stream`: chronicle events
-    /// newer than `since` plus a compact live state.
+    /// Spectator feed for `GET /api/world/:theme/stream` (events newer than `since`).
     pub fn stream_view(&self, since: u64, advanced: u64, waited_ms: u64, persistence: &str) -> serde_json::Value {
         json!({
             "theme": self.theme,
@@ -2959,8 +2676,6 @@ impl World {
             })).collect::<Vec<_>>(),
             "monument_count": self.monuments.len(),
             "districts_tracked": self.districts.len(),
-            // Compact Living World spectator block (worm#111): feed rows
-            // newer than `since` + resident/director summaries.
             "living": json!({
                 "feed": self.living.feed.iter()
                     .filter(|r| r.tick > since)

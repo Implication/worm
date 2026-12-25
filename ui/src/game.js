@@ -16,24 +16,17 @@ import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
 import { resolveGpuBudget, createFramePacer } from './gpu-guard.js';
-// Ecosystem & dream events (worm#67): species warps, the seeded dream
-// timeline, and the sandbox NPC population.
 import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
 import { createDreamScheduler } from './dreams.js';
 import { createEcosystem, stepEcosystem } from './ecosystem.js';
 import { createResidents, stepResidents, residentArrivals } from './residents.js';
 import { showToast } from './toast.js';
-// worm#68: the deterministic world sim + the per-run replay log.
 import * as sim from './sim.js';
 import { createReplayLog } from './replay.js';
 
-// Persisted pref keys — declared before the game object because the load*()
 const ECO_PREF_KEY = "worm-ecosystem";
 const DREAMS_PREF_KEY = "worm-dreams";
 const SPECIES_PREF_KEY = "worm-species";
-// Named NPC Residents (worm#198): own persisted toggle, DEFAULT OFF — the
-// cast reads as incomplete floating voxel boxes until its visuals/behavior
-// are reworked, so it never clutters the default world or Observe mode.
 const RESIDENTS_PREF_KEY = "worm-residents";
 const PHASE_PREF_KEY = "worm-phase-through";
 
@@ -51,93 +44,50 @@ const game = {
   gameOver: false,
   env: { speed: "TURBO", theme: "CYBER", walls: "WRAP", obstacles: "CLEAR", food: "FEAST", weather: "CLEAR" },
   envRuns: 0,
-  // Sandbox mode: infinite chunked world (see sandbox.js). Default OFF —
-  // the arena (COLS×ROWS grid + border walls) remains the default mode.
   sandbox: false,
-  // Endless mode (worm#99): a feature flag INDEPENDENT of aiMode/llmDrive —
   endless: false,
-  // World seed (worm#365): the deterministic library default for headless
-  // probes and the harvest harness. The browser boot re-rolls via
-  // reseedWorld(); theme hops and sandbox flips re-roll too unless an
-  // explicit seed is applied. Death/respawn keeps the seed.
   seed: 1337,
-  // Living World Feed camera focus (worm#109), 2D fallback only: { x, y,
-  // until } centers the sandbox viewport on a world cell until the TTL
-  // expires (main.js sets it when a spatial feed entry is clicked).
   focusView: /** @type {{ x: number, y: number, until: number } | null} */ (null),
-  // Per-world architecture (worm#83): the resolved spec the chunk generator
-  // consumes. Theme default overridable per world (archOverride: a spec id or
-  // partial spec); refreshArch() re-resolves on theme/override change.
   archOverride: null,
   arch: resolveArchitecture("CYBER", null),
   renderArch: null, // visual-only spec; DUSK never enters cellAt/cellBlocked
   allowIo: true,
   lastTick: 0,
   rafId: null,
-  // LLM drive (set by llm-source.js when the LLM toggle is on): frozen = no
   llmDrive: /** @type {{ frozen: boolean, speedMul: number, chaos: number, hunger: number } | null} */ (null),
-  // LLM drive telemetry (worm#72), per run: chaosTurns = safety-gated erratic
   llmDriveStats: { chaosTurns: 0, chaosRefused: 0, seekTurns: 0, phases: 0, holds: 0 },
-  // Stuck guard (worm#45): anti-wedge detector/escape for AI-driven runs.
-  // Recreated per run in resetGame(); owns the stuck-episode training corpus.
   stuck: /** @type {ReturnType<typeof createStuckGuard> | null} */ (null),
-  // Benchmark seam (worm#64): the headless harvest harness swaps in a
   pilotOverride: /** @type {{ sensors: () => number[], act: (s: number[]) => { action: number, probs: number[] } } | null} */ (null),
-  // The World Scribe (worm#66): persistent ChronicleEvent log — play history
   chron: createChronicle({ seedEvents: GITOPS_CHRONICLE }),
-  // World Mutation Ledger (worm#106): slot-based world mutations replacing the
   ledger: createWorldLedger(),
-  // Weather lane driver (worm#107): sustained weather writes bounded COAT
   weatherCoats: /** @type {any} */ (null),
-  // Worm contact lane (worm#204): while the main worm's head moves through a
   wormScrapes: /** @type {any} */ (null),
-  // High-score boulevard trail: head samples every TRAIL_SAMPLE_STRIDE steps
-  // (bounded), baked into the HIGH_SCORE event when a new best run ends.
   trail: /** @type {{x:number, y:number}[]} */ ([]),
   trailStep: 0,
-  // Best score when the current run started — a run only inscribes a
-  // boulevard when it beats it (new personal best, not mere participation).
   bestAtRunStart: 0,
 
-  // Species, sandbox NPC ecosystem, and dream events (decoupled):
   species: "FORAGER",
   eco: /** @type {ReturnType<typeof createEcosystem> | null} */ (null),
-  // Named NPC Residents (worm#110): a small cast of persistent, NAMED central
   residents: /** @type {ReturnType<typeof createResidents> | null} */ (null),
   dreamScheduler: /** @type {ReturnType<typeof createDreamScheduler> | null} */ (null),
   dream: /** @type {{ id: string, def: Record<string, any>, startedAt: number, endsAt: number, weather: string, fruit: Record<string, any> } | null} */ (null),
-  speciesEaten: 0, // player meals under the active species — #9 A/B telemetry
-  // Independent persisted preferences (eco defaults ON; dreams default OFF;
-  // residents default OFF — worm#198).
+  speciesEaten: 0,
   ecoEnabled: loadEcoPref(),
   dreamsEnabled: loadDreamsPref(),
   residentsEnabled: loadResidentsPref(),
-  // Sandbox building phase-through toggle (worm#204): default ON so dense
   phaseThrough: loadPhasePref(),
   speciesOverride: loadSpeciesPref(),
-  // World Director (worm#108): the autonomous world-evolution clock — built
   director: /** @type {ReturnType<typeof createWorldDirector> | null} */ (null),
   directorEnabled: true,
   directorSpeed: 1,
-  // ---- worm#68: rewindable world chronicle ------------------------------
-  // Per-run replay log (headings + beats). Distinct from game.chron above:
-  // this is the tick-indexed input record the Timeline Scrubber rewinds.
   replay: createReplayLog(),
-  // Mirrors the sim world tick (sim.js owns the authoritative counter; it is
-  // copied in by resetGame and advanced in place by sim.stepWorld).
   tick: 0,
-  // Governing sim config the current replay run started with. It carries a
   _replayCfg: "",
   _runConfig: /** @type {any} */ (null),
 };
 
-// Weather lane driver (worm#107): built once against the persistent ledger —
 game.weatherCoats = createWeatherCoatDriver({ ledger: game.ledger });
-
-// Worm contact lane (worm#204): built once against the persistent ledger —
 game.wormScrapes = createWormScrapeDriver({ ledger: game.ledger });
-
-// World Director (worm#108): the autonomous evolution clock — constructs,
 game.director = createWorldDirector({ ledger: game.ledger, chron: game.chron });
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
@@ -155,7 +105,6 @@ function resizeCanvas() {
   drawGame();
 }
 
-// ---- sim.js bridge (worm#68) ---------------------------------------------
 function simConfig() {
   return {
     seed: game.seed,
@@ -165,21 +114,13 @@ function simConfig() {
     food: game.env.food,
     fruits: (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"],
     aiMode: game.aiMode,
-    // Endless mode (worm#99): the length cap rides the sim config so the
-    // scrubber's replay path (sim.stepWorld via game._runConfig) stays capped
-    // too. SIM-AFFECTING: part of simConfigKey — toggling starts a fresh run.
     endless: game.endless,
     chron: game.chron,
-    // Architecture spec (worm#83): sensors/food reads see the live world
     arch: game.arch,
-    // World Mutation Ledger (worm#106): live reference, same treatment as
-    // chron — sensors and food placement see the ledger-built terrain the
-    // renderer streams. NOT part of simConfigKey (same phase-through reasoning).
     ledger: game.ledger,
   };
 }
 
-// The sim-affecting subset of the config. theme / weather / speed / fruit
 function simConfigKey(c) {
   return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode, c.endless].join("|");
 }
@@ -190,17 +131,11 @@ function isOccupied(x, y) {
     || game.foods.some(f => f.x === x && f.y === y);
 }
 
-// Phaseable matter: the sandbox cellBlocked zone (solid district blocks plus
 function isPhaseable(pos) {
   return game.sandbox && cellBlocked(game.seed, pos.x, pos.y, game.chron, game.env.obstacles, game.arch, game.ledger);
 }
 
-// Sandbox food spot: a ring around the head on non-phaseable, unoccupied
-// ground. Math.random draws — the seeded replay path uses sim.syncFoodCount.
 function sandboxFoodSpot(head) {
-  // worm#55: fruit never sinks into a koi pond — water-band cells are
-  // rejected. Strata profiles only exist on themes that ship groundY (GARDEN);
-  // flat themes read null and skip the check entirely.
   const gStrata = sandboxSkin(game.env.theme).groundY;
   for (let t = 0; t < 60; t++) {
     const ang = Math.random() * Math.PI * 2;
@@ -215,8 +150,6 @@ function sandboxFoodSpot(head) {
   return null;
 }
 
-// Arena-mode fruit spot for dream morphs (drift/glitch re-homing): a random
-// free cell, same contract as the sandbox ring spot.
 function arenaFoodSpot() {
   for (let t = 0; t < 60; t++) {
     const x = Math.floor(Math.random() * COLS);
@@ -228,9 +161,8 @@ function arenaFoodSpot() {
 
 function spawnRocks() {
   game.rocks = [];
-  if (game.sandbox) return; // infinite world: terrain blocks are the obstacle field
+  if (game.sandbox) return;
   if (game.env.obstacles !== "MAZE") return;
-  // Clean symmetrical pillars that never trap the center spawn
   const candidates = [
     {x:5,y:4},{x:5,y:5},{x:5,y:10},{x:5,y:11},
     {x:16,y:4},{x:16,y:5},{x:16,y:10},{x:16,y:11},
@@ -253,19 +185,13 @@ function pickFruitShape(pool = fruitPool()) {
 
 function syncFoodCount() {
   const pool = fruitPool();
-  // Theme hops keep the fruit positions but must reskin pickups too — a food
-  // carried over from CYBER would otherwise stay a datacore in ARCTIC.
   for (const f of game.foods) {
     if (!pool.includes(f.shape)) f.shape = pickFruitShape(pool);
   }
-  // Dream fruit morph (worm#67): the sweep's spawnMul scales the target field
-  // (Solar Flare doubles it, Neon Blackout halves it); back to 1 on resolve.
   const spawnMul = (game.dream && game.dream.fruit && game.dream.fruit.spawnMul) || 1;
   const target = Math.max(1, Math.round((FOOD_COUNT[game.env.food] || 1) * spawnMul));
   while (game.foods.length > target) game.foods.pop();
   if (game.sandbox) {
-    // Infinite world: keep food in a reachable ring around the head so the
-    // worm always has something to chase, on solid-cell-free ground.
     const head = game.worm[0] || { x: 0, y: 0 };
     let tries = 0;
     while (game.foods.length < target && tries < 200) {
@@ -284,9 +210,6 @@ function syncFoodCount() {
   }
 }
 
-// ---- The World Scribe (worm#66): milestone emitters -----------------------
-
-// STUCK_ESCAPE: fired by the stuck guard when an episode closes (after the
 function recordStuckEscape(ep) {
   if (!ep || !ep.endHead) return;
   const broke = ep.resolution === "escaped" || (ep.resolution === "ate" && ep.escaped);
@@ -296,7 +219,6 @@ function recordStuckEscape(ep) {
     { seed: ep.seed === undefined ? null : ep.seed }));
 }
 
-// End-of-run milestones: the crash site (every run ends somewhere; "epic"
 function recordRunEnd(deathPos, score, length) {
   const head = deathPos || game.worm[0];
   if (!head) return;
@@ -307,8 +229,6 @@ function recordRunEnd(deathPos, score, length) {
   game.chron.append(crashEv);
   if (game.sandbox && game.ledger && crashEv) {
     const r = crashRadius(crashEv);
-    // entries ⇒ only slots that still resolve to a structure are candidates:
-    // repeated deaths never re-damage COLLAPSED ground.
     const target = nearestStructureSlot(game.seed, game.arch, head.x, head.y, r, game.ledger.list());
     if (target) {
       const state = game.ledger.slotState(game.seed, game.arch, target.sx, target.sy);
@@ -326,32 +246,24 @@ function recordRunEnd(deathPos, score, length) {
 
 function resetGame() {
   if (game.scrubber?.reviewing) return;
-  // Stuck guard (worm#45): fold any open stuck episode into the corpus, then
   if (game.stuck) game.stuck.onReset(game.worm[0] || null);
   game.stuck = createStuckGuard({
     world: game.sandbox ? "sandbox" : "arena",
     seed: game.sandbox ? game.seed : null,
     onEpisodeClose: recordStuckEscape,
   });
-  // worm#68: a fresh deterministic world from the seed. sim.js owns the world
-  // transition, so the live world and any replay start from identical state
-  // (spawnRocks + food placement happen inside createWorld's field reset).
   const config = simConfig();
   Object.assign(game, sim.createWorld(config));
   game.pendingDir = null;
   game.particles = [];
-  // LLM drive telemetry (worm#72): fresh run, fresh counters.
   game.llmDriveStats.chaosTurns = 0;
   game.llmDriveStats.chaosRefused = 0;
   game.llmDriveStats.seekTurns = 0;
   game.llmDriveStats.phases = 0;
   game.llmDriveStats.holds = 0;
-  // World Scribe (worm#66): fresh run — the boulevard trail restarts empty and
-  // the high-score bar for this run is the best standing at run start.
   game.bestAtRunStart = game.best;
   game.trail = [];
   game.trailStep = 0;
-  // Replay log (worm#68): open a fresh run stamped with the governing config.
   game._replayCfg = simConfigKey(config);
   game._runConfig = config;
   game.replay.beginRun({
@@ -365,27 +277,18 @@ function resetGame() {
   if (rendererMode === "2d") drawGame();
 }
 
-// ---- Ecosystem & dream events (worm#67) ------------------------------------
-
-// (Re)create the sandbox NPC lane: the generic eco worms AND the named
 function spawnSandboxNpcs() {
   const focus = game.worm[0] || { x: 0, y: 0 };
   game.eco = game.sandbox && game.ecoEnabled
     ? createEcosystem({ seed: game.seed, focus })
     : null;
-  // The named cast is sandbox-only (worm#330): the fixed arena board was never
-  // designed to host pedestrian NPCs, so the lane does not exist there at all
-  // regardless of the stored pref. The pref keeps the user's intent so
-  // switching back into the sandbox restores the cast.
+  // Residents are sandbox-only; pref is preserved so re-entering sandbox restores them.
   game.residents = game.sandbox && game.residentsEnabled
     ? createResidents({ seed: game.seed, themeId: game.env.theme, focus, ledger: game.ledger })
     : null;
   return game.residents ? residentArrivals(game.residents) : [];
 }
 
-/** Append resident milestones to the chronicle (RESIDENT_MILESTONE: log/lore
- *  only — never map geometry, worm#106/#109/#110 philosophy). The x,y anchor
- *  makes the feed row a clickable camera focus (#109). */
 function appendResidentMilestones(milestones) {
   for (const m of milestones || []) {
     game.chron.append(makeEvent("RESIDENT_MILESTONE", m.x, m.y, {
@@ -394,17 +297,12 @@ function appendResidentMilestones(milestones) {
       milestone: m.milestone,
       detail: m.detail,
     }, { seed: game.sandbox ? game.seed : null }));
-    // Resident-worm camera follow is intentionally disabled (worm#125):
-    // Observe mode stays calm on weather fronts, quiet wides, and the main worm
-    // rather than chasing floating resident voxel boxes.
   }
 }
 
 function newWorldSchedule() {
   applySpecies();
   appendResidentMilestones(spawnSandboxNpcs());
-  // Arena worlds have no seed of their own — a fixed seed keeps the default
-  // mode's timeline reproducible for probes.
   game.dreamScheduler = game.dreamsEnabled
     ? createDreamScheduler({ seed: game.sandbox ? game.seed : 0 })
     : null;
@@ -413,18 +311,12 @@ function newWorldSchedule() {
 }
 
 function dreamFruit() {
-  // #200 no-leak contract: the persisted toggle is the single source of
-  // truth — with dreams off the fruit field never reads a morph descriptor,
-  // even if a stale sweep object somehow outlived the toggle.
   if (!game.dreamsEnabled) return null;
   return (game.dream && game.dream.fruit) || null;
 }
 
 function emitDream(type, def) {
-  // Bus ownership stays with main.js/reactive.js (this module never imports
   if (typeof window !== "undefined" && typeof window.__fireEvent === "function") {
-    // Bus normalize() keeps {source, severity, payload, ts} — everything
-    // else rides inside payload.
     window.__fireEvent({
       source: "dream",
       severity: "info",
@@ -433,13 +325,8 @@ function emitDream(type, def) {
   }
 }
 
-// Apply a sweep: capture the baseline, then morph weather, palette (mood
-// blend), the audio rig and the fruit field. The captured baseline is what
-// resolveDream restores — "fires and resolves cleanly".
 function applyDream(def, nowMs, forced = false) {
   if (!def || game.dream) return;
-  // #200 no-leak contract: a sweep can never apply while the toggle is off,
-  // no matter which lane (timeline, force, probe) reached here.
   if (!game.dreamsEnabled) return;
   const prevWeather = game.env.weather;
   game.dream = {
@@ -447,45 +334,35 @@ function applyDream(def, nowMs, forced = false) {
     def,
     startedAt: nowMs,
     endsAt: nowMs + def.durationMs,
-    weather: prevWeather, // baseline captured here
+    weather: prevWeather,
     fruit: def.fruit || {},
   };
-  // Weather morph. Fog stays weather-owned (renderer mood contract): the
-  // dream's weather key carries its own fogMul, so nothing here touches fog.
   if (def.weather && WEATHER_REGISTRY[def.weather]) {
     game.env.weather = def.weather;
-    syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
+    syncWeatherHud(game.env.weather, game.env.theme);
   }
-  // Palette morph rides the renderer's mood blend (DREAM_MOODS view).
   if (rendererMode === "3d" && voxel3D) voxel3D.setMood(def.id);
-  // Audio: the dream rig overrides the theme rig; setTheme queues while a
-  // sweep holds and resolveDream rebuilds from the current theme.
   sfx.setDreamAudio(def.audio, def.id);
-  // Weather sting = deliberate-transition feedback: only a FORCED sweep sounds
-  // it; automatic timeline sweeps stay silent (their cadence read as a loop).
   if (forced) sfx.play("weather");
   showToast(`DREAM — ${def.label}: the world shifts for ${Math.round(def.durationMs / 1000)}s`);
   emitDream("dream_started", def);
-  syncFoodCount(); // fruit field follows the sweep's spawnMul
+  syncFoodCount();
 }
 
 function resolveDream() {
   const d = game.dream;
   if (!d) return;
   game.dream = null;
-  // Restore the captured baseline exactly: weather, mood blend, audio rig.
   game.env.weather = d.weather;
-  syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
+  syncWeatherHud(game.env.weather, game.env.theme);
   if (rendererMode === "3d" && voxel3D) voxel3D.setMood(null);
-  sfx.setDreamAudio(null); // rebuilds the theme rig from the CURRENT theme
+  sfx.setDreamAudio(null);
   showToast(`${d.def.label} fades — the world settles back.`);
   emitDream("dream_resolved", d.def);
-  syncFoodCount(); // fruit target returns to baseline (spawnMul back to 1)
+  syncFoodCount();
 }
 
-// World-time dream clock: frozen with the world (the paused / game-over /
 function tickDreams() {
-  // #200 no-leak contract: the persisted toggle is the single source of
   if (!game.dreamsEnabled) {
     if (game.dream) resolveDream();
     if (game.dreamScheduler) game.dreamScheduler = null;
@@ -497,12 +374,9 @@ function tickDreams() {
   const r = sched.tick(now);
   if (r.resolved) resolveDream();
   if (r.fired) applyDream(r.fired, now);
-  // Reactive lane (#67): each new score band nudges the next sweep closer
-  // (#200: nudged, floored — never a race toward constant).
   sched.notifyScore(game.score, now);
 }
 
-// Probe/demo lane (main.js __dreamForce): fire a named sweep now.
 function forceDream(id) {
   if (!game.dreamsEnabled) return { ok: false, reason: "dreams are off" };
   const sched = game.dreamScheduler;
@@ -512,9 +386,6 @@ function forceDream(id) {
   return r;
 }
 
-// ---- World Director proposal & weather seam (worm#108) ---------------------
-
-// worm#125 (A6): push a live event to the camera's event-motivated follow
 function storyOffer(evt) {
   if (rendererMode === "3d" && voxel3D && voxel3D.storyEvent) voxel3D.storyEvent(evt);
 }
@@ -523,13 +394,8 @@ function applyDirectorProposal(p) {
   if (!p) return;
   if (p.lane === "WEATHER_FRONT") {
     game.env.weather = p.weather;
-    // worm#201: sync the whole weather HUD — pill AND the menu selection —
-    // so the weather menu never shows a stale pick after a director front.
     syncWeatherHud(game.env.weather, game.env.theme);
     showToast(`World Director — ${String(p.weather).toLowerCase()} front rolls in`);
-    // worm#125 (A6): the front is live news — offer it (with its focus
-    // anchor) to the camera's story queue. The renderer decides whether the
-    // front is filmable (active + inside the streamed window) when it grants.
     storyOffer({
       kind: "weather",
       weather: p.weather,
@@ -559,24 +425,20 @@ function applyDirectorProposal(p) {
 }
 function resolveDirectorFront(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
-  // worm#217: a resync-flagged resolution is the INCOMING ledger's own
-  if (!r.resync && game.env.weather !== r.weather) return; // superseded — never clobber
+  if (!r.resync && game.env.weather !== r.weather) return;
   game.env.weather = r.baseline;
-  syncWeatherHud(game.env.weather, game.env.theme); // worm#201: pill + menu
+  syncWeatherHud(game.env.weather, game.env.theme);
   showToast(`World Director — ${String(r.weather).toLowerCase()} front passes`);
 }
 
-// worm#217: returning to a ledger that still has its own live front
 function applyDirectorFrontRestored(r) {
   if (!r || r.lane !== "WEATHER_FRONT") return;
   const weather = resolveThemeWeather(game.env.theme, r.weather);
   game.env.weather = weather;
-  syncWeatherHud(weather, game.env.theme); // worm#201: pill + menu
+  syncWeatherHud(weather, game.env.theme);
   showToast(`World Director — ${String(r.weather).toLowerCase()} front returns with this world`);
 }
 
-// Probe/demo lane (main.js __directorForce + Living tab Force button): queue
-// one director proposal and step the clock once synchronously.
 function forceDirector(lane) {
   const dir = game.director;
   if (!dir) return { ok: false, reason: "no world director" };
@@ -592,16 +454,12 @@ function forceDirector(lane) {
     tickMs: (SPEED_MS[game.env.speed] || 95) / Math.max(0.001, game.directorSpeed || 1),
     nowMs: Date.now(),
   });
-  // Same boundary-first ordering as the live tick (worm#217).
   if (out.resolved) resolveDirectorFront(out.resolved);
   if (out.restored) applyDirectorFrontRestored(out.restored);
   if (out.fired) applyDirectorProposal(out.fired);
   return { ok: true, queued: true, lane: r.lane, fired: out.fired, restored: out.restored, resolved: out.resolved, skipped: out.skipped };
 }
 
-// Debug lane (main.js __directorReset): a fresh clock for the same world.
-// An active front on the old clock would strand its weather — restore the
-// baseline through the same match guard the clock uses.
 function resetDirector() {
   const old = game.director;
   game.director = createWorldDirector({ ledger: game.ledger, chron: game.chron });
@@ -610,47 +468,34 @@ function resetDirector() {
   return game.director.snapshot();
 }
 
-// Toggle lane (main.js __directorToggle): session-level on/off for the
-// autonomous clock (the step gate above; no persisted preference — the
-// default is ON; eco, residents, and dreams default OFF).
 function setDirectorEnabled(on) {
   game.directorEnabled = !!on;
   return { enabled: game.directorEnabled };
 }
 
-// ---- Independent controls: species, dreams, sandbox NPC ecosystem ----------
-// Pref pattern mirrors the chronicle/clouds toggles: persisted, opt-in
-// (default OFF for eco/residents/dreams), feature-detected + quota-guarded.
-
-// Ecosystem extra species worms default OFF (worm#198): only an explicit
-// stored "1" enables them — missing/corrupt pref keeps the world single-worm.
 function loadEcoPref() {
   try { return localStorage.getItem(storageKey(ECO_PREF_KEY)) === "1"; } catch { return false; }
 }
 function saveEcoPref(on) {
-  try { localStorage.setItem(storageKey(ECO_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+  try { localStorage.setItem(storageKey(ECO_PREF_KEY), on ? "1" : "0"); } catch { /* ignore */ }
 }
 function loadDreamsPref() {
   try { return localStorage.getItem(storageKey(DREAMS_PREF_KEY)) === "1"; } catch { return false; }
 }
 function saveDreamsPref(on) {
-  try { localStorage.setItem(storageKey(DREAMS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+  try { localStorage.setItem(storageKey(DREAMS_PREF_KEY), on ? "1" : "0"); } catch { /* ignore */ }
 }
-// Residents default OFF (worm#198): only an explicit stored "1" enables the
-// named cast — a missing or corrupt pref keeps the default world resident-free.
 function loadResidentsPref() {
   try { return localStorage.getItem(storageKey(RESIDENTS_PREF_KEY)) === "1"; } catch { return false; }
 }
 function saveResidentsPref(on) {
-  try { localStorage.setItem(storageKey(RESIDENTS_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+  try { localStorage.setItem(storageKey(RESIDENTS_PREF_KEY), on ? "1" : "0"); } catch { /* ignore */ }
 }
-// Building phase-through defaults ON (worm#204): only an explicit stored "0"
-// switches to solid steer-around / punch-through mode.
 function loadPhasePref() {
   try { return localStorage.getItem(storageKey(PHASE_PREF_KEY)) !== "0"; } catch { return true; }
 }
 function savePhasePref(on) {
-  try { localStorage.setItem(storageKey(PHASE_PREF_KEY), on ? "1" : "0"); } catch { /* private mode / quota */ }
+  try { localStorage.setItem(storageKey(PHASE_PREF_KEY), on ? "1" : "0"); } catch { /* ignore */ }
 }
 function loadSpeciesPref() {
   try {
@@ -662,20 +507,13 @@ function saveSpeciesPref(id) {
   try {
     if (id) localStorage.setItem(storageKey(SPECIES_PREF_KEY), id);
     else localStorage.removeItem(storageKey(SPECIES_PREF_KEY));
-  } catch { /* private mode / quota */ }
+  } catch { /* ignore */ }
 }
 
-/** The main worm's active species/brain: user pick wins, otherwise world
- *  default (seeded in sandbox, neutral Forager in arena). Always independent
- *  of ecoEnabled and dreamsEnabled. */
 function applySpecies() {
   game.species = game.speciesOverride || residentSpeciesFor(game.sandbox, game.seed);
 }
 
-/** Toggle the sandbox NPC worm population (persisted). Since worm#198 this
- *  is the ECO lane only — the named Resident cast rides its own toggle
- *  (setResidentsEnabled) and is never spawned or re-cast from here.
- *  Leaves the main worm's species/brain and the dream timeline untouched. */
 function setEcoEnabled(on) {
   const next = !!on;
   if (game.ecoEnabled === next) return { on: next };
@@ -688,18 +526,6 @@ function setEcoEnabled(on) {
   return { on: next };
 }
 
-/** Toggle the named NPC Resident cast (worm#198; persisted, DEFAULT OFF).
- *  Off: the cast is dropped entirely — nothing spawns, steps, renders or
- *  emits milestone/feed events (the step loop and the renderer both read
- *  game.residents, and server-hydrated RESIDENT_MILESTONE rows are skipped
- *  while off — see server-world.js). On: a fresh deterministic cast for
- *  the current world with one arrival milestone per resident. Independent
- *  of the eco toggle: flipping either lane leaves the other untouched.
- *
- *  Sandbox-only (worm#330): the arena board was never designed for pedestrian
- *  NPCs, so `on` records the intent but the cast materialises only in the
- *  sandbox. `active` reports whether the lane is live right now, so callers
- *  never claim a cast that isn't there. */
 function setResidentsEnabled(on) {
   const next = !!on;
   const active = next && !!game.sandbox;
@@ -718,10 +544,6 @@ function setResidentsEnabled(on) {
   return { on: next, active };
 }
 
-/** Toggle sandbox building phase-through (worm#204; persisted, DEFAULT ON).
- *  On: worm phases through structures and occasionally scrapes/damages them.
- *  Off: worm steers around solid buildings and only punches through (with a
- *  forced scrape) if boxed in — middle ground that never gets stuck. */
 function setPhaseThrough(on) {
   const next = !!on;
   if (game.phaseThrough === next) return { on: next };
@@ -730,21 +552,13 @@ function setPhaseThrough(on) {
   return { on: next };
 }
 
-// Issue #200 no-leak contract: idempotent hard release of dream-owned
 function releaseDreamMorphs() {
   if (rendererMode === "3d" && voxel3D && voxel3D.mood && DREAM_MOODS[voxel3D.mood.id]) {
     voxel3D.setMood(null);
   }
-  // sfx._dreamKey is the audio rig's dream-override marker (audio.js owns
-  // the field; setDreamAudio(null) rebuilds the theme rig only when one is
-  // held, so the guarded call never churns a clean rig).
   if (sfx._dreamKey) sfx.setDreamAudio(null);
 }
 
-/** Toggle world dream sweeps (persisted). Off resolves any active dream back
- *  to its captured baseline, hard-releases any orphaned dream morph state,
- *  and stops the scheduler; On creates a fresh seeded scheduler. Leaves the
- *  main worm's species/brain and NPC ecosystem untouched. */
 function setDreamsEnabled(on) {
   const next = !!on;
   if (game.dreamsEnabled === next) return { on: next };
@@ -753,17 +567,14 @@ function setDreamsEnabled(on) {
   if (next) {
     game.dreamScheduler = createDreamScheduler({ seed: game.sandbox ? game.seed : 0 });
   } else {
-    resolveDream(); // restore weather/mood/audio baseline if a sweep is active
+    resolveDream();
     game.dreamScheduler = null;
     game.dream = null;
-    releaseDreamMorphs(); // #200: clear anything a previous path orphaned
+    releaseDreamMorphs();
   }
   return { on: next };
 }
 
-/** Directly select the main worm's species/brain (or pass null to clear the
- *  user pick and fall back to the world's seeded resident). Applies from the
- *  next pilot tick with no respawn needed; persists across reloads. */
 function setSpecies(id) {
   if (id == null) {
     game.speciesOverride = null;
@@ -780,8 +591,6 @@ function setSpecies(id) {
   return { ok: true, species: id, override: id, label: sp.label, blurb: sp.blurb, pilotBrain: sp.pilotBrain };
 }
 
-/** Cycle the main worm's species/brain. Always available regardless of
- *  ecosystem or dream toggles. */
 function cycleSpecies(dir = 1) {
   const ids = SPECIES_IDS;
   const cur = game.speciesOverride || game.species;
@@ -790,17 +599,12 @@ function cycleSpecies(dir = 1) {
   return setSpecies(next);
 }
 
-/** Reset sandbox NPC ecosystem + Resident cast state: respawn NPCs, re-cast
- *  the residents (fresh arrival milestones) and zero the player meal counter.
- *  Leaves the user's species pick and any active dream untouched. */
 function resetEco() {
   appendResidentMilestones(spawnSandboxNpcs());
   game.speciesEaten = 0;
   return { on: game.ecoEnabled, species: game.species, npcs: game.eco ? game.eco.worms.length : 0 };
 }
 
-/** Reset dream timeline: resolve any active dream and restart the seeded
- *  scheduler (when enabled). Leaves species and NPC ecosystem untouched. */
 function resetDreams() {
   resolveDream();
   game.dreamScheduler = game.dreamsEnabled
@@ -809,19 +613,14 @@ function resetDreams() {
   return { on: game.dreamsEnabled };
 }
 
-/** End an active dream now — early resolve, captured baseline restored. */
 function clearDream() {
   if (!game.dream) return { ok: false, reason: "no active dream" };
   resolveDream();
-  // Release the scheduler too — otherwise the next force is refused
-  // ("already active") until the natural endsAt passes inside tick().
+  // Also release the scheduler so an immediate forceDream() isn't rejected as active.
   if (game.dreamScheduler) game.dreamScheduler.resolve(performance.now());
   return { ok: true };
 }
 
-// Dream fruit morph, per tick: migration drift re-homes one fruit with
-// probability `drift` (a gentle wave, not a synchronous jump); the eclipse
-// glitch teleports one fruit through static with probability `glitch`.
 function morphFruits(df) {
   if (!game.foods.length) return;
   const head = game.worm[0] || { x: 0, y: 0 };
@@ -838,9 +637,6 @@ function morphFruits(df) {
   }
 }
 
-// Per-world architecture (worm#83): re-resolve the generator's spec from the
-// active theme + override. Called on theme change / override set; the renderer
-// notices the new spec object by identity and rebuilds the streamed window.
 function refreshArch() {
   const resolved = resolveArchitecture(game.env.theme, game.archOverride);
   game.renderArch = resolved;
@@ -850,16 +646,12 @@ function refreshArch() {
   } else if (game.archOverride == null || game.archOverride === "DUSK") {
     game.arch = defaultArchitecture();
   } else {
-    // Before DUSK had a registry, object/string overrides were merged over the
-    // default simulation spec. Preserve that behavior while DUSK renders separately.
+    // Keep DUSK visual-only while preserving explicit archOverride over default sim spec.
     game.arch = resolveArchitecture(null, game.archOverride);
   }
   return resolved;
 }
 
-// Sandbox mode switch (HUD toggle / debug hook). Toggling resets the run.
-// worm#365: a mode flip WITHOUT an explicit seed rolls a fresh world seed —
-// the seed input (+ Rebuild) is the only explicit-seed path.
 function setSandbox(on, seed) {
   const want = !!on;
   let seedChanged = false;
@@ -874,8 +666,6 @@ function setSandbox(on, seed) {
   const changed = game.sandbox !== want;
   game.sandbox = want;
   if (changed || seedChanged) {
-    // New world: land any active sweep cleanly (its captured baseline belongs
-    // to the old world), then rebuild the ecosystem + dream timeline.
     resolveDream();
     newWorldSchedule();
   }
@@ -884,10 +674,7 @@ function setSandbox(on, seed) {
   return { on: game.sandbox, seed: game.seed, changed };
 }
 
-// worm#365 world-identity roll: theme hops and boot funnel here — a fresh
-// random seed + the full new-world lane (dreams, schedule, run reset). The
-// seed input mirrors the new seed. Death/respawn deliberately never calls
-// this: a respawn stays in the world it died in.
+// Called on boot and theme hops (never on death/respawn, which keeps the current world seed).
 function reseedWorld() {
   game.seed = randomSeed();
   resolveDream();
@@ -897,64 +684,44 @@ function reseedWorld() {
   return game.seed;
 }
 
-// Mirror the live world seed into the #sandbox-seed input (display + the
-// explicit Rebuild path reads it). Guarded: headless probes import this
-// module without a DOM.
 function syncSeedInput() {
   if (typeof document === "undefined") return;
   const el = /** @type {HTMLInputElement | null} */ (document.getElementById("sandbox-seed"));
   if (el) el.value = String(game.seed);
 }
 
-// ---- Collision / sensor helpers delegate to sim.js (worm#68) --------------
 function nextPos(head, dIdx) { return sim.nextPos(game, simConfig(), head, dIdx); }
-// v1 sensor semantics (lethal + phaseable) — kept for the harvest harness's
-// legacy benchmark policy replay (train/harvest_corpus.mjs); the live v2 pilot
-// reads isLethal + isPhaseable instead (worm#64).
 function isDanger(pos) { return sim.isDanger(game, simConfig(), pos); }
 function blockedAhead(head, dIdx, steps) { return sim.blockedAhead(game, simConfig(), head, dIdx, steps); }
 function openArea(head, dIdx) { return sim.openArea(game, simConfig(), head, dIdx); }
 function nearestFood(head) { return sim.nearestFood(game, head); }
-// worm#72 graceful-degradation movement predicates: the same LETHAL domain
-// sim.js uses inside stepWorld, so the LLM-drive phase/slide/hold path and
-// the replayed sim path agree exactly on what is fatal.
 function isLethal(pos) { return sim.isLethal(game, simConfig(), pos); }
 function hitsBody(x, y) { return sim.hitsBody(game, x, y); }
 
-// Coil-channel normalization cap (worm#64): sim.js's bounded flood-fill cap
-// (worm#58), aliased at game.js level so computeSensors and the harvest
-// harness share ONE cap — the value lives in exactly one place (sim.js).
 const FLOOD_CAP = sim.FLOOD_CAP;
 
-// ---- Sensor contract v2 (worm#64): 12 dims, clean semantics --------------
 function computeSensors() {
   const head = game.worm[0];
   const dS = game.dirIdx;
   const dL = (game.dirIdx + 3) % 4;
   const dR = (game.dirIdx + 1) % 4;
 
-  // Lethal-only danger (v2): phaseable terrain gets its own channel below.
   const dangerS = isLethal(nextPos(head, dS)) ? 1 : 0;
   const dangerL = isLethal(nextPos(head, dL)) ? 1 : 0;
   const dangerR = isLethal(nextPos(head, dR)) ? 1 : 0;
 
-  // Phaseable terrain S/L/R (sandbox only; the arena has no phase terrain).
   const phaseS = isPhaseable(nextPos(head, dS)) ? 1 : 0;
   const phaseL = isPhaseable(nextPos(head, dL)) ? 1 : 0;
   const phaseR = isPhaseable(nextPos(head, dR)) ? 1 : 0;
 
-  // Nearest food projected onto the local heading frame (as v1).
   const target = nearestFood(head) || { x: 10, y: 8 };
   const dx = target.x - head.x;
   const dy = target.y - head.y;
   const fwd = dx * DIRS[dS].x + dy * DIRS[dS].y;
   const right = dx * DIRS[dR].x + dy * DIRS[dR].y;
 
-  // Drought pressure: how long since the last fruit, on the guard's clock.
   const st = game.stuck ? game.stuck.state() : null;
   const drought = st ? Math.min(1, st.ticksSinceFruit / st.fruitTicks) : 0;
-
-  // Body-coil clearance: open area ahead / FLOOD_CAP (1 = wide open).
   const coil = openArea(head, dS) / FLOOD_CAP;
 
   return [
@@ -969,7 +736,6 @@ function computeSensors() {
   ];
 }
 
-// Sandbox 2D fallback viewport: head-centered window over the infinite grid.
 function viewOffset() {
   if (game.sandbox && game.focusView && performance.now() < game.focusView.until) {
     return { vx: game.focusView.x - Math.floor(COLS / 2), vy: game.focusView.y - Math.floor(ROWS / 2) };
@@ -990,15 +756,11 @@ function spawnBurst(gx, gy, color) {
 }
 
 function killWorm(deathPos) {
-  // World Scribe (worm#66): the run's crash site (and high-score boulevard,
-  // if this run beat the standing best) is appended BEFORE the respawn reset
-  // clears score/worm state.
   recordRunEnd(deathPos);
   sfx.play("death");
   if (rendererMode === "3d" && voxel3D) voxel3D.death(game.worm[0]);
   if (game.stuck) game.stuck.onDeath(game.worm[0]);
   if (game.aiMode) {
-    // Auto-respawn smoothly in AI mode so the page always stays alive!
     resetGame();
     return;
   }
@@ -1007,9 +769,6 @@ function killWorm(deathPos) {
   document.getElementById("gameover-overlay").classList.remove("hidden");
 }
 
-// Advance the head onto `cell` with full step semantics (eat/grow/trail) —
-// shared by the normal step and the worm#72 LLM-drive degradation paths so
-// every moved tick behaves identically no matter how the head got there.
 function moveHead(cell) {
   game.worm.unshift(cell);
   const fIdx = game.foods.findIndex(f => f.x === cell.x && f.y === cell.y);
@@ -1020,32 +779,26 @@ function moveHead(cell) {
     game.foods.splice(fIdx, 1);
     if (game.stuck) game.stuck.onFruit(cell);
     game.score += 10;
-    game.speciesEaten++; // resident-species meal count — #9 A/B telemetry lane
+    game.speciesEaten++;
     if (game.score > game.best) game.best = game.score;
     document.getElementById("score-val").textContent = String(game.score);
     document.getElementById("best-val").textContent = String(game.best);
     sfx.play("eat", { step: Math.floor(game.score / 10) });
-    // Length cap (worm#99): at ENDLESS_MAX_LENGTH the fruit still scores/
     if ((game.endless || game.llmDrive) && game.worm.length > ENDLESS_MAX_LENGTH) game.worm.pop();
     syncFoodCount();
   } else {
     game.worm.pop();
   }
-  // World Scribe (worm#66): sample the run trail (bounded: stride + cap) for
-  // the high-score boulevard; recordRunEnd bakes it into the event at death.
   game.trailStep++;
   appendTrailSample(game.trail, game.worm[0], game.trailStep);
 }
 
-// ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 --------
+// Endless / LLM-drive fallback: slide around obstacles, phase through self-coil or rocks if boxed, hold on solid walls.
 function degradeLethalStep() {
   const next = nextPos(game.worm[0], game.dirIdx);
   if (!isLethal(next)) { moveHead(next); return true; }
   const head = game.worm[0];
   const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
-  // Bounds only exist in the arena — the sandbox is an infinite world where
-  // coordinates beyond COLS/ROWS are ordinary cells (holding there froze
-  // the worm against its own coil instead of phasing through it).
   const outOfBounds = !game.sandbox &&
     (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
   if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
@@ -1058,34 +811,25 @@ function degradeLethalStep() {
       const alt = nextPos(head, d);
       if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
     }
-    if (slid) { return true; /* grazed rock/bounds: slid along, solidity preserved */ }
+    if (slid) { return true; }
     else if (onRock && !outOfBounds) {
-      // Fully boxed against stone: the boulder yields — the drive phases
-      // through it rather than freeze.
       if (game.llmDrive) game.llmDriveStats.phases += 1;
       moveHead(next);
       return true;
     } else {
       if (game.llmDrive) game.llmDriveStats.holds += 1;
-      return false; // boxed against a SOLID wall: hold — never a game-over
+      return false;
     }
   }
 }
 function stepGame() {
   if (game.paused || game.gameOver || game.scrubber?.reviewing) return;
-  // LLM mode: no inference work in flight → the worm stops (Dusk's spec).
   if (game.llmDrive && game.llmDrive.frozen) return;
-  // Dream clock (worm#67): world-time — frozen with the world above, so a
-  // sweep never fires or resolves while the sim is stopped.
   tickDreams();
 
-  // Replay determinism (worm#68): a change to any sim-affecting rule starts a
-  // fresh run so the scrubber's replay stays exact. Presentation-only attrs
-  // (theme/weather/speed) never reset the run.
   const config = simConfig();
   if (simConfigKey(config) !== game._replayCfg) { resetGame(); return; }
 
-  // Weather-driven surface persistence (worm#107): sustained weather writes
   if (game.sandbox && game.weatherCoats) {
     game.weatherCoats.step({
       seed: game.seed,
@@ -1097,7 +841,6 @@ function stepGame() {
     });
   }
 
-  // World Director (worm#108): the autonomous evolution clock ticks with the
   if (game.sandbox && game.director && game.directorEnabled) {
     const dirRes = game.director.step({
       seed: game.seed,
@@ -1106,34 +849,26 @@ function stepGame() {
       arch: game.arch,
       focus: game.worm[0] || null,
       dtTicks: game.directorSpeed,
-      // worm#217: real ms per director tick so a front's cross-ledger
-      // persistence window matches its perceived in-world lifetime.
       tickMs: (SPEED_MS[game.env.speed] || 95) / Math.max(0.001, game.directorSpeed || 1),
       nowMs: Date.now(),
     });
-    // Order matters (worm#217): the resync resolution belongs to the world
-    // boundary and lands FIRST; the incoming ledger's restored front and any
-    // proposal fired this tick then own the visible weather on top of it.
+    // Apply resolved first so restored/fired fronts win the displayed weather.
     if (dirRes.resolved) resolveDirectorFront(dirRes.resolved);
     if (dirRes.restored) applyDirectorFrontRestored(dirRes.restored);
     if (dirRes.fired) applyDirectorProposal(dirRes.fired);
   }
 
-  let sensors = null; // kept for the stuck-guard corpus (worm#45)
+  let sensors = null;
   if (game.aiMode) {
-    /** @type {number[]} */
     let probs;
-    /** @type {number} */
     let action;
     if (game.pilotOverride) {
-      // Benchmark seam (worm#64): full-replacement policy — the harvest
       sensors = game.pilotOverride.sensors();
       const out = game.pilotOverride.act(sensors);
       probs = out.probs;
       action = out.action;
     } else {
       sensors = computeSensors();
-      // Resident species warp (worm#67, bridges #8/#9): the species' sensor
       const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
       const warped = warpSensors(sp, sensors);
       probs = sp.pilotBrain === "autopilot-v2"
@@ -1141,10 +876,9 @@ function stepGame() {
         : runClassicPilotStep(warped, game.env.speed === "TURBO").probs;
       action = shapeAction(sp, probs);
     }
-    if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;      // LEFT
-    else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4; // RIGHT
+    if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;
+    else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4;
 
-    // Update live brain pulse strip
     const labels = ["STRAIGHT", "TURN LEFT", "TURN RIGHT"];
     document.getElementById("pilot-action-pill").textContent = labels[action];
     const pL = Math.round(probs[1] * 100), pS = Math.round(probs[0] * 100), pR = Math.round(probs[2] * 100);
@@ -1155,14 +889,12 @@ function stepGame() {
     document.getElementById("bar-straight").style.width = pS + "%";
     document.getElementById("bar-right").style.width = pR + "%";
   } else if (game.pendingDir !== null) {
-    // Prevent 180-degree instant reversal
     if ((game.pendingDir + 2) % 4 !== game.dirIdx) {
       game.dirIdx = game.pendingDir;
     }
     game.pendingDir = null;
   }
 
-  // LLM chaos: heavier inference load → more erratic 90° turns on top of the
   if (game.llmDrive && game.llmDrive.chaos > 0 && Math.random() < game.llmDrive.chaos) {
     const head = game.worm[0];
     const side = Math.random() < 0.5 ? 1 : 3;
@@ -1178,7 +910,6 @@ function stepGame() {
     }
   }
 
-  // Frantic fruit-seeking (worm#72): busy/overload drive carries a hunger
   if (game.aiMode && game.llmDrive && game.llmDrive.hunger > 0 &&
       game.foods.length > 0 && Math.random() < game.llmDrive.hunger) {
     const head = game.worm[0];
@@ -1200,7 +931,6 @@ function stepGame() {
     }
   }
 
-  // Sandbox: food left far behind the roaming head is re-homed onto a fresh
   if ((game.llmDrive || game.endless) && game.sandbox && game.worm.length) {
     const head = game.worm[0];
     for (const f of game.foods) {
@@ -1211,11 +941,8 @@ function stepGame() {
     }
   }
 
-  // Dream fruit morph (worm#67): migration drift / eclipse glitch re-home
-  // fruit through the sweep's descriptors — world-owned, no user input.
   const df = dreamFruit();
   if (df && (df.drift || df.glitch)) morphFruits(df);
-  // Stuck guard (worm#45), AI runs only: the v2 pilot (worm#64) now sees
   if (game.aiMode && game.stuck) {
     const verdict = game.stuck.tick({
       head: game.worm[0],
@@ -1228,10 +955,8 @@ function stepGame() {
     if (verdict.dir !== null) game.dirIdx = verdict.dir;
   }
 
-  // Replay log (worm#68): record the heading chosen for this tick BEFORE the
   game.replay.recordTick(game.dirIdx);
 
-  // worm#204: did the head actually move this tick? Both movement paths
   let forcedPunchThrough = false;
   if (game.sandbox && !game.phaseThrough && game.worm.length) {
     const head = game.worm[0];
@@ -1258,18 +983,12 @@ function stepGame() {
   let movedThisTick = false;
 
   if (game.llmDrive || game.endless) {
-    // ---- worm#72 fix direction 5 (Dusk's option a) / worm#85 / worm#99 ----
     movedThisTick = degradeLethalStep();
   } else {
-    // Capture pre-step stats for the World Scribe run-end emitters:
-    // sim.stepWorld resets the field on AI auto-respawn, so record
-    // score/length BEFORE stepping.
+    // Capture before sim.stepWorld because AI auto-respawn resets score/worm.
     const scoreBefore = game.score;
     const lenBefore = game.worm.length;
 
-    // World transition — sim.js is the single source of truth (deterministic,
-    // seeded, chronicle-aware sensors). It owns sandbox food re-homing,
-    // movement collision (LETHAL domain), eating, growth and AI auto-respawn.
     const outcome = sim.stepWorld(game, config, game.dirIdx);
     movedThisTick = outcome.moved;
 
@@ -1278,7 +997,7 @@ function stepGame() {
       spawnBurst(outcome.atePos.x, outcome.atePos.y, pal.food);
       if (rendererMode === "3d" && voxel3D) voxel3D.chew();
       if (game.stuck) game.stuck.onFruit(outcome.atePos);
-      game.speciesEaten++; // resident-species meal count — #9 A/B telemetry lane
+      game.speciesEaten++;
       if (game.score > game.best) game.best = game.score;
       document.getElementById("score-val").textContent = String(game.score);
       document.getElementById("best-val").textContent = String(game.best);
@@ -1286,17 +1005,12 @@ function stepGame() {
       game.replay.recordEvent("eat", { score: game.score });
     }
     if (outcome.died) {
-      // World Scribe (worm#66): run-end milestones BEFORE any state clears —
-      // the crash site (and high-score boulevard, if this run beat the best).
       recordRunEnd(outcome.deathPos, scoreBefore, lenBefore);
       sfx.play("death");
       if (rendererMode === "3d" && voxel3D) voxel3D.death(outcome.deathPos);
       if (game.stuck) game.stuck.onDeath(outcome.deathPos);
       game.replay.recordEvent("death", { score: scoreBefore });
       if (outcome.respawned) {
-        // sim.js already reset the field (the rng stream + replay tick
-        // continue, so the run never dies and the scrubber counts across
-        // generations). Fold the open stuck episode, fresh guard next gen.
         if (game.stuck) game.stuck.onReset(outcome.deathPos);
         game.stuck = createStuckGuard({
           world: game.sandbox ? "sandbox" : "arena",
@@ -1315,14 +1029,11 @@ function stepGame() {
         document.getElementById("gameover-overlay").classList.remove("hidden");
       }
     } else if (outcome.moved) {
-      // World Scribe (worm#66): sample the run trail (bounded: stride + cap)
-      // for the high-score boulevard; recordRunEnd bakes it in at death.
       game.trailStep++;
       appendTrailSample(game.trail, game.worm[0], game.trailStep);
     }
   }
 
-  // Worm-to-structure contact (worm#204): while the head travels through a
   let wormHit = null;
   if (game.sandbox && game.wormScrapes && movedThisTick && game.worm.length) {
     const scrapeRes = game.wormScrapes.step({
@@ -1337,8 +1048,6 @@ function stepGame() {
       if (rendererMode === "3d" && voxel3D && typeof voxel3D.wormImpact === "function") {
         voxel3D.wormImpact(wormHit.x, wormHit.height, wormHit.y, wormHit.large);
       }
-      // Record in the Chronicle / Living World Event Feed (worm#204) with
-      // spatial coordinates so clicking focuses the camera on the building.
       if (game.chron) {
         game.chron.append(makeEvent("WORM_DAMAGE", wormHit.x, wormHit.y, {
           sx: wormHit.sx,
@@ -1351,21 +1060,16 @@ function stepGame() {
     }
   }
 
-  // Ecosystem (worm#67, sandbox only): the NPC population shares the fruit
   if (game.sandbox && game.eco && game.worm.length) {
     stepEcosystem(game.eco, {
       foods: game.foods,
       focus: game.worm[0],
-      // Live world read: districts + arch spec keep eco food out of streamed
-      // terrain (worm#61×#83); chron stays null — the eco ring is milestone-agnostic.
       blocked: (x, y) => cellBlocked(game.seed, x, y, null, game.env.obstacles, game.arch, game.ledger),
       onEat: (worm, idx) => { game.foods.splice(idx, 1); syncFoodCount(); },
       nowMs: performance.now(),
     });
   }
 
-  // Named NPC Residents (worm#110, both profiles): the named cast steps
-  // whenever the lane is enabled.
   if (game.residents) {
     appendResidentMilestones(stepResidents(game.residents, {
       seed: game.seed,
@@ -1374,8 +1078,6 @@ function stepGame() {
       nowMs: (typeof performance !== "undefined" ? performance.now() : Date.now()),
       arch: game.arch,
       ledger: game.ledger,
-      // worm#330: occupancy inputs — the cast must never stand on solid
-      // terrain, structures, props, active work cells or the worm's body.
       chron: game.chron,
       obstacles: game.env.obstacles,
       sandbox: game.sandbox,
@@ -1391,7 +1093,6 @@ function drawGame(ts = 0) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const { vx, vy } = viewOffset();
 
-  // Subtle grid
   ctx.strokeStyle = pal.grid;
   ctx.lineWidth = 1;
   for (let x = 1; x < COLS; x++) {
@@ -1401,7 +1102,6 @@ function drawGame(ts = 0) {
     ctx.beginPath(); ctx.moveTo(0, y * cellSize); ctx.lineTo(canvas.width, y * cellSize); ctx.stroke();
   }
 
-  // Sandbox terrain: deterministic district blocks inside the head-centered
   if (game.sandbox) {
     ctx.fillStyle = pal.rock;
     for (let y = vy; y < vy + ROWS; y++) {
@@ -1413,8 +1113,6 @@ function drawGame(ts = 0) {
         ctx.fill();
       }
     }
-    // Cell-occupying props (pylons, slabs): the same cells the movement
-    // layer rejects, so the fallback view matches collision.
     for (let y = vy; y < vy + ROWS; y++) {
       for (let x = vx; x < vx + COLS; x++) {
         if (cellSolid(game.seed, x, y, game.chron, game.env.obstacles, game.arch, game.ledger)) continue;
@@ -1425,7 +1123,6 @@ function drawGame(ts = 0) {
         ctx.fillRect((x - vx + 0.5) * cellSize - s / 2, (y - vy + 0.5) * cellSize - s / 2, s, s);
       }
     }
-    // World Scribe (worm#66): high-score boulevard markers — a compact 2D read
     for (const ev of game.chron.events()) {
       if (ev.kind !== "HIGH_SCORE" || !ev.data.trail || ev.data.trail.length < 2) continue;
       ctx.save();
@@ -1444,7 +1141,6 @@ function drawGame(ts = 0) {
     }
   }
 
-  // Obstacles
   ctx.fillStyle = pal.rock;
   for (const r of game.rocks) {
     const pad = 2;
@@ -1453,7 +1149,6 @@ function drawGame(ts = 0) {
     ctx.fill();
   }
 
-  // Pulsing Foods
   for (const f of game.foods) {
     const pulse = 1 + Math.sin(ts * 0.008 + f.phase) * 0.14;
     const rad = (cellSize * 0.34) * pulse;
@@ -1467,7 +1162,6 @@ function drawGame(ts = 0) {
     ctx.restore();
   }
 
-  // Worm
   for (let i = game.worm.length - 1; i >= 0; i--) {
     const seg = game.worm[i];
     const isHead = i === 0;
@@ -1486,7 +1180,6 @@ function drawGame(ts = 0) {
     ctx.fill();
     ctx.restore();
 
-    // Eyes on head
     if (isHead) {
       ctx.fillStyle = "#0f172a";
       const cx = (seg.x - vx + 0.5) * cellSize, cy = (seg.y - vy + 0.5) * cellSize;
@@ -1498,7 +1191,6 @@ function drawGame(ts = 0) {
     }
   }
 
-  // Particles
   for (let i = game.particles.length - 1; i >= 0; i--) {
     const p = game.particles[i];
     p.x += p.vx; p.y += p.vy; p.life -= 0.06;
@@ -1511,14 +1203,8 @@ function drawGame(ts = 0) {
   }
 }
 
-// ---- LLM speed governor (worm#72) -----------------------------------------
 const LLM_MIN_INTERVAL_MS = 40;
 const LLM_SAFETY_SLOW = 1.5;
-/**
- * @param {number} baseMs cadence for the current speed setting
- * @param {{ speedMul: number } | null} drive LLM drive (null = off)
- * @param {boolean} lethalAhead is the cell straight ahead lethal?
- */
 function llmStepInterval(baseMs, drive, lethalAhead) {
   if (!drive || !(drive.speedMul > 1)) return baseMs;
   let interval = Math.max(LLM_MIN_INTERVAL_MS, baseMs / drive.speedMul);
@@ -1543,8 +1229,6 @@ function gpuPacerDebug() {
 
 function gameLoop(ts) {
   let interval = SPEED_MS[game.env.speed] || 95;
-  // LLM mode: inference load drives step rate (more workers = faster worm),
-  // bounded by the worm#72 governor (floor + safety slow near lethal matter).
   if (game.llmDrive) {
     const lethalAhead = game.worm.length > 0 &&
       isLethal(nextPos(game.worm[0], game.dirIdx));
@@ -1563,18 +1247,13 @@ function gameLoop(ts) {
   game.rafId = requestAnimationFrame(gameLoop);
 }
 
-// Boot schedule: the arena's neutral Forager + a fixed-seed dream timeline.
-// setSandbox rebuilds both when the player switches worlds or reseeds.
 newWorldSchedule();
 
 export {
   game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
   reseedWorld,
   refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval, gpuPacerDebug,
-  // worm#108: World Director control seams (main.js debug hooks + headless
-  // probes): force one proposal, reset the clock, toggle the lane.
   forceDirector, resetDirector, setDirectorEnabled,
-  // worm#64: sim primitives + the v2 sensor vector, exported for the
   computeSensors, isLethal, isDanger, isPhaseable, nextPos, hitsBody, nearestFood, blockedAhead, openArea, FLOOD_CAP,
   newWorldSchedule,
 };

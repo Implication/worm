@@ -5,13 +5,9 @@ import {
 } from "../engine/fairy-lights.js";
 import xmasData from "./blueprints/christmas.json" with { type: "json" };
 
-// Snow surface. Ground tiles are centred at y=-0.25 with height 0.5, so the
-// playfield surface the village is built on sits at y=0.
 const G = xmasData.groundY;
 
-// Great-fir cap: the plain template tips out at 3.52 (snow cap on the last
-// tier) and the star sits on that tip. The fir anchor's `h`/`starY` read
-// these, so the geometry and the M2/M3 contract cannot drift apart.
+// Shared between great-fir geometry and anchor contract (`h` / `starY`).
 const FIR_TIP = 3.52;
 const FIR_STAR_BASE = FIR_TIP - 0.02;
 const FIR_STAR_TOP = FIR_STAR_BASE + 0.5;
@@ -24,33 +20,24 @@ const {
   GINGER, GINGER_D, ICING,
 } = xmasData.palette;
 
-// Every house decorates differently — a street where all four chalets match
-// is a showroom, not a neighborhood. The template's four fairy slots
-// (red/amber/green/blue) remap through the house's chosen scheme, so one
-// string of lights per personality and one batch for the whole street.
 const FAIRY_SCHEMES = [
-  ["#fef3c7", "#fde68a", "#fbbf24", "#fcd34d"], // warm-white purists
-  ["#ef4444", "#fbbf24", "#22c55e", "#b91c1c"], // red-and-gold traditionalists
-  ["#dbeafe", "#93c5fd", "#f0f9ff", "#60a5fa"], // blue-white showoffs
-  [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE],   // full rainbow chaos
+  ["#fef3c7", "#fde68a", "#fbbf24", "#fcd34d"],
+  ["#ef4444", "#fbbf24", "#22c55e", "#b91c1c"],
+  ["#dbeafe", "#93c5fd", "#f0f9ff", "#60a5fa"],
+  [FAIRY_RED, AMBER, FAIRY_GREEN, FAIRY_BLUE],
 ];
-// Template fairy color -> slot index in a scheme.
 const FAIRY_SLOTS = new Map([[FAIRY_RED, 0], [AMBER, 1], [FAIRY_GREEN, 2], [FAIRY_BLUE, 3]]);
-// Deterministic per-house pick: same coordinates, same neighbor, every
-// build. The constants are chosen so the four chalets land on four
-// different schemes — no two neighbors matching is the whole point.
+// Hash constants chosen so the four arena chalets land on distinct schemes.
 function houseScheme(x, z) {
   const h = (Math.round(x * 4) * 73 + Math.round(z * 4) * 157 + 11) >>> 0;
   return FAIRY_SCHEMES[(h * 2654435761 >>> 0) % FAIRY_SCHEMES.length];
 }
 
-// Batch kinds: "s" structure (lit), "g" glow (unlit, tone-mapped off),
-// "i" ice (glossy), "f" fairy lights/cables. Anything else is a bug.
+// Batch kinds: "s" structure, "g" glow (unlit), "i" ice, "f" fairy lights/cables.
 function B(x, y, z, sx, sy, sz, c, k) {
   return { x, y, z, sx, sy, sz, c, k: k || "s" };
 }
 
-// ---- Prop templates (static blueprints compiled from blueprints/christmas.json) --
 const { props: PROPS } = compileBlueprint(xmasData);
 const STATION = xmasData.station;
 
@@ -70,9 +57,6 @@ function fairyWire(a, b) {
   };
 }
 
-// A continuous spiral wraps every walkable fir. The wire segments are real
-// geometry too: bulbs at the ends of a cable read as a string, not as lights
-// floating in the foliage.
 function fairyFirLights(count = 36, {
   turns = 3.25, startRadius = 1.10, endRadius = 0.34, phase = 0.35,
 } = {}) {
@@ -92,8 +76,7 @@ function fairyFirLights(count = 36, {
   return [...bulbs, ...wires];
 }
 
-// Star cap: rounded centre and two rounded rays, kept in the fairy batch so
-// the star cannot bleed into the warm hearth-glow contract.
+// Kept in the fairy batch so the star stays separate from warm hearth glow.
 function fairyFirStar() {
   const out = [
     B(0, G + FIR_STAR_BASE, 0, 0.5, 0.5, 0.5, GOLD, "f"),
@@ -104,9 +87,7 @@ function fairyFirStar() {
   return out;
 }
 
-// Keep the authored templates for footprint/layout calculations. The rounded
-// fairy strings below are render-only overrides, so decoration cannot move a
-// solved tree or change an apron/train-clearance result.
+// Authored templates stay fixed for layout/clearance; fairy overrides are render-only.
 function firLights() {
   const tiers = [
     { y: 1.05, r: 0.98, n: 8 },
@@ -147,15 +128,9 @@ Object.assign(PROPS, {
   giftGold: gift(GOLD, CRIMSON),
 });
 
-// ---- Festoon runs ----------------------------------------------------
-// A taut wire with bulbs hung along it, authored CENTRED on the origin and
-// running along +/-X: the placement point is the middle of the run, which is
-// what the footprint oracles assume (they centre a prop's box on the
-// placement point). The kit has no rotated geometry, so the sag of a real
-// string is faked by dropping the midspan bulbs further than the ends.
+// Centred on origin along +/-X to match footprint oracle expectations.
 const WIRE_C = "#3f2d1c";
-// Amber and gold only. Crimson fails the village glow contract's green floor
-// (g >= 0.35) and cream is blue-led (b > r); both read wrong against the hearth light.
+// Amber/gold only to satisfy the village glow contract's green floor (g >= 0.35).
 const BULB_WARM = [AMBER, GOLD, AMBER, GOLD, AMBER];
 
 function fairyLightRun(len, bulbs, h, posted = false) {
@@ -164,8 +139,6 @@ function fairyLightRun(len, bulbs, h, posted = false) {
     { x: len / 2, y: G + h, z: 0 },
   )]);
   if (posted) {
-    // Slim timber/iron support poles at both ends so freestanding canopy runs
-    // are physically anchored to the ground rather than floating in mid-air.
     for (const side of [-1, 1]) {
       const px = side * (len / 2);
       out.push(B(px, G, 0, 0.28, 0.18, 0.28, STONE_D));
@@ -229,41 +202,21 @@ function gift(body, ribbon) {
   ];
 }
 
-/**
- * A placed prop: [name, x, z, rotation(deg), scale, lift?]. `lift` raises the
- * prop off the apron (pond ice, the railway berm, terraces).
- * @typedef {[string, number, number, number, number, number?]} XmasPlacement
- */
-
-// ---- Gingerbread folk --------------------------------------------------
-
-/**
- * @param {string} accent bow / button colour
- * @param {string|null} hat top-of-head accessory colour (null = bare head)
- * @param {boolean} skating blades + a forward lean
- */
 function gingerbread(accent, hat, skating) {
   const p = [];
-  // legs
   p.push(B(-0.12, G + 0.0, 0, 0.15, 0.34, 0.17, GINGER_D));
   p.push(B(0.12, G + 0.0, 0, 0.15, 0.34, 0.17, GINGER_D));
-  // torso
   p.push(B(0, G + 0.32, 0, 0.36, 0.42, 0.19, GINGER));
-  // icing hem
   p.push(B(0, G + 0.32, 0, 0.38, 0.05, 0.21, ICING));
-  // arms, held out
   p.push(B(-0.3, G + 0.5, 0, 0.26, 0.15, 0.16, GINGER));
   p.push(B(0.3, G + 0.5, 0, 0.26, 0.15, 0.16, GINGER));
-  // icing cuffs
   p.push(B(-0.43, G + 0.5, 0, 0.06, 0.17, 0.18, ICING));
   p.push(B(0.43, G + 0.5, 0, 0.06, 0.17, 0.18, ICING));
-  // head + icing face
   p.push(B(0, G + 0.75, 0, 0.32, 0.3, 0.22, GINGER));
   p.push(B(0, G + 0.75, 0.06, 0.26, 0.24, 0.14, ICING));
   p.push(B(-0.07, G + 0.8, 0.14, 0.05, 0.06, 0.03, "#3a2412"));
   p.push(B(0.07, G + 0.8, 0.14, 0.05, 0.06, 0.03, "#3a2412"));
   p.push(B(0, G + 0.68, 0.14, 0.12, 0.035, 0.03, "#c0392b"));
-  // buttons
   p.push(B(0, G + 0.44, 0.1, 0.06, 0.06, 0.03, accent));
   p.push(B(0, G + 0.56, 0.1, 0.06, 0.06, 0.03, accent));
   if (hat) {
@@ -286,7 +239,6 @@ PROPS.gingerHolly = gingerbread(ICING, SPRUCE, false);
 PROPS.skateRed = gingerbread(CRIMSON, CRIMSON, true);
 PROPS.skateGreen = gingerbread(GOLD, PINE_GREEN, true);
 
-// ---- Procedural footprints + JSON-backed placement plans ---------------
 function footprints(seed) {
   const out = [];
   for (let i = 0; i < 6; i++) {
@@ -301,50 +253,29 @@ function footprints(seed) {
 PROPS.footprints = footprints(1);
 PROPS.footprints2 = footprints(7);
 
-/** @type {XmasPlacement[]} */
-const PLAN = /** @type {XmasPlacement[]} */ (xmasData.plan);
-/** @type {XmasPlacement[]} */
-const FILL = /** @type {XmasPlacement[]} */ (xmasData.fill);
-/** @type {XmasPlacement[]} */
-const TRAIN = /** @type {XmasPlacement[]} */ (xmasData.train);
+const PLAN = xmasData.plan;
+const FILL = xmasData.fill;
+const TRAIN = xmasData.train;
 
-// ---- The mountain range ------------------------------------------------
-/** @type {{r:number,n:number,sMin:number,sMax:number,northBoost:number,jit:number}[]} */
 const RANGE_BANDS = [
-  // Near ridge: forested foothills, the first layer of the backdrop.
   { r: 56, n: 64, sMin: 1.15, sMax: 2.10, northBoost: 0.30, jit: 3 },
-  // High alpine wall: the far range. 2x height spread, with the north
-  // boosted hardest so the tallest mass sits behind the village.
   { r: 86, n: 64, sMin: 1.70, sMax: 3.40, northBoost: 0.55, jit: 3 },
 ];
 
-// Deterministic bearing wobble, kept deliberately tiny. An earlier value of
 const RANGE_WOBBLE = 0.00016;
 
-/**
- * Every peak that survives the pass carve, carrying the bearing and radius the
- * horizon-coverage contract is measured from, so the placement and the
- * coverage assertion can never drift apart.
- * @returns {{band:number,a:number,rr:number,s:number,x:number,z:number,rot:number}[]}
- */
+// Shared by range placement and horizon-coverage assertions so they cannot drift.
 function rangeRecords() {
-  /** @type {{band:number,a:number,rr:number,s:number,x:number,z:number,rot:number}[]} */
   const out = [];
   RANGE_BANDS.forEach((band, bi) => {
     for (let i = 0; i < band.n; i++) {
-      // Angle measured clockwise from north (-z), with a small deterministic
-      // wobble so the ring does not read as a gear.
       const a = (i / band.n) * Math.PI * 2 + ((hash2(i, band.r) % 100) - 50) * RANGE_WOBBLE;
       const h = hash2(i * 7 + 11, band.r * 3);
-      // North is the alpine backdrop; the flanks and the south step down so
-      // the tall mass sits behind the village, not in front of it.
       const northness = Math.max(0, Math.cos(a));
       const s = band.sMin + (((h >>> 5) % 100) / 100) * (band.sMax - band.sMin)
         + northness * band.northBoost;
       const rr = band.r + ((h >>> 9) % (band.jit * 2 + 1)) - band.jit;
       const x = Math.sin(a) * rr, z = -Math.cos(a) * rr;
-      // Carve the railway pass: the running line threads the range here rather
-      // than colliding with it, so the gap reads as a valley, not a hole.
       if (Math.abs(x - TRACK.v.x) < TRACK.pass) continue;
       out.push({ band: bi, a, rr, s, x, z, rot: (h >>> 13) % 360 });
     }
@@ -352,22 +283,13 @@ function rangeRecords() {
   return out;
 }
 
-/** @returns {XmasPlacement[]} */
 function rangePlacements() {
   return rangeRecords().map((p) => ["mountain", p.x, p.z, p.rot, p.s]);
 }
 
-// Half-width of the mountain template at its widest (the buttresses at
 const MOUNTAIN_BASE_HALF = 3.9;
 
-/**
- * Azimuth buckets (2.5deg each) where a band leaves bare sky showing, minus
- * the buckets the railway pass deliberately opens. The owner directive is
- * that the range fills the horizon as a wall rather than standing as separate
- * blocks with air between them, so this is asserted, not eyeballed.
- * @param {number} bandIndex
- * @returns {number[]} uncovered azimuths in degrees
- */
+// Azimuth buckets (2.5deg) left uncovered by `bandIndex`, excluding the railway pass.
 function horizonGaps(bandIndex) {
   const BUCKETS = 144;
   const cov = new Array(BUCKETS).fill(false);
@@ -391,9 +313,8 @@ function horizonGaps(bandIndex) {
   return gaps;
 }
 
-// The crowd: gingerbread folk walking the plaza edge. They are laid on the
 const CROWD_KINDS = ["gingerRed", "gingerGreen", "gingerGold", "gingerSanta", "gingerHolly"];
-// [x, z, radius] — things the crowd must not stand on.
+// [x, z, radius] keep-out circles for static crowd placement.
 const CROWD_BLOCKED = [
   [12.8, -5.6, 2.4], [12.8, -0.2, 2.4], [12.8, 5.2, 2.4],
   [-11.4, -9.6, 1.5], [-3.4, -9.2, 1.5], [3.4, -9.2, 1.5], [11.4, -9.6, 1.5],
@@ -408,12 +329,7 @@ function crowdBlocked(x, z) {
   return false;
 }
 
-/**
- * Lay `n` folk along a straight walk, facing `deg`, with a deterministic
- * pick of coat, scale and a small jitter so the crowd is not a firing line.
- */
 function walk(name, x0, z0, x1, z1, n, deg, base) {
-  /** @type {XmasPlacement[]} */
   const out = [];
   for (let i = 0; i < n; i++) {
     const t = n === 1 ? 0.5 : i / (n - 1);
@@ -424,9 +340,6 @@ function walk(name, x0, z0, x1, z1, n, deg, base) {
     const s = base + ((h >>> 11) % 100) / 500;
     const turn = deg + ((h >>> 15) % 60) - 30;
     if (crowdBlocked(x, z)) continue;
-    // Nobody stands on the railway. The old guard here was
-    // `x > 14.6 && z < 11.5`, which missed the station spur entirely and
-    // left a gingerbread figure on the berth track at (13.4, 9.4).
     if (inTrainCorridor(kind, x, z, turn, s)) continue;
     out.push([kind, x, z, turn, s]);
   }
@@ -435,48 +348,29 @@ function walk(name, x0, z0, x1, z1, n, deg, base) {
 
 function crowdPlacements() {
   return [
-    // north + south walks, running the full width of the square
     ...walk("n", -13.4, -9.6, 13.4, -9.6, 15, 180, 1.08),
     ...walk("s", -13.4, 9.4, 13.4, 9.4, 15, 0, 1.08),
-    // east + west walks, running the depth of the square
     ...walk("e", 12.2, -7.4, 12.2, 7.4, 9, -90, 1.05),
     ...walk("w", -12.2, -7.4, -12.2, 7.4, 9, 90, 1.05),
-    // a second rank behind the north walk, at the chalet frontage
     ...walk("n2", -12.0, -11.2, 12.0, -11.2, 12, 180, 1.0),
   ];
 }
 
-// ---- Absolute ground work ----------------------------------------------
-// The apron, the track bed and the pond are not props: they are the ground the
-// village sits on, so they are authored in world space rather than placed.
-
 const BOARD_X = 10.5, BOARD_Z = 7.5;   // playfield half-extents (22x16 cells)
 const APRON_STEP = 5, APRON_REACH = 30;
-
-// How far the ground has to reach. Measured against the real camera
 const WORLD_REACH = 136;
-// One continuous coarse grid instead of annulus-culled bands. Culling by
 const FAR_PLAIN = { step: 16, size: 16.4 };
 
-// Deterministic per-cell hash: same world, same numbers, every run.
 function hash2(x, z) {
   return ((x * 73856093) ^ (z * 19349663)) >>> 0;
 }
 
-// issue #250: the village apron slabs (5.6u wide, step 5) are dropped when
-/** @param {number} x @param {number} z @param {number} half @returns {boolean} */
 function apronOverlapsBoard(x, z, half) {
   return Math.abs(x) - half <= BOARD_X && Math.abs(z) - half <= BOARD_Z;
 }
 
-/**
- * The ground plane as {x, z, size} rectangles, before they become boxes.
- * Exposed so the coverage contract can be asserted against the exact slabs
- * that get drawn rather than a copy of the generation logic that can drift.
- * @returns {{x:number,z:number,size:number}[]}
- */
+// Shared by apronBoxes() and groundCoverageGaps() so tests check the exact drawn slabs.
 function groundSlabs() {
-  /** @type {{x:number,z:number,size:number}[]} */
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
     for (let z = -30; z <= 30; z += APRON_STEP) {
@@ -490,9 +384,7 @@ function groundSlabs() {
   for (let x = -lim; x <= lim; x += FAR_PLAIN.step) {
     for (let z = -lim; z <= lim; z += FAR_PLAIN.step) {
       const ax = Math.abs(x), az = Math.abs(z);
-      // Entirely inside the near apron: redundant, drop it.
       if (Math.hypot(ax + s2, az + s2) <= APRON_REACH) continue;
-      // Entirely beyond the world: unreachable, drop it.
       if (Math.hypot(Math.max(ax - s2, 0), Math.max(az - s2, 0)) >= WORLD_REACH) continue;
       out.push({ x, z, size: FAR_PLAIN.size });
     }
@@ -500,7 +392,6 @@ function groundSlabs() {
   return out;
 }
 
-// Snow apron: chunky slabs near the village, then one continuous coarse
 function apronBoxes() {
   const out = [];
   for (let x = -30; x <= 30; x += APRON_STEP) {
@@ -519,8 +410,6 @@ function apronBoxes() {
   return out;
 }
 
-// Terraced snow banks closing the apron on the far and flank sides, so the
-// village sits in an alpine bowl rather than on a flat slab.
 function bermBoxes() {
   return [
     B(0, G + 0.35, -19.6, 46, 1.1, 5.2, SNOW_D),
@@ -534,23 +423,16 @@ function bermBoxes() {
   ];
 }
 
-// Steam-train running line. This is a THROUGH line, not a stub: it carries the
 const TRACK = {
   v: { x: 16.6, z0: -96, z1: 96 },
   h: { z: 9.6, x0: 12.6, x1: 16.6 },
-  pass: 10,                       // half-width of the gap carved through the range
+  pass: 10,                       // half-width of range pass gap
 };
 
-// Protected railway right-of-way. A prop is inside the corridor when its OWN
-const TRAIN_HALF = 1.3;             // widest train part (locomotive cab roof)
-const TRAIN_VERGE = 0.4;            // visible clear band beside the moving train
+const TRAIN_HALF = 1.3;           // widest train part (locomotive cab roof)
+const TRAIN_VERGE = 0.4;
 const TRAIN_CORRIDOR = TRAIN_HALF + TRAIN_VERGE;
 
-/**
- * Half-extents of a prop's local AABB, measured from its authored boxes.
- * @param {string} name prop key into PROPS
- * @returns {{hx: number, hz: number} | null}
- */
 function propHalf(name) {
   const boxes = PROPS[name];
   if (!boxes) return null;
@@ -562,30 +444,13 @@ function propHalf(name) {
   return { hx, hz };
 }
 
-// Roof overhang allowance: chalet and cottage roofs extend beyond the walls by
-// this much on each side. The footprint rect measures wall extents, but trees
-// must clear the visual silhouette or houses read as merging into the treeline.
+// Chalet/cottage roof eaves extend past wall footprints; trees must clear them.
 const ROOF_OVERHANG = 0.35;
 
-/**
- * Visual (roof-adjusted) half-extents for building clearance.
- * @param {{hx: number, hz: number}} h logical half-extents
- * @returns {{hx: number, hz: number}} widened extents
- */
 function visualHalf(h) {
   return { hx: h.hx + ROOF_OVERHANG, hz: h.hz + ROOF_OVERHANG };
 }
 
-/**
- * True when a prop's rotated, scaled footprint reaches into the railway
- * right-of-way (the through line or the station spur).
- * @param {string} name prop key into PROPS
- * @param {number} x
- * @param {number} z
- * @param {number} [deg] placement turn
- * @param {number} [s] placement scale
- * @returns {boolean}
- */
 function inTrainCorridor(name, x, z, deg = 0, s = 1) {
   const { hx, hz } = propHalf(name) || { hx: 0, hz: 0 };
   const a = (deg * Math.PI) / 180;
@@ -598,7 +463,6 @@ function inTrainCorridor(name, x, z, deg = 0, s = 1) {
   return false;
 }
 
-// ---- Door frontage -----------------------------------------------------
 const DOORFRONT = {
   chalet: { z: 1.90, w: 0.90 },
   houseTall: { z: 1.78, w: 0.85 },
@@ -606,22 +470,12 @@ const DOORFRONT = {
   croft: { z: 1.32, w: 0.78 },
   workshop: { z: 4.40, w: 3.00 },
 };
-const DOOR_APPROACH = 2.4;   // ground kept clear straight out from the door
-const DOOR_SIDE = 0.55;      // extra half-width each side of the door
+const DOOR_APPROACH = 2.4;
+const DOOR_SIDE = 0.55;
 
-/**
- * Separating-axis test between two oriented boxes in the XZ plane. Each box
- * is centre + half-extents + a turn in degrees, on the same convention as
- * `place()`: local +z maps to (sin deg, cos deg).
- * @param {{x: number, z: number, hx: number, hz: number, deg: number}} a
- * @param {{x: number, z: number, hx: number, hz: number, deg: number}} b
- * @returns {boolean}
- */
+// XZ SAT overlap using `emit` / three.js yaw convention: local +x -> (cos, -sin), +z -> (sin, cos).
 function obbOverlap(a, b) {
   const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
-  // World-space face normals of a box drawn with yaw=deg, matching `emit`'s
-  // transform (local +x -> (cos, -sin), local +z -> (sin, cos)) and three.js
-  // rotation.set(0, ry, 0).
   const e1a = [Math.cos(ar), -Math.sin(ar)], e2a = [Math.sin(ar), Math.cos(ar)];
   const e1b = [Math.cos(br), -Math.sin(br)], e2b = [Math.sin(br), Math.cos(br)];
   for (const [nx, nz] of [e1a, e2a, e1b, e2b]) {
@@ -632,11 +486,6 @@ function obbOverlap(a, b) {
   return true;
 }
 
-/**
- * The walking apron outside a building's door, as an oriented box in world
- * space, or null when the prop has no door.
- * @returns {{x: number, z: number, hx: number, hz: number, deg: number} | null}
- */
 function doorFrontage(name, x, z, deg = 0, s = 1) {
   const df = DOORFRONT[name];
   if (!df) return null;
@@ -651,12 +500,7 @@ function doorFrontage(name, x, z, deg = 0, s = 1) {
   };
 }
 
-/**
- * Every door apron the village actually has. Built from the hand-authored
- * dwelling tables only — the generators never place a building, so this
- * does not close a loop back through `allPlacements()`.
- * @returns {{x: number, z: number, hx: number, hz: number, deg: number, owner: string}[]}
- */
+// Reads hand-authored dwelling tables only to avoid recursing into allPlacements().
 function buildingFrontages() {
   const out = [];
   for (const table of [PLAN, FILL, CROFT_TABLE]) {
@@ -671,18 +515,7 @@ function buildingFrontages() {
   return out;
 }
 
-/**
- * True when a candidate prop's footprint reaches into somebody's doorway.
- * Buildings are exempt from each other's aprons: houses abutting in a tight
- * square is village geography, and enforcing it would push dwellings out of
- * the composition. Trees, clutter and rolling stock are not exempt.
- * @param {string} name
- * @param {number} x
- * @param {number} z
- * @param {number} [deg]
- * @param {number} [s]
- * @returns {boolean}
- */
+// Buildings are exempt from each other's aprons so tightly packed houses stay put.
 function blocksDoorFront(name, x, z, deg = 0, s = 1) {
   if (DOORFRONT[name]) return false;
   const h = propHalf(name);
@@ -694,14 +527,6 @@ function blocksDoorFront(name, x, z, deg = 0, s = 1) {
   return false;
 }
 
-// ---- Resident walk network --------------------------------------------
-
-/**
- * The same apron projection as `doorFrontage`, but also carrying the unit
- * outward vector so a resident can be stood just outside the threshold.
- * @returns {{x:number,z:number,hx:number,hz:number,deg:number,
- *   doorX:number,doorZ:number,outX:number,outZ:number} | null}
- */
 function doorApproach(name, x, z, deg = 0, s = 1) {
   const df = DOORFRONT[name];
   if (!df) return null;
@@ -715,19 +540,11 @@ function doorApproach(name, x, z, deg = 0, s = 1) {
   };
 }
 
-/** Solid building footprints, for keeping a walking line out of a wall. */
-/**
- * The village walkway, stated as geometry rather than discovered from the
- * props. Four street legs plus a lane from every front door to the street.
- * Anything planted inside this is a tree in the road: it gets moved out
- * (or dropped if it cannot be), which is what keeps doors reachable and
- * residents from having to shoulder through a conifer to get to work.
- */
 const STREET_LEGS = [
-  [-16, -9.0, 16, -9.0],   // north walk, chalet frontage
-  [-16, 9.0, 16, 9.0],     // south walk, near bank
-  [-11.0, -16, -11.0, 16], // west walk
-  [11.0, -16, 11.0, 16],   // east walk
+  [-16, -9.0, 16, -9.0],
+  [-16, 9.0, 16, 9.0],
+  [-11.0, -16, -11.0, 16],
+  [11.0, -16, 11.0, 16],
 ];
 const STREET_HALF = 1.25;
 const LANE_HALF = 1.15;
@@ -771,7 +588,6 @@ function buildingFootprints() {
   return out;
 }
 
-/** True when a point with this half-footprint is inside the railway right-of-way. */
 function corridorBlocked(x, z, pad) {
   const v = TRACK.v, spur = TRACK.h;
   if (z > v.z0 && z < v.z1 && Math.abs(x - v.x) - pad < TRAIN_CORRIDOR) return true;
@@ -779,15 +595,8 @@ function corridorBlocked(x, z, pad) {
   return false;
 }
 
-/**
- * Minimum translation vector to separate two OBBs. Returns null if they don't overlap.
- * @param {{x:number, z:number, hx:number, hz:number, deg:number}} a
- * @param {{x:number, z:number, hx:number, hz:number, deg:number}} b
- * @returns {{dx: number, dz: number, depth: number} | null}
- */
 function obbMTV(a, b) {
   const ar = (a.deg * Math.PI) / 180, br = (b.deg * Math.PI) / 180;
-  // SAT axes: world-space face normals matching obbOverlap() handedness.
   const e1a = [Math.cos(ar), -Math.sin(ar)], e2a = [Math.sin(ar), Math.cos(ar)];
   const e1b = [Math.cos(br), -Math.sin(br)], e2b = [Math.sin(br), Math.cos(br)];
   let minDepth = Infinity, bestAxis = null;
@@ -806,17 +615,9 @@ function obbMTV(a, b) {
 }
 
 const SEPARATION_MAX_ITER = 400;
-const SEPARATION_GAP = 0.02;   // small epsilon to avoid touching
+const SEPARATION_GAP = 0.02;
 
-/**
- * Deterministic building-separation pass. Iterates until all interpenetrating
- * pairs are resolved or the iteration cap is reached. Moves buildings along
- * the minimum translation vector, respecting railway, water, arena and board.
- * Prefers moving the smaller building. Returns the displaced footprints list,
- * whether the pass converged (all overlaps resolved) and how many pairs remain.
- * @param {Array<{x:number, z:number, hx:number, hz:number, deg:number}>} footprints
- * @returns {{converged: boolean, remaining: number, items: Array<{x:number, z:number, hx:number, hz:number, deg:number}>}}
- */
+// Iteratively separate overlapping buildings along MTV, biasing displacement toward the smaller footprint.
 function separateBuildings(footprints) {
   const items = footprints.map((fp) => ({ ...fp }));
   for (let iter = 0; iter < SEPARATION_MAX_ITER; iter++) {
@@ -825,10 +626,8 @@ function separateBuildings(footprints) {
       for (let j = i + 1; j < items.length; j++) {
         const mtv = obbMTV(items[i], items[j]);
         if (!mtv) continue;
-        // Push both apart along the MTV axis by half the penetration depth
         const areaA = items[i].hx * items[i].hz;
         const areaB = items[j].hx * items[j].hz;
-        // Weight the smaller building to move more (lighter object).
         const wA = areaB / (areaA + areaB);
         const wB = areaA / (areaA + areaB);
         const push = mtv.depth + SEPARATION_GAP;
@@ -836,14 +635,11 @@ function separateBuildings(footprints) {
         const nz = items[i].z - mtv.dz * wA * (push / mtv.depth);
         const bx = items[j].x + mtv.dx * wB * (push / mtv.depth);
         const bz = items[j].z + mtv.dz * wB * (push / mtv.depth);
-        // Constraint: railway, water, worm pit, board. If the move for the
-        // lighter building is illegal, fall back to moving the other one.
         let okA = !corridorBlocked(nx, nz, Math.max(items[i].hx, items[i].hz))
           && !waterBlocked(nx, nz) && !inWormPit(nx, nz);
         let okB = !corridorBlocked(bx, bz, Math.max(items[j].hx, items[j].hz))
           && !waterBlocked(bx, bz) && !inWormPit(bx, bz);
         if (!okA && okB) {
-          // Move only b the full distance.
           items[j].x = bx; items[j].z = bz;
           moved = true;
           continue;
@@ -859,9 +655,7 @@ function separateBuildings(footprints) {
           moved = true;
           continue;
         }
-        // Both candidate moves hit the railway, the pond, the worm arena or the
-        // board edge. Back off: try the same separation with progressively
-        // smaller steps so a partially blocked push can still make ground.
+        // Back off step size when both full pushes hit keep-out zones.
         let placed = false;
         for (const frac of [0.5, 0.25, 0.125]) {
           const fx = items[i].x - mtv.dx * wA * (push / mtv.depth) * frac;
@@ -887,12 +681,10 @@ function separateBuildings(footprints) {
           }
         }
         if (placed) continue;
-        // Neither full nor backed-off move is legal: leave this pair; it will be reported.
       }
     }
     if (!moved) break;
   }
-  // Final check: how many pairs still overlap?
   let remaining = 0;
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
@@ -902,12 +694,6 @@ function separateBuildings(footprints) {
   return { converged: remaining === 0, remaining, items };
 }
 
-/**
- * The skating pond is not a footpath. It is not a building either, so it
- * never appeared in the footprint list — which let land-bound residents
- * stride straight across the ice. Skaters own it; walkers go around, and
- * give the edge a wide berth rather than shaving past it.
- */
 const POND_BERTH = 0.45;
 
 function waterBlocked(x, z, pad = POND_BERTH) {
@@ -915,13 +701,6 @@ function waterBlocked(x, z, pad = POND_BERTH) {
     && Math.abs(z - POND.z) < POND.d / 2 + pad;
 }
 
-/**
- * Applies the separation displacement to the placement list. Matches each
- * footprint by its original (pre-separation) position and updates the
- * corresponding placement entry.
- * @param {XmasPlacement[]} placements the full placement list
- * @param {Array<{x:number, z:number, hx:number, hz:number, deg:number}>} separated the post-separation footprints
- */
 function applySeparation(placements, separated) {
   if (separated.length === 0) return;
   const fp = footprintsFromPlacements(placements);
@@ -944,23 +723,12 @@ function applySeparation(placements, separated) {
   }
 }
 
-// The worm's own arena. The square is where the worm plays, so it is not
 const PIT = { x: 10.5, z: 7.5, margin: 0.4 };
 function inWormPit(x, z) {
   return Math.abs(x) <= PIT.x + PIT.margin && Math.abs(z) <= PIT.z + PIT.margin;
 }
 
-/**
- * Can a straight walking line reach from one point to the other without
- * crossing a wall, the railway, the ice or the worm's arena? Sampled
- * rather than exact — a 0.2u step against a 0.22u walker is fine enough
- * to catch the narrow corridor bands without missing a thin obstacle.
- *
- * `allowPlatform` lifts the arena rule and nothing else. The snack lane
- * (issue #289) needs a figure to walk ONTO the worm's ground while walls,
- * rails and ice still bind exactly as they do for the village crowd.
- * @returns {boolean}
- */
+// Sampled at 0.2u steps against 0.22u walker radius. `allowPlatform` lifts only the worm-pit exclusion.
 function segmentWalkable(x0, z0, x1, z1, footprints, allowPlatform = false) {
   const len = Math.hypot(x1 - x0, z1 - z0);
   const steps = Math.max(2, Math.ceil(len / 0.2));
@@ -978,32 +746,20 @@ function segmentWalkable(x0, z0, x1, z1, footprints, allowPlatform = false) {
   return true;
 }
 
-/** The worm's own ground: the playfield the village routing goes around. */
 export function wormPlatform() {
   return { hx: PIT.x, hz: PIT.z, margin: PIT.margin };
 }
 
-/**
- * Where a gingerbread figure may step onto the worm's platform (issue #289).
- *
- * Spots sit on an ellipse inset from the playfield rim, so the figure reads
- * as standing on the worm's ground rather than on the path that borders it,
- * and each carries the village node it was walked from. A spot is dropped
- * unless a straight line from that node reaches it without crossing a wall,
- * the railway or the pond ice — the platform itself is the only thing
- * allowed. Memoised like the graph it is derived from.
- * @returns {{x: number, z: number, from: number, fromX: number, fromZ: number}[]}
- */
+// Reachable spots on an inset ellipse inside the worm playfield for snack-lane trespass.
 export function platformTrespassSpots() {
   if (trespassCache) return trespassCache;
   const g = residentGraph();
   const footprints = buildingFootprints();
-  const INSET = 1.7;        // clear of the rim so the trespass reads as deliberate
+  const INSET = 1.7;
   const SAMPLES = 16;
-  const MAX_REACH = 5.0;   // a figure will not sprint across the map to get out there
+  const MAX_REACH = 5.0;
   const spots = [];
   for (let i = 0; i < SAMPLES; i++) {
-    // Golden-angle stride keeps the ring off the village's own axes.
     const a = (i * 2.399963) % (Math.PI * 2);
     const x = Math.cos(a) * (PIT.x - INSET);
     const z = Math.sin(a) * (PIT.z - INSET);
@@ -1023,30 +779,19 @@ export function platformTrespassSpots() {
 }
 
 const LANE_DEFS = [
-  [-13.4, -9.6, 13.4, -9.6],   // north walk
-  [-13.4, 9.4, 13.4, 9.4],     // south walk
-  [12.2, -7.4, 12.2, 7.4],     // east walk
-  [-12.2, -7.4, -12.2, 7.4],   // west walk
-  [-12.0, -11.2, 12.0, -11.2], // second rank, at the chalet frontage
+  [-13.4, -9.6, 13.4, -9.6],
+  [-13.4, 9.4, 13.4, 9.4],
+  [12.2, -7.4, 12.2, 7.4],
+  [-12.2, -7.4, -12.2, 7.4],
+  [-12.0, -11.2, 12.0, -11.2],
 ];
 const STALL_FRONTS = [[11.0, -5.6], [11.0, -0.2], [11.0, 5.2]];
 const HAUNT_KINDS = ["stall", "pond", "station", "fir"];
 
-/** @type {{nodes: any[], adj: any[], corridors: number[][], unrouted: any[]} | null} */
 let networkCache = null;
-/** @type {{x: number, z: number, from: number, fromX: number, fromZ: number}[] | null} */
 let trespassCache = null;
 
-/**
- * The village as a walking graph: nodes are door thresholds, market-walk
- * stops, stall fronts, the pond rim, the station deck and the great fir;
- * `adj[i]` lists the nodes reachable in a straight line from node i.
- *
- * Derived from the same tables the village is drawn from, so moving a
- * dwelling takes its front door — and therefore its residents' routes —
- * with it. Memoised: the graph is built once per process, not per frame.
- * @returns {{nodes: {x:number,z:number,kind:string}[], adj: number[][]}}
- */
+// Memoised walking graph derived from placed dwellings, streets, lattice, and haunts.
 function residentGraph() {
   if (networkCache) return networkCache;
   const footprints = buildingFootprints();
@@ -1060,7 +805,6 @@ function residentGraph() {
     return true;
   };
 
-  // The walk network has three layers, all validated against the same
   const nodes = [];
   const adj = [];
   const add = (x, z, kind) => { nodes.push({ x, z, kind }); adj.push([]); return nodes.length - 1; };
@@ -1070,15 +814,13 @@ function residentGraph() {
   };
 
   const STREET = [
-    { axis: "z", at: -9.0, from: -15, to: 15 },    // north walk, chalet frontage
-    { axis: "z", at: 9.0, from: -15, to: 15 },     // south walk, near bank
-    { axis: "x", at: -11.0, from: -15, to: 15 },   // west walk
-    { axis: "x", at: 11.0, from: -15, to: 15 },    // east walk (gaps: market stalls)
+    { axis: "z", at: -9.0, from: -15, to: 15 },
+    { axis: "z", at: 9.0, from: -15, to: 15 },
+    { axis: "x", at: -11.0, from: -15, to: 15 },
+    { axis: "x", at: 11.0, from: -15, to: 15 },
   ];
   const STREET_STEP = 1.4;
-  // Centre first, then alternating sides: the nominal line cuts through stall
-  // corners and building edges, so the street slides across its own width
-  // until it finds ground rather than being deleted by an obstacle.
+  // Nudge laterally off the nominal line when a stall/building edge clips it.
   const NUDGE = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6];
   for (const leg of STREET) {
     for (let a = leg.from; a <= leg.to + 1e-6; a += STREET_STEP) {
@@ -1099,9 +841,7 @@ function residentGraph() {
 
   const MAX_EDGE = 2.2;
 
-  // A stub on open ground is not yet a route. Lay a footpath from each stub
-  // toward the nearest existing node so outlying dwellings reach the street
-  // instead of sitting on an island the keep-largest pass would prune away.
+  // Connect isolated stubs to the nearest existing node before component pruning.
   const layFootpath = (fx, fz, kind, skip) => {
     let target = -1, bestD = Infinity;
     for (let i = 0; i < nodes.length; i++) {
@@ -1111,8 +851,6 @@ function residentGraph() {
     }
     if (target < 0) return;
     const base = Math.atan2(nodes[target].z - fz, nodes[target].x - fx);
-    // Direct line first, then a fan. A two-centimetre clip against a
-    // neighbour's corner should cost a gentle curve, not the whole route.
     for (const off of [0, 0.3, -0.3, 0.6, -0.6, 0.95, -0.95]) {
       let px = fx, pz = fz, ok = true;
       for (let k = 0; k < 28; k++) {
@@ -1130,9 +868,6 @@ function residentGraph() {
     }
   };
 
-  // Every dwelling gets a stub from its threshold outward. The stub is
-  // walked in steps until it finds ground, so a neighbour abutting the
-  // apron cannot strand the resident behind its own wall.
   const stubbed = [];
   for (const table of [PLAN, FILL]) {
     for (const [name, x, z, deg = 0, s = 1] of table) {
@@ -1144,7 +879,6 @@ function residentGraph() {
         if (!openAt(px, pz)) continue;
         stubbed.push({ name, x, z, px, pz });
         let last = add(px, pz, "door");
-        // Walk straight out from the threshold first — the one bearing that is
         for (let k = 0; k < 4; k++) {
           const nx = nodes[last].x + a.outX * 1.4, nz = nodes[last].z + a.outZ * 1.4;
           if (!openAt(nx, nz)) break;
@@ -1157,8 +891,6 @@ function residentGraph() {
     }
   }
 
-  // Haunts: the stall fronts, the pond rim, the station deck and the great
-  // fir. A haunt only counts where there is ground to stand on.
   const haunts = [];
   for (const [x, z] of STALL_FRONTS) haunts.push({ x, z, kind: "stall" });
   for (let i = 0; i < 8; i++) {
@@ -1177,8 +909,6 @@ function residentGraph() {
     layFootpath(h.x, h.z, "path", hi);
   }
 
-  // Fuse. A spatial hash keeps this linear-ish: with cell == MAX_EDGE every
-  // candidate pair is inside the 3x3 neighbourhood of one of the points.
   const buckets = new Map();
   const cellKey = (cx, cz) => cx * 4096 + cz;
   nodes.forEach((n, i) => {
@@ -1202,9 +932,7 @@ function residentGraph() {
     }
   }
 
-  // Keep only the largest connected component. A resident parked on an
-  // island would stand in one place forever, which reads as a bug rather
-  // than as a villager pausing to look at the view.
+  // Keep only the largest connected component so no resident spawns on an isolated island.
   const seen = new Int32Array(nodes.length).fill(-1);
   let bestComp = -1, bestSize = 0, cid = 0;
   for (let start = 0; start < nodes.length; start++) {
@@ -1231,9 +959,6 @@ function residentGraph() {
     corridors: [],
     unrouted: [],
   };
-  // Every edge is a stretch of walkway. Exported so the clearance pass can
-  // keep trees and clutter out of the street, and so the candy-cane lining
-  // follows the routes people actually walk instead of a decorative guess.
   networkCache.corridors = [];
   for (let i = 0; i < networkCache.nodes.length; i++) {
     for (const j of networkCache.adj[i]) {
@@ -1244,9 +969,6 @@ function residentGraph() {
       ]);
     }
   }
-  // Which dwellings ended up with a threshold but no route to the street.
-  // A door off the network means nobody ever comes out of that house, which
-  // is the same visual defect as a blocked entrance.
   const keptDoors = networkCache.nodes.filter((n) => n.kind === "door");
   networkCache.unrouted = stubbed.filter(
     (s) => !keptDoors.some((d) => Math.abs(d.x - s.px) < 1e-6 && Math.abs(d.z - s.pz) < 1e-6),
@@ -1269,17 +991,13 @@ function trackBoxes() {
   return out;
 }
 
-/** @returns {XmasPlacement[]} */
 function sleeperPlacements() {
-  /** @type {XmasPlacement[]} */
   const out = [];
   for (let z = TRACK.v.z0 + 0.4; z < TRACK.v.z1; z += 0.85) out.push(["sleeper", TRACK.v.x, z, 0, 1]);
   for (let x = TRACK.h.x0 + 0.4; x < TRACK.h.x1; x += 0.85) out.push(["sleeper", x, TRACK.h.z, 90, 1]);
   return out;
 }
 
-// Frozen skating pond: a shaded basin, the ice sheet just below its lip, and
-// two pale streaks of shine across the surface.
 const POND = { x: -4.6, z: 12.8, w: 6.8, d: 3.6 };
 
 function pondBoxes() {
@@ -1291,32 +1009,22 @@ function pondBoxes() {
   ];
 }
 
-// Far ridge silhouette closing the ring behind the slopes: [x, z, scale].
-/** @type {[number, number, number][]} */
 const RIDGE = [
   [-19.6, -14.0, 1.1], [-15.0, -17.4, 1.3], [-8.4, -18.2, 1.0], [-1.6, -18.8, 1.2],
   [5.2, -18.4, 1.05], [11.47, -17.82, 1.25], [20.89, -17.17, 1.15], [24.5, -10.6, 1.0],
   [24.5, -2.0, 1.2], [-21.0, -3.6, 1.1], [-20.6, 3.2, 1.3], [19.6, 6.6, 1.05],
 ];
 
-// ---- Art contract ------------------------------------------------------
-// Frozen summary of the composition so tests (and M2/M3) can reason about the
-// village without re-reading the tables.
-
-/** @returns {XmasPlacement[]} */
 function pathPlacements() {
   return [
-    ...pathRun(-13.0, -11.6, -29.5, -22.0, 2.2),   // square -> workshop front
-    ...pathRun(-11.0, 11.8, -35.0, 30.0, 2.2),     // south bank -> south croft
-    ...pathRun(11.0, 12.2, 15.4, 16.4, 2.2),       // station approach
-    ...pathRun(12.0, -11.0, 33.0, -34.0, 2.2),     // east side -> north-east croft
+    ...pathRun(-13.0, -11.6, -29.5, -22.0, 2.2),
+    ...pathRun(-11.0, 11.8, -35.0, 30.0, 2.2),
+    ...pathRun(11.0, 12.2, 15.4, 16.4, 2.2),
+    ...pathRun(12.0, -11.0, 33.0, -34.0, 2.2),
   ];
 }
 
-// Where the running line goes under the foothill ridge: one portal each side.
-/** @returns {XmasPlacement[]} */
 function portalPlacements() {
-  /** @type {XmasPlacement[]} */
   const out = [];
   const band = RANGE_BANDS[0];
   const half = Math.sqrt(Math.max(band.r * band.r - TRACK.v.x * TRACK.v.x, 0));
@@ -1324,17 +1032,10 @@ function portalPlacements() {
   return out;
 }
 
-/** @returns {XmasPlacement[]} */
-// Conifer coordinates solved offline against the module's own oracles (in blueprints/christmas.json)
 const SOLVED_TREES = xmasData.solvedTrees;
-
-/** Same predicate the solver used to select conifers — must match or ordinals drift. */
+// Must match the offline solver's conifer predicate so ordinals stay aligned.
 const SOLVED_TREE_RE = /^(fir|pine|spruce|tree)/i;
 
-/**
- * Rewrite conifer placements to their solved coordinates.
- * @param {XmasPlacement[]} placements
- */
 function applySolvedTreeLayout(placements) {
   let ti = 0;
   for (let i = 0; i < placements.length; i++) {
@@ -1351,42 +1052,32 @@ function applySolvedTreeLayout(placements) {
 
 function allPlacements() {
   if (placementCache) return placementCache;
-  // Stage 1: build the placement list from all sources.
   const placements = PLAN.concat(
     FILL,
     rangePlacements(),
     crowdPlacements(),
     grovePlacements(),
     countryPlacements(),
-    /** @type {XmasPlacement[]} */ (CROFT_TABLE),
+    CROFT_TABLE,
     workshopYard(),
     pathPlacements(),
     portalPlacements(),
     sleeperPlacements(),
-    RIDGE.map(([x, z, s]) => /** @type {XmasPlacement} */(["firFar", x, z, 0, s])),
+    RIDGE.map(([x, z, s]) => ["firFar", x, z, 0, s]),
   );
-  // Stage 2: separate interpenetrating buildings (deterministic MTV pass).
   const fp = footprintsFromPlacements(placements);
   const sep = separateBuildings(fp);
-  // Stage 3: apply displacement to the placements.
   applySeparation(placements, sep.items);
-  // Stage 4: keep trees clear of buildings (visual extents + clearance).
   const postSep = footprintsFromPlacements(placements);
   applyBuildingClearance(placements, postSep);
-  // Stage 5: conifers to their jointly-solved coordinates. Runs last so it is
+  // Solved conifer coordinates run last so earlier passes cannot displace them.
   applySolvedTreeLayout(placements);
-  // Invalidate the resident walking network so it rebuilds with the new positions.
   networkCache = null;
   placementCache = placements;
   return placementCache;
 }
 
-/**
- * Builds the building footprint list from a placement table without recursing
- * into allPlacements(). Used during the separation pass to avoid circular calls.
- * @param {XmasPlacement[]} placements
- * @returns {Array<{x:number, z:number, hx:number, hz:number, deg:number}>}
- */
+// Non-recursive helper used inside allPlacements() during separation.
 function footprintsFromPlacements(placements) {
   const out = [];
   for (const [name, x, z, deg = 0, s = 1] of placements) {
@@ -1398,27 +1089,18 @@ function footprintsFromPlacements(placements) {
   return out;
 }
 
-// Conifer grove: a deterministic fill of the outer band so no patch of apron
-// reads as bare snow. Fixed strides and a fixed hash of the cell index pick the
-// size, so the grove is byte-identical across runs and generations.
 function grovePlacements() {
-  /** @type {XmasPlacement[]} */
   const out = [];
   for (let x = -22; x <= 22; x += 3) {
     for (let z = -22; z <= 22; z += 3) {
       const r = Math.hypot(x, z);
       if (r < 15.5 || r > 23.5) continue;
-      // A deterministic pseudo-random skip keeps the edge irregular.
       const h = ((x * 73856093) ^ (z * 19349663)) >>> 0;
       if (h % 100 < 45) continue;
-      // A conifer tips out at ~3.5 units at s=1. The grove is capped at
       const s = 0.85 + ((h >>> 7) % 100) / 140;
       const px = x + ((h >>> 3) % 7) * 0.2 - 0.6;
       const pz = z + ((h >>> 11) % 7) * 0.2 - 0.6;
-      // The railway right-of-way. The previous guard here was
       if (inTrainCorridor("fir", px, pz, 0, s)) continue;
-      // ...and the same goes for somebody's front door. The grove ring runs
-      // straight through the dwelling frontages on the south side.
       if (blocksDoorFront("fir", px, pz, 0, s)) continue;
       out.push(["fir", px, pz, 0, s]);
     }
@@ -1426,25 +1108,20 @@ function grovePlacements() {
   return out;
 }
 
-// ---- The countryside between the village and the range -----------------
 const COUNTRY = { inner: 23, outer: 53 };
 const WORKSHOP = { x: -31, z: -27, deg: 22, s: 1.0 };
 
-/** @returns {XmasPlacement[]} */
 function countryPlacements() {
-  /** @type {XmasPlacement[]} */
   const out = [];
   for (let x = -52; x <= 52; x += 4) {
     for (let z = -52; z <= 52; z += 4) {
       const r = Math.hypot(x, z);
       if (r < COUNTRY.inner || r > COUNTRY.outer) continue;
-      // The railway corridor through the valley stays clear.
       if (Math.abs(x - TRACK.v.x) < 8) continue;
       const h = hash2(x * 5 + 3, z * 9 + 7);
-      if (h % 100 < 56) continue;                       // sparse, not a plantation
+      if (h % 100 < 56) continue;
       const px = x + ((h >>> 3) % 9) * 0.3 - 1.2;
       const pz = z + ((h >>> 7) % 9) * 0.3 - 1.2;
-      // Keep the workshop and its yard to itself.
       if (Math.abs(px - WORKSHOP.x) < 15 && Math.abs(pz - WORKSHOP.z) < 13) continue;
       const pick = (h >>> 11) % 10;
       const kind = pick < 5 ? "firFar" : pick < 7 ? "fir" : pick < 9 ? "drift" : "footprints";
@@ -1453,9 +1130,6 @@ function countryPlacements() {
         : pick < 9 ? 1.2 + ((h >>> 21) % 100) / 60
         : 1;
       const rot = pick < 9 ? (h >>> 19) % 180 : (h >>> 23) % 360;
-      // Nobody's front door is a tree pit. The outlying crofts are the worst
-      // case for this — a croft placed by hand with a scattered fir standing
-      // in its doorway reads as an abandoned farm.
       if (blocksDoorFront(kind, px, pz, rot, s)) continue;
       out.push([kind, px, pz, rot, s]);
     }
@@ -1463,20 +1137,14 @@ function countryPlacements() {
   return out;
 }
 
-// Outlying holdings, composed by hand rather than scattered: each one reads
-// as a farm that chose that patch of ground.
-/** @type {XmasPlacement[]} */
-const CROFT_TABLE = /** @type {XmasPlacement[]} */ (xmasData.croftTable);
+const CROFT_TABLE = xmasData.croftTable;
 
-// Workshop yard: freight, a fence line and the folk who work there.
 function workshopYard() {
-  /** @type {XmasPlacement[]} */
   const out = [["workshop", WORKSHOP.x, WORKSHOP.z, WORKSHOP.deg, WORKSHOP.s]];
   const ry = WORKSHOP.deg * Math.PI / 180;
-  const fwd = [Math.sin(ry), Math.cos(ry)];          // +z of the hall
+  const fwd = [Math.sin(ry), Math.cos(ry)];
   const side = [Math.cos(ry), -Math.sin(ry)];
   const at = (f, s) => [WORKSHOP.x + fwd[0] * f + side[0] * s, WORKSHOP.z + fwd[1] * f + side[1] * s];
-  /** @type {[number, number, string, number][]} */
   const freight = [
     [9, -4, "crateStack", 12], [9, 0, "crateStack", -18], [9, 4, "barrel", 0],
     [12, -2, "crateStack", 30], [12, 5, "barrel", 22], [7, 8, "crateStack", -8],
@@ -1490,7 +1158,6 @@ function workshopYard() {
     const [x, z] = at(16, i * 2.6);
     out.push(["fence", x, z, WORKSHOP.deg, 1]);
   }
-  // Gingerbread crew working the yard.
   for (let i = 0; i < 7; i++) {
     const h = hash2(i * 13 + 5, 91);
     const [x, z] = at(7 + (h % 8), ((h >>> 4) % 14) - 7);
@@ -1499,11 +1166,7 @@ function workshopYard() {
   return out;
 }
 
-// Lays a packed-snow path between two points, with footprints alongside, so
-// the countryside is visibly walked rather than merely present.
-/** @returns {XmasPlacement[]} */
 function pathRun(x0, z0, x1, z1, step) {
-  /** @type {XmasPlacement[]} */
   const out = [];
   const dx = x1 - x0, dz = z1 - z0;
   const len = Math.hypot(dx, dz);
@@ -1515,8 +1178,6 @@ function pathRun(x0, z0, x1, z1, step) {
     const t = i / n;
     const px = x0 + dx * t, pz = z0 + dz * t;
     out.push(["pathTile", px, pz, yaw, 1]);
-    // Footprints on both verges: the trail reads as used ground on either
-    // side of the packed path, not just a strip of tile.
     if (i % 2 === 1) {
       out.push(["footprints", px + nx * 1.7, pz + nz * 1.7, yaw, 1]);
       out.push(["footprints2", px - nx * 1.7, pz - nz * 1.7, yaw + 180, 1]);
@@ -1534,23 +1195,10 @@ function countPlan() {
 const BUILDING_CLEARANCE = 1.2;
 const BUILDING_SEARCH_STEP = 0.25;
 const BUILDING_SEARCH_RADIUS = 26.0;
-// The pass must cover every tree kind. Clearing only `fir` left the `firFar`
-// ridge backdrop growing straight through village houses.
 const TREE_KINDS = new Set(["fir", "firFar"]);
-
-// Gap wanted between a tree's canopy edge and the house's visual edge.
 const TREE_HOUSE_GAP = 0.5;
 
-/**
- * Required distance from a tree's CENTRE to a building's footprint rect so the
- * rendered canopy clears the rendered roof silhouette. The old check used a flat
- * BUILDING_CLEARANCE from the tree's centre, which ignored both the tree's own
- * canopy radius and the roof overhang, so big firs visually grew straight
- * through houses while still "passing" clearance.
- * @param {string} name prop name
- * @param {number} s prop scale
- * @returns {number} required centre-to-footprint distance
- */
+// Centre-to-footprint distance so rendered canopy clears the roof overhang.
 function treeClearance(name, s) {
   const h = propHalf(name);
   const canopy = h ? Math.max(h.hx, h.hz) * (s || 1) : 0.6;
@@ -1582,11 +1230,8 @@ function closestPointOnBuilding(x, z, b) {
   return { x: b.x + cx * cos - cz * sin, z: b.z + cx * sin + cz * cos };
 }
 
-// Apply the building-clearance pass exactly once, on first use of the cache.
 function applyBuildingClearance(placements, buildings) {
   if (placements.__cleared) return placements;
-  // One sweep is not enough: moving a fir can vacate a spot another one needs,
-  // and a blocked fir may become movable once its neighbour shifts.
   for (let pass = 0; pass < 8; pass++) {
     if (clearOnce(placements, buildings) === 0) break;
   }
@@ -1594,7 +1239,6 @@ function applyBuildingClearance(placements, buildings) {
   return placements;
 }
 
-/** One sweep over every fir. Returns how many still violate clearance. */
 function clearOnce(placements, buildings) {
   const taken = new Set();
   for (const [name, x, z] of placements) {
@@ -1627,8 +1271,6 @@ function clearOnce(placements, buildings) {
     } else { dx /= len; dz /= len; }
 
     let placed = null;
-    // Try the outward direction from the building, then a full ring around the
-    // building centre, then a ring around the fir's current position.
     const anchors = [
       { x: closest.x, z: closest.z },
       { x: b.x, z: b.z },
@@ -1681,17 +1323,12 @@ function clearOnce(placements, buildings) {
   return still;
 }
 
-// World position of a prop-local (dx, dz) under the same yaw transform
-// `emit` uses, so anchor bearings stay correct if the plan ever rotates a
-// prop. Returns absolute world x/z, not the raw offset.
+// World XZ of a prop-local (dx, dz) under `emit`'s yaw convention.
 function place(px, pz, dx, dz, deg) {
   const ry = (deg * Math.PI) / 180, cos = Math.cos(ry), sin = Math.sin(ry);
   return [px + dx * cos + dz * sin, pz - dx * sin + dz * cos];
 }
 
-// The station entry is part of the art contract: M2's train rig derives its
-// berth from it, so a plan that lost the station must fail loudly, not
-// silently hand M2 a zero-length seam.
 const STATION_PLAN = PLAN.find(([n]) => n === "station");
 if (!STATION_PLAN) throw new Error("christmas: PLAN must place the station (M2 berths on it)");
 
@@ -1708,8 +1345,6 @@ function stationArt() {
   });
 }
 
-// The decorated great fir is contract art too: M2's twinkle rig and M3's kit
-// need its position and star height without re-reading the PLAN table.
 const GREAT_FIR_PLAN = PLAN.find(([n]) => n === "firGreat");
 if (!GREAT_FIR_PLAN) throw new Error("christmas: PLAN must place the decorated great fir");
 
@@ -1744,19 +1379,13 @@ export const XMAS_ART = Object.freeze({
   counts: Object.freeze(countPlan()),
 });
 
-// Props that ARE the railway, and flat ground decals that cannot obstruct it.
-// A footpath crossing the rails at grade is normal village geography; a
-// chalet eave or a fir canopy hanging over them is not.
 const RAILWAY_OWN = new Set(["sleeper", "portal", "locomotive", "tender", "carriage"]);
 const FLAT_DECAL = new Set(["pathTile", "footprints", "footprints2", "drift"]);
 const FOLK_OWN = new Set(["gingerRed", "gingerGreen", "gingerGold", "gingerSanta",
   "gingerHolly", "skateRed", "skateGreen", "skateGold"]);
 const BACKDROP = new Set(["mountain"]);
 
-// ---- Building clearance (legacy probe) -----------------------------------
-// `clearBuildings` below is a one-shot analysis probe (not wired into the
-// placement pipeline); it reports what `applyBuildingClearance` would move.
-
+// Legacy one-shot probe (unwired) reporting what applyBuildingClearance would move.
 function clearBuildings(instances) {
   const buildings = buildingFootprints();
   const moved = [];
@@ -1833,18 +1462,7 @@ function clearBuildings(instances) {
   return { moved, fixed };
 }
 
-/**
- * Report every tree or yard-clutter prop standing in a dwelling's door
- * apron. Empty means every front door in the village can be walked out of.
- *
- * This exists because the village was authored with no notion of a frontage:
- * 48 trees and 21 clutter props sat in doorways across 27 of 31 dwellings,
- * which reads as houses nobody can leave. Exempt by design — buildings
- * (houses abutting is village geography), gingerbread folk (a figure at a
- * door reads as somebody leaving, not an obstruction), flat decals (a
- * footpath crossing a frontage is the point) and the mountain backdrop.
- * @returns {{name: string, x: number, z: number}[]}
- */
+// Exempts buildings, folk, flat decals, and backdrop mountains from doorway clearance.
 export function doorFrontageViolations() {
   const out = [];
   for (const [name, x, z, deg, s] of allPlacements()) {
@@ -1854,19 +1472,7 @@ export function doorFrontageViolations() {
   return out;
 }
 
-/**
- * One seam for the resident rig: the walking graph plus the roster of folk
- * to put on it and the pond they skate on. Exported together so the rig
- * never re-derives village layout and cannot drift from what is drawn.
- *
- * Positions in `walkers` are deliberately dropped — where a resident
- * stands comes from the graph, not from the old static crowd layout. Only
- * the variant and the scale carry over, so the crowd's mix of gingerbread
- * types and heights is preserved.
- * @returns {{graph: {nodes: {x:number,z:number,kind:string}[], adj: number[][]},
- *   walkers: {kind: string, s: number}[], skaters: {s: number}[],
- *   pond: {x: number, z: number, w: number, d: number}}}
- */
+// Drops static crowd positions — resident rigs place walkers on `graph` while keeping variant/scale mix.
 export function residentRoster() {
   return {
     graph: residentGraph(),
@@ -1878,16 +1484,6 @@ export function residentRoster() {
 
 export { residentGraph, PROPS, RENDER_PROPS, buildingFootprints, corridorBlocked, waterBlocked, allPlacements, keepClearSegments, TRAIN, inTrainCorridor, blocksDoorFront, doorFrontage, obbOverlap };
 
-/**
- * Report every solid prop whose rotated, scaled footprint reaches into the
- * railway right-of-way. Empty means the train has a clear corridor.
- *
- * This exists because the village was authored before the through line was
- * added: six hand-placed props and three generated firs sat over the rails,
- * one fir growing straight through the locomotive at (16.6, 7.4). Asserted
- * here so a future placement pass cannot put the train back underwater.
- * @returns {{name: string, x: number, z: number}[]}
- */
 export function trainCorridorViolations() {
   const out = [];
   for (const [name, x, z, deg, s] of allPlacements()) {
@@ -1897,20 +1493,8 @@ export function trainCorridorViolations() {
   return out;
 }
 
-/**
- * Sample the ground annulus and report points that no slab covers. Empty
- * means the ground plane is continuous.
- *
- * This exists because culling far slabs by CENTRE radius left 1764
- * uncovered points across r30..112, which rendered as uniformly black
- * cells at the frame edges — a hole in the world, not sky. The contract is
- * asserted here so it cannot come back.
- * @param {number} step sampling stride in world units
- * @returns {[number, number][]}
- */
 export function groundCoverageGaps(step = 4) {
   const slabs = groundSlabs();
-  /** @type {[number, number][]} */
   const gaps = [];
   for (let x = -WORLD_REACH; x <= WORLD_REACH; x += step) {
     for (let z = -WORLD_REACH; z <= WORLD_REACH; z += step) {
@@ -1929,8 +1513,7 @@ export function groundCoverageGaps(step = 4) {
   return gaps;
 }
 
-// Live render state: rebuilt whenever the theme is (re)built. `batches` is the
-// draw-call budget — four, ever: structure, glow, ice, fairy.
+// Draw-call budget is strictly 4 instanced batches: structure, glow, ice, fairy.
 export const christmasMarket = {
   built: false,
   instances: 0,
@@ -1939,16 +1522,12 @@ export const christmasMarket = {
   art: XMAS_ART,
 };
 
-// issue #251 — facades whose window/sign glow is "warm sanctuary" light: the
-// renderer modulates these instances on a slow breath (a hearth, never a
-// strobe). Fairy garlands breathe through the shared fairy animator instead.
+// Facades whose glow instances breathe slowly via updateWarmGlow (not fairy animator).
 const WARM_GLOW_FACADES = new Set(["chalet", "station", "workshop", "gingerhouse"]);
 
-// ---- Builder -----------------------------------------------------------
 export function build(ctx) {
   const { THREE, box, dummy, decorGroup, decorMats, tmpColor } = ctx;
 
-  // Rebuild-safe: drop the previous village before laying the new one down.
   for (const m of christmasMarket.meshes) m.dispose();
   if (christmasMarket.fairyHalo) {
     const points = christmasMarket.fairyHalo.points;
@@ -1963,14 +1542,9 @@ export function build(ctx) {
 
   const std = [], glow = [], ice = [], fairy = [];
 
-  // Place a template box through a (scale, yaw, translate) transform.
-  // `scheme` remaps fairy-slot colors so each house lights in its own
-  // personality; wires and non-fairy kinds pass through untouched.
-  // `name` (optional) tags warm facade glow so issue #251 can breathe it.
   const emit = (rel, px, pz, ry, s, scheme, name) => {
     const out = placeBox(rel, px, pz, ry, s);
-    // Blueprint props are normally axis-aligned. Fairy cable segments carry
-    // their own local yaw/pitch; preserve those when placing the prop.
+    // Preserve local yaw/pitch authored on fairy cable segments.
     if (rel.ry !== undefined) out.ry = ry + rel.ry;
     if (rel.rz !== undefined) out.rz = rel.rz;
     if (rel.fairyKind) out.fairyKind = rel.fairyKind;
@@ -1993,9 +1567,7 @@ export function build(ctx) {
   for (const b of trackBoxes()) emit(b, 0, 0, 0, 1);
   for (const b of pondBoxes()) emit(b, 0, 0, 0, 1);
   for (const [name, x, z, deg, s] of allPlacements()) {
-    // Gingerbread folk are drawn by rigs/christmas-folk.js so they can
-    // walk the village. Baking them here would leave a static copy standing
-    // under every moving resident.
+    // Folk are rendered dynamically by rigs/christmas-folk.js; skip static baking.
     if (FOLK_OWN.has(name)) continue;
     const tmpl = RENDER_PROPS[name] || PROPS[name];
     if (!tmpl) throw new Error("christmas: unknown prop '" + name + "'");
@@ -2004,9 +1576,6 @@ export function build(ctx) {
     for (const rel of tmpl) emit(rel, x, z, ry, s, scheme, name);
   }
 
-  // Fairy strands across the square: the north lantern-walk is strung
-  // lantern-top to lantern-top with a gentle sag. Derived from the plan, so
-  // relocating a lantern moves its strand with it instead of stranding it.
   const walk = allPlacements()
     .filter(([name, , z]) => name === "lantern" && z < -5)
     .sort((a, b) => a[1] - b[1]);
@@ -2038,9 +1607,7 @@ export function build(ctx) {
     }
   }
 
-  // Overhead crossings: the classic strings that run between neighbours'
-  // eaves and down to the street lanterns. Chalets are all yaw 0, so the
-  // eave corners are plain offsets; lantern tops attach at 2.35.
+  // Overhead eave-to-eave and eave-to-lantern crossings (arena chalets are all yaw 0).
   const EAVE_Y = 2.38, EAVE_Z = 2.05, EAVE_X = 2.25;
   const eaveCorners = (x, z) => [
     { x: x - EAVE_X, y: EAVE_Y, z: z + EAVE_Z },
@@ -2077,8 +1644,6 @@ export function build(ctx) {
         });
       }
       if (t > 0 && t < steps) {
-        // Crossing bulbs run bigger than eave bulbs: these spans are long
-        // and seen from far, like real outdoor crossing bulbs.
         fairy.push({ x: px, y: py, z: pz, sx: 0.22, sy: 0.22, sz: 0.22,
           c: scheme[(t + ci) % scheme.length] });
       }
@@ -2107,7 +1672,7 @@ export function build(ctx) {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.name = name;
     decorGroup.add(mesh);
-    decorMats.push(material);   // so the theme's decorFog contract reaches it
+    decorMats.push(material);   // registers with theme decorFog contract
     christmasMarket.meshes.push(mesh);
     christmasMarket.batches.push(name);
     return mesh;
@@ -2120,10 +1685,6 @@ export function build(ctx) {
   addBatch(ice, "xmas-ice",
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.08, fog: false }));
 
-  // issue #251 — warm facade glow breathes: tag the instances once at build
-  // time (position-derived phase so neighbours desynchronise), then let the
-  // renderer modulate them per frame. The scratch colour rides along so the
-  // per-frame pass stays allocation-free.
   christmasMarket.warmGlow = null;
   if (glowMesh && glow.length) {
     const records = [];
@@ -2149,8 +1710,6 @@ export function build(ctx) {
     christmasMarket.fairyHalo = fairyHalo;
   }
 
-  // Twinkle + icicle drip: the shared controller keeps the arena and streamed
-  // sandbox on the same deterministic animation contract.
   if (fairyMesh) {
     const fairyAnimator = createFairyAnimator({
       mesh: fairyMesh,
@@ -2176,9 +1735,7 @@ export function build(ctx) {
     christmasMarket.twinkleDebug = null;
   }
 
-  // issue #251 — the warm window glow breathes on a slow phase (period ≈ 7 s,
-  // ±10 %): a hearth, never a strobe. Allocation-free; no-op when the build
-  // tagged no warm glow.
+  // Allocation-free slow hearth breath (~7 s period, ±10 %) on warm facade windows.
   christmasMarket.updateWarmGlow = (ts) => {
     const wg = christmasMarket.warmGlow;
     if (!wg) return;
@@ -2196,7 +1753,6 @@ export function build(ctx) {
   writeAnchors(ctx);
 }
 
-// ---- Anchors -----------------------------------------------------------
 function writeAnchors(ctx) {
   const a = ctx.christmasAnchors;
   if (!a) return;
@@ -2221,9 +1777,6 @@ function writeAnchors(ctx) {
 
   for (const [name, x, z, deg, s] of PLAN) {
     if (name === "firGreat") {
-      // The decorated tree: `star`/`lights` are counts of real glow geometry,
-      // not flags hoping something gets drawn. M2's twinkle rig and M3's kit
-      // address the star by starY, the garland by the tier lights.
       put(a.firs, {
         x, z, gy: G, h: FIR_STAR_TOP * s, crownY: G + 3.1 * s,
         star: 1, starY: G + (FIR_STAR_BASE + 0.25) * s, lights: FIR_BULB_COUNT,
@@ -2240,16 +1793,11 @@ function writeAnchors(ctx) {
       put(a.chalets, {
         x, z, gy: G, doorZ: z + 1.97 * s, roofY: G + 4.58 * s,
         chimneyX: x - 1.3 * s, chimneyY: G + 5.13 * s,
-        // The template chimney sits at local z -0.7 and every arena chalet is
-        // yaw 0 — issue #251's chimney smoke anchors to the real stack.
         chimneyZ: z - 0.7 * s,
       });
     } else if (name === "snowman") {
       put(a.snowmen, { x, z, gy: G, h: 2.42 * s, headY: G + 1.79 * s });
     } else if (name === "station") {
-      // M2's train rig: berthX/berthZ is the platform edge the train pulls up
-      // against, deckY the floor height it levels to, canopyY the clearance it
-      // stops under. signX/signZ is where the lit board faces the platform.
       const [signX, signZ] = place(x, z, 0, STATION.signZ * s, deg);
       const [berthX, berthZ] = place(x, z, 0, STATION.berthZ * s, deg);
       put(a.station, {

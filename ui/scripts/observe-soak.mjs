@@ -1,82 +1,7 @@
 #!/usr/bin/env node
-// worm#156 (A7) — continuous Observe soak: screening, recovery and drift.
-//
-// Proves Observe survives UNATTENDED viewing, not just the first minute
-// (issue #156, part of epic #119; requires the merged #122/#123/#124 lanes).
-// One real-clock soak cycles the three flagship worlds (CYBER/GARDEN/VOLCANO)
-// twice (cycle-major), each segment a fresh browser context + fresh seeded
-// world + a fresh Observe session (the planner restarts at shot-0001 — that
-// is what makes first-visit vs last-visit segments "equivalent shots" for the
-// drift comparison). Every segment runs the same perturbation schedule:
-//
-//   resize   (0.18)  viewport 1280×800 → 900×1400 → back; canvas must follow
-//   freeze   (0.38)  EMULATED backgrounding: rAF parked + synthetic
-//                    visibilitychange (headless Chromium cannot truly
-//                    background — Page.setWebLifecycleState is accepted but
-//                    inert, measured on the pinned build; the emulation and
-//                    its limits are labeled in the manifest, never passed off
-//                    as hardware results)
-//   takeover (0.60)  pointer drag on the canvas: the planner must adopt the
-//                    deviated pose and re-ease within its bounded speeds —
-//                    the manual override must NOT be lost
-//   death    (0.78, arena segments only) the worm#64 pilot seam drives an
-//                    always-straight policy → deterministic death + AI
-//                    auto-respawn; the observe session must survive and
-//                    re-acquire the subject within a bounded reframe
-//
-// Telemetry: 1 Hz in-page sampler (owner, planner shotId/phase/targetId/
-// motion, camera pose, score, head, chunk counters, scene census, renderer
-// info, ambient-HUD counters, heap) + 5 s canvas pixel probes classified IN
-// CONTEXT (quiet holds are intentional; exact-zero freezes and near-zero
-// motion-phase samples are defects — runs are cross-checked against the rAF
-// frame counter so a shader-compile stall is reported as a stall, not a
-// stuck render). A test-only rAF recorder (B2's wrapper, extended with the
-// hidden gate + timer-net + marks) supplies pacing/work distributions and
-// the handler-growth ratio.
-//
-// Contracts (hard = exit 1; warnings = reported limits, explained in the PR):
-//   S1 renderer    3D ready at every segment entry; mode 3d throughout the watch
-//   S2 errors      zero pageerrors, zero non-allowlisted console errors
-//   S3 scene       no blank/uniform canvas; no suspicious stationary runs
-//                  (exact-zero with frames advancing = hard; no-frames-advance
-//                  = reported stall warning — B2's VOLCANO shader-compile
-//                  signature; near-zero during arc/follow = hard)
-//   S4 pacing      per-segment work p95 ≤ 50 ms (B2's runner-pinned JS-bound
-//                  ceiling) + median pacing < 2000 ms (renderer alive); pacing
-//                  p95 is per-theme evidence (SwiftShader rasterization-bound),
-//                  single >5 s stalls reported as warnings
-//   S5 owner       unattended watch stays 'observe' (no phantom free-cam =
-//                  lost manual override); session active for the whole watch;
-//                  finite poses
-//   S6 leaks       rAF registrations/frame ratio ≤ 1.30; timer-net delta ≤ 6;
-//                  first-vs-last census within B2's leak bounds (hard),
-//                  pacing/work/speed growth beyond ±25% = reported warnings
-//   S7 death       exactly the driven death, session stays active, bounded
-//                  re-acquisition; extra natural AI deaths = reported warning
-//   S8 resize      canvas follows the viewport; scene valid after
-//   S9 freeze      frames resume within 5 s of un-hide; no errors; bounded
-//                  pose continuity across the resume (no snap-back)
-//   S10 GL loss    WEBGL_lose_context where supported → clean 2D fallback
-//                  (badge, canvas swap, frames keep advancing, no errors);
-//                  unsupported adapters are N/A, never a silent pass
-//   S11 HUD        idle hide happens; the takeover drag wakes the chrome;
-//                  re-hide follows (stuck-HUD detector)
-//
-// Failure proofs (must trip, mirroring B2): --perturb-delay <ms> busy-waits
-// inside every recorded frame callback → S4 fails; --perturb-retained-pool
-// serves a wrapped three.module.js that retains decor on theme switch → S6
-// drift leak bounds fail. Both exit 1.
-//
-// Reproduce (from a clean main):
-//   npm --prefix ui ci && npm --prefix ui run build
-//   cargo build --target wasm32-wasip2 --release
-//   spin up --listen 127.0.0.1:3000 &
-//   node scripts/observe-soak.mjs --smoke          # ~4 min fast lane
-//   node scripts/observe-soak.mjs                  # 30 min scheduled soak
-//
-// Exit codes: 0 = clean (warnings allowed), 1 = contract failure(s),
-// 2 = usage/setup error. Artifacts: manifest.json, summary.md,
-// telemetry.csv, pixels.csv, pixels/*.png, clips/*.png under --out.
+// Continuous Observe soak harness: cycles CYBER/GARDEN/VOLCANO with resize,
+// emulated-background freeze, pointer takeover, death-cycle, and GL-loss lanes.
+// Exit codes: 0 = pass (warnings allowed), 1 = contract failure, 2 = setup/usage error.
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -118,31 +43,25 @@ import {
 const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const UI_DIR = resolve(SCRIPT_DIR, "..");
 
-// ---- Pinned run parameters (same resolution/seed discipline as B1/B2) -------
 const VIEWPORT = { width: 1280, height: 800 };
 const DEVICE_SCALE = 1;
-const WORLD_SEED = 1337;          // B1/B2 pinned world seed (UI default)
-const RANDOM_SEED = 0x5eed128;    // seeded Math.random override (B1/B2 adapter)
+const WORLD_SEED = 1337;
+const RANDOM_SEED = 0x5eed128;
 const PAGE_TIMEOUT_MS = 60_000;
-const BOOT_TIMEOUT_MS = 90_000;   // CDN-loaded Three.js gets a generous budget
+const BOOT_TIMEOUT_MS = 90_000;
 const TRANSITION_SETTLE_MS = 4000;
 const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js";
 const THREE_URL_ALT = "https://unpkg.com/three@0.169.0/build/three.module.js";
 
-const FULL_TOTAL_MINUTES = 30;    // the issue's real-clock soak
-const SMOKE_TOTAL_MINUTES = 4;    // fast lane: same structure, short segments
-const DEFAULT_CYCLES = 2;         // first-vs-last drift needs ≥2 visits per theme
-const SEGMENT_COUNT_MIN = 6;      // 3 themes × 2 cycles
+const FULL_TOTAL_MINUTES = 30;
+const SMOKE_TOTAL_MINUTES = 4;
+const DEFAULT_CYCLES = 2;
+const SEGMENT_COUNT_MIN = 6;
 
 const THEMES = ["CYBER", "GARDEN", "VOLCANO"];
 const THEME_WEATHER = { CYBER: "CLEAR", GARDEN: "RAIN", VOLCANO: "EMBERFALL" };
-// CYBER runs the ARENA lane: walled board + lethal bounds make the
-// death/reset cycle drivable and deterministic (GARDEN/VOLCANO roam the
-// phase-through sandbox — streaming evolution is part of what the soak must
-// survive unattended).
 const THEME_MODES = { CYBER: "arena", GARDEN: "sandbox", VOLCANO: "sandbox" };
 
-// Perturbation schedule as fractions of each segment's watch window.
 const PERTURB = { resize: 0.18, freeze: 0.38, takeover: 0.60, death: 0.78 };
 const RESIZE_ALT = { width: 900, height: 1400 };
 const LANE_PARAMS = {
@@ -150,90 +69,29 @@ const LANE_PARAMS = {
   full: { freezeMs: 20_000, resumeCheckMs: 8000, takeoverBurstMs: 3000, deathDetectMs: 20_000, reacquireMs: 15_000 },
 };
 
-// ---- Ceilings (B2-derived; recalibration rule documented per constant) -------
-// Frame WORK (JS time inside the rAF callback) is the JS-bound contract and
-// stays HARD: B2's runner-pinned ceiling (worst clean p95 × safety factor).
-// Under SwiftShader the heavy themes are rasterization-bound, not JS-bound —
-// GARDEN work p95 ~33 ms, VOLCANO ~14 ms, CYBER ~7 ms, all far under 50 ms —
-// so a JS-work regression is exactly what this gate should catch.
+// Hard JS work ceiling; pacing p95 is evidence-only under SwiftShader (median < STUCK_PACING_CEILING_MS is hard).
 const RAF_WORK_P95_CEILING_MS = 50;
+const RAF_PACING_P95_CEILING_MS = 425;
+const STUCK_PACING_CEILING_MS = 2000;
+const STALL_CEILING_MS = 5000;
 
-// Frame PACING (rAF-to-rAF delta) p95 is EVIDENCE, not a hard gate. B2's 425 ms
-// was derived for B2's quieter lane; the soak runs the product loop UNATTENDED
-// with the Observe camera moving every frame, and under SwiftShader the heavy
-// themes are software-rasterization-throughput bound: GARDEN (RAIN) median ~367
-// ms / p95 ~857 ms, VOLCANO (EMBERFALL) ~250 / ~567, CYBER ~120 / ~250. The
-// p95/p50 ratio is ~2.3 for ALL themes (same distribution shape, shifted by
-// scene weight) and work p95 stays ≤ 33 ms — so the high pacing is the software
-// rasterizer, not a JS regression. A single re-derived ceiling that accommodates
-// GARDEN would be ~1000 ms (meaningless) and a per-segment warning would fire on
-// most segments (noise). The HARD "renderer is alive" contracts are instead:
-//   - median pacing < STUCK_PACING_CEILING_MS (frames actually advance, >0.5 fps),
-//   - work p95 ≤ RAF_WORK_P95_CEILING_MS (per-frame JS bounded),
-//   - S3 pixel stationary/black detection (the issue's real stuck-frame contract),
-//   - first-vs-last pacing drift (buildDriftComparison) for slow degradation.
-// CALIBRATION RULE: re-derive from the clean soak's per-theme medians/p95 × the
-// same safety factors; never lower a ceiling to hide a clean-run value.
-const RAF_PACING_P95_CEILING_MS = 425;   // per-theme evidence band (manifest), not a gate
-const STUCK_PACING_CEILING_MS = 2000;    // HARD: median pacing must stay under this (renderer alive)
-const STALL_CEILING_MS = 5000;      // single-frame stall → reported warning (B2 pattern)
-
-// Structural leak bounds: B2's theme-revisit bounds (≥8× headroom over
-// measured clean growth). Applied to the first-vs-last drift comparison —
-// the 30-minute answer to "explain any growth".
 const LEAK_BOUNDS = { objects: 32, meshes: 32, instanced: 8, points: 4, lines: 4, sprites: 4, geometries: 12, textures: 6 };
 
-// Camera speed ceilings (world units/s), DERIVED from the planner's bounded
-// speeds (shot-planner.js SHOT_DEFAULTS): peak az 0.3 rad/s × max orbit
-// distance (~50 u at the wide cap) + dist 2.0 u/s + target 6.0 u/s + el
-// ~6 u/s → worst simultaneous ~29 u/s. SNAPBACK adds headroom for the
-// takeover re-ease + resume-clamp jump (resumeClampS 0.25 s × bounds).
-// CALIBRATION RULE: re-derive from the clean smoke run's measured max/p95
-// speeds × the same factors; never lower a ceiling to hide a clean-run value.
-//
-// The per-segment p95 (SPEED_P95_CEILING_UPS) is EVIDENCE, not a hard gate:
-// bounded transients legitimately exceed the cruise band — a viewport-resize
-// display-widen (logical dist × the aspect factor, clamped to 60) moves the
-// eye ~34 u/s across two NON-consecutive transition intervals, and a
-// signature-shot dist reframe adds single-interval spikes. A hard per-segment
-// p95 gate would be brittle (p95 of ~39 samples is sensitive to its top 2) and
-// false-positives on those. The HARD camera contract is the sustained-runaway
-// detector below (RUNAWAY_CEILING_UPS over a RUN of consecutive samples) — it
-// catches a genuinely lost / runaway camera and ignores bounded transients.
-// Growth across the soak is the DRIFT contract (first-vs-last five minutes).
-const SPEED_P95_CEILING_UPS = 25;    // cruise evidence band (manifest), not a gate
-const SNAPBACK_CEILING_UPS = 40;     // single-interval max: drag adoption + resume jump
-const RUNAWAY_CEILING_UPS = 45;      // sustained-runaway hard gate (> any legit transient)
-const RUNAWAY_RUN_LENGTH = 3;        // consecutive over-ceiling samples that declare runaway
+// Cruise p95 is evidence-only; sustained runaway over RUNAWAY_RUN_LENGTH consecutive samples is hard.
+const SPEED_P95_CEILING_UPS = 25;
+const SNAPBACK_CEILING_UPS = 40;
+const RUNAWAY_CEILING_UPS = 45;
+const RUNAWAY_RUN_LENGTH = 3;
 
-// Recovery ceilings. Resume is event-driven (the flushed gameLoop runs on the
-// next real frame): 5 s is ~300× the expected latency, still a hard limit.
-// Re-acquisition: the planner's death reframe eases over reframeMoveS 4.0 s
-// (+ holdEventS quiet beat) — 15 s is ~3× the bounded ease, 12 s in smoke.
 const RESUME_CEILING_MS = 5000;
-
-// Handler-growth ratio: gameLoop re-registers exactly one rAF per frame
-// (ratio 1.0); one-shot rAFs (scrubber flush, toast, resize) add a small
-// constant. 1.30 leaves ≥30% headroom over the measured clean ratio while
-// catching a leaked per-frame registration (which grows without bound).
 const HANDLER_RAF_RATIO_MAX = 1.30;
-// Timer-net delta per segment: the product's standing timers (ambient HUD
-// poll, weather rig, dream scheduler, stuck guard…) are created at boot and
-// replaced in place; a soak segment must not ADD timers beyond a small
-// constant. CALIBRATION RULE: clean smoke delta + 2.
 const TIMER_NET_MAX = 6;
-
-// Drift relative-growth warning band (B2's warning-band philosophy: the
-// bands carry the drift evidence; only structural growth is hard).
 const DRIFT_MAX_REL_GROW = 0.25;
 
-const PIXEL_INTERVAL_MS = 15000;     // canvas probe cadence — a SwiftShader full-canvas
-                                     // readback costs ~3-4 s, so probes must be SPARSE
-                                     // enough to never starve the perturbation lanes.
-const TELEMETRY_INTERVAL_MS = 1000;  // in-page sampler cadence
-const CLIP_WINDOW_MS = 60_000;       // first/last minute clips per theme visit
-
-// Shared CONSOLE_ALLOWLIST and BROWSER_ARGS imported from ../e2e/lib/spin-harness.mjs.
+// Sparse cadence so ~3-4 s SwiftShader canvas readbacks don't starve perturbation lanes.
+const PIXEL_INTERVAL_MS = 15000;
+const TELEMETRY_INTERVAL_MS = 1000;
+const CLIP_WINDOW_MS = 60_000;
 
 const EMULATION_NOTE =
   "Emulated vs hardware: WebGL runs on SwiftShader software raster (no GPU truth here); " +
@@ -287,18 +145,6 @@ function printUsage() {
   --skip-gl-loss            skip the WebGL-loss lane`);
 }
 
-// Browser resolution, Spin preflight, and gitCommit live in ../e2e/lib/spin-harness.mjs.
-
-// ---- In-page test-only adapters (product code untouched) -----------------------
-// Seeded Math.random (B1/B2 stream) + the rAF recorder extended for the soak:
-//   - the EMULATED-BACKGROUND hidden gate: while hidden, registrations park
-//     (the product's gameLoop stops exactly like a truly backgrounded tab);
-//     un-hide flushes the parked callbacks through the native rAF,
-//   - the timer NET counter (handler-growth contract S6),
-//   - the 1 Hz telemetry sampler (null-safe across every probe),
-//   - marks + range pulls (per-segment frame slices without in-page growth).
-// The busy-wait delay (failure proof) lands INSIDE the callback's timed span,
-// same channel B2 established.
 function makeInitScript({ delayMs = 0 }) {
   const parts = [`(() => {`];
   parts.push(`{
@@ -325,14 +171,13 @@ function makeInitScript({ delayMs = 0 }) {
     const timerIds = new Set();
     window.requestAnimationFrame = function wormSoakRaf(cb) {
       S.registrations++;
-      if (S.hidden) { S.pending.push(cb); return 0; } // emulated background: park
+      if (S.hidden) { S.pending.push(cb); return 0; }
       return orig(function wormSoakRafCb(ts) {
         S.frames++;
         const t0 = performance.now();
         try {
           cb(ts);
           if (S.delayMs > 0) {
-            // Failure proof: INSIDE the timed span (B2's channel).
             const end = performance.now() + S.delayMs;
             let x = 0;
             while (performance.now() < end) x++;
@@ -355,24 +200,19 @@ function makeInitScript({ delayMs = 0 }) {
       if (timerIds.has(id)) { timerIds.delete(id); window.__wormSoakTimers.net--; }
       return origCI(id);
     };
-    // EMULATED backgrounding: park rAF + flip the visibility getters + fire
-    // visibilitychange. The product has no visibility listeners (verified on
-    // main), so this is fidelity + an honest record, not a behavior trigger.
     window.__wormSoakSetHidden = (hidden) => {
       if (hidden) {
         S.hidden = true;
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
         Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-        // Atomic snapshot AT the gate flip: the freeze contract's frame baseline
-        // must be read in the same task as the hide. A separate evaluate drifts
-        // by the in-flight-frame latency and misreports a working park as broken.
+        // Snapshot frames atomically with gate flip to avoid in-flight drift.
         return { frames: S.frames, pending: S.pending.length };
       }
       S.hidden = false;
-      delete document.visibilityState; // restore the prototype getters
+      delete document.visibilityState;
       delete document.hidden;
       const parked = S.pending.splice(0);
-      for (const cb of parked) orig(cb); // resume: the gameLoop re-registers itself
+      for (const cb of parked) orig(cb);
       return { frames: S.frames, flushed: parked.length };
     };
     window.__wormSoakMark = (name) => {
@@ -384,8 +224,6 @@ function makeInitScript({ delayMs = 0 }) {
       ts: S.ts.slice(fromFrames, toFrames),
       workMs: S.workMs.slice(fromFrames, toFrames),
     });
-    // 1 Hz telemetry sampler — null-safe across every probe (the GL-loss lane
-    // disposes the renderer mid-run; probes go null by contract).
     const sample = () => {
       const dbg = window.__voxelDebug ? window.__voxelDebug() : null;
       const sb = window.__sandboxState ? window.__sandboxState() : null;
@@ -415,7 +253,7 @@ function makeInitScript({ delayMs = 0 }) {
     };
     const whenReady = () => {
       if (typeof window.__serverWorld !== "function") { setTimeout(whenReady, 100); return; }
-      origSI(sample, ${TELEMETRY_INTERVAL_MS}); // native interval: not net-counted
+      origSI(sample, ${TELEMETRY_INTERVAL_MS});
     };
     whenReady();
   }`);
@@ -423,10 +261,7 @@ function makeInitScript({ delayMs = 0 }) {
   return parts.join("\n");
 }
 
-// ---- Chrome helpers (B1/A2 patterns: dock open, Lab tab, spectator button) ----
 async function ensureChromeForObserve(page) {
-  // Dock collapsed? Open it (the toggle is itself chrome — A2 keeps it reachable).
-  // The dock is #side-dock with the dock-collapsed class (index.html/main.js).
   const collapsed = await page.evaluate(() => {
     const dock = document.getElementById("side-dock");
     return !!dock && dock.classList.contains("dock-collapsed");
@@ -468,9 +303,6 @@ async function exitObserveViaEscape(page) {
 }
 
 async function exitObserveViaButton(page) {
-  // Wake first (the chrome may be ambient-hidden): a stationary tap on the
-  // canvas reveals the chrome WITHOUT activating anything under it (A2's
-  // click-swallow), then the spectator button toggles the session off.
   const box = await page.locator("#voxel-canvas").boundingBox();
   if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForFunction(() => {
@@ -486,14 +318,11 @@ async function exitObserveViaButton(page) {
   }, null, { polling: 100, timeout: 10_000 });
 }
 
-// Wait for deterministic end states (B1/B2 settleUi, verbatim semantics).
 async function settleUi(page) {
   await page.waitForFunction(() => {
     const t = document.getElementById("toast");
     return !t || t.classList.contains("hidden");
-  }, null, { polling: 100, timeout: 10_000 }).catch(() => {
-    // A stuck toast is not a measurement blocker by itself.
-  });
+  }, null, { polling: 100, timeout: 10_000 }).catch(() => {});
   await page.evaluate((timeoutMs) => Promise.race([
     Promise.all(
       document.getAnimations()
@@ -507,16 +336,11 @@ async function settleUi(page) {
 
 async function bootPage(page, baseUrl) {
   await page.goto(baseUrl + "/", { waitUntil: "load", timeout: PAGE_TIMEOUT_MS });
-  // onload installs every debug hook last (__serverWorld is the final
-  // statement of window.onload) — poll for it.
   await page.waitForFunction(() => typeof window.__serverWorld === "function", null, {
     polling: 250, timeout: BOOT_TIMEOUT_MS,
   });
 }
 
-// Segment setup: mode + signature weather (+ arena SOLID walls), then the
-// pinned seed LAST through the production control — worm#365: boot, theme
-// hops and mode flips all re-roll the world seed (B2's applyCaseSetup order).
 async function applySegmentSetup(page, seg) {
   await page.evaluate(() => window.__wormPerfResetRandom && window.__wormPerfResetRandom());
   const st = await page.evaluate(() => window.__sandboxState());
@@ -525,20 +349,14 @@ async function applySegmentSetup(page, seg) {
     await page.click("#btn-sandbox");
   }
   if (seg.mode === "arena") {
-    // worm#206: the death lane's always-straight drive needs LETHAL bounds.
-    // The UI default is WRAP — the head teleports at the edges, so the bounds
-    // never kill and "straight into the bounds" silently laps the torus while
-    // the worm keeps eating (no death). Pin SOLID so the arena bounds are
-    // actually lethal and the driven-death premise holds. `walls` is part of
-    // simConfigKey, so the pinned rebuild below starts a fresh run on it.
+    // Pin SOLID so the death lane's straight drive hits lethal bounds (default is WRAP).
     await page.click(`[data-attr="walls"] [data-val="SOLID"]`);
   }
   await page.click(`[data-attr="theme"] [data-val="${seg.theme}"]`);
   await page.click(`[data-attr="weather"] [data-val="${seg.weather}"]`);
   await page.fill("#sandbox-seed", String(WORLD_SEED));
-  await page.click("#btn-sandbox-seed"); // explicit pin: rebuild on WORLD_SEED
+  await page.click("#btn-sandbox-seed");
   await settleUi(page);
-  // The renderer must be 3D-ready before the watch (S1).
   await page.waitForFunction(() => {
     const d = window.__voxelDebug();
     return !!(d && d.mode === "3d" && d.ready);
@@ -549,7 +367,6 @@ function whitelistedConsoleError(text) {
   return CONSOLE_ALLOWLIST.some((re) => re.test(text));
 }
 
-// Errors with wall timestamps so lane windows can attribute them.
 function attachErrorListeners(page, entry) {
   page.on("pageerror", (e) => {
     entry.errors.push({ wall: Date.now(), text: String((e && e.stack) || e) });
@@ -564,7 +381,6 @@ function errorsInWindow(entry, w0, w1) {
     + entry.consoleErrors.filter((e) => !whitelistedConsoleError(e.text) && e.wall >= w0 && e.wall <= w1).length;
 }
 
-// WebGL adapter honesty probe (B2's — evidence, not assumption).
 async function probeGpu(page) {
   return page.evaluate(() => {
     const cv = document.getElementById("voxel-canvas");
@@ -581,11 +397,6 @@ async function probeGpu(page) {
   });
 }
 
-// ---- Pixel lane -----------------------------------------------------------------
-// One canvas probe: element screenshot → decode → stats → diff vs the previous
-// sample of the SAME size (a size change resets the diff baseline — there is
-// nothing comparable across viewports). Classification happens in CONTEXT:
-// phase + hidden state ride along with every sample.
 async function pixelProbe(page, prev, outDir, segName, index, perfOffset) {
   const wall = Date.now();
   const ctx = await page.evaluate(() => {
@@ -602,11 +413,6 @@ async function pixelProbe(page, prev, outDir, segName, index, perfOffset) {
   if (!ctx.visible) {
     return { wall, framesAt: ctx.frames, phase: ctx.phase, hidden: ctx.hidden, skipped: "canvas not visible", file: null };
   }
-  // The screenshot is the expensive op (~3-4 s GL readback under SwiftShader).
-  // Bracket it with NODE timing and convert to the page perf clock via the
-  // per-segment offset (mark0.wall - mark0.t) — two extra performance.now()
-  // round-trips per probe would queue behind a saturated main thread and cost
-  // more than the conversion is worth.
   const probePerf0 = wall - perfOffset;
   const buf = await page.locator("#voxel-canvas").screenshot({ type: "png" });
   const probePerf1 = Date.now() - perfOffset;
@@ -614,7 +420,6 @@ async function pixelProbe(page, prev, outDir, segName, index, perfOffset) {
   const stats = pngStats(img);
   let differingPct = null;
   if (prev && prev.img && prev.img.width === img.width && prev.img.height === img.height) {
-    // pngDiff reports a PERCENTAGE; the stats module works in fractions.
     differingPct = pngDiff(prev.img, img).differingPct / 100;
   }
   const cls = classifyPixelSample({
@@ -634,8 +439,6 @@ async function pixelProbe(page, prev, outDir, segName, index, perfOffset) {
   };
 }
 
-// ---- Perturbation lanes -------------------------------------------------------------
-
 async function resizeLane(page, entry, segStartWall) {
   const rec = { name: "resize", from: VIEWPORT, to: RESIZE_ALT };
   const before = await page.evaluate(() => {
@@ -645,7 +448,7 @@ async function resizeLane(page, entry, segStartWall) {
   });
   rec.before = before;
   await page.setViewportSize(RESIZE_ALT);
-  await sleep(2500); // ResizeObserver → resizeCanvas → renderer aspect settle
+  await sleep(2500);
   const after = await page.evaluate(() => {
     const w = document.getElementById("arena-wrap");
     const cv = document.getElementById("voxel-canvas");
@@ -673,23 +476,16 @@ async function freezeLane(page, entry, lanes, segStartWall) {
   };
   const shownPerf = await page.evaluate(() => performance.now());
   const hiddenWall = Date.now();
-  // setHidden(true) flips the gate AND returns the frame baseline atomically
-  // in the same task. Reading frames in a separate evaluate (the old shape)
-  // drifted by the in-flight-frame latency and compared a working park against
-  // a stale baseline — reporting `framesFrozen: false` for a freeze that worked.
   const atHidden = await page.evaluate(() => window.__wormSoakSetHidden(true));
   const framesAtHidden = atHidden.frames;
-  // Drain the already-scheduled callbacks (the in-flight game-loop frame plus
-  // any one-shot rAFs), then measure the STEADY-STATE rate: a working park
-  // advances ZERO frames across the rest of the window.
+  // Drain any in-flight frame, then verify zero frames advance during steady-state park.
   await sleep(Math.min(2000, lanes.freezeMs));
   const f2 = await page.evaluate(() => window.__wormSoak.frames);
   await sleep(Math.max(0, lanes.freezeMs - 2000));
   const f3 = await page.evaluate(() => window.__wormSoak.frames);
   rec.framesAtHidden = framesAtHidden;
   rec.framesAdvancedDuringFreeze = f3 - framesAtHidden;
-  rec.framesFrozen = f3 - f2 === 0; // steady-state: the rAF loop truly stopped
-  // Read AFTER the freeze: a parked loop leaves its callback sitting in pending.
+  rec.framesFrozen = f3 - f2 === 0;
   rec.parked = await page.evaluate(() => window.__wormSoak.pending.length);
   await page.evaluate(() => window.__wormSoakSetHidden(false));
   rec.flushed = await page.evaluate(() => window.__wormSoak.pending.length === 0);
@@ -723,7 +519,6 @@ async function takeoverLane(page, entry, lanes, segStartWall) {
     return p ? { az: p.az, el: p.el, dist: p.dist } : null;
   });
   rec.poseBefore = poseBefore;
-  // Drag: pointer down at center, 12 steps of (+15, +3.3) px, up.
   await page.mouse.move(cx, cy);
   await page.mouse.down();
   for (let i = 1; i <= 12; i++) {
@@ -739,7 +534,6 @@ async function takeoverLane(page, entry, lanes, segStartWall) {
   rec.deviation = poseBefore && poseAfter
     ? { dAz: Math.abs(poseAfter.az - poseBefore.az), dDist: Math.abs(poseAfter.dist - poseBefore.dist) }
     : null;
-  // Pose burst through the takeover adoption + bounded re-ease.
   const burst = await page.evaluate((ms) => new Promise((resolve) => {
     const out = [];
     const t0 = performance.now();
@@ -753,11 +547,6 @@ async function takeoverLane(page, entry, lanes, segStartWall) {
   const series = velocitySeries(burst);
   rec.snapback = checkNoSnapback(series, SNAPBACK_CEILING_UPS, "takeover-re-ease");
   rec.speed = summarizeSpeed(series);
-  // Raw pose series (target + orbit) so a snap-back spike is ATTRIBUTABLE:
-  // target translation (a respawn re-target — the camera correctly following a
-  // teleported worm) vs an orbit swing (az/el/dist changing — a real re-ease
-  // snap). cameraPosition folds the target in, so absolute speed alone cannot
-  // tell these apart; this series can.
   rec.burst = burst.map((s) => ({
     t: Math.round(s.t),
     target: s.pose && s.pose.target ? [+s.pose.target.x.toFixed(2), +s.pose.target.y.toFixed(2), +s.pose.target.z.toFixed(2)] : null,
@@ -772,24 +561,14 @@ async function takeoverLane(page, entry, lanes, segStartWall) {
   rec.sessionSurvived = after.observeActive === true;
   rec.ownerAfter = after.owner;
   rec.errorsInLane = errorsInWindow(entry, segStartWall, Date.now());
-  rec.wall = Date.now(); // S11 wake-window anchor (chrome visible around the drag)
+  rec.wall = Date.now();
   return rec;
 }
 
-// Deterministic death/reset cycle via the worm#64 pilot seam: an
-// always-straight policy walks the worm into the arena's lethal bounds
-// (spawn (10,8), 22×16 board → ≤21 ticks ≈ 2 s), the AI auto-respawn resets
-// the field, and the observe session must survive + re-acquire within the
-// planner's bounded reframe.
 async function deathLane(page, entry, lanes, segStartWall) {
   const rec = { name: "death-cycle", method: "always-straight pilotOverride (worm#64 seam) → lethal bounds → AI auto-respawn" };
   const baseline = await page.evaluate(() => window.__sandboxState().score);
   rec.baselineScore = baseline;
-  // Diagnostic: an in-page score/head/guard sampler so a MISSED driven death
-  // is ATTRIBUTABLE (worm#206), not just reported. Flat score + null head =
-  // the override never took hold (worm dead/respawning); moving head + an
-  // escaping stuck guard = the guard owns the heading, not the override (the
-  // hijack); a score dip the waitForFunction missed = a detection race.
   await page.evaluate((base) => {
     window.__deathDiag = { baseline: base, timeline: [] };
     const t0 = performance.now();
@@ -805,16 +584,10 @@ async function deathLane(page, entry, lanes, segStartWall) {
       });
     }, 250);
   }, baseline);
-  // Install the override and capture the facts the failure attribution needs
-  // (worm#206): did the seam actually take hold, and are the arena bounds
-  // lethal? The walls value is read from the live HUD pill (no product probe
-  // change) — WRAP wraps at the edges (non-lethal), SOLID clamps so the
-  // bounds kill. The seam returns true only when CLEARED, so a `false` return
-  // here confirms the always-straight policy is installed.
   const install = await page.evaluate(() => {
     const installed = window.__pilotOverride({
       sensors: () => new Array(12).fill(0),
-      act: () => ({ action: 0, probs: [1, 0, 0] }), // STRAIGHT
+      act: () => ({ action: 0, probs: [1, 0, 0] }),
     }) === false;
     const pill = document.getElementById("pill-walls");
     return { installed, walls: pill ? String(pill.textContent || "").trim() : null };
@@ -825,7 +598,6 @@ async function deathLane(page, entry, lanes, segStartWall) {
     const sb = window.__sandboxState();
     return !!(sb && Number.isFinite(sb.score) && sb.score < base);
   }, baseline, { polling: 100, timeout: lanes.deathDetectMs }).then(() => true).catch(() => false);
-  // Remove the override immediately — the trained pilot resumes steering.
   await page.evaluate(() => window.__pilotOverride(null));
   rec.deathDiag = await page.evaluate(() => { clearInterval(window.__deathDiagTimer); return window.__deathDiag; });
   rec.deathDetected = died;
@@ -853,9 +625,6 @@ async function deathLane(page, entry, lanes, segStartWall) {
   rec.deathEventT = post.deathEventT;
   rec.sessionStayedActive = post.observeActive === true;
   rec.ownerAfter = post.owner;
-  // Re-acquisition: the planner's death reframe eases back to the worm
-  // (targetId 'worm', or the commanded target within 10 u of the head's
-  // world position) — bounded, never a cut and never stuck.
   const t0 = post.deathEventT != null ? post.deathEventT : (await page.evaluate(() => performance.now()));
   const reacqOk = await page.waitForFunction(() => {
     const d = window.__voxelDebug();
@@ -881,8 +650,6 @@ async function deathLane(page, entry, lanes, segStartWall) {
 
 function sleep(ms) { return new Promise((res) => setTimeout(res, ms)); }
 
-// ---- Segment runner ------------------------------------------------------------------
-
 async function runSegment(browser, seg, opts, lanes, runCtx) {
   const entry = {
     name: `seg${seg.index}-${seg.theme.toLowerCase()}`,
@@ -899,7 +666,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DEVICE_SCALE });
   await context.route("**/api/world/**", (route) => route.abort());
   if (runCtx.threeSource) {
-    // Retained-pool failure proof: harness-served three copy (B2's channel).
     await context.route("**/three@0.169.0/build/three.module.js", (route) =>
       route.fulfill({ status: 200, contentType: "text/javascript", body: runCtx.threeSource }));
   }
@@ -914,7 +680,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
     await applySegmentSetup(page, seg);
     if (!runCtx.gpu.value) runCtx.gpu.value = await probeGpu(page);
 
-    // Boundary probes (drift inputs) + handler/timer baselines.
     entry.censusStart = await page.evaluate(() => window.__sceneCensus());
     entry.infoStart = await page.evaluate(() => window.__perfStats());
     entry.timersStart = await page.evaluate(() => window.__wormSoakTimers.net);
@@ -923,19 +688,14 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
     await enterObserve(page);
     const mark0 = await page.evaluate(() => window.__wormSoakMark("seg-start"));
     const segStartWall = Date.now();
-    // Node-wall → page-perf clock offset, free from the mark (both clocks).
     const perfOffset = mark0.wall - mark0.t;
     const deadline = segStartWall + seg.durationMs;
 
-    // Watch loop: perturbation schedule by fraction + 5 s pixel probes.
     const done = { resize: false, freeze: false, takeover: false, death: false };
     const pixelSamples = [];
     let prev = null;
-    let nextPixel = segStartWall + 1500; // first probe ~1.5 s in (scene settled)
+    let nextPixel = segStartWall + 1500;
     let pixelIndex = 0;
-    // Per-lane wall-clock timing — a lane that blocks past the next frac
-    // boundary starves every later lane (the loop is single-threaded). This
-    // makes that starvation visible in the manifest instead of silent.
     const laneTimings = [];
     let loopIterations = 0;
     const timedLane = async (name, fn) => {
@@ -967,8 +727,7 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       if (now >= nextPixel) {
         nextPixel = now + PIXEL_INTERVAL_MS;
         const s = await timedLane("pixel-probe", () => pixelProbe(page, prev, runCtx.pixelsDir, entry.name, pixelIndex++, perfOffset));
-        // Keep the decoded img ONLY on `prev` (the diff baseline) — the sample
-        // list must not retain 4 MB/frame × 60 samples/segment.
+        // Drop decoded pixel buffer from history; keep only on `prev` for next diff.
         pixelSamples.push({ ...s, img: undefined });
         prev = s;
       }
@@ -977,11 +736,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
     entry.laneTimings = laneTimings;
     entry.loopIterations = loopIterations;
 
-    // Harness integrity: every lane scheduled for this segment MUST have fired.
-    // A missed lane means the single-threaded loop starved (a blocking lane or
-    // a slow probe consumed the budget) — a HARNESS defect, never a product
-    // one, and it must never be silently misattributed to a product contract
-    // (e.g. an un-fired takeover drag would otherwise read as a "stuck HUD").
     const scheduledLanes = ["resize", "freeze", "takeover"];
     if (seg.isDeathLane) scheduledLanes.push("death");
     const missedLanes = scheduledLanes.filter((name) => !done[name]);
@@ -989,13 +743,7 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       fail("HARNESS", `segment ${entry.name}: lane(s) never fired (starved): ${missedLanes.join(", ")} — loopIterations=${loopIterations}; blocking lanes/probes consumed the watch budget before these fracs were reached`);
     }
 
-    // ---- Capture the END-OF-WATCH state BEFORE the intentional exit ----
-    // Everything the contracts measure (frame range, census, telemetry) must
-    // reflect the WATCH window only. The 1 Hz native sampler keeps firing
-    // after we exit Observe (expected: owner→follow, session inactive), so a
-    // filter bounded by segEndWall would pull post-exit samples into the
-    // owner-trace contract and fail it on correct behaviour. watchEndWall is
-    // the hard boundary.
+    // Snapshot end-of-watch state before intentional exit so post-exit follow samples don't pollute owner trace.
     const watchEndWall = Date.now();
     const mark1 = await page.evaluate(() => window.__wormSoakMark("seg-end"));
     entry.censusEnd = await page.evaluate(() => window.__sceneCensus());
@@ -1006,21 +754,14 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
     const telemetry = await page.evaluate(([w0, w1]) =>
       window.__wormSoakTelemetry.filter((s) => s.wall >= w0 && s.wall <= w1), [segStartWall, watchEndWall]);
 
-    // Exit: alternate Escape / button so BOTH exit paths are proven per run.
     const exitMethod = seg.index % 2 === 0 ? "escape" : "button";
     entry.exitMethod = exitMethod;
     if (exitMethod === "escape") await exitObserveViaEscape(page);
     else await exitObserveViaButton(page);
-    entry.exitMs = Date.now() - watchEndWall; // instrumentation: exit-path latency
-    const segEndWall = watchEndWall; // clips + downstream windows bound to the watch
+    entry.exitMs = Date.now() - watchEndWall;
+    const segEndWall = watchEndWall;
 
-    // ---- Frame pacing / work (S4) ----
-    // Product cadence only: deltas straddling a HARNESS measurement op are
-    // excluded — (a) the screenshot probe (Playwright locator.screenshot()
-    // forces a synchronous GL finish + PNG encode under SwiftShader, delaying
-    // the next rAF — measurement overhead, not product pacing) and (b) the
-    // emulated-freeze resume delta (rAF parked by construction). Both are
-    // identified precisely so normal adjacent deltas are never dropped.
+    // Exclude deltas straddling harness screenshot readbacks or emulated-freeze resume.
     const probeWindows = pixelSamples.filter((s) => s.probeWindow).map((s) => s.probeWindow);
     const freezeShownPerf = entry.perturbations.freeze ? entry.perturbations.freeze.shownPerf : null;
     const cleanDeltas = [];
@@ -1039,19 +780,12 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
     entry.pacing = pacingSummary;
     entry.pacingExcludedHarnessGaps = harnessExcluded;
     entry.work = workSummary;
-    // Stall detection over the SAME clean cadence (harness gaps already out).
     const stalls = [];
     for (const d of cleanDeltas) {
       if (d.delta <= STALL_CEILING_MS) continue;
       stalls.push({ index: d.i, ms: Math.round(d.delta) });
     }
     entry.stalls = stalls;
-    // WORK p95 is the hard JS-bound contract. PACING p95 is evidence (the heavy
-    // themes are SwiftShader rasterization-bound, not JS-bound — see the ceiling
-    // derivation); the hard "renderer is alive" pacing contract is the MEDIAN
-    // (frames actually advance, > 0.5 fps). A stalled renderer blows the median
-    // here AND trips the S3 pixel-stationary contract AND the per-frame stall
-    // warning below — three independent nets, none of them a brittle p95 gate.
     const budgetWork = checkFrameBudget(workSummary.p95, RAF_WORK_P95_CEILING_MS, `${entry.name}-work`);
     if (!budgetWork.ok) fail("S4", budgetWork.reason);
     if (pacingSummary.median != null && pacingSummary.median > STUCK_PACING_CEILING_MS) {
@@ -1059,7 +793,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
     }
     if (stalls.length) entry.warnings.push(`S4: ${stalls.length} single-frame stall(s) > ${STALL_CEILING_MS} ms (reported, B2 pattern): ${stalls.map((s) => `#${s.index} ${s.ms}ms`).join(", ")}`);
 
-    // ---- Handler growth + timer net (S6) ----
     const dFrames = mark1.frames - mark0.frames;
     const dRegs = mark1.registrations - mark0.registrations;
     entry.handlerRatio = dFrames > 0 ? dRegs / dFrames : null;
@@ -1071,28 +804,17 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       fail("S6", `timer net grew by ${entry.timersDelta} during the segment (> ${TIMER_NET_MAX}) — handler growth`);
     }
 
-    // ---- Owner trace (S5) — the unattended watch ----
     const watchTelemetry = telemetry.filter((s) => s.owner != null);
     const ownerChk = checkOwnerTrace(watchTelemetry, { allowedOwners: ["observe", "focus"], expectActive: true });
     entry.ownerTrace = { n: ownerChk.n, freeCount: ownerChk.freeCount, inactiveCount: ownerChk.inactiveCount, nanPose: ownerChk.nanPose };
     if (!ownerChk.ok) fail("S5", `owner trace: ${ownerChk.violations.join("; ")}`);
 
-    // ---- Camera speed (S5) ----
-    // The per-segment p95 is EVIDENCE (manifest), not a hard gate: bounded
-    // transients — the viewport-resize display-widen and a signature-shot dist
-    // reframe — produce 1-2 high-speed samples that are not a runaway camera,
-    // and a hard p95 gate false-positives on them. The HARD contract is the
-    // sustained-runaway detector: 3+ consecutive samples over a ceiling above
-    // any legitimate transient. Growth over the soak is the DRIFT contract.
     const speedSeries = velocitySeries(telemetry);
     entry.speed = summarizeSpeed(speedSeries);
     const runawayChk = checkRunawaySpeed(speedSeries, { ceiling: RUNAWAY_CEILING_UPS, runLength: RUNAWAY_RUN_LENGTH });
     entry.speed.runaway = { ok: runawayChk.ok, ceiling: runawayChk.ceiling, runLength: runawayChk.runLength };
     if (!runawayChk.ok) fail("S5", runawayChk.reason);
 
-    // ---- Pixel contracts (S3) ----
-    // FAIL-CLOSED: a segment that ran long enough to sample but produced NO
-    // usable pixel samples is a measurement hole — never a vacuous pass.
     const usablePixelSamples = pixelSamples.filter((s) => s.cls);
     if (usablePixelSamples.length === 0 && seg.durationMs >= 20_000) {
       fail("S3", `pixel sampling produced no usable samples over ${Math.round(seg.durationMs / 1000)} s (${pixelSamples.length} probes, all skipped) — the pixel lane is vacuous; the canvas visibility/screenshot path is broken, not the product`);
@@ -1102,8 +824,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       t: s.wall, phase: s.phase, hidden: s.hidden, differingPct: s.differingPct, framesAt: s.framesAt,
     }));
     const runs = detectSuspiciousRuns(runInput);
-    // Frame-context enrichment: a run with NO frames advanced across it is a
-    // stall (shader compile / GC), not a stuck render — reported, not failed.
     for (const run of [...runs.frozenRuns, ...runs.motionStuckRuns]) {
       const bounding = pixelSamples.filter((s) => s.wall >= run.startT && s.wall <= run.endT + PIXEL_INTERVAL_MS);
       let advanced = null;
@@ -1126,13 +846,11 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       quietHoldSamples: runs.quietHoldSamples,
     };
     if (blankCount > 0) fail("S3", `${blankCount} blank/uniform canvas sample(s) — empty scene (B1's blank-canvas contract)`);
-    // Scene validity right after each lane that can disturb it.
     const lastSample = pixelSamples[pixelSamples.length - 1];
     if (lastSample && lastSample.cls && !lastSample.cls.ok) {
       fail("S3", `final canvas sample invalid: ${lastSample.cls.reasons.join("; ")}`);
     }
 
-    // ---- Errors (S2) ----
     const hardConsole = entry.consoleErrors.filter((e) => !whitelistedConsoleError(e.text));
     entry.errorSummary = { pageErrors: entry.errors.length, consoleHard: hardConsole.length };
     if (entry.errors.length > 0) {
@@ -1142,7 +860,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       fail("S2", `${hardConsole.length} non-allowlisted console error(s): ${hardConsole.slice(0, 3).map((e) => e.text).join(" | ")}`);
     }
 
-    // ---- Death lane extras (S7) + natural deaths ----
     if (seg.isDeathLane) {
       const deathRec = entry.perturbations.death;
       if (!deathRec) {
@@ -1152,7 +869,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       } else if (deathRec.contract && !deathRec.contract.ok) {
         fail("S7", `death cycle: ${deathRec.contract.violations.join("; ")}`);
       }
-      // Natural AI deaths beyond the driven one (product behavior — reported).
       let resets = 0;
       for (let i = 1; i < telemetry.length; i++) {
         const a = telemetry[i - 1].score, b = telemetry[i].score;
@@ -1164,12 +880,7 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       }
     }
 
-    // ---- Freeze lane extras (S9): pose continuity across the resume ----
     const freezeRec = entry.perturbations.freeze;
-    // Harness integrity: a working park advances ZERO frames in the
-    // steady-state window. If the rAF gate failed to stop the loop, the
-    // background-recovery lane is not exercising what it claims — a harness
-    // defect, never a silent pass dressed as a recovery test.
     if (freezeRec && freezeRec.framesFrozen === false) {
       fail("HARNESS", `freeze park FAILED: ${freezeRec.framesAdvancedDuringFreeze} frame(s) advanced during the emulated background (steady-state rate != 0) — the rAF gate did not stop the loop, so background recovery is not genuinely exercised`);
     }
@@ -1177,8 +888,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       fail("S9", `freeze recovery: ${freezeRec.recovery.violations.join("; ")}`);
     }
     if (freezeRec && freezeRec.recovery && freezeRec.recovery.ok) {
-      // Velocity across [hidden-2s, resume+2s] must stay bounded (no snap-back
-      // from the resume jump; the planner's resumeClampS 0.25 s bounds it).
       const w0 = (freezeRec.shownPerf - lanes.freezeMs) - 2000;
       const w1 = (freezeRec.shownPerf + (freezeRec.resumeMs || 0)) + 2000;
       const window_ = telemetry.filter((s) => s.t >= w0 && s.t <= w1);
@@ -1188,7 +897,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       if (!snap.ok) fail("S9", `resume pose continuity: ${snap.reason}`);
     }
 
-    // ---- Resize lane extras (S8) ----
     const resizeRec = entry.perturbations.resize;
     if (resizeRec) {
       if (!resizeRec.canvasFollowed) fail("S8", `canvas did not follow the viewport resize (before ${resizeRec.before.cvW}×${resizeRec.before.cvH}, after ${resizeRec.after.cvW}×${resizeRec.after.cvH}, wrap ${resizeRec.after.wrapW}×${resizeRec.after.wrapH})`);
@@ -1196,7 +904,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       if (resizeRec.errorsInLane > 0) fail("S8", `${resizeRec.errorsInLane} error(s) during the resize lane`);
     }
 
-    // ---- Takeover lane extras (manual override must not be lost) ----
     const takeoverRec = entry.perturbations.takeover;
     if (takeoverRec) {
       if (!takeoverRec.sessionSurvived) fail("S5", "observe session did not survive the pointer takeover");
@@ -1208,7 +915,6 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       }
     }
 
-    // ---- HUD contracts (S11 — stuck-HUD detector) ----
     const hudSamples = telemetry.filter((s) => s.hud && s.hud.state !== "off");
     if (hudSamples.length) {
       const first = hudSamples[0].hud, last = hudSamples[hudSamples.length - 1].hud;
@@ -1224,12 +930,10 @@ async function runSegment(browser, seg, opts, lanes, runCtx) {
       fail("S11", "no ambient-HUD samples during the watch (HUD not mounted?)");
     }
 
-    // ---- Per-segment structural growth report (drift carries the hard bound) ----
     entry.censusGrowth = entry.censusStart && entry.censusEnd
       ? Object.fromEntries(Object.keys(entry.censusStart).map((k) => [k, (entry.censusEnd[k] || 0) - (entry.censusStart[k] || 0)]))
       : null;
 
-    // ---- Clip capture (first/last minute of the segment) ----
     entry.clips = clipPathsFor(pixelSamples, segStartWall, segEndWall, runCtx, entry.name);
 
     runCtx.segments.push(entry);
@@ -1258,13 +962,11 @@ function clipPathsFor(pixelSamples, segStartWall, segEndWall, runCtx, segName) {
     if (isInFirst || isInLast) {
       const label = isInFirst ? "first" : "last";
       const dest = join(runCtx.clipsDir, `${segName}-${label}-${String(clips.length).padStart(2, "0")}.png`);
-      try { copyFileSync(s.file, dest); clips.push(dest); } catch { /* disk full: the pixels/ copy remains */ }
+      try { copyFileSync(s.file, dest); clips.push(dest); } catch { /* ignore */ }
     }
   }
   return clips;
 }
-
-// ---- WebGL loss lane -------------------------------------------------------------------
 
 async function runWebglLoss(browser, opts, runCtx) {
   const entry = {
@@ -1289,7 +991,7 @@ async function runWebglLoss(browser, opts, runCtx) {
     await ensureChromeForObserve(page);
     await enterObserve(page);
     entry.gpu = await probeGpu(page);
-    // Arm the loss/restore handles BEFORE losing (extensions die with the context).
+    // Grab WEBGL_lose_context handles before losing (extensions die with the context).
     const armed = await page.evaluate(() => {
       const cv = document.getElementById("voxel-canvas");
       const gl = cv ? (cv.getContext("webgl2") || cv.getContext("webgl")) : null;
@@ -1332,7 +1034,6 @@ async function runWebglLoss(browser, opts, runCtx) {
     if (post.badge == null || !/context lost/i.test(post.badge)) fail("S10", `badge after loss: "${post.badge}" (expected a 'context lost' reason)`);
     if (post.voxelHidden !== true) fail("S10", "voxel canvas not hidden after fallback");
     if (post.gameVisible !== true) fail("S10", "2D game canvas not shown after fallback");
-    // The 2D loop must keep running: frames advance, no new errors.
     await sleep(3000);
     const framesAfter = await page.evaluate(() => window.__wormSoak.frames);
     entry.framesAdvancedAfterLoss = framesAfter - framesBefore;
@@ -1340,7 +1041,6 @@ async function runWebglLoss(browser, opts, runCtx) {
     const newErrors = (entry.errors.length + entry.consoleErrors.length) - errorsBefore;
     entry.errorsAfterLoss = newErrors;
     if (newErrors > 0) fail("S10", `${newErrors} error(s) across the context loss (expected a clean preventDefault'd degradation)`);
-    // The 2D scene must not be empty (B1's forced-fallback contract).
     await sleep(1000);
     const buf2d = await page.locator("#game-canvas").screenshot({ type: "png" });
     const img2d = decodePNG(buf2d);
@@ -1352,8 +1052,6 @@ async function runWebglLoss(browser, opts, runCtx) {
     if (stats2d.uniqueColors < PIXEL_DEFAULTS.blankMinUniqueColors) {
       fail("S10", `2D canvas after fallback is blank (${stats2d.uniqueColors} unique colors)`);
     }
-    // Restore attempt: no webglcontextrestored handler exists on main — the
-    // measured behavior (stays 2D, no crash) is the contract, reported as such.
     await page.evaluate(() => window.__soakGlRestore && window.__soakGlRestore());
     await sleep(2000);
     const afterRestore = await page.evaluate(() => {
@@ -1376,8 +1074,6 @@ async function runWebglLoss(browser, opts, runCtx) {
   return entry;
 }
 
-// ---- Drift aggregation -------------------------------------------------------------------
-
 function buildDriftComparison(entries, runCtx) {
   const drift = [];
   const byTheme = {};
@@ -1391,10 +1087,6 @@ function buildDriftComparison(entries, runCtx) {
       continue;
     }
     const first = visits[0], last = visits[visits.length - 1];
-    // Drift census = scene-graph census MERGED with the renderer.info
-    // structural keys (geometries/textures) — LEAK_BOUNDS spans both
-    // families (B2's leak lane bound them together); census alone lacks
-    // geometries/textures and would fail closed as "unavailable".
     const windowStats = (e) => ({
       pacingP95: e.pacing ? e.pacing.p95 : null,
       workP95: e.work ? e.work.p95 : null,
@@ -1429,9 +1121,6 @@ function buildDriftComparison(entries, runCtx) {
       }
     }
   }
-  // The issue's literal ask: first vs last FIVE MINUTES of the whole soak
-  // (segment 0 vs the final segment — different themes, so pacing/speed only;
-  // structural comparison stays same-theme above).
   if (entries.length >= 2) {
     const a = entries[0], b = entries[entries.length - 1];
     const rel = (x, y) => (Number.isFinite(x) && Number.isFinite(y) && x > 0 ? (y - x) / x : null);
@@ -1587,10 +1276,6 @@ Object3D.prototype.clear = function wormSoakClearWrapper() {
 
   await browser.close();
 
-  // ---- Drift + summary ----
-  // chunks.generated delta per segment (drift input) — filled BEFORE the
-  // comparison so drift runs exactly once (a second run would duplicate
-  // failure records).
   for (const e of runCtx.segments) {
     const samples = runCtx.telemetryAll.filter((s) => s.seg === e.name && s.chunks && Number.isFinite(s.chunks.generated));
     e.telemetryChunks = samples.length >= 2
