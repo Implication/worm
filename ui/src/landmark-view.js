@@ -1,129 +1,41 @@
-// Landmark view bridge (worm#175, epic H leaf 3): the client half of the
+// Client validation, deep-freeze, and pose-ease sampler for `living.landmark`.
 
-/**
- * Wire version of the `living.landmark` block (parity: landmark::LANDMARK_VERSION).
- * worm#179: #177 (worm#177, da3de81) bumped the Rust constant to 2 for the
- * weather-bay fields; this client gate was still pinned at 1, so every live
- * CYBER block was rejected and the landmark lane could never hydrate. Restored
- * to the declared parity invariant (== landmark::LANDMARK_VERSION).
- */
+// Must match Rust `landmark::LANDMARK_VERSION`.
 export const LANDMARK_WIRE_VERSION = 2;
 
-/**
- * The explicit supported-theme list (issue contract): the three art-standard
- * worlds. Later epic-H profiles slot into the SERVER seam
- * (landmark::landmark_profile_for) — this client list only decides which
- * themes are worth polling the landmark lane for; a supported theme with no
- * activated server profile hydrates nothing (null block ⇒ no live project).
- */
 export const LANDMARK_THEMES = Object.freeze(["CYBER", "GARDEN", "VOLCANO"]);
 
-/** Default ease window between two confirmed poses (ms). Bounded + small. */
 export const LANDMARK_POSE_EASE_MS = 1200;
 
-/** serde UPPERCASE enum: landmark::Phase. */
+// Wire vocabularies mirroring Rust serde enums in `landmark.rs`.
 const PHASES = Object.freeze(new Set(["WORKING", "REPAIRING", "HOLDING"]));
-/** serde UPPERCASE enum: landmark::FrontWeather (9/9 mirror of FRONT_WEATHER). */
 const FRONT_WEATHERS = Object.freeze(new Set([
   "RAIN", "SNOW", "SNOWSTORM", "STORM", "HURRICANE", "PETALS", "ASHFALL", "WETFOG", "LAVARAIN",
 ]));
-/** serde UPPERCASE enum: landmark::ChangeKind. */
 const CHANGE_KINDS = Object.freeze(new Set(["STAGE", "REPAIR", "RENEWAL"]));
-/**
- * serde UPPERCASE enum: landmark::PrepKind (worm#177; worm#184 adds LOAD) —
- * the bounded prep step a front queues before stage work resumes.
- * Wire-stable UPPERCASE.
- */
 const PREP_KINDS = Object.freeze(new Set(["THAW", "CLEAN", "LOAD"]));
-/**
- * serde SCREAMING_SNAKE_CASE enum: landmark::OutcomeAction (worm#176) — the
- * theme-facing action keys carried by the bounded recent-outcomes ring.
- * Exported for the worm#178 feed lane (server-world.js), which maps action
- * keys to display verbs without duplicating the vocabulary.
- */
 export const OUTCOME_ACTIONS = Object.freeze(new Set([
   "SECURED_HOLD", "COMPLETED_REPAIR", "STAGE_COMPLETE",
   "RENEWED_SITE", "DIVERTED_SHIPMENT", "ODD_DETAIL",
 ]));
-/** landmark::OUTCOME_RING — the server bounds the ring; the client pins the bound. */
 const LANDMARK_OUTCOME_RING_MAX = 4;
 
-/**
- * @typedef {"WORKING"|"REPAIRING"|"HOLDING"} LandmarkPhase
- * @typedef {Object} LandmarkOutcome
- * @property {string} id "out:<cycle>:<revision>" — stable per transition
- * @property {string} action theme-facing action key (OutcomeAction)
- * @property {string} detail site-local harmless detail (may be empty)
- * @property {number} resident_id server cast identity (u8)
- * @property {string} resident_name server cast name
- * @property {string} archetype server cast archetype (HERO|VILLAIN|KEEPER|ANOMALY today; a plain String server-side, so type-checked only)
- * @property {string} change_id the transition's stable chg id
- * @property {number} cycle
- * @property {number} revision
- * @property {number} at_ms processed-elapsed stamp at record time
- * @property {number} delay_ms capped delay imposed (nonzero only for DIVERTED_SHIPMENT)
- * @typedef {Object} LandmarkPose
- * @property {number} version wire version (== LANDMARK_WIRE_VERSION)
- * @property {string} profile profile name (== theme)
- * @property {string} site_id stable "<theme lc>:<seed>" project key
- * @property {LandmarkPhase} phase
- * @property {number} cycle 1-based cycle counter
- * @property {{index: number, name: string, work: number, target: number}} stage
- * @property {number} pieces durable pieces installed (monotonic)
- * @property {number} revision major-change counter (monotonic)
- * @property {{elapsed_ms: number, duration_ms: number}} hold
- * @property {{work: number, target: number, weather: string, bay: string}|null} repair worm#177: `bay` is the named affected bay the repair works in ("" on a pre-#177 blob — additive serde-default parity)
- * @property {{weather: string, kind: string, ms_done: number, target_ms: number}|null} prep worm#177: bounded prep step in flight (THAW for the CYBER SNOW family, LOAD for GARDEN's snow load (worm#184), CLEAN for ASHFALL/LAVARAIN); null when none
- * @property {{id: string, weather: string, cycle: number, revision: number, bay: string, seam: string}|null} last_scar worm#177: `bay`/`seam` name the affected bay + the deterministic repair seam the durable brace sits on ("" on a pre-#177 blob)
- * @property {{id: string, kind: string, cycle: number, revision: number}|null} last_change
- * @property {{bay: string, reason: string|null, phase: string, seam: string|null}} affected worm#177: consolidated current-impact view — the affected bay, the weather driving it (null when no front is charged to the site), the phase and the durable repair seam
- * @property {string[]} bays worm#177: the site's fixed named-bay vocabulary (parity: cyber_profile().bays)
- * @property {string} renewed_module worm#177: the module renewed this cycle ("" when none) — provenance for the art leaves
- * @property {boolean} dedication_marked worm#184 (J3): the durable festival mark on a ready GARDEN lantern dedication (PETALS observed while the dedication was under work); false on CYBER and on pre-#184 blocks (additive)
- * @property {{id: string, channel: string, cycle: number, revision: number}|null} last_shelf worm#187 (K2): the one previous cooled shelf retained on a VOLCANO cycle wrap — the ending cycle's channel (tongue), now basalt; null on CYBER/GARDEN, before the first wrap and on pre-#187 blocks (additive). With `renewed_module` (the current channel) it reconstructs the island's land story from the snapshot alone (K3/worm#189)
- * @property {LandmarkOutcome[]} recent_outcomes bounded outcome ring (oldest first; normalized to [] when the wire omits it — pre-#176 blocks)
- * @property {{stage: string, cycle: number}|null} last_stage_complete worm#293: the most recent rolled (non-final) stage completion — the stage name + the cycle it completed in (null before the first roll and on pre-#293 blocks — additive serde-default parity). Exposes the completion instant the same-call stage roll hides (the K3 contact beat reads it)
- * @property {number} crew_beat derived visual beat (never gates work)
- */
-
-/** Nonnegative integer check for wire counters (JSON numbers). */
 function isUint(n) {
   return Number.isInteger(n) && n >= 0;
 }
 
-/**
- * Is this theme on the explicit landmark supported list?
- * @param {any} theme
- * @returns {boolean}
- */
 export function landmarkSupported(theme) {
   return typeof theme === "string" && LANDMARK_THEMES.includes(/** @type {any} */ (theme));
 }
 
-/**
- * Stable site identity — JS parity with landmark::site_id:
- * "<theme lowercase>:<seed>".
- * @param {string} theme
- * @param {number} seed
- * @returns {string}
- */
+// Parity with Rust `landmark::site_id`: "<theme lowercase>:<seed>".
 export function landmarkSiteId(theme, seed) {
   const s = Math.floor(+seed);
   return `${String(theme).toLowerCase()}:${Number.isFinite(s) ? s : 0}`;
 }
 
-/**
- * Validate a `living.landmark` wire block for a (theme, seed) world and
- * normalize it into a fresh plain pose. Checks the wire version, the world
- * key (profile == theme, site_id == landmarkSiteId), every counter's range
- * and the serde vocabularies. Returns null on ANY failure — the caller
- * fail-opens (keeps the last safe same-world pose, never fabricates).
- *
- * @param {any} block raw `living.landmark` JSON (may be null)
- * @param {string} theme active world theme
- * @param {number} seed active world seed
- * @returns {LandmarkPose|null}
- */
+// Validates a `living.landmark` wire block against (theme, seed) and returns a
+// normalized pose, or null on any mismatch (caller keeps last safe pose).
 export function validateLandmarkBlock(block, theme, seed) {
   if (!block || typeof block !== "object" || Array.isArray(block)) return null;
   if (typeof theme !== "string" || !theme) return null;
@@ -142,19 +54,15 @@ export function validateLandmarkBlock(block, theme, seed) {
   const hold = block.hold;
   if (!hold || typeof hold !== "object" || Array.isArray(hold)) return null;
   if (!isUint(hold.elapsed_ms) || !isUint(hold.duration_ms) || hold.elapsed_ms > hold.duration_ms) return null;
-  /** @type {{work: number, target: number, weather: string, bay: string}|null} */
   let repair = null;
   if (block.repair != null) {
     const r = block.repair;
     if (!r || typeof r !== "object" || Array.isArray(r)) return null;
     if (!isUint(r.work) || !isUint(r.target) || r.work > r.target) return null;
     if (!FRONT_WEATHERS.has(/** @type {any} */ (r.weather))) return null;
-    // worm#177: the named affected bay (additive serde-default parity —
-    // a missing bay normalizes to "" exactly like the Rust #[serde(default)]).
     if (r.bay != null && typeof r.bay !== "string") return null;
     repair = { work: r.work, target: r.target, weather: r.weather, bay: typeof r.bay === "string" ? r.bay : "" };
   }
-  /** @type {{id: string, weather: string, cycle: number, revision: number, bay: string, seam: string}|null} */
   let scar = null;
   if (block.last_scar != null) {
     const sc = block.last_scar;
@@ -164,15 +72,12 @@ export function validateLandmarkBlock(block, theme, seed) {
     if (!isUint(sc.cycle) || sc.cycle < 1 || !isUint(sc.revision)) return null;
     if (sc.bay != null && typeof sc.bay !== "string") return null;
     if (sc.seam != null && typeof sc.seam !== "string") return null;
-    // worm#177: the brace's named bay + deterministic repair seam (additive
-    // serde-default parity — missing strings normalize to "").
     scar = {
       id: sc.id, weather: sc.weather, cycle: sc.cycle, revision: sc.revision,
       bay: typeof sc.bay === "string" ? sc.bay : "",
       seam: typeof sc.seam === "string" ? sc.seam : "",
     };
   }
-  /** @type {{id: string, kind: string, cycle: number, revision: number}|null} */
   let change = null;
   if (block.last_change != null) {
     const ch = block.last_change;
@@ -182,10 +87,6 @@ export function validateLandmarkBlock(block, theme, seed) {
     if (!isUint(ch.cycle) || ch.cycle < 1 || !isUint(ch.revision)) return null;
     change = { id: ch.id, kind: ch.kind, cycle: ch.cycle, revision: ch.revision };
   }
-  // worm#177 (worm#181 consumption): the bounded prep step in flight —
-  // optional + additive (absent on pre-#177 blocks ⇒ normalized to null);
-  // present ⇒ strictly bounded and typed (parity: PrepState + prep_kind).
-  /** @type {{weather: string, kind: string, ms_done: number, target_ms: number}|null} */
   let prep = null;
   if (block.prep != null) {
     const p = block.prep;
@@ -195,8 +96,6 @@ export function validateLandmarkBlock(block, theme, seed) {
     if (!isUint(p.ms_done) || !isUint(p.target_ms) || p.ms_done > p.target_ms) return null;
     prep = { weather: p.weather, kind: p.kind, ms_done: p.ms_done, target_ms: p.target_ms };
   }
-  // worm#177: the consolidated current-impact view (affected bay / reason /
-  /** @type {{bay: string, reason: string|null, phase: string, seam: string|null}} */
   let affected = { bay: "", reason: null, phase: "", seam: null };
   if (block.affected != null) {
     const af = block.affected;
@@ -212,12 +111,7 @@ export function validateLandmarkBlock(block, theme, seed) {
       seam: af.seam == null ? null : /** @type {string} */ (af.seam),
     };
   }
-  // worm#184 (J3): the durable festival mark (a ready GARDEN dedication
-  // observed under PETALS) — optional + additive (absent ⇒ false, exactly
-  // like the Rust #[serde(default)]); present ⇒ strictly boolean.
   if (block.dedication_marked != null && typeof block.dedication_marked !== "boolean") return null;
-  // worm#187 (K2): the one previous cooled shelf retained on a VOLCANO
-  /** @type {{id: string, channel: string, cycle: number, revision: number}|null} */
   let shelf = null;
   if (block.last_shelf != null) {
     const sh = block.last_shelf;
@@ -227,9 +121,6 @@ export function validateLandmarkBlock(block, theme, seed) {
     if (!isUint(sh.cycle) || sh.cycle < 1 || !isUint(sh.revision)) return null;
     shelf = { id: sh.id, channel: sh.channel, cycle: sh.cycle, revision: sh.revision };
   }
-  // worm#177: the fixed named-bay vocabulary + the renewed module — both
-  // optional + additive (absent ⇒ [] / ""); present ⇒ strictly typed.
-  /** @type {string[]} */
   let bays = [];
   if (block.bays != null) {
     if (!Array.isArray(block.bays)) return null;
@@ -241,8 +132,6 @@ export function validateLandmarkBlock(block, theme, seed) {
   if (block.renewed_module != null && typeof block.renewed_module !== "string") return null;
   const renewedModule = typeof block.renewed_module === "string" ? block.renewed_module : "";
   if (!isUint(block.crew_beat)) return null;
-  // worm#176 outcome ring: optional + additive — absent (or null) on
-  /** @type {LandmarkOutcome[]} */
   let outcomes = [];
   if (block.recent_outcomes != null) {
     const ring = block.recent_outcomes;
@@ -274,10 +163,6 @@ export function validateLandmarkBlock(block, theme, seed) {
       });
     }
   }
-  // worm#293: the rolled-stage completion signal — optional + additive
-  // (absent on pre-#293 blocks ⇒ null, exactly like the Rust
-  // #[serde(default)]); present ⇒ strictly typed.
-  /** @type {{stage: string, cycle: number}|null} */
   let stageComplete = null;
   if (block.last_stage_complete != null) {
     const sc = block.last_stage_complete;
@@ -311,15 +196,8 @@ export function validateLandmarkBlock(block, theme, seed) {
   };
 }
 
-/**
- * Deep-freeze a validated pose into the read-only copy handed to rigs and
- * debug probes. Mutating any level throws in strict mode (ESM).
- * @param {LandmarkPose|null} pose
- * @returns {LandmarkPose|null} frozen copy (same shape)
- */
 export function freezeLandmarkPose(pose) {
   if (!pose || typeof pose !== "object") return pose || null;
-  /** @type {any} */
   const copy = {
     ...pose,
     stage: pose.stage ? { ...pose.stage } : pose.stage,
@@ -328,16 +206,10 @@ export function freezeLandmarkPose(pose) {
     prep: pose.prep ? { ...pose.prep } : null,
     last_scar: pose.last_scar ? { ...pose.last_scar } : null,
     last_change: pose.last_change ? { ...pose.last_change } : null,
-    // worm#177 additive fields (worm#181 consumption): deep-copied so the
-    // frozen pose is read-only at EVERY level, like the rest of the shape.
     affected: pose.affected ? { ...pose.affected } : { bay: "", reason: null, phase: "", seam: null },
     bays: Array.isArray(pose.bays) ? [...pose.bays] : [],
     renewed_module: typeof pose.renewed_module === "string" ? pose.renewed_module : "",
-    // worm#187 (K2): the previous cooled shelf (additive) — deep-copied so
-    // the frozen pose is read-only at EVERY level, like the rest of the shape.
     last_shelf: pose.last_shelf ? { ...pose.last_shelf } : null,
-    // worm#293 (additive): the rolled-stage completion signal — deep-copied
-    // so the frozen pose is read-only at EVERY level, like the rest.
     last_stage_complete: pose.last_stage_complete ? { ...pose.last_stage_complete } : null,
     recent_outcomes: (pose.recent_outcomes || []).map((o) => ({ ...o })),
   };
@@ -356,14 +228,7 @@ export function freezeLandmarkPose(pose) {
   return Object.freeze(copy);
 }
 
-/**
- * Identity of a confirmed pose for install detection: the fields a viewer
- * can actually see change (site, cycle, revision, pieces, phase, scar and
- * change ids). Derived visual fields (crew_beat, in-stage work) churn every
- * tick and must NOT trigger an install — idle motion continues untouched.
- * @param {LandmarkPose} p
- * @returns {string}
- */
+// Key over visible state only (excludes crew_beat / in-stage work churn).
 function poseKey(p) {
   return [
     p.site_id, p.cycle, p.revision, p.pieces, p.phase,
@@ -372,67 +237,26 @@ function poseKey(p) {
   ].join("|");
 }
 
-/**
- * @typedef {Object} LandmarkInstallState
- * @property {LandmarkPose|null} pose latest confirmed pose (frozen) or null
- * @property {number} t eased install progress in [0,1] — clamped, never
- *   extrapolated (1 == settled on the confirmed pose)
- * @property {boolean} installing true while an ease is in flight
- * @property {string|null} siteId site identity of the latest pose
- */
-
-/**
- * The pure pose sampler (worm#175 work item 3). Contract:
- *   * the INITIAL hydration SNAPS to the current state (no ease-in from
- *     nothing — a first paint is not an arrival animation);
- *   * later confirmed poses for the same site ease in over `durationMs`;
- *   * ONE install per new site id: a different world's pose snaps instead
- *     of easing in from the previous world's pose (no phantom arrival);
- *   * NO replay backlog: only the latest confirmed pose is kept — a newer
- *     pose replaces an in-flight ease, nothing queues;
- *   * NO extrapolated completion: t is clamped to [0,1] and only ever eases
- *     BETWEEN confirmed poses — the sampler never predicts or fakes a
- *     completion the server has not confirmed.
- * Pure: no DOM, no timers, no game access; callers pass the clock in.
- *
- * @param {{durationMs?: number}} [opts]
- * @returns {{
- *   durationMs: number,
- *   observe: (pose: LandmarkPose|null, atMs: number) => {snapped: boolean, installed: boolean, changed: boolean},
- *   sample: (atMs: number) => LandmarkInstallState,
- *   reset: () => void,
- *   pose: () => LandmarkPose|null,
- *   siteId: () => string|null,
- * }}
- */
+// Pure pose sampler: snaps on first hydration or site change, eases between
+// confirmed poses for the same site with no queue and no extrapolation.
 export function createLandmarkPoseSampler(opts = {}) {
   const durationMs = Number.isFinite(+opts.durationMs) && +opts.durationMs > 0
     ? Math.round(+opts.durationMs)
     : LANDMARK_POSE_EASE_MS;
-  /** @type {LandmarkPose|null} latest confirmed pose */
   let pose = null;
-  /** @type {string|null} pose-key we are easing away from (null = snapped) */
   let fromKey = null;
   let easeStartMs = 0;
-  /** @type {string|null} site id already installed (one install per new ID) */
   let installedSiteId = null;
 
   return {
     durationMs,
-    /**
-     * Register a confirmed pose (the driver calls this only for poses that
-     * passed validation AND the monotonicity gate).
-     * @param {LandmarkPose|null} next
-     * @param {number} atMs
-     */
     observe(next, atMs) {
       const t = Number.isFinite(+atMs) ? +atMs : Date.now();
       if (!next || typeof next !== "object" || typeof next.site_id !== "string" || !next.site_id) {
         return { snapped: false, installed: false, changed: false };
       }
       if (next.site_id !== installedSiteId) {
-        // One install per new ID: a new world snaps — easing in from the
-        // previous world's pose would be a phantom arrival animation.
+        // Snap on new site id to avoid phantom arrival animation from previous world.
         installedSiteId = next.site_id;
         pose = next;
         fromKey = null;
@@ -441,34 +265,23 @@ export function createLandmarkPoseSampler(opts = {}) {
       }
       const key = poseKey(next);
       if (pose && poseKey(pose) === key) {
-        // Same confirmed state (beat/work churn excluded): no install.
         return { snapped: false, installed: false, changed: false };
       }
-      // Same site, new confirmed state: ease in from the last confirmed
-      // pose. No backlog — at most one ease; a newer pose replaces it.
       fromKey = pose ? poseKey(pose) : null;
       pose = next;
       easeStartMs = t;
       return { snapped: false, installed: true, changed: true };
     },
-    /**
-     * Current visual state for per-frame consumers.
-     * @param {number} atMs
-     * @returns {LandmarkInstallState}
-     */
     sample(atMs) {
       const t = Number.isFinite(+atMs) ? +atMs : Date.now();
       if (!pose) return { pose: null, t: 1, installing: false, siteId: null };
       if (fromKey === null) {
         return { pose, t: 1, installing: false, siteId: pose.site_id };
       }
-      // Clamped both ends: never ahead of the confirmed window (no
-      // extrapolated completion), never behind its own start.
       const raw = (t - easeStartMs) / durationMs;
       const eased = Math.max(0, Math.min(1, raw));
       return { pose, t: eased, installing: eased < 1, siteId: pose.site_id };
     },
-    /** Drop all state (key change ⇒ the sampler starts fresh for the new world). */
     reset() {
       pose = null;
       fromKey = null;
@@ -480,23 +293,8 @@ export function createLandmarkPoseSampler(opts = {}) {
   };
 }
 
-/**
- * Deterministic RECORD anchor for a landmark site's feed rows (worm#178).
- *
- * The landmark site is a server-side project with no scene position yet
- * (the rig art leaves own that later), so its chronicle rows carry a
- * derived anchor purely as a stable record coordinate — the same convention
- * the baked GitOps rows use (prAnchor). It is NOT a map target: feed rows
- * built from it are non-spatial and never focus the camera, and the anchor
- * is ring-bounded away from the arena origin so it can never masquerade as
- * the forbidden (0,0) fallback.
- *
- * FNV-1a over the site id ⇒ radius ∈ [24, 64] + angle ⇒ integer (x, y).
- * Deterministic per site: the same site always records at the same spot.
- *
- * @param {string} siteId validated landmark site key ("<theme lc>:<seed>")
- * @returns {{x: number, y: number}}
- */
+// Deterministic non-spatial record anchor for landmark feed rows.
+// Radius in [24, 64] guarantees (0, 0) is unreachable.
 export function landmarkOutcomeAnchor(siteId) {
   const s = typeof siteId === "string" ? siteId : "";
   let h = 0x811c9dc5;
@@ -505,10 +303,8 @@ export function landmarkOutcomeAnchor(siteId) {
     h = Math.imul(h, 0x01000193);
   }
   h >>>= 0;
-  const radius = 24 + (h % 41); // 24..64 — never near the arena origin
+  const radius = 24 + (h % 41);
   const angle = ((h >>> 8) % 360) * (Math.PI / 180);
-  // r ≥ 24 makes (0,0) unreachable: |cos·r| and |sin·r| cannot both round
-  // to zero (that would need r < 1). No fallback branch needed.
   return {
     x: Math.round(Math.cos(angle) * radius),
     y: Math.round(Math.sin(angle) * radius),

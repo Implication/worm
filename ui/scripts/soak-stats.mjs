@@ -1,43 +1,10 @@
-// worm#156 (A7) — pure contract + statistics logic for the continuous Observe
-// soak harness (scripts/observe-soak.mjs).
-//
-// Same conventions as perf-stats.mjs (B2): deliberately dependency-free (no
-// DOM, no browser, no fs) so every limit decision is unit-testable under
-// `node --test` (ui/test/observe-soak.test.mjs). Frame-time statistics are
-// delegated to perf-stats.mjs — one percentile implementation for the whole
-// harness family. Nothing here may reach into the product or the browser.
-//
-// A7-specific vocabulary:
-// - A soak SEGMENT is one continuous Observe watch of one theme (fresh seeded
-//   planner per segment — the shot sequence restarts at shot-0001, which is
-//   what makes first-visit vs last-visit segments "equivalent shots").
-// - DRIFT compares the first and last visit of each theme (and segment 0 vs
-//   the final segment — the issue's "first and last five minutes").
-// - Pixel samples are classified IN CONTEXT: quiet holds are intentional, so
-//   a stationary frame during a hold/fallback phase is a measurement, while
-//   one during arc/follow (or an exact-zero freeze anywhere) is a defect.
+// Pure contract and statistics helpers for the Observe soak harness (observe-soak.mjs).
+// Kept dependency-free so every gate is unit-testable under `node --test`.
 
 import { percentile, mean, summarizeFrameMs, checkLeakGrowth } from "./perf-stats.mjs";
 
 export { summarizeFrameMs };
 
-// ---- Segment schedule -------------------------------------------------------
-
-/**
- * Build the soak segment schedule. Cycle-major: every theme appears once per
- * cycle, so with cycles >= 2 the first and last segments share a theme —
- * the issue's "first and last five minutes under equivalent shots" pair
- * (same theme, mode, weather and world seed; a fresh planner per segment
- * replays the identical seeded shot sequence).
- *
- * @param {object} opts
- * @param {number} opts.durationMs total soak wall-clock budget
- * @param {number} [opts.cycles=2] visits per theme
- * @param {string[]} [opts.themes] flagship worlds in visit order per cycle
- * @param {Record<string, string>} [opts.modes] theme → "arena" | "sandbox"
- * @param {Record<string, string>} [opts.weathers] theme → signature weather
- * @returns {{ segments: Array<object>, totalMs: number, cycles: number }}
- */
 export function buildSegmentSchedule(opts) {
   const cycles = Math.max(1, Math.floor(opts.cycles ?? 2));
   const themes = opts.themes && opts.themes.length ? opts.themes : ["CYBER", "GARDEN", "VOLCANO"];
@@ -45,8 +12,6 @@ export function buildSegmentSchedule(opts) {
   const weathers = opts.weathers || {};
   const perCycle = themes.length;
   const count = cycles * perCycle;
-  // Whole-ms PER SEGMENT (floor of the budget split), so segments never
-  // overshoot the budget and the split is even.
   const perSegmentMs = Math.floor(opts.durationMs / count);
   const segments = [];
   for (let c = 0; c < cycles; c++) {
@@ -60,43 +25,22 @@ export function buildSegmentSchedule(opts) {
         mode,
         weather: weathers[theme] || "CLEAR",
         durationMs: perSegmentMs,
-        isDeathLane: mode === "arena", // arena lethal bounds make the death/reset cycle drivable
+        isDeathLane: mode === "arena",
       });
     }
   }
   return { segments, totalMs: perSegmentMs * count, cycles };
 }
 
-// ---- Pixel classification (black / stationary, in context) ---------------------
-
 export const PIXEL_DEFAULTS = Object.freeze({
-  // B1's proven blank-canvas contract: a real rendered scene carries far more
-  // than 8 unique colors; a black/blank canvas collapses to one.
   blankMinUniqueColors: 8,
-  // A near-uniform canvas (one color covering >99.5% of pixels) is a blank
-  // render even if antialiasing sprinkles a few stray colors.
   uniformTopColorFraction: 0.995,
-  // A pixel-change fraction below this between two samples 5 s apart reads as
-  // "no motion" — the living scene always drifts (ambient particles, weather,
-  // rigs), so this floor only catches frozen output.
   stationaryPct: 0.02,
-  // Consecutive suspicious samples required before a run is reported (one
-  // sample can straddle a theme rebuild or a resize).
   runLength: 3,
 });
 
 const MOVING_PHASES = new Set(["arc", "follow"]);
 
-/**
- * Classify ONE pixel sample. `differingPct` is the pixel-change fraction
- * versus the previous sample of the same canvas size (null for the first
- * sample or after a size change — there is nothing to diff against).
- * Phase context decides what "stationary" means: hold/fallback are intentional
- * quiet; arc/follow must move.
- *
- * @param {{uniqueColors?: number, topColorFraction?: number, differingPct?: number|null, phase?: string|null, hidden?: boolean}} sample
- * @param {object} [opts] overrides for PIXEL_DEFAULTS
- */
 export function classifyPixelSample(sample, opts = {}) {
   const d = { ...PIXEL_DEFAULTS, ...opts };
   const reasons = [];
@@ -106,27 +50,14 @@ export function classifyPixelSample(sample, opts = {}) {
   const uniform = typeof s.topColorFraction === "number" && s.topColorFraction > d.uniformTopColorFraction;
   if (uniform) reasons.push(`near-uniform canvas: top color covers ${(s.topColorFraction * 100).toFixed(2)}% of pixels`);
   const diffable = typeof s.differingPct === "number";
-  // Frozen-exact: zero pixel change anywhere. During a quiet hold this is
-  // suspicious-but-possible (a genuinely static frame); during motion it is
-  // a stalled render. Run detection below decides persistence.
   const frozenExact = diffable && s.differingPct === 0;
   const stationary = diffable && !frozenExact && s.differingPct < d.stationaryPct
     && MOVING_PHASES.has(String(s.phase || ""));
   return { black, uniform, frozenExact, stationary, ok: !black && !uniform, reasons };
 }
 
-/**
- * Detect suspicious stationary RUNS across an ordered sample list.
- * A run is `runLength` consecutive non-hidden samples that are either:
- *   - exact-zero frozen (any phase — even a quiet hold should keep ambient
- *     particle drift, so an exact freeze is reported as suspicious), or
- *   - below the stationary floor during a MOVING phase (arc/follow).
- * Hold/fallback near-zero (non-exact) samples are intentional quiet holds:
- * reported as `quietHolds` measurements, never as defects.
- *
- * @param {Array<{t?: number, phase?: string|null, hidden?: boolean, differingPct?: number|null}>} samples
- * @param {object} [opts]
- */
+// Detect runs of exact-zero freezes (any phase) or near-zero change during arc/follow.
+// Near-zero hold/fallback samples are intentional quiet holds, not defects.
 export function detectSuspiciousRuns(samples, opts = {}) {
   const d = { ...PIXEL_DEFAULTS, ...opts };
   const frozenRuns = [];
@@ -136,9 +67,6 @@ export function detectSuspiciousRuns(samples, opts = {}) {
   let motionRun = null;
   const closeRun = (run, endT) => {
     if (run && run.length >= d.runLength) {
-      // The run's class comes from its entries' motion flag (exact-zero
-      // entries are motion:false → frozenRuns; near-zero motion-phase
-      // entries are motion:true → motionStuckRuns).
       const motion = !!run[0].motion;
       (motion ? motionStuckRuns : frozenRuns).push({
         length: run.length,
@@ -151,8 +79,7 @@ export function detectSuspiciousRuns(samples, opts = {}) {
   };
   for (const s of samples || []) {
     if (s.hidden) {
-      // Emulated-background freeze: identical frames are the emulation, not
-      // a stalled render. Break runs; never classify across a hidden window.
+      // Break runs across emulated-background hidden windows.
       closeRun(frozenRun, s.t); frozenRun = null;
       closeRun(motionRun, s.t); motionRun = null;
       continue;
@@ -183,22 +110,13 @@ export function detectSuspiciousRuns(samples, opts = {}) {
   closeRun(frozenRun, endT);
   closeRun(motionRun, endT);
   return {
-    frozenRuns,          // exact-zero freezes (suspicious in any phase)
-    motionStuckRuns,     // near-zero during arc/follow (stalled render)
-    quietHoldSamples,    // intentional quiet — measurement, not defect
+    frozenRuns,
+    motionStuckRuns,
+    quietHoldSamples,
     ok: frozenRuns.length === 0 && motionStuckRuns.length === 0,
   };
 }
 
-// ---- Camera velocity (sampled owner-pose telemetry) ---------------------------
-
-/**
- * Camera world position from the orbit pose the probes expose
- * (azimuth/elevation/distance around the look-at target). The sign convention
- * is irrelevant for velocity — only deltas matter — but it is fixed here so
- * drift comparisons stay consistent.
- * @param {{az?: number, el?: number, dist?: number, target?: {x?: number, y?: number, z?: number}}} pose
- */
 export function cameraPosition(pose) {
   const p = pose || {};
   const t = p.target || {};
@@ -212,13 +130,6 @@ export function cameraPosition(pose) {
   };
 }
 
-/**
- * Speed series (world units per second) from telemetry samples carrying
- * { t, pose }. Consecutive finite positions are differenced over their time
- * delta; non-finite gaps break the series (never bridged — a missing sample
- * is reported, not interpolated).
- * @param {Array<{t: number, pose?: object}>} telemetry
- */
 export function velocitySeries(telemetry) {
   const out = [];
   let prev = null;
@@ -238,7 +149,6 @@ export function velocitySeries(telemetry) {
   return out;
 }
 
-/** Summary of a speed series: { n, mean, p50, p95, max }. Empty → nulls. */
 export function summarizeSpeed(series) {
   const speeds = (series || []).map((s) => s.speed).filter((v) => Number.isFinite(v));
   if (!speeds.length) return { n: 0, mean: null, p50: null, p95: null, max: null };
@@ -251,11 +161,6 @@ export function summarizeSpeed(series) {
   };
 }
 
-/**
- * Hard speed-ceiling check: the p95 cruise speed must stay at or under the
- * ceiling (the planner's bounded-speed contract, expressed in world units/s).
- * A missing series is a violation, never a pass.
- */
 export function checkSpeedCeiling(series, ceiling, label) {
   const sum = summarizeSpeed(series);
   if (sum.n === 0) return { ok: false, label, reason: "no finite speed samples", ...sum };
@@ -265,21 +170,8 @@ export function checkSpeedCeiling(series, ceiling, label) {
   return { ok: true, label, ...sum, reason: null };
 }
 
-/**
- * Sustained-runaway detector — the HARD camera contract for an unattended
- * watch. A bounded Observe camera never HOLDS a runaway speed across
- * consecutive samples. Legitimate transients are 1-2 intervals and must NOT
- * trip this:
- *   - the viewport-resize display-widen (logical dist × the aspect factor,
- *     clamped) moves the eye ~30 u/s for the up/down transition, non-consecutive;
- *   - a signature-shot dist reframe and the takeover/resume jump are single
- *     intervals (the snap-back contract covers those).
- * So the gate is a RUN of `runLength` consecutive samples over `ceiling`
- * (set above any legitimate transient). A genuinely lost / runaway camera holds
- * the ceiling for the whole run and fails; a bounded transient does not.
- * @param {Array<{t: number, speed: number}>} series
- * @param {{ceiling?: number, runLength?: number}} [opts]
- */
+// Requires `runLength` consecutive samples over `ceiling` so single-interval
+// resize/reframe transients don't trip the runaway gate.
 export function checkRunawaySpeed(series, opts = {}) {
   const ceiling = opts.ceiling != null ? opts.ceiling : 45;
   const runLength = opts.runLength != null ? opts.runLength : 3;
@@ -309,11 +201,6 @@ export function checkRunawaySpeed(series, opts = {}) {
   return { ok: true, ceiling, runLength, reason: null };
 }
 
-/**
- * Snap-back (teleport) detector for the manual-override lane: after a drag
- * takeover the planner adopts the deviating pose and resumes from it — any
- * single-interval speed above the ceiling is a cut/snap-back, never motion.
- */
 export function checkNoSnapback(series, ceiling, label) {
   const sum = summarizeSpeed(series);
   if (sum.n === 0) return { ok: false, label, reason: "no finite speed samples", ...sum };
@@ -323,17 +210,6 @@ export function checkNoSnapback(series, ceiling, label) {
   return { ok: true, label, ...sum, reason: null };
 }
 
-// ---- Freeze (emulated background) recovery ------------------------------------
-
-/**
- * Recovery contract for the emulated-background freeze:
- *  - frames must RESUME after un-hide within resumeCeilingMs (first recorded
- *    frame timestamp at/after the shown moment minus the shown moment),
- *  - the frame count must actually grow after un-hide,
- *  - zero page errors across the window.
- * @param {{framesBefore: number, framesAtShown: number, framesAfter: number,
- *          firstFrameAfterShownMs: number|null, shownMs: number, errors: number}} rec
- */
 export function checkFreezeRecovery(rec, opts = {}) {
   const ceiling = opts.resumeCeilingMs != null ? opts.resumeCeilingMs : 5000;
   const violations = [];
@@ -350,19 +226,6 @@ export function checkFreezeRecovery(rec, opts = {}) {
   return { ok: violations.length === 0, resumeMs, violations };
 }
 
-// ---- Ownership sanity ----------------------------------------------------------
-
-/**
- * Owner-trace contract for an unattended watch:
- *  - every sampled owner must be one of the allowed values,
- *  - "free" may never appear while the harness takes no Free Cam action
- *    (a phantom free-cam is a lost manual override),
- *  - the Observe session must stay active for the whole watch (it ends only
- *    at the harness-driven exit),
- *  - camera poses must stay finite (a NaN pose is a broken camera, not data).
- * @param {Array<{t: number, owner?: string, observeActive?: boolean, pose?: object}>} telemetry
- * @param {{allowedOwners?: string[], expectActive?: boolean}} [opts]
- */
 export function checkOwnerTrace(telemetry, opts = {}) {
   const allowed = new Set(opts.allowedOwners || ["observe", "focus", "follow"]);
   const expectActive = opts.expectActive !== false;
@@ -385,17 +248,6 @@ export function checkOwnerTrace(telemetry, opts = {}) {
   return { ok: violations.length === 0, n, freeCount, inactiveCount, nanPose, violations };
 }
 
-// ---- Death / reset cycle --------------------------------------------------------
-
-/**
- * Death-cycle contract (arena segments): exactly the expected number of death
- * events must be observed (a second death means the driver raced the removal
- * — reported, never hidden), and the observe session must re-acquire its
- * target within the ceiling after the death (bounded reframe, not a cut and
- * not a stuck camera).
- * @param {{deathEvents: number, expectedDeaths: number, reacquiredMs: number|null,
- *          reacquireCeilingMs?: number, sessionStayedActive: boolean, errors: number}} rec
- */
 export function checkDeathCycle(rec, opts = {}) {
   const ceiling = rec.reacquireCeilingMs != null ? rec.reacquireCeilingMs
     : (opts.reacquireCeilingMs != null ? opts.reacquireCeilingMs : 15000);
@@ -411,25 +263,7 @@ export function checkDeathCycle(rec, opts = {}) {
   return { ok: violations.length === 0, reacquiredMs: rec.reacquiredMs, violations };
 }
 
-// ---- Death-lane failure attribution (worm#206) -------------------------------
-//
-// The always-straight override can fail to drive a death for exactly three
-// distinct reasons, and each needs a different fix — so the lane reports WHICH
-// one it hit instead of failing with a bare "no score reset". This is the
-// issue's "clearly report why it cannot" requirement, kept pure (no page
-// access) so the attribution itself is unit-tested.
-//
-//  - the seam never took hold (override not installed) — a harness/seam bug;
-//  - the arena has no lethal bounds to drive into: walls WRAP teleport the
-//    head at the edges, so "straight into the bounds" silently laps the
-//    torus while the worm keeps eating (the worm#206 setup bug);
-//  - the stuck guard's escape steering owns the heading instead of the
-//    override — its wedge clocks mature only because the drive never reaches
-//    bounds, so the hijack and the WRAP setup are the same defect seen twice.
-//
-// `wallsLethal` is `walls !== "WRAP"`: WRAP wraps at the edges (never
-// lethal); SOLID/other clamp the raw step so the bounds check kills.
-
+// Attribute why an always-straight death-lane drive failed to die.
 export function attributeDeathLaneFailure({ died, overrideInstalled, wallsLethal, guardEscapeCount }) {
   if (died) return null;
   if (!overrideInstalled) {
@@ -444,10 +278,6 @@ export function attributeDeathLaneFailure({ died, overrideInstalled, wallsLethal
   return "override installed on lethal bounds with no guard escapes, yet no death — the straight drive did not reach the bounds (unexpected)";
 }
 
-// Count stuck-guard escape episodes (false→true edges) across a sampled
-// timeline. The 250 ms sampler can miss a single-tick escape that starts and
-// ends between samples; that is acceptable — the count is attribution
-// evidence, not the pass/fail signal (the score reset is).
 export function countEscapeTransitions(timeline) {
   if (!Array.isArray(timeline)) return 0;
   let n = 0;
@@ -460,28 +290,8 @@ export function countEscapeTransitions(timeline) {
   return n;
 }
 
-// ---- Drift (first visit vs last visit, equivalent shots) --------------------------
-
-/**
- * Drift comparison between two equivalent windows of the same theme (first
- * vs last visit — same theme, mode, weather, seed, and a fresh seeded planner
- * per segment, so the shot sequences match).
- *
- * HARD: structural growth (census objects/meshes/instanced/points/lines/
- *       sprites/geometries/textures) must stay within the leak bounds — the
- *       same bounds B2 established for theme revisits.
- * WARNINGS (reported, explained in the PR, never fatal on their own): the
- *       DIRECTIONAL relative band flags GROWTH beyond maxRelGrow in pacing
- *       p95, work p95, cruise-speed p95 and chunksGenerated — the "explain any
- *       growth" numbers. Benign decreases (a calmer shot phase, a warm chunk
- *       cache) are recorded as evidence but never warned: the breakage a real
- *       decrease could signal is caught HARD by the owner-trace, S3
- *       pixel-stationary and median-pacing stuck contracts.
- *
- * @param {object} first  window A stats
- * @param {object} last   window B stats
- * @param {object} opts { bounds, maxRelGrow }
- */
+// Compare first vs last visit of a theme: hard leak bounds on census, directional
+// growth warnings on pacing/work/speed/chunks (decreases are recorded, not warned).
 export function checkDriftWindows(first, last, opts = {}) {
   const bounds = opts.bounds || {};
   const maxRelGrow = opts.maxRelGrow != null ? opts.maxRelGrow : 0.25;
@@ -497,8 +307,6 @@ export function checkDriftWindows(first, last, opts = {}) {
 
   const relGrow = (aKey, bKey, label) => {
     const a = aKey, b = bKey;
-    // Unavailable on BOTH sides (arena has no chunk stream) → not comparable
-    // by nature, silently skipped; one-sided data is a measurement gap → warn.
     if ((a == null || !Number.isFinite(a)) && (b == null || !Number.isFinite(b))) return;
     if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0) {
       warnings.push(`drift: ${label} not comparable (first=${a} last=${b})`);
@@ -506,13 +314,6 @@ export function checkDriftWindows(first, last, opts = {}) {
     }
     const g = (b - a) / a;
     growth[label] = g;
-    // DIRECTIONAL band: only GROWTH beyond maxRelGrow is a drift warning. The
-    // issue asks to "explain any growth" — a benign DECREASE (a calmer shot
-    // phase, a warm chunk cache) is not drift, and the breakage modes a decrease
-    // could signal (camera stuck → chunks/speed → 0, frames stalled) are already
-    // caught HARD by the owner-trace, S3 pixel-stationary and median-pacing
-    // stuck contracts. The growth value is still recorded for every metric
-    // (evidence in the manifest); only the warning is directional.
     if (g > maxRelGrow) {
       warnings.push(`drift: ${label} grew ${(g * 100).toFixed(1)}% (first ${round3(a)} → last ${round3(b)}, band +${(maxRelGrow * 100).toFixed(0)}%)`);
     }
@@ -525,14 +326,6 @@ export function checkDriftWindows(first, last, opts = {}) {
   return { ok: violations.length === 0, growth, violations, warnings, maxRelGrow };
 }
 
-// ---- First-failure record (defect filing support) ---------------------------------
-
-/**
- * The first failing seed/time + artifacts for a run (issue: "file focused
- * defects with the first failing seed/time and artifacts"). Failures arrive
- * in run order; the first one is the record.
- * @param {Array<{at: string, seed?: number, theme?: string, mode?: string, contract: string, message: string, artifacts?: string[]}>} failures
- */
 export function firstFailureRecord(failures) {
   const list = (failures || []).filter(Boolean);
   if (!list.length) return null;
@@ -544,12 +337,6 @@ export function firstFailureRecord(failures) {
   };
 }
 
-// ---- Markdown summary ------------------------------------------------------------
-
-/**
- * Human-readable run summary (the "raw summary" deliverable). Pure string
- * building — no fs.
- */
 export function formatSoakSummaryMd(summary) {
   const lines = [];
   lines.push(`# worm#156 Observe soak — ${summary.gitCommit ? summary.gitCommit.slice(0, 7) : "unknown commit"}`);

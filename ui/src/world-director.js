@@ -1,4 +1,5 @@
-// World Director (worm#108): the autonomous world-evolution clock. A pure,
+// Autonomous world-evolution director: deterministic proposal clock across
+// CONSTRUCT, REPAIR, WEATHER_FRONT, and MATURATION lanes.
 
 import { createRng } from "./rng.js";
 import { hashCell, makeEvent } from "./chronicle.js";
@@ -7,134 +8,59 @@ import { makeMutation, resolveSlotState } from "./world-ledger.js";
 import { WEATHER_REGISTRY, THEME_REGISTRY, isWeatherSupported, resolveThemeWeather } from "./data.js";
 import { WEATHER_COAT_PLANS } from "./weather-coats.js";
 
-/** The four proposal lanes, in canonical order. */
 export const DIRECTOR_LANES = Object.freeze(["CONSTRUCT", "REPAIR", "WEATHER_FRONT", "MATURATION"]);
 
-/** Stream salt — the director's splitmix64 stream is independent of every other
- *  seeded subsystem (dreams/scribe/ledger/weather coats each derive their own). */
 export const DIRECTOR_SALT = 0x3c0d1e77;
-/** Hash salt for the build-candidate draw (empty-slot PPM sampling). */
 export const DIRECTOR_BUILD_SALT = 0x2f6a91c3;
-/** Hash salt for the maturation district ranking jitter. */
 export const DIRECTOR_MATURE_SALT = 0x71a35c09;
 
-// ---- per-district caps + geometry -------------------------------------------
-
-/** A district is a fixed 8×8-slot block. Slot-aligned, theme-independent, and
- *  computable from coordinates alone (no scan order dependency). */
 export const DISTRICT_SPAN = 8;
-/** Hard ceiling on constructed structures per district (clutter cap). */
 export const MAX_DISTRICT_BUILT = 8;
-/** Ceiling on damaged structures per district before peak weather is withheld
- *  (ruin-accumulation cap). */
 export const MAX_DISTRICT_DAMAGED = 6;
-/** Ceiling on coated slots per district before any weather front is withheld
- *  (coating cap — the world's visible surface stays readable). */
 export const MAX_DISTRICT_COATED = 12;
-/** The CONSTRUCT lane only proposes inside this many slots of the focus. */
 export const DIRECTOR_RADIUS_SLOTS = 4;
-/** Empty-slot candidate sampling density (per-mille of the scan window). */
 export const BUILD_CANDIDATE_PPM = 260;
-/** The MATURATION lane ranks districts inside this many slots of the focus. */
 export const MATURATION_RING_SLOTS = 8;
-/** How many ranked districts the MATURATION lane span-scans per proposal. */
 export const MATURATION_SCAN_CAP = 4;
 
-// ---- schedule ----------------------------------------------------------------
-
-/** First proposal lands somewhere in [min, max) ticks after world start. */
 export const FIRST_DELAY_MIN_TICKS = 70;
 export const FIRST_DELAY_MAX_TICKS = 160;
-/** Gaps between proposals (drawn per fired proposal, deterministic). */
 export const GAP_MIN_TICKS = 140;
 export const GAP_MAX_TICKS = 340;
-/** A skipped proposal retries after this many ticks (fixed, not drawn). */
 export const SKIP_RETRY_TICKS = 60;
-/** Weather front lifetime range (ticks). */
 export const FRONT_MIN_TICKS = 220;
 export const FRONT_MAX_TICKS = 480;
-/** Calm window between fronts (worm#202): after a front expires, the next
- *  scheduled front waits out a drawn gap in this range — breathing room so
- *  repairs and clear weather are visible between events. The force() debug
- *  seam bypasses it (an explicit operator action, not ambient pacing). */
 export const FRONT_COOLDOWN_MIN_TICKS = 1400;
 export const FRONT_COOLDOWN_MAX_TICKS = 2800;
-/** Per-step dt clamp — one pathological caller tick cannot fast-forward the
- *  whole schedule (speed multipliers compose through this seam). */
 export const MAX_DT_TICKS = 64;
 
-/** Fired-proposal ring capacity (snapshot history). */
 export const HISTORY_CAP = 8;
-/** worm#217: default nominal director tick duration (ms) used to translate a
- *  front's tick duration into its real-time cross-ledger persistence window
- *  (endsAtMs) when the caller doesn't supply ctx.tickMs. The in-world front
- *  schedule stays purely tick-based; this never touches scheduling — it only
- *  decides whether a front remembered for an away ledger is still live or
- *  has expired on return. Live callers pass the real tick duration
- *  (SPEED_MS / directorSpeed) so the window matches the front's perceived
- *  lifetime. */
+// Fallback tick duration (ms) for cross-ledger front persistence when ctx.tickMs is omitted.
 export const FRONT_TICK_MS = 1000 / 60;
-/** worm#217: cap on remembered per-world front records (LRU-evicted). The
- *  store only ever holds fronts that were live when their world was left, so
- *  this bounds long ledger-hopping sessions, not normal play. */
 export const FRONT_STORE_CAP = 32;
-/** Districts reported in a snapshot (readability; the full scan is internal). */
 export const DISTRICT_REPORT_CAP = 24;
 
-// Base lane weights. REPAIR adds one per damaged world slot (capped) so a
-// damaged world tilts toward self-repair without ever being able to starve
-// the constructive lanes.
 const LANE_WEIGHTS = Object.freeze({ CONSTRUCT: 3, REPAIR: 2, WEATHER_FRONT: 2, MATURATION: 3 });
 const REPAIR_WEIGHT_PER_DAMAGE = 1;
 const REPAIR_WEIGHT_CAP = 6;
 const BUILD_ATTEMPTS = 4;
 
-/**
- * The district a slot belongs to: [dx, dy] of the fixed 8×8-slot block.
- * @param {number} sx slot column
- * @param {number} sy slot row
- * @returns {[number, number]}
- */
 export function districtOfSlot(sx, sy) {
   return [Math.floor(sx / DISTRICT_SPAN), Math.floor(sy / DISTRICT_SPAN)];
 }
 
-/**
- * The district key ("dx,dy") a slot belongs to — map/report identity.
- * @param {number} sx slot column
- * @param {number} sy slot row
- * @returns {string}
- */
 export function districtKey(sx, sy) {
   const [dx, dy] = districtOfSlot(sx, sy);
   return dx + "," + dy;
 }
 
-/** True when a weather id is a peak-weather coat driver front (#107 plan). */
 function isPeakWeather(w) {
   const p = WEATHER_COAT_PLANS[w];
   return !!(p && p.peak);
 }
 
-/**
- * worm#217: resolve the weather a theme hop should display.
- *
- * A live Director front owns the weather across a theme hop: the front's
- * weather is kept/restored when the target theme supports it, and the
- * target theme's supported fallback is rendered while it doesn't — the
- * front itself is never cancelled by the hop, so returning to a theme that
- * supports it restores the front. A manual player pick (weatherTouched)
- * that the target theme still supports wins over the front. With no front
- * the pre-#217 rules apply unchanged: unsupported current weather
- * resolves through the theme, otherwise the theme's weatherHint applies
- * unless the player touched weather.
- *
- * @param {string} themeId target theme
- * @param {string} currentWeather the weather currently displayed
- * @param {?{weather: string}} activeFront the director's live front (null = none)
- * @param {boolean} weatherTouched a manual player pick is in effect
- * @returns {string} the weather the hop should apply
- */
+// Active director front owns weather across theme hops unless the player made a
+// manual pick that the target theme still supports.
 export function resolveThemeHopWeather(themeId, currentWeather, activeFront, weatherTouched) {
   const curSupported = isWeatherSupported(themeId, currentWeather);
   if (activeFront && !(weatherTouched && curSupported)) {
@@ -155,76 +81,6 @@ function validFocus(f) {
   return { x: 0, y: 0 };
 }
 
-/**
- * @typedef {object} DirectorProposal
- * @property {string} lane one of DIRECTOR_LANES
- * @property {number} t director clock tick the proposal fired at
- * @property {(string|null)} [bp] blueprint id (CONSTRUCT/MATURATION)
- * @property {string} [district] district key the proposal touched
- * @property {number} [sx] target slot column (structural lanes)
- * @property {number} [sy] target slot row (structural lanes)
- * @property {string} [weather] rolled weather id (WEATHER_FRONT)
- * @property {number} [durationTicks] front lifetime (WEATHER_FRONT)
- * @property {string} [baseline] weather the front restores on expiry
- * @property {number} [peak] whether a front is a peak front (WEATHER_FRONT)
- */
-
-/**
- * @typedef {object} DirectorStepResult
- * @property {?DirectorProposal} fired the proposal this tick (null otherwise)
- * @property {?{lane: string, weather: string, baseline: string, t: number, resync?: boolean}} resolved
- *   a front that expired this tick, or a front resolved across a world
- *   resync. `resync: true` marks the INCOMING ledger's own expired-while-
- *   away resolution — the caller restores `baseline` unconditionally. A
- *   resync WITHOUT the flag is the leaving ledger's front being dropped off
- *   the new world — the caller keeps the match guard so a manual player
- *   pick on display is never clobbered by another ledger's baseline.
- * @property {?{lane: string, weather: string, baseline: string, t: number}} restored
- *   worm#217: a remembered front adopted from the incoming world/ledger on a
- *   resync — the caller applies `weather` (still inside its duration)
- * @property {number} appended ledger mutations appended this tick (0 or 1)
- * @property {?string} skipped why the proposal attempt found nothing to do
- */
-
-/**
- * @typedef {object} DirectorSnapshot
- * @property {number} seed world seed the clock is resynced to
- * @property {number} clock director time (ticks)
- * @property {number} nextAt clock tick the next proposal is due at
- * @property {number} nextInTicks ticks until the next scheduled proposal
- * @property {number} count fired proposals this world
- * @property {number} skipped proposal attempts that found nothing actionable
- * @property {?{weather: string, baseline: string, startsAt: number, endsAt: number}} activeFront
- * @property {number} frontCooldownTicks director ticks until the next
- *   scheduled front is allowed (worm#202 calm window; 0 = ready now)
- * @property {?string} pendingForce queued force lane (null = none, "draw" = weighted)
- * @property {DirectorProposal[]} history fired proposals (ring-bounded)
- * @property {Record<string, {built: number, damaged: number, coated: number}>} districts
- *   most recent scan, capped for readability
- * @property {?{coated: number, damaged: number, peakOk: boolean, candidates: number, gate: ?string}} frontGate
- *   most recent front-gate evaluation (debug inspection of the caps)
- * @property {{built: number, damaged: number, coated: number}} caps the active per-district caps
- */
-
-/**
- * @typedef {object} WorldDirector
- * @property {(ctx: object) => DirectorStepResult} step advance the clock one
- *   caller tick's worth of director time
- * @property {() => DirectorSnapshot} snapshot inspectable state for the debug hooks
- * @property {(lane?: (string|null)) => {ok: boolean, queued?: boolean, lane?: (string|null), reason?: string}} force
- *   queue one proposal on the next step (a named lane, or undefined for a
- *   weighted draw) — the deterministic test/debug seam
- */
-
-/**
- * Create a world director. The ledger and chronicle are the only sinks; both
- * are optional (a missing one disables that lane's side effects, never the
- * clock). Resyncing on a new world seed resets the whole schedule; a theme
- * change adapts in place (world identity is the seed).
- *
- * @param {{ledger?: {append?: Function, list?: Function}, chron?: {append?: Function}}} [opts]
- * @returns {WorldDirector}
- */
 export function createWorldDirector(opts = {}) {
   const ledger = opts.ledger && typeof opts.ledger.append === "function" && typeof opts.ledger.list === "function"
     ? opts.ledger
@@ -234,21 +90,18 @@ export function createWorldDirector(opts = {}) {
   let seed = null;
   let themeId = null;
   let rng = createRng(1);
-  let clock = 0;          // director time, ticks (dtTicks accumulated)
-  let nextAt = 0;         // clock tick the next proposal is due at
-  let count = 0;          // fired proposals this world
-  let skipped = 0;        // proposal attempts that found nothing actionable
+  let clock = 0;
+  let nextAt = 0;
+  let count = 0;
+  let skipped = 0;
   let forceQueued = false;
-  let forceLane = null;   // null = draw; string = named lane
-  let front = null;       // { weather, baseline, startsAt, endsAt, endsAtMs }
-  // worm#217: per-world/ledger front memory. A front that is live when its
+  let forceLane = null;
+  let front = null;
   const frontsByWorld = new Map();
-  // worm#202 calm window: no scheduled WEATHER_FRONT fires before this
-  // director tick (armed on every front expiry; reset on world resync).
   let frontCooldownUntil = 0;
-  const history = [];     // fired proposals, ring-bounded
-  let lastStats = null;   // most recent scan (snapshot district report)
-  let lastGate = null;    // most recent front-gate evaluation (debug)
+  const history = [];
+  let lastStats = null;
+  let lastGate = null;
 
   function rememberFront(worldSeed, f) {
     if (worldSeed === null || worldSeed === undefined) return;
@@ -258,7 +111,6 @@ export function createWorldDirector(opts = {}) {
       remainingTicks: Math.max(0, Math.round(f.endsAt - clock)),
       endsAtMs: f.endsAtMs,
     };
-    // LRU: re-insert so the most recently remembered ledger evicts last.
     frontsByWorld.delete(worldSeed);
     frontsByWorld.set(worldSeed, rec);
     while (frontsByWorld.size > FRONT_STORE_CAP) {
@@ -268,15 +120,9 @@ export function createWorldDirector(opts = {}) {
 
   function resync(nextSeed, nextTheme) {
     if (nextSeed === seed) {
-      // Theme change on the same world: adapt, do not reset (the world
-      // identity is the seed; resetting on a theme hop would wipe the
-      // evolution history the player just watched accumulate).
       if (nextTheme !== themeId) themeId = nextTheme;
       return null;
     }
-    // Leaving the old world: a live front is REMEMBERED for that ledger
-    // (worm#217), never silently dropped. What the new world shows is
-    // decided by the incoming ledger's own memory below.
     const leaving = front;
     if (leaving) rememberFront(seed, leaving);
     seed = nextSeed;
@@ -291,12 +137,11 @@ export function createWorldDirector(opts = {}) {
     lastGate = null;
     history.length = 0;
     front = null;
-    // NOTE: a queued force SURVIVES the resync — "fire one proposal now"
+    // A queued force survives resync so debug triggers fire on the new world.
     const remembered = frontsByWorld.get(nextSeed);
     if (remembered) {
       frontsByWorld.delete(nextSeed);
       if (ctxRef.nowMs >= remembered.endsAtMs) {
-        // Expired while away: this is the INCOMING ledger's own state
         return { resolved: { weather: remembered.weather, baseline: remembered.baseline, resync: true } };
       }
       front = {
@@ -308,21 +153,12 @@ export function createWorldDirector(opts = {}) {
       };
       return { restored: { weather: front.weather, baseline: front.baseline } };
     }
-    // No memory here: the old world's live front (if any) resolves to its
     if (leaving) {
       return { resolved: { weather: leaving.weather, baseline: leaving.baseline } };
     }
     return null;
   }
 
-  // ---- world scan ------------------------------------------------------------
-
-  /**
-   * Fold the whole ledger once per proposal: per-slot resolved state grouped
-   * into districts. Deterministic — ledger.list() is append order, grouping
-   * is by slot key, and every report sorts before use.
-   * @param {object} arch resolved architecture spec
-   */
   function scanStats(arch) {
     const entries = ledger.list() || [];
     const bySlot = new Map();
@@ -359,8 +195,6 @@ export function createWorldDirector(opts = {}) {
     return { districts, totalDamaged, resolve };
   }
 
-  /** Districts inside the maturation ring, ranked by built count (desc),
-   *  then a deterministic per-district hash jitter, then coordinates. */
   function maturationTargets(stats, fsx, fsy) {
     const R = MATURATION_RING_SLOTS;
     const x0 = Math.floor((fsx - R) / DISTRICT_SPAN);
@@ -382,10 +216,6 @@ export function createWorldDirector(opts = {}) {
     return out;
   }
 
-  /**
-   * Evaluate the weather-front gate for the focus district: the coating cap
-   * blocks every front, the damage cap withholds peak fronts only.
-   */
   function frontGate(a, stats, focus) {
     const S = a.slot;
     const fsx = Math.floor(focus.x / S);
@@ -414,8 +244,6 @@ export function createWorldDirector(opts = {}) {
     return { candidates, gate, coated, damaged, peakOk: damaged < MAX_DISTRICT_DAMAGED };
   }
 
-  // ---- mutation helpers -------------------------------------------------------
-
   function appendBuild(sx, sy, bp) {
     if (!ledger) return null;
     const data = bp && bp.id ? { bp: String(bp.id) } : undefined;
@@ -429,8 +257,6 @@ export function createWorldDirector(opts = {}) {
     return ledger.append(makeMutation("REPAIR", sx, sy, undefined, { seed: seed | 0, t: Math.round(clock), id }));
   }
 
-  /** Record one read-only feed row (worm#109). Anchors at the slot centre
-   *  (or the focus cell for fronts) so the feed row is spatial. */
   function recordFeed(kind, anchor, a, data, ctx) {
     if (!chron) return null;
     const S = a.slot;
@@ -458,8 +284,6 @@ export function createWorldDirector(opts = {}) {
     return pool[rng.pick(pool.length)] || null;
   }
 
-  // ---- lane executors ----------------------------------------------------------
-
   function execConstruct(a, stats, fsx, fsy) {
     const S = a.slot;
     const R = DIRECTOR_RADIUS_SLOTS;
@@ -467,13 +291,13 @@ export function createWorldDirector(opts = {}) {
     for (let sy = fsy - R; sy <= fsy + R; sy++) {
       for (let sx = fsx - R; sx <= fsx + R; sx++) {
         const d = stats.districts.get(districtKey(sx, sy));
-        if (d && d.built >= MAX_DISTRICT_BUILT) continue; // district cap
+        if (d && d.built >= MAX_DISTRICT_BUILT) continue;
         if ((hashCell((seed | 0) ^ DIRECTOR_BUILD_SALT, sx, sy) % 1000) >= BUILD_CANDIDATE_PPM) continue;
         const st = stats.resolve(sx, sy);
-        if (st.structure) continue; // occupied — no bulldozing (readability)
+        if (st.structure) continue;
         const cx = sx * S + (S >> 1);
         const cy = sy * S + (S >> 1);
-        if (placedAt(a, cx, cy)) continue; // authored downtown core is fixed
+        if (placedAt(a, cx, cy)) continue;
         cands.push({ sx, sy });
       }
     }
@@ -481,8 +305,6 @@ export function createWorldDirector(opts = {}) {
     for (let attempt = 0; attempt < BUILD_ATTEMPTS && cands.length; attempt++) {
       const slot = cands.splice(rng.pick(cands.length), 1)[0];
       const bp = pickBlueprint(a);
-      // constructPlan re-checks the deterministic placement rules (spawn safe
-      // zone, footprint fit) — a plan null means the slot is not buildable.
       if (!constructPlan(seed | 0, slot.sx, slot.sy, a, bp ? bp.id : undefined)) continue;
       const m = appendBuild(slot.sx, slot.sy, bp);
       if (!m) return { ok: false, reason: "ledger refused the mutation" };
@@ -498,8 +320,6 @@ export function createWorldDirector(opts = {}) {
   }
 
   function execRepair(a, stats) {
-    // The most-damaged district wins (ties break on the sorted key order), so
-    // a heavily damaged district heals first instead of rotating evenly.
     let bestDk = null;
     let best = null;
     for (const dk of Array.from(stats.districts.keys()).sort()) {
@@ -556,7 +376,6 @@ export function createWorldDirector(opts = {}) {
     const weather = gate.candidates[rng.pick(gate.candidates.length)];
     const durationTicks = Math.round(FRONT_MIN_TICKS + rng.next() * (FRONT_MAX_TICKS - FRONT_MIN_TICKS));
     const baseline = typeof ctxRef.weather === "string" ? ctxRef.weather : "CLEAR";
-    // worm#217: the front's tick duration doubles as its wall-clock
     front = {
       weather,
       baseline,
@@ -581,12 +400,7 @@ export function createWorldDirector(opts = {}) {
     };
   }
 
-  // `ctxRef` is the ctx of the step in flight — set by step() before any
-  // proposal work so the executors can read focus/weather/nowMs without
-  // threading it through every helper signature.
   let ctxRef = { focus: { x: 0, y: 0 }, weather: "CLEAR", nowMs: 0 };
-
-  // ---- lane selection ----------------------------------------------------------
 
   function drawLane(actionable, stats) {
     const weights = {};
@@ -603,7 +417,7 @@ export function createWorldDirector(opts = {}) {
       roll -= weights[lane];
       if (roll < 0) return lane;
     }
-    return actionable[actionable.length - 1]; // float edge — last lane wins
+    return actionable[actionable.length - 1];
   }
 
   function propose(a, focus, stats, forcedLane) {
@@ -614,12 +428,9 @@ export function createWorldDirector(opts = {}) {
     const gate = frontGate(a, stats, focus);
     lastGate = { coated: gate.coated, damaged: gate.damaged, peakOk: gate.peakOk, candidates: gate.candidates.length, gate: gate.gate };
 
-    // Actionable lanes — a lane with nothing to do never draws.
     const actionable = [];
     if (hasBlueprints) actionable.push("CONSTRUCT");
     if (stats.totalDamaged > 0) actionable.push("REPAIR");
-    // worm#202: the calm window withholds scheduled fronts; the force() seam
-    // is an explicit operator/debug action and bypasses it.
     const frontCooling = clock < frontCooldownUntil;
     if (gate.candidates.length && (!frontCooling || forcedLane === "WEATHER_FRONT")) {
       actionable.push("WEATHER_FRONT");
@@ -648,12 +459,9 @@ export function createWorldDirector(opts = {}) {
     count++;
     history.push(result.proposal);
     while (history.length > HISTORY_CAP) history.shift();
-    // Rebaseline the clock with a drawn gap (deterministic stream).
     nextAt = clock + Math.round(GAP_MIN_TICKS + rng.next() * (GAP_MAX_TICKS - GAP_MIN_TICKS));
     return { fired: result.proposal, appended: result.appended || 0 };
   }
-
-  // ---- public surface -----------------------------------------------------------
 
   function step(ctx) {
     const out = { fired: null, resolved: null, restored: null, appended: 0, skipped: null };
@@ -669,7 +477,6 @@ export function createWorldDirector(opts = {}) {
     const nextTheme = typeof ctx.themeId === "string" ? ctx.themeId : null;
     const sw = resync(nextSeed, nextTheme);
     if (sw) {
-      // A world resync moves an active front into its ledger's memory and
       if (sw.resolved) {
         out.resolved = { lane: "WEATHER_FRONT", weather: sw.resolved.weather, baseline: sw.resolved.baseline, t: Math.round(clock) };
         if (sw.resolved.resync) out.resolved.resync = true;
@@ -684,8 +491,7 @@ export function createWorldDirector(opts = {}) {
     if (front && clock >= front.endsAt) {
       out.resolved = { lane: "WEATHER_FRONT", weather: front.weather, baseline: front.baseline, t: Math.round(clock) };
       front = null;
-      // worm#202 calm window: arm the drawn cooldown BEFORE any proposal work
-      // on this tick, so a scheduled front can never replace one on expiry.
+      // Arm calm cooldown before proposal work so a new front can't immediately replace an expired one.
       frontCooldownUntil = clock + Math.round(
         FRONT_COOLDOWN_MIN_TICKS + rng.next() * (FRONT_COOLDOWN_MAX_TICKS - FRONT_COOLDOWN_MIN_TICKS),
       );
@@ -714,12 +520,7 @@ export function createWorldDirector(opts = {}) {
     return out;
   }
 
-  /**
-   * Inspectable state for the debug hooks (__director) and headless probes.
-   * @returns {DirectorSnapshot}
-   */
   function snapshot() {
-    /** @type {Record<string, { built: number; damaged: number; coated: number; }>} */
     const districts = {};
     if (lastStats) {
       const keys = Array.from(lastStats.districts.keys()).sort();
