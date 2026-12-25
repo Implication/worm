@@ -170,6 +170,19 @@ test("parseEnvelope round-trips a captured envelope through JSON text", () => {
   assert.notEqual(parsed.envelope, env, "parse returns a fresh normalized copy, never the input reference");
 });
 
+test("arena extension survives replay serialization and isolated replay", () => {
+  const config = { ...ARENA, fruits: ["gem"], arenaEffects: true, theme: "GARDEN" };
+  const { g } = runSession(config, 8, () => 0, [8]);
+  const env = envelopeOf(g);
+  assert.equal(env.config.arenaEffects, true);
+  assert.equal(env.config.theme, "GARDEN");
+  const parsed = parseReplayText(JSON.stringify(env));
+  assert.equal(parsed.ok, true);
+  const replayed = replayEnvelope(parsed.envelope, null, 8);
+  assert.equal(replayed.ok, true);
+  assert.deepEqual(replayed.state.arena, g.arena);
+});
+
 test("parseEnvelope rejects truncated / non-JSON files with a clear code", () => {
   const { g } = runSession(ARENA, 10, (t) => t % 4);
   const text = JSON.stringify(envelopeOf(g));

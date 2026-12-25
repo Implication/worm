@@ -115,6 +115,8 @@ function simConfig() {
     fruits: (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"],
     aiMode: game.aiMode,
     endless: game.endless,
+    arenaEffects: !game.sandbox,
+    theme: game.env.theme,
     chron: game.chron,
     arch: game.arch,
     ledger: game.ledger,
@@ -122,7 +124,7 @@ function simConfig() {
 }
 
 function simConfigKey(c) {
-  return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode, c.endless].join("|");
+  return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode, c.endless, c.arenaEffects, c.theme].join("|");
 }
 
 function isOccupied(x, y) {
@@ -160,19 +162,7 @@ function arenaFoodSpot() {
 }
 
 function spawnRocks() {
-  game.rocks = [];
-  if (game.sandbox) return;
-  if (game.env.obstacles !== "MAZE") return;
-  const candidates = [
-    {x:5,y:4},{x:5,y:5},{x:5,y:10},{x:5,y:11},
-    {x:16,y:4},{x:16,y:5},{x:16,y:10},{x:16,y:11},
-    {x:10,y:3},{x:11,y:3},{x:10,y:12},{x:11,y:12}
-  ];
-  for (const c of candidates) {
-    if (!game.worm.some(s => s.x === c.x && s.y === c.y)) {
-      game.rocks.push(c);
-    }
-  }
+  sim.spawnRocks(game, simConfig());
 }
 
 function fruitPool() {
@@ -269,7 +259,7 @@ function resetGame() {
   game.replay.beginRun({
     seed: config.seed, sandbox: config.sandbox, walls: config.walls,
     obstacles: config.obstacles, food: config.food, aiMode: config.aiMode,
-    theme: game.env.theme,
+    theme: game.env.theme, arenaEffects: config.arenaEffects,
   });
   document.getElementById("score-val").textContent = "0";
   document.getElementById("gameover-overlay").classList.add("hidden");
@@ -773,12 +763,15 @@ function moveHead(cell) {
   game.worm.unshift(cell);
   const fIdx = game.foods.findIndex(f => f.x === cell.x && f.y === cell.y);
   if (fIdx !== -1) {
+    const food = game.foods[fIdx];
     const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
     spawnBurst(cell.x, cell.y, pal.food);
     if (rendererMode === "3d" && voxel3D) voxel3D.chew();
     game.foods.splice(fIdx, 1);
-    if (game.stuck) game.stuck.onFruit(cell);
-    game.score += 10;
+    if (game.stuck) game.stuck.onFruit(food);
+    game.score += 10 * sim.scoreMultiplier(game);
+    const effect = sim.applyFruitEffect(game, simConfig(), food.shape);
+    if (effect) showToast(`FRUIT — ${effect.label}`);
     game.speciesEaten++;
     if (game.score > game.best) game.best = game.score;
     document.getElementById("score-val").textContent = String(game.score);
@@ -786,6 +779,8 @@ function moveHead(cell) {
     sfx.play("eat", { step: Math.floor(game.score / 10) });
     if ((game.endless || game.llmDrive) && game.worm.length > ENDLESS_MAX_LENGTH) game.worm.pop();
     syncFoodCount();
+  } else if (game.arena && game.arena.growthBonus > 0) {
+    game.arena.growthBonus -= 1;
   } else {
     game.worm.pop();
   }
@@ -956,6 +951,10 @@ function stepGame() {
   }
 
   game.replay.recordTick(game.dirIdx);
+  if (!game.sandbox && (game.llmDrive || game.endless)) {
+    game.tick += 1;
+    sim.advanceArena(game, config);
+  }
 
   let forcedPunchThrough = false;
   if (game.sandbox && !game.phaseThrough && game.worm.length) {
@@ -1002,6 +1001,7 @@ function stepGame() {
       document.getElementById("score-val").textContent = String(game.score);
       document.getElementById("best-val").textContent = String(game.best);
       sfx.play("eat", { step: Math.floor(game.score / 10) });
+      if (outcome.effect) showToast(`FRUIT — ${outcome.effect.label}`);
       game.replay.recordEvent("eat", { score: game.score });
     }
     if (outcome.died) {
@@ -1229,6 +1229,7 @@ function gpuPacerDebug() {
 
 function gameLoop(ts) {
   let interval = SPEED_MS[game.env.speed] || 95;
+  interval /= sim.speedMultiplier(game);
   if (game.llmDrive) {
     const lethalAhead = game.worm.length > 0 &&
       isLethal(nextPos(game.worm[0], game.dirIdx));
