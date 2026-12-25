@@ -3,21 +3,23 @@
 import { game } from './game.js';
 import { makeEvent } from './chronicle.js';
 import { apiPath } from './preview-base.js';
+import { SIGNAL_TAXONOMY, classifySnapshot } from './reaction-signals.js';
 
 const POLL_MS = 3500;
 const STATUS_URL = '/llm-status';
 const ENGINES = ['halogen', 'vllm', 'all'];
 
 // Tier table: in-flight workers (+ queued strain) -> worm drive + bus severity.
+// These tiers describe movement demand, not cluster health; only fault signals
+// below may produce warn/critical reactions.
 const TIERS = [
   { id: 'idle',     drive: { frozen: true,  speedMul: 1.0, chaos: 0.00, hunger: 0.00 }, severity: null },
   { id: 'active',   drive: { frozen: false, speedMul: 1.4, chaos: 0.06, hunger: 0.00 }, severity: 'info' },
-  { id: 'busy',     drive: { frozen: false, speedMul: 2.2, chaos: 0.18, hunger: 0.45 }, severity: 'warn' },
-  { id: 'overload', drive: { frozen: false, speedMul: 3.2, chaos: 0.35, hunger: 0.80 }, severity: 'critical' },
+  { id: 'busy',     drive: { frozen: false, speedMul: 2.2, chaos: 0.18, hunger: 0.45 }, severity: 'info' },
+  { id: 'overload', drive: { frozen: false, speedMul: 3.2, chaos: 0.35, hunger: 0.80 }, severity: 'info' },
 ];
-// Sustained-load re-fire cadence (in polls): "more workers = more chaotic
-// events". active never re-fires; transitions alone keep it calm.
-const REPEAT_POLLS = { active: 0, busy: 4, overload: 2 };
+// Workload is edge-triggered: a healthy batch must not keep firing reactions.
+const REPEAT_POLLS = { active: 0, busy: 0, overload: 0 };
 // Tier hysteresis (worm#72): a single snapshot must not flip the drive —
 const TIER_CONFIRM_POLLS = 2;
 
@@ -28,13 +30,14 @@ let curTier = null;       // tier id, 'engine-down', or null
 let pendingTier = null;   // hysteresis: candidate tier id awaiting confirmation
 let pendingPolls = 0;     // hysteresis: consecutive snapshots agreeing on it
 let downWarned = false;   // one warn per proxy-outage episode
+let activeFault = null;   // fault signal already emitted for this episode
 let pollCount = 0;
 let lastSnapshot = null;
 
 function tierFor(snap) {
   const w = Math.round(snap.workers || 0);
   let idx = 0;
-  if (w > 0) idx = w <= 2 ? 1 : w <= 4 ? 2 : 3;
+  if (w > 0) idx = w <= 2 ? 1 : w <= 8 ? 2 : 3;
   // Queued work (deferred slots, KV waiters) counts as strain even at 0 in flight.
   const queued = (snap.deferred || 0) > 0 || (snap.kv_waiting || 0) > 0;
   if (queued && idx < 3) idx += 1;
@@ -47,13 +50,30 @@ function emit(severity, payload) {
   window.__fireEvent?.({ source: 'llm', severity, payload });
 }
 
+function emitFault(signal, snap, detail) {
+  const meta = SIGNAL_TAXONOMY[signal];
+  const tier = signal === 'engine_down' ? 'engine-down'
+    : signal === 'telemetry' ? 'down' : curTier;
+  emit(meta.severity, {
+    tier,
+    detail,
+    workers: Math.round(snap.workers || 0),
+    category: meta.category,
+    signal,
+  });
+}
+
 function emitTier(tier, snap) {
-  emit(tier.severity, {
+  const signal = classifySnapshot(snap);
+  const meta = SIGNAL_TAXONOMY[signal] || SIGNAL_TAXONOMY.throughput;
+  emit(meta.severity, {
     workers: Math.round(snap.workers || 0),
     deferred: snap.deferred || 0,
     kv_waiting: snap.kv_waiting || 0,
     busy_for: snap.busy_for || 0,
     tier: tier.id,
+    category: meta.category,
+    signal,
   });
 }
 
@@ -88,9 +108,10 @@ export function onSnapshot(snap) {
   // Proxy/upstream unreachable: keep the last drive (a telemetry failure
   // must not freeze the game), warn once per episode.
   if (!snap.ok) {
+    activeFault = 'telemetry';
     if (!downWarned) {
       downWarned = true;
-      emit('warn', { tier: 'down', detail: snap.error || 'status unreachable' });
+      emitFault('telemetry', snap, snap.error || 'status unreachable');
     }
     return;
   }
@@ -98,15 +119,26 @@ export function onSnapshot(snap) {
 
   // Engine down is real "no work": freeze + one warn per episode.
   if (!snap.engine_up) {
+    activeFault = 'engine_down';
     if (curTier !== 'engine-down') {
       curTier = 'engine-down';
       pendingTier = null; // a stale workload candidate must not leak through
       pendingPolls = 0;
       game.llmDrive = { ...TIERS[0].drive };
-      emit('warn', { tier: 'engine-down', detail: 'inference engine not up' });
+      emitFault('engine_down', snap, 'inference engine not up');
     }
     return;
   }
+
+  const signal = classifySnapshot(snap);
+  if (SIGNAL_TAXONOMY[signal]?.category === 'fault') {
+    if (activeFault !== signal) {
+      activeFault = signal;
+      emitFault(signal, snap, snap.detail || signal);
+    }
+    return;
+  }
+  activeFault = null;
 
   const tier = tierFor(snap);
   if (tier.id !== curTier) {
@@ -126,9 +158,8 @@ export function onSnapshot(snap) {
     }
     return;
   }
-  // Same tier: clear any pending candidate, then re-fire while load persists
-  // so busy/overload keeps the world reacting (edge-triggered transitions
-  // alone would go quiet).
+  // Same tier: clear any pending candidate. Workload reactions are
+  // edge-triggered; sustained load changes the drive, not the alert cadence.
   pendingTier = null;
   pendingPolls = 0;
   const every = REPEAT_POLLS[tier.id];
@@ -152,6 +183,7 @@ export function setLlmEngine(next) {
   curTier = null;
   pendingTier = null; // fresh source → fresh transitions, no stale candidate
   pendingPolls = 0;
+  activeFault = null;
   if (enabled) pollOnce();
 }
 
@@ -167,6 +199,7 @@ export function setLlmEnabled(on) {
     pendingTier = null;
     pendingPolls = 0;
     downWarned = false;
+    activeFault = null;
     lastSnapshot = null;
     pollCount = 0;
   }

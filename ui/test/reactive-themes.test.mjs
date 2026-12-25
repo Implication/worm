@@ -205,6 +205,33 @@ test("non-CYBER themes react natively when enabled (GARDEN info, VOLCANO critica
   }
 });
 
+test("signal kind selects the reaction instead of a flat severity", () => {
+  {
+    const { g, vox, bus, calls } = setup("CYBER", "CLEAR");
+    initReactive({ game: g, bus, voxel3D: vox });
+    enable();
+    bus.emit({
+      source: "llm", severity: "critical",
+      payload: { category: "workload", signal: "throughput" },
+    });
+    assert.equal(g.env.weather, "AURORA", "workload must not trigger critical fire weather");
+    assert.equal(vox.mood.id, "THINKING");
+    assert.equal(calls.kicks.length, 0);
+  }
+  {
+    const { g, vox, bus, calls } = setup("GARDEN", "CLEAR");
+    initReactive({ game: g, bus, voxel3D: vox });
+    enable();
+    bus.emit({
+      source: "llm", severity: "info",
+      payload: { category: "fault", signal: "alertmanager" },
+    });
+    assert.equal(g.env.weather, "STORM", "fault must use the theme's critical reaction");
+    assert.equal(vox.mood.id, "INFERNO");
+    assert.equal(calls.kicks.length, 1);
+  }
+});
+
 test("disabled: events are logged but the world ignores them", () => {
   const { g, vox, bus, calls } = setup("GARDEN", "RAIN");
   initReactive({ game: g, bus, voxel3D: vox });
