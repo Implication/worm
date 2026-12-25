@@ -7,5 +7,5 @@ resources:
 # Image Updater commits this override directly to main.
 images:
   - name: ghcr.io/implication/worm-lab-spin
-    digest: sha256:4bb48a6aef3b6ade11d16edb293aae8e4429729715ade4ed39fc7704467de489
+    digest: sha256:95b462755b330f5f9e0b71fd1edc8fc8a6c326ba0457b6abaf4cff41218690fb
     newTag: production
