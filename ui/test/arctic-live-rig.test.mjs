@@ -15,7 +15,7 @@ import {
   STORM_TABLES, AURORA_RIBBONS, AURORA_COLS, AURORA_BANDS,
 } from "../src/rigs/arctic-motion.js";
 import { CABLE, COVE, DOME, FLOES } from "../src/decor/arctic-tables.js";
-import { arcticDayNow } from "../src/arctic-day.js";
+import { arcticDayNow, setArcticDayPhase } from "../src/arctic-day.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const files = ["arctic.js", "arctic-motion.js", "arctic-props.js", "arctic-life.js"];
@@ -94,6 +94,20 @@ const THREE = {
   InstancedMesh: FakeMesh,
   MeshStandardMaterial: class { constructor(o) { Object.assign(this, o); this.color = new FakeColor(o && o.color); } },
   MeshBasicMaterial: class { constructor(o) { Object.assign(this, o); this.color = new FakeColor(o && o.color); } },
+  // worm#382 sky-celestial billboards: minimal sprite/group/material stubs.
+  SpriteMaterial: class { constructor(o) { Object.assign(this, o); this.color = new FakeColor(o && o.color); } },
+  Sprite: class {
+    constructor(mat) {
+      this.material = mat;
+      this.position = new THREE.Vector3();
+      this.scale = new THREE.Vector3(1, 1, 1);
+      this.visible = true;
+    }
+  },
+  Group: class {
+    constructor() { this.children = []; this.name = ""; }
+    add(child) { this.children.push(child); return this; }
+  },
 };
 
 // ---- Harness ---------------------------------------------------------------
@@ -425,7 +439,7 @@ test("AURORA fades in undulating mint/violet curtains on a dedicated additive po
 // ---- Self-gating / theme bleed ---------------------------------------------
 test("rig is inert outside ARCTIC arena and leaves zero instances in every other theme", () => {
   const { rig, game, scene } = makeRig();
-  assert.equal(scene.children.length, 3, "three preallocated instanced pools (matte, glow, aurora)");
+  assert.equal(scene.children.length, 4, "three instanced pools (matte, glow, aurora) + sky-celestial group (worm#382)");
   assert.deepEqual(rig.debug().pools, { std: 3200, glow: 640, aurora: 288 });
   for (const theme of ["CYBER", "GARDEN", "VOLCANO", "CHRISTMAS", "DESERT"]) {
     game.env.theme = theme;
@@ -607,4 +621,97 @@ test("arctic rig modules are deterministic, DOM-free, and update() allocates no 
   assert.match(RENDERER_SRC, /resetArcticDay\([^)]+\)/);
   assert.match(RENDERER_SRC, /resetArcticAnchors\(arenaArcticAnchors\)/);
   assert.ok(!/Math\.random/.test(RENDERER_SRC.slice(RENDERER_SRC.indexOf("createArcticRig"), RENDERER_SRC.indexOf("createArcticRig") + 200)));
+});
+
+// ---- worm#382 sky-backdrop celestials ---------------------------------------
+test("sun/moon ride a distant sky-backdrop arc instead of voxel blocks in the scene", () => {
+  const { rig } = makeRig();
+  assert.ok(rig.celestials, "rig builds the shared sky-celestial layer");
+  assert.equal(rig.celestials.sun.visible, false, "celestials start hidden");
+  try {
+    // Noon: sun rides high on the far arc, moon hidden.
+    setArcticDayPhase(0.25);
+    rig.update(0.1, 2000);
+    const sun = rig.celestials.sun;
+    const moon = rig.celestials.moon;
+    assert.ok(sun.visible, "noon sun is up");
+    assert.ok(sun.position.y > 24, `noon sun rides high: y=${sun.position.y}`);
+    const dist = Math.hypot(sun.position.x, sun.position.y, sun.position.z);
+    assert.ok(dist > 100, `sun sits on the far backdrop, not in the scene (dist ${dist.toFixed(1)})`);
+    assert.equal(sun.material.color.hex, 0xfff3c4, "sun carries the day-cycle sunGlow tint");
+    assert.equal(sun.scale.x, 15);
+    assert.equal(moon.visible, false, "noon hides the moon");
+    const dNoon = rig.debug().celestial;
+    assert.ok(dNoon && dNoon.sun.visible && !dNoon.moon.visible, "debug surface mirrors the billboards");
+    assert.ok(Math.abs(dNoon.sun.y - sun.position.y) < 1e-9 && Math.abs(dNoon.sun.alpha - 1) < 1e-9);
+
+    // Post-sunset: sun below the horizon band, moon rises opposite.
+    setArcticDayPhase(0.6);
+    rig.update(0.1, 2100);
+    assert.equal(sun.visible, false, "sun hides below the horizon band");
+    assert.ok(moon.visible, "moon rises opposite the sun");
+    assert.ok(moon.position.y > 12, `moon rides high: y=${moon.position.y}`);
+    assert.equal(moon.material.color.hex, 0xdbeafe, "moon carries the moonGlow tint");
+
+    // Sunrise band: the disc fades in softly instead of popping.
+    setArcticDayPhase(0.005);
+    rig.update(0.1, 2200);
+    assert.ok(sun.visible, "rising sun shows");
+    assert.ok(sun.material.opacity > 0 && sun.material.opacity < 1,
+      `horizon fade-in alpha (${sun.material.opacity})`);
+  } finally {
+    setArcticDayPhase(null);
+  }
+});
+
+test("polar night, sandbox and theme exit hide the celestial billboards", () => {
+  const { rig, game } = makeRig();
+  for (const weather of ["AURORA", "METEORS"]) {
+    game.env.weather = weather;
+    rig.update(0.1, 3000);
+    assert.equal(rig.celestials.sun.visible, false, `${weather} polar night hides the sun`);
+    assert.equal(rig.celestials.moon.visible, false, `${weather} polar night hides the moon`);
+  }
+  game.env.weather = "CLEAR";
+  setArcticDayPhase(0.25);
+  try {
+    rig.update(0.1, 3100);
+    assert.ok(rig.celestials.sun.visible, "CLEAR returns to the day cycle");
+    // Theme exit hides them with everything else.
+    game.env.theme = "CYBER";
+    rig.update(0.1, 3200);
+    assert.equal(rig.debug().active, false);
+    assert.equal(rig.celestials.sun.visible, false, "theme exit hides the sun");
+    assert.equal(rig.celestials.moon.visible, false, "theme exit hides the moon");
+  } finally {
+    setArcticDayPhase(null);
+    game.env.theme = "ARCTIC";
+  }
+  // Sandbox keeps parity with the old rig: no sky celestials at all.
+  const sa = makeAnchors();
+  const sb = makeRig({ sandbox: true, sandboxAnchors: sa });
+  step(sb.rig, 5, 0.1, 4000);
+  assert.equal(sb.rig.celestials.sun.visible, false, "sandbox hides the sun");
+  assert.equal(sb.rig.celestials.moon.visible, false, "sandbox hides the moon");
+});
+
+test("the voxel sun/moon crosses are gone from the rig source and glow pool", () => {
+  const src = SRC["arctic.js"];
+  assert.ok(!src.includes("drawRaw(true, sx"), "no voxel sun cross in the glow pool");
+  assert.ok(!src.includes("drawRaw(true, mx"), "no voxel moon cross in the glow pool");
+  assert.ok(src.includes("celestials.setSun(") && src.includes("celestials.setMoon("),
+    "celestials are placed through the shared sky-backdrop layer");
+  const { rig } = makeRig();
+  setArcticDayPhase(0.25); // noon — the old code hung its 4.8/2.7 cubes at z=-60 here
+  try {
+    rig.update(0.1, 5000);
+  } finally {
+    setArcticDayPhase(null);
+  }
+  const glow = rig.meshes[1];
+  for (let i = 0; i < glow.count; i++) {
+    const m = glow.mats[i];
+    assert.ok(!(m.z <= -59 && m.sz >= 2),
+      `no far big-block glow instance left (z=${m.z}, sz=${m.sz})`);
+  }
 });
