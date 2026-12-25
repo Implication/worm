@@ -282,7 +282,7 @@ export function formatSummaryMd(summary) {
   }
   lines.push("");
   if (summary.warnings && summary.warnings.length) {
-    lines.push("## Warnings (relative bands — limit-establishing, not blocking)");
+    lines.push("## Warnings (non-blocking — relative bands and worm#369 host-drift classifications)");
     for (const w of summary.warnings) lines.push(`- ${w}`);
     lines.push("");
   }
