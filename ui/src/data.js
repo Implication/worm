@@ -10,7 +10,7 @@ const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
 // wasm's guess.
 const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
 const WALLS = ["SOLID", "WRAP"];
-const OBSTACLES = ["CLEAR", "MAZE"];
+const OBSTACLES = ["CLEAR", "MAZE", "RINGS", "CROSS", "SHIFTING"];
 const FOODS = ["SINGLE", "FEAST", "FRENZY"];
 // World foundation registries. Adding a theme / fruit / weather = adding one
 const THEME_REGISTRY = {
@@ -163,6 +163,16 @@ const THEME_REGISTRY = {
     },
   },
 };
+
+const THEME_ARENA = {
+  CYBER: { label: "Neon phase", phaseBonus: 2 },
+  GARDEN: { label: "Garden growth", growthBonus: 1 },
+  VOLCANO: { label: "Magma shrink", shrinkBonus: 1 },
+  ARCTIC: { label: "Frost speed", speedBonus: 0.15 },
+  DESERT: { label: "Mirage score", scoreBonus: 1 },
+  DUSK: { label: "Twilight magnet", magnetBonus: 2 },
+  CHRISTMAS: { label: "Holiday duration", durationBonus: 2 },
+};
 const ALL_THEMES = Object.keys(THEME_REGISTRY);
 
 // Derived views — the 2D renderer, director mirror and voxel renderer keep
@@ -310,6 +320,21 @@ const FRUIT_SHAPES = {
   // (stem/leaf/gold), so each theme's food color tints its own treats.
   gift:       [[0.50, 0.40, 0.50, 0, 0.26, 0, "lite"], [0.54, 0.09, 0.12, 0, 0.30, 0, "gold"], [0.12, 0.09, 0.54, 0, 0.30, 0, "gold"], [0.16, 0.12, 0.16, 0, 0.52, 0, "gold"]],
   candyCane:  [[0.12, 0.46, 0.12, 0, 0.28, 0, "lite"], [0.12, 0.12, 0.12, 0, 0.56, -0.10, "lite"], [0.12, 0.12, 0.12, 0, 0.60, -0.20, "lite"], [0.12, 0.12, 0.12, 0, 0.52, -0.27, "food"]],
+};
+
+// Gameplay is opt-in per run so legacy replay envelopes keep their old rules.
+const FRUIT_EFFECTS = {
+  amberFig: { kind: "grow", amount: 2, label: "Rooted growth" },
+  sunstone: { kind: "score", multiplier: 2, duration: 10, label: "Solar score" },
+  apple: { kind: "shrink", amount: 1, label: "Apple shrink" },
+  cherry: { kind: "score", multiplier: 2, duration: 12, label: "Cherry combo" },
+  star: { kind: "magnet", radius: 5, duration: 12, label: "Star magnet" },
+  gem: { kind: "score", multiplier: 3, duration: 8, label: "Gem combo" },
+  iceCrystal: { kind: "phase", duration: 12, label: "Ice phase" },
+  datacore: { kind: "phase", duration: 10, label: "Data phase" },
+  berry: { kind: "speed", multiplier: 1.25, duration: 16, label: "Berry rush" },
+  gift: { kind: "grow", amount: 3, label: "Gift growth" },
+  candyCane: { kind: "speed", multiplier: 1.4, duration: 14, label: "Candy rush" },
 };
 
 // Weather is a presentation-layer axis (client-side only; the WASI director
@@ -504,6 +529,9 @@ const WORLD_CUES = [
   [/wrap|portal|edgeless|infinite|wraparound|ghost walls?|pass through|through the walls/i, "walls", "WRAP"],
   // obstacles — negations first so "no obstacles" reads CLEAR, not MAZE
   [/no (?:rocks|obstacles|hazards|traps)|without (?:rocks|obstacles|hazards|traps)|obstacle-free|free of/i, "obstacles", "CLEAR"],
+  [/ring|sculpted|labyrinth garden/i, "obstacles", "RINGS"],
+  [/cross|crossroads|plus-shaped/i, "obstacles", "CROSS"],
+  [/shifting|moving rocks|drifting pillars|restless/i, "obstacles", "SHIFTING"],
   [/maze|labyrinth|rocky|pillars|hazards|traps|minefield|gauntlet|dodge|spikes|danger/i, "obstacles", "MAZE"],
   [/clear|open|empty|blank|clean|safe|unguarded/i, "obstacles", "CLEAR"],
   // food — negations first so "no apples" reads SINGLE
@@ -567,4 +595,4 @@ function defaultCutawayOf(themeId) {
   return t && typeof t.buildingCutaway === "boolean" ? t.buildingCutaway : true;
 }
 
-export { SPEEDS, THEMES, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, DREAM_MOOD_INTENSITY, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf, METEOR_STYLES, meteorStyle };
+export { SPEEDS, THEMES, THEME_ARENA, WALLS, OBSTACLES, FOODS, THEME_REGISTRY, THEME_PALETTES, THEME_ATMOSPHERE, MOODS, ALL_THEMES, FRUIT_SHAPES, FRUIT_EFFECTS, WEATHER_REGISTRY, SPEED_MS, FOOD_COUNT, COLS, ROWS, DIRS, ENDLESS_MAX_LENGTH, WORLD_CUES, SANDBOX_SKINS, sandboxSkin, DREAM_REGISTRY, DREAM_MOODS, DREAM_MOOD_INTENSITY, isWeatherSupported, resolveThemeWeather, effectiveWeather, wormStyleOf, defaultCutawayOf, METEOR_STYLES, meteorStyle };

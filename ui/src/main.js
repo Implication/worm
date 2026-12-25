@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf, meteorStyle } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, OBSTACLES, isWeatherSupported, resolveThemeWeather, defaultCutawayOf, meteorStyle } from './data.js';
 import { resolveThemeHopWeather } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
@@ -110,10 +110,9 @@ function syncWorldUI() {
   syncFreeCamBtn();
 }
 
-// Theme and weather buttons are generated from the registries, so a new
-// entry in THEME_REGISTRY / WEATHER_REGISTRY automatically gets a control.
+// Theme, weather and layout buttons are generated from their registries.
 function buildWorldControls() {
-  const sources = { theme: ALL_THEMES, weather: Object.keys(WEATHER_REGISTRY) };
+  const sources = { theme: ALL_THEMES, weather: Object.keys(WEATHER_REGISTRY), obstacles: OBSTACLES };
   for (const [attr, values] of Object.entries(sources)) {
     const row = document.querySelector(`.wc-row[data-attr="${attr}"]`);
     if (!row) continue;
@@ -339,7 +338,7 @@ function applyWorld(patch, showFeedback = true) {
     // renderer's render() check stays as a same-frame fallback.
     if (voxel3D && voxel3D.onThemeHop) voxel3D.onThemeHop();
   }
-  if (prevObs !== game.env.obstacles) spawnRocks();
+  if (prevObs !== game.env.obstacles) resetGame();
   syncFoodCount();
   syncWorldUI();
   if (showFeedback) {

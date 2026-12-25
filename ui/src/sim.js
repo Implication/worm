@@ -3,14 +3,10 @@
 import { COLS, ROWS, DIRS, FOOD_COUNT, ENDLESS_MAX_LENGTH } from "./data.js";
 import { cellSolid, cellBlocked } from "./sandbox.js";
 import { createRng } from "./rng.js";
+import { layoutRocks, createArenaState, applyFruitEffect, scoreMultiplier, phaseActive, advanceArena } from "./arena.js";
+export { speedMultiplier, scoreMultiplier, applyFruitEffect, advanceArena } from "./arena.js";
 
-// Arena MAZE pillars (game.js spawnRocks): clean symmetric columns that never
-// trap the centre spawn. Copied verbatim so arena MAZE matches the old world.
-const MAZE_ROCKS = [
-  { x: 5, y: 4 }, { x: 5, y: 5 }, { x: 5, y: 10 }, { x: 5, y: 11 },
-  { x: 16, y: 4 }, { x: 16, y: 5 }, { x: 16, y: 10 }, { x: 16, y: 11 },
-  { x: 10, y: 3 }, { x: 11, y: 3 }, { x: 10, y: 12 }, { x: 11, y: 12 },
-];
+// Arena layouts live in arena.js; MAZE retains the original pillar coordinates.
 
 const SANDBOX_REHOME_DIST = 22;   // manhattan distance past which sandbox food re-homes
 const SANDBOX_RING_MIN = 3;       // food ring inner radius
@@ -79,10 +75,7 @@ export function syncFoodCount(state, config) {
 export function spawnRocks(state, config) {
   state.rocks = [];
   if (config.sandbox) return;          // infinite world: terrain blocks are the field
-  if (config.obstacles !== "MAZE") return;
-  for (const c of MAZE_ROCKS) {
-    if (!state.worm.some(s => s.x === c.x && s.y === c.y)) state.rocks.push({ x: c.x, y: c.y });
-  }
+  state.rocks = layoutRocks(config.obstacles, state.worm);
 }
 
 // Next cell in direction dIdx. Sandbox is infinite (no wrap/bounds); arena
@@ -116,7 +109,8 @@ export function isDanger(state, config, pos) {
     if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles, config.arch, config.ledger)) return true;
   } else {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
-    if (state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+    const phasing = config.arenaEffects && phaseActive(state);
+    if (!phasing && state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
   }
   return hitsBody(state, pos.x, pos.y);
 }
@@ -125,7 +119,8 @@ export function isDanger(state, config, pos) {
 export function isLethal(state, config, pos) {
   if (!config.sandbox) {
     if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
-    if (state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+    const phasing = config.arenaEffects && phaseActive(state);
+    if (!phasing && state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
   }
   return hitsBody(state, pos.x, pos.y);
 }
@@ -184,6 +179,7 @@ function resetField(state, config) {
   state.dirIdx = 0;
   state.score = 0;
   state.foods = [];
+  state.arena = createArenaState();
   spawnRocks(state, config);
   syncFoodCount(state, config);
 }
@@ -191,7 +187,7 @@ function resetField(state, config) {
 /**
  * Create a fresh world from a config. The rng is seeded from `config.seed`, so
  * the same config always yields the same opening world.
- * @param {{seed:number, sandbox?:boolean, walls?:string, obstacles?:string, food?:string, fruits?:string[], aiMode?:boolean, endless?:boolean, chron?:any, arch?:any, ledger?:any}} config
+ * @param {{seed:number, sandbox?:boolean, walls?:string, obstacles?:string, food?:string, fruits?:string[], aiMode?:boolean, endless?:boolean, arenaEffects?:boolean, theme?:string, chron?:any, arch?:any, ledger?:any}} config
  */
 export function createWorld(config) {
   const state = {
@@ -202,6 +198,7 @@ export function createWorld(config) {
     score: 0,
     gameOver: false,
     tick: 0,
+    arena: createArenaState(),
     rng: createRng(config.seed | 0 || 1),
   };
   resetField(state, config);
@@ -218,11 +215,13 @@ export function createWorld(config) {
  * mirrors game.js killWorm so a replay reproduces the exact life/death history.
  *
  * @param state @param config @param {number} dir
- * @returns {{moved:boolean, ate:boolean, died:boolean, respawned:boolean, atePos?:{x:number,y:number}, deathPos?:{x:number,y:number}}}
+ * @returns {{moved:boolean, ate:boolean, died:boolean, respawned:boolean, atePos?:{x:number,y:number}, deathPos?:{x:number,y:number}, effect?:{kind:string,label:string,duration?:number}}}
  */
 export function stepWorld(state, config, dir) {
   if (state.gameOver) return { moved: false, ate: false, died: false, respawned: false };
   state.tick += 1;
+
+  if (!config.sandbox && config.arenaEffects) advanceArena(state, config);
 
   // Sandbox: food left far behind the roaming head is re-homed onto a fresh
   // ring spot so there is always something reachable to chase (game.js parity).
@@ -253,14 +252,17 @@ export function stepWorld(state, config, dir) {
   state.worm.unshift(next);
   const fIdx = state.foods.findIndex(f => f.x === next.x && f.y === next.y);
   if (fIdx !== -1) {
+    const food = state.foods[fIdx];
     state.foods.splice(fIdx, 1);
-    state.score += 10;
+    state.score += 10 * scoreMultiplier(state);
+    const effect = applyFruitEffect(state, config, food.shape);
     syncFoodCount(state, config);
     // Length cap (worm#99): endless runs (any mode) hold growth at
     if (config.endless && state.worm.length > ENDLESS_MAX_LENGTH) state.worm.pop();
-    return { moved: true, ate: true, atePos: { x: next.x, y: next.y }, died: false, respawned: false };
+    return { moved: true, ate: true, atePos: { x: next.x, y: next.y }, died: false, respawned: false, effect };
   }
-  state.worm.pop();
+  if (state.arena && state.arena.growthBonus > 0) state.arena.growthBonus -= 1;
+  else state.worm.pop();
   return { moved: true, ate: false, died: false, respawned: false };
 }
 
