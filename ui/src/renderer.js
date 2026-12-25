@@ -3415,48 +3415,36 @@ const ARENA_CAST_SCALE = 0.8;
       // never sees it; reduced motion is gated per frame in applyCameraPose.
       const camShake = createCameraShake();
       const DEFAULT_AZ = cam.az, DEFAULT_EL = cam.el, DEFAULT_DIST = cam.dist;
-      const DUSK_CAMERA = Object.freeze({
-        az: 0.66, el: 0.30, dist: 82, target: Object.freeze({ x: 0, y: -5, z: -8 }),
-      });
       // Camera ownership (worm#120): one owner per frame, tracked by the
       const camOwner = createCameraOwner();
-      let cameraPresetReady = false;
-      let wasDuskArena = false;
       // worm#148: camera-only bookmark freeze session (declared early —
       // applyCameraPreset reads it on every theme hop). See bookmarkFreeze.
       /** @type {{wasObserve: boolean, prevFree: boolean, pose: {az: number, el: number, dist: number, target: {x: number, y: number, z: number}}, worldPaused: boolean} | null} */
       let bookmarkSession = null;
       function applyCameraPreset(theme, sandbox) {
+        // worm#381: DUSK arena frames with the standard pose and free-cam
+        // behavior. Only the clipping planes stay world-specific — the
+        // 280-unit sky dome and 170-unit reach need the extended far plane.
         const dusk = theme === "DUSK" && !sandbox;
-        // Keep DUSK Arena's wide opening view without changing other modes.
-        if ((!cameraPresetReady || dusk || wasDuskArena) && !camOwner.observe && !bookmarkSession) {
-          camOwner.setFree(dusk, performance.now());
-        }
-        cameraPresetReady = true;
-        wasDuskArena = dusk;
         camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
         camera.far = dusk ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
         // worm#148: a frozen bookmark composition keeps its pose across a
         // theme hop — near/far still follow the world, the pose does not.
         if (bookmarkSession) return;
-        cam.az = dusk ? DUSK_CAMERA.az : DEFAULT_AZ;
-        cam.el = dusk ? DUSK_CAMERA.el : DEFAULT_EL;
-        cam.dist = dusk ? DUSK_CAMERA.dist : DEFAULT_DIST;
-        cam.target.set(...(dusk
-          ? [DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z]
-          : [0, 0.4, 0]));
+        cam.az = DEFAULT_AZ;
+        cam.el = DEFAULT_EL;
+        cam.dist = DEFAULT_DIST;
+        cam.target.set(0, 0.4, 0);
       }
       // User orbit elevation band (rad). One source of truth: the pointer
       const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
       // worm#149: seed lastCamTheme with the boot theme so the FIRST render
-      // does not re-apply the camera preset. The non-DUSK preset is a no-op
-      // against the initial camera state (same target/near/far/pose), but it
-      // resets free-cam ownership — which would stomp a scene link's saved
-      // composition (applied at boot, before the first render). Theme hops
-      // refresh lastCamTheme through onThemeHop; DUSK's wide opening view is
-      // applied by that hop path, not by this first-render branch.
+      // does not re-apply the camera preset — a scene link's saved
+      // composition (applied at boot, before the first render) must not be
+      // stomped by the preset's near/far/pose writes. Theme hops refresh
+      // lastCamTheme through onThemeHop.
       let lastCamTheme = game.env.theme;
       let lastSandbox = !!game.sandbox;
       const focusActive = () => camOwner.focusActive(performance.now());
@@ -3690,7 +3678,7 @@ const ARENA_CAST_SCALE = 0.8;
           const [a, b] = [...pointers.values()];
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           if (d > 10 && pinchDist > 10) {
-            cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), pinchCamDist * pinchDist / d));
+            cam.dist = Math.max(9, Math.min(cameraDistanceLimit(), pinchCamDist * pinchDist / d));
           }
           return;
         }
@@ -3710,16 +3698,11 @@ const ARENA_CAST_SCALE = 0.8;
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
         camOwner.userInput(CAMERA_REASON.USER_ZOOM, performance.now()); // zoom is user input — end any feed focus (worm#109/#120)
-        cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), cam.dist * Math.exp(e.deltaY * 0.0012)));
+        cam.dist = Math.max(9, Math.min(cameraDistanceLimit(), cam.dist * Math.exp(e.deltaY * 0.0012)));
       }, { passive: false });
       canvas.addEventListener("dblclick", () => {
         camOwner.userInput(CAMERA_REASON.RESET, performance.now()); // reset is user input — end any feed focus (worm#120)
-        if (game.env.theme === "DUSK" && !game.sandbox) {
-          cam.az = DUSK_CAMERA.az; cam.el = DUSK_CAMERA.el; cam.dist = DUSK_CAMERA.dist;
-          cam.target.set(DUSK_CAMERA.target.x, DUSK_CAMERA.target.y, DUSK_CAMERA.target.z);
-        } else {
-          cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
-        }
+        cam.az = DEFAULT_AZ; cam.el = DEFAULT_EL; cam.dist = DEFAULT_DIST;
       });
 
       // Single final pose application (worm#120): follow/focus lerps, the pan
@@ -5550,15 +5533,14 @@ const ARENA_CAST_SCALE = 0.8;
       }
       /**
        * Write a validated pose into the live camera. Import already range-
-       * checked the envelope; this clamps to the LIVE world's limits (the
-       * DUSK arena may pull farther out than the default orbit) and reports
-       * what it actually applied.
+       * checked the envelope; this clamps to the shared live-world limits
+       * and reports what it actually applied.
        * @param {{az: number, el: number, dist: number, target: {x: number, y: number, z: number}}} pose
        */
       function bookmarkApplyPose(pose) {
         /** @type {{az?: number, el?: number, dist?: number, target?: {x?: number, y?: number, z?: number}}} */
         const p = pose || {};
-        const limit = cameraDistanceLimit(game.env.theme);
+        const limit = cameraDistanceLimit();
         const az = Number.isFinite(p.az) ? p.az : cam.az;
         const el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, Number.isFinite(p.el) ? p.el : cam.el));
         const dist = Math.max(9, Math.min(limit, Number.isFinite(p.dist) ? p.dist : cam.dist));
@@ -5591,16 +5573,7 @@ const ARENA_CAST_SCALE = 0.8;
           restorePreObservePose();
         }
         if (want === camOwner.free) return camOwner.free;
-        const turningOff = camOwner.free;
         camOwner.setFree(want, performance.now());
-        const duskWide = game.env.theme === "DUSK" && !game.sandbox
-          && cam.az === DUSK_CAMERA.az && cam.el === DUSK_CAMERA.el && cam.dist === DUSK_CAMERA.dist;
-        // Leaving the authored wide pose uses the standard follow framing.
-        if (turningOff && duskWide) {
-          cam.az = DEFAULT_AZ;
-          cam.el = DEFAULT_EL;
-          cam.dist = DEFAULT_DIST;
-        }
         return camOwner.free;
       }
       /**
@@ -5771,7 +5744,7 @@ const ARENA_CAST_SCALE = 0.8;
           const p = pose || {};
           if (Number.isFinite(p.az)) cam.az = p.az;
           if (Number.isFinite(p.el)) cam.el = Math.max(CAM_EL_MIN, Math.min(CAM_EL_MAX, p.el));
-          if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(cameraDistanceLimit(game.env.theme), p.dist));
+          if (Number.isFinite(p.dist)) cam.dist = Math.max(9, Math.min(cameraDistanceLimit(), p.dist));
           if (Array.isArray(p.target) && p.target.length === 3 && p.target.every(Number.isFinite)) {
             // QA beauty-shot seam: hold free cam on an authored world point so
             // close-ups of a specific landmark are not pulled back to the worm.

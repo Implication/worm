@@ -25,23 +25,16 @@ export const CYBER_OBSERVE_FRAME = Object.freeze({
   wideDist: 38,
 });
 
-/** DUSK's full-canvas arena needs the same wide framing at a longer reach. */
-export const DUSK_OBSERVE_FRAME = Object.freeze({
-  defaultEl: 0.62,
-  wideDist: 46,
-  finalDistMax: 160,
-});
-
 /**
  * The Observe framing profile for a theme, or null when the theme keeps the
  * shared framing. Pure lookup — callers spread the result over their shared
  * bounds; `{ ...null }` is `{}`, so a null profile leaves the session
- * byte-identical to the pre-#203 planner.
+ * byte-identical to the pre-#203 planner. DUSK keeps the shared framing:
+ * its wide profile was unified with the standard themes (worm#381).
  * @param {string | null | undefined} theme game.env.theme value
  * @returns {Readonly<{ elMin?: number, defaultEl: number, wideDist: number, finalDistMax?: number }> | null}
  */
 export function observeFrameOpts(theme) {
   if (theme === "CYBER") return CYBER_OBSERVE_FRAME;
-  if (theme === "DUSK") return DUSK_OBSERVE_FRAME;
   return null;
 }
