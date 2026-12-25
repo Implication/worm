@@ -3450,7 +3450,14 @@ const ARENA_CAST_SCALE = 0.8;
       // User orbit elevation band (rad). One source of truth: the pointer
       const CAM_EL_MIN = 0.32, CAM_EL_MAX = 1.25;
 
-      let lastCamTheme = null;
+      // worm#149: seed lastCamTheme with the boot theme so the FIRST render
+      // does not re-apply the camera preset. The non-DUSK preset is a no-op
+      // against the initial camera state (same target/near/far/pose), but it
+      // resets free-cam ownership — which would stomp a scene link's saved
+      // composition (applied at boot, before the first render). Theme hops
+      // refresh lastCamTheme through onThemeHop; DUSK's wide opening view is
+      // applied by that hop path, not by this first-render branch.
+      let lastCamTheme = game.env.theme;
       let lastSandbox = !!game.sandbox;
       const focusActive = () => camOwner.focusActive(performance.now());
 
@@ -5566,6 +5573,37 @@ const ARENA_CAST_SCALE = 0.8;
         return { az, el, dist, target: { x: tgt.x, y: tgt.y, z: tgt.z } };
       }
       /**
+       * worm#149: free-cam ownership setter — a scene link reopens a saved
+       * composition and free cam is the owner that holds a pose against the
+       * follow machine (same path as the Free Cam button).
+       * @param {boolean} on
+       * @returns {boolean} the resulting free-cam state
+       */
+      function setFreeCam(on) {
+        const want = !!on;
+        if (observeSession.active) {
+          // worm#122: Free Cam taking over ends the cinematic — retire the
+          // owner, end the session and hand the framing back first: cam.dist
+          // is display-space under Observe, logical for every other owner.
+          const now = performance.now();
+          camOwner.setObserve(false, now);
+          observeSession.exit(now);
+          restorePreObservePose();
+        }
+        if (want === camOwner.free) return camOwner.free;
+        const turningOff = camOwner.free;
+        camOwner.setFree(want, performance.now());
+        const duskWide = game.env.theme === "DUSK" && !game.sandbox
+          && cam.az === DUSK_CAMERA.az && cam.el === DUSK_CAMERA.el && cam.dist === DUSK_CAMERA.dist;
+        // Leaving the authored wide pose uses the standard follow framing.
+        if (turningOff && duskWide) {
+          cam.az = DEFAULT_AZ;
+          cam.el = DEFAULT_EL;
+          cam.dist = DEFAULT_DIST;
+        }
+        return camOwner.free;
+      }
+      /**
        * Anchor inspector feed: a fresh bounded scan of the live signature
        * pool (the same collector the Observe planner consumes), frozen for
        * read-only display. Empty when the world has no anchors — never a
@@ -5597,27 +5635,11 @@ const ARENA_CAST_SCALE = 0.8;
         // worm#122: Free Cam and Observe are mutually exclusive camera states
         // — taking Free Cam while Observe runs ends the cinematic session
         // (the ownership machine retires the flag; the session follows).
+        // worm#149: the body lives in setFreeCam() so scene links can hold a
+        // saved composition through the same ownership path.
+        setFreeCam,
         toggleFreeCam() {
-          if (observeSession.active) {
-            // worm#122: Free Cam taking over ends the cinematic — retire the
-            // owner, end the session and hand the framing back first: cam.dist
-            // is display-space under Observe, logical for every other owner.
-            const now = performance.now();
-            camOwner.setObserve(false, now);
-            observeSession.exit(now);
-            restorePreObservePose();
-          }
-          const turningOff = camOwner.free;
-          camOwner.setFree(!camOwner.free, performance.now());
-          const duskWide = game.env.theme === "DUSK" && !game.sandbox
-            && cam.az === DUSK_CAMERA.az && cam.el === DUSK_CAMERA.el && cam.dist === DUSK_CAMERA.dist;
-          // Leaving the authored wide pose uses the standard follow framing.
-          if (turningOff && duskWide) {
-            cam.az = DEFAULT_AZ;
-            cam.el = DEFAULT_EL;
-            cam.dist = DEFAULT_DIST;
-          }
-          return camOwner.free;
+          return setFreeCam(!camOwner.free);
         },
         // Observe (worm#122): enter/exit the seeded cinematic shot session.
         setObserve(on) {

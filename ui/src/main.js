@@ -6,6 +6,11 @@ import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
 import { sfx, sfxButtonGesture } from './audio.js';
 import { showToast } from './toast.js';
+import { buildSceneLinkUrl, parseSceneLink, SCENE_LINK_PARAM } from './share-link.js';
+import {
+  capturePostcardPng, copyImageToClipboard, copyTextToClipboard,
+  downloadDataUrl, postcardFilename, POSTCARD_ERRORS,
+} from './postcard.js';
 import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, reseedWorld, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled, gpuPacerDebug } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
@@ -349,6 +354,130 @@ function applyWorld(patch, showFeedback = true) {
   }
 }
 
+// worm#149: scene links reopen ONE starting composition — whitelisted
+// seed/theme/weather/pose only (a seed link is not a world backup). Invalid
+// fields drop with a visible note; old routes keep working; the world keeps
+// evolving after the reopen.
+/**
+ * Snapshot the live scene into the share whitelist (pose included when the
+ * 3D renderer is up; the 2D fallback simply shares world context).
+ * @returns {Record<string, unknown>}
+ */
+function sceneStateFromLive() {
+  const pose = voxel3D && voxel3D.cameraPose ? voxel3D.cameraPose : null;
+  return {
+    seed: game.seed,
+    theme: game.env.theme,
+    weather: game.env.weather,
+    az: pose ? pose.az : undefined,
+    el: pose ? pose.el : undefined,
+    dist: pose ? pose.dist : undefined,
+    tx: pose ? pose.target.x : undefined,
+    ty: pose ? pose.target.y : undefined,
+    tz: pose ? pose.target.z : undefined,
+  };
+}
+
+/**
+ * The absolute URL the Copy button hands to the clipboard.
+ * @returns {string}
+ */
+function currentSceneLinkUrl() {
+  // buildSceneLinkUrl already emits the "?scene=<payload>" suffix — keep its
+  // param name (a second prefix would double it: ?scene=scene=…).
+  const rel = buildSceneLinkUrl(sceneStateFromLive());
+  const q = rel.slice(rel.indexOf("?"));
+  return `${location.origin}${location.pathname}${q}`;
+}
+
+/**
+ * Apply a parsed scene: world context through the quiet applyWorld seam, the
+ * seed through the explicit Rebuild lane, the pose through free cam (the same
+ * ownership path the Free Cam button and bookmark freeze use). Everything is
+ * validated BEFORE anything is applied; a throw leaves the previous world
+ * lane intact and the boot continues — the UI is never left half-changed.
+ * @param {import('./share-link.js').SceneLink} scene
+ * @param {boolean} atBoot boot-time reopen (explains the dynamic difference)
+ * @returns {{ok: boolean, applied: string[], dropped: string[], notes: string[], message?: string}}
+ */
+function applyScene(scene, atBoot) {
+  /** @type {string[]} */ const applied = [];
+  /** @type {string[]} */ const dropped = [];
+  /** @type {string[]} */ const notes = [];
+  // Registry validation first: an unknown theme/weather rides the default
+  // (the same retirement semantics applyWorld uses), reported, never fatal.
+  let theme = scene.theme;
+  let weather = scene.weather;
+  if (theme && !THEME_REGISTRY[theme]) { dropped.push(`theme ${theme}`); theme = null; }
+  if (weather) {
+    if (!WEATHER_REGISTRY[weather]) {
+      dropped.push(`weather ${weather}`);
+      weather = null;
+    } else {
+      const against = theme || game.env.theme;
+      if (!isWeatherSupported(against, weather)) {
+        const resolved = resolveThemeWeather(against, weather);
+        notes.push(`${weather} unsupported for ${against} — using ${resolved}`);
+        weather = resolved;
+      }
+    }
+  }
+  try {
+    const patch = {};
+    if (theme && theme !== game.env.theme) patch.theme = theme;
+    if (weather && weather !== game.env.weather) patch.weather = weather;
+    // Quiet apply: a theme hop reseeds internally — the pin below wins.
+    if (Object.keys(patch).length > 0) {
+      applyWorld(patch, false);
+      applied.push(`world → ${game.env.theme} · ${game.env.weather}`);
+    }
+    if (scene.seed !== null && scene.seed !== game.seed) {
+      setSandbox(game.sandbox, scene.seed); // explicit-seed lane: pins + resets
+      applied.push(`seed ${scene.seed}`);
+    }
+    if (scene.pose && voxel3D && voxel3D.setFreeCam) {
+      voxel3D.setFreeCam(true); // free cam owns the saved composition
+      const p = voxel3D.bookmarkApplyPose(scene.pose); // renderer clamps to live limits
+      syncFreeCamBtn();
+      reconcileSpectator();
+      applied.push(`pose az ${p.az.toFixed(2)} el ${p.el.toFixed(2)} dist ${p.dist.toFixed(1)}`);
+    }
+    syncWorldUI();
+    const tail = atBoot
+      ? " — the world keeps evolving from here; a link is not a world backup"
+      : "";
+    const ignored = dropped.length ? ` (ignored ${dropped.join(", ")})` : "";
+    const noteTxt = notes.length ? ` ${notes.join("; ")}` : "";
+    showToast(`Scene — seed ${game.seed} · ${game.env.theme} · ${game.env.weather}${ignored}${noteTxt}${tail}`);
+    return { ok: true, applied, dropped, notes };
+  } catch (err) {
+    // Restore-on-failure: the world stays on its previous lane and boot
+    // continues; the error is visible, never silent.
+    const message = err instanceof Error ? err.message : String(err);
+    showToast(`Scene link failed — ${message}`);
+    return { ok: false, applied, dropped, notes, message };
+  }
+}
+
+/**
+ * Boot entry: parse ?scene= and apply when present. Absent → normal boot;
+ * invalid → a visible ignore note and an untouched boot (old routes preserved).
+ */
+function bootSceneLink() {
+  let parsed;
+  try {
+    parsed = parseSceneLink(location.search);
+  } catch {
+    return; // a parse can only throw on a hostile location shim — never break boot
+  }
+  if (!parsed) return;
+  if (parsed.ok === false) {
+    showToast(`Scene link ignored — ${parsed.error.message}`);
+    return;
+  }
+  applyScene(parsed.scene, true);
+}
+
 async function applyEnvironmentPrompt(showFeedback = true) {
   const text = /** @type {HTMLTextAreaElement} */ (document.getElementById("env-editor")).value.trim();
   if (!text) return;
@@ -564,6 +693,83 @@ document.getElementById("btn-freecam").addEventListener("click", () => {
   if (voxel3D) voxel3D.toggleFreeCam();
   syncFreeCamBtn();
   reconcileSpectator();
+});
+
+// worm#149: Share lane — local download and explicit copy actions only.
+// Nothing here uploads: the postcard is a canvas read + anchor download /
+// clipboard write, the scene link is a whitelisted URL on the clipboard.
+/**
+ * Capture the rendered frame (no HUD — the HUD is DOM chrome, a canvas read
+ * never contains it). 3D renders ONE frame in the same task as the read (the
+ * WebGL buffer is only valid until the next composite); 2D keeps its store.
+ * @param {{ts?: number, dt?: number}} [opts] ts pins the render clock (headless determinism)
+ * @returns {ReturnType<typeof capturePostcardPng>}
+ */
+function capturePostcard(opts = {}) {
+  const is3d = rendererMode === "3d" && voxel3D;
+  const ts = Number.isFinite(opts.ts) ? /** @type {number} */ (opts.ts) : performance.now();
+  const dt = Number.isFinite(opts.dt) ? /** @type {number} */ (opts.dt) : 1 / 60;
+  return capturePostcardPng({
+    onRender: is3d ? () => { if (voxel3D) voxel3D.render(ts, dt); } : undefined,
+  });
+}
+
+document.getElementById("btn-share-link").addEventListener("click", async () => {
+  const btn = /** @type {HTMLButtonElement} */ (document.getElementById("btn-share-link"));
+  btn.disabled = true; // restore UI on failure: the finally below always re-enables
+  try {
+    const res = await copyTextToClipboard(currentSceneLinkUrl());
+    if (res.ok === false) {
+      showToast(`Clipboard unavailable — scene link not copied${res.message ? ` (${res.message})` : ""}`);
+      return;
+    }
+    showToast(`Scene link copied — seed ${game.seed} · ${game.env.theme} · ${game.env.weather}`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btn-share-postcard").addEventListener("click", () => {
+  const btn = /** @type {HTMLButtonElement} */ (document.getElementById("btn-share-postcard"));
+  btn.disabled = true;
+  try {
+    const res = capturePostcard();
+    if (res.ok === false) {
+      showToast(res.error === POSTCARD_ERRORS.TAINTED
+        ? "Postcard failed — canvas could not be read (tainted)"
+        : `Postcard failed — ${res.error === POSTCARD_ERRORS.NO_CANVAS ? "renderer not ready" : "canvas unavailable"}`);
+      return;
+    }
+    const name = postcardFilename({ seed: game.seed, theme: game.env.theme });
+    const dl = downloadDataUrl(res.dataUrl, name);
+    showToast(dl.ok
+      ? `Postcard saved — ${name} (${res.width}×${res.height})`
+      : "Download unavailable — postcard not saved");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btn-share-postcard-copy").addEventListener("click", async () => {
+  const btn = /** @type {HTMLButtonElement} */ (document.getElementById("btn-share-postcard-copy"));
+  btn.disabled = true;
+  try {
+    const res = capturePostcard();
+    if (res.ok === false) {
+      showToast(res.error === POSTCARD_ERRORS.TAINTED
+        ? "Postcard copy failed — canvas could not be read (tainted)"
+        : "Postcard copy failed — renderer not ready");
+      return;
+    }
+    const cp = await copyImageToClipboard(res.dataUrl);
+    if (cp.ok === false) {
+      showToast(`Clipboard unavailable — postcard not copied${cp.message ? ` (${cp.message})` : ""}`);
+      return;
+    }
+    showToast(`Postcard copied — ${res.width}×${res.height} PNG`);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // Cloud-bank toggle (CYBER-only rig; the renderer gates the theme regardless).
@@ -1341,6 +1547,30 @@ window.__voxelStep = (n = 1, dt = 1 / 60, t0Base = null) => {
 // fires under --virtual-time-budget probes), named for weather drivers.
 window.__stepWeather = (n = 1, dt = 1 / 60) => { window.__voxelStep(n, dt); };
 
+// worm#149 (share): scene-link + postcard seams for the headless e2e. The
+// link builder is side-effect free; the apply seam rides the SAME boot path
+// function; the capture hook mirrors the Download button minus the anchor.
+window.__shareSceneLink = () => currentSceneLinkUrl();
+window.__shareApplySceneLink = (ref) => {
+  // Accept a full URL, a ?search string, or a bare payload.
+  let search = String(ref == null ? "" : ref);
+  if (search.includes("://") || search.startsWith("/")) {
+    try {
+      search = new URL(search, location.origin).search;
+    } catch {
+      return { ok: false, error: { code: "bad-ref", message: "not a URL" } };
+    }
+  } else if (!search.startsWith("?") && !search.includes("=")) {
+    search = `?${SCENE_LINK_PARAM}=${search}`;
+  }
+  const parsed = parseSceneLink(search);
+  if (!parsed) return { ok: false, error: { code: "absent", message: "no scene param" } };
+  if (parsed.ok === false) return parsed;
+  const res = applyScene(parsed.scene, false);
+  return { ...res, scene: parsed.scene };
+};
+window.__postcardCapture = (opts = {}) => capturePostcard(opts);
+
 // Stuck-guard hooks (worm#45): headless wedge repro + training-corpus export.
 window.__stuckState = () => (game.stuck ? game.stuck.state() : null);
 window.__arcticAnchorsDebug = () => (voxel3D && voxel3D.arcticDebug ? voxel3D.arcticDebug() : null);
@@ -1982,6 +2212,11 @@ window.onload = async () => {
   syncWorldUI();
   mountTimelineUI();
   await applyEnvironmentPrompt(false);
+  // worm#149: the scene link applies LAST — after the boot reseed AND after
+  // the environment prompt — so the link's explicit composition (seed, theme,
+  // weather, pose) wins over the boot demo prompt's environment patch. The
+  // link never encodes fruits/walls, so those keep the boot defaults.
+  bootSceneLink();
   if (game.rafId) cancelAnimationFrame(game.rafId);
   game.rafId = requestAnimationFrame(gameLoop);
   // Server World bridge (worm#111): start the Living World sync poll (one
