@@ -87,7 +87,7 @@ export function createArcologyRig(THREE, ctx) {
     reducedMotion: reducedMotion || (() => false),
   });
   let storyBuilt = false;
-  let storyParts = null;   // { group, load, cable, trolley, hook, hookLight, workLight, braceA, braceB, scar, occupy }
+  let storyParts = null;   // { group, load, cable, trolley, hook, hookLight, workLight, braceA, braceB, scar, occupy, occupyBuilt }
 
   const addMesh = (parent, m, p) => {
     const mesh = new THREE.Mesh(box, m);
@@ -253,6 +253,9 @@ export function createArcologyRig(THREE, ctx) {
       }
     }
     S.occupy.count = on;
+    // worm#368: remember the built pool size — retire() zeroes the count, and
+    // applyStory() restores it from this value on re-activation.
+    S.occupyBuilt = on;
     if (S.occupy.instanceMatrix) S.occupy.instanceMatrix.needsUpdate = true;
     storyParts = S;
   }
@@ -262,6 +265,9 @@ export function createArcologyRig(THREE, ctx) {
     if (!storyParts || !parts) return;
     const sp = storyParts;
     sp.group.visible = true;
+    // worm#368: idempotent every frame — restores the occupy pool after a
+    // retire() zeroed it (same seam as the group visibility just above).
+    sp.occupy.count = sp.occupyBuilt;
     // Silhouette tier + CONTINUOUS bay lighting from the confirmed fraction
     applyTier(s.tierName, Math.round(s.bayFrac * bayCountFor(2)));
     // Exactly one hook on site: the static crane-2 tableau cable/hook yields
@@ -350,6 +356,13 @@ export function createArcologyRig(THREE, ctx) {
     wasActive = false;
     group.visible = false;
     if (parts) { parts.active.visible = false; parts.near.visible = false; }
+    // worm#368: zero the pool CONTENT with the activation. The pools stay
+    // scene-permanent (membership is the perf design), but count=0 is the draw
+    // gate — a departed theme can never render frozen CYBER geometry. Every
+    // count is restored from built state on re-activation (applyTier /
+    // applyStory), never resurrected from a stale transform.
+    if (parts) parts.bays.count = 0;
+    if (storyParts) { storyParts.group.visible = false; storyParts.occupy.count = 0; }
     if (ghost !== 0) { ghost = 0; ghostApplied = -1; applyGhost(0); }
   }
 
