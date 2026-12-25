@@ -16,6 +16,7 @@
     "ambient:e2e": "node scripts/ambient-hud-e2e.mjs",
     "world:e2e": "node scripts/world-departure-return-e2e.mjs",
     "replay:e2e": "node scripts/replay-envelope-e2e.mjs",
+    "tuner:e2e": "node scripts/tuner-bookmarks-e2e.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "evidence:preview": "node scripts/ci-preview-evidence.mjs"
   },

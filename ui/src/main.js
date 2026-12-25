@@ -1972,8 +1972,9 @@ window.onload = async () => {
   }
   await pickRenderer();
   // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget. The
-  // Audio folder drives the sfx per-source volume mixer (passed as opts.audio).
-  initTuner(() => voxel3D, { audio: sfx });
+  // Audio folder drives the sfx per-source volume mixer (passed as opts.audio);
+  // worm#148 bookmarks apply world context through the same applyWorld seam.
+  initTuner(() => voxel3D, { audio: sfx, applyWorld });
   resizeCanvas();
   // worm#365: boot rolls a fresh world seed (the 1337 library default never
   // reaches a screen) — reseedWorld = random seed + new-world lane + input sync.

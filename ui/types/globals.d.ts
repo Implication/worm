@@ -43,4 +43,11 @@ interface Window {
   __tunerState?: () => any;
   __tunerToggle?: () => Promise<boolean>;
   __tunerPreset?: () => string;
+  // worm#148: camera-bookmark + anchor-inspector probes (inert unless called).
+  __tunerBookmarks?: () => { available: boolean; session: any; bookmarks: any[]; anchors: any[] };
+  __tunerBookmarkCapture?: (name: string, subject?: any) => any;
+  __tunerBookmarkApply?: (ref: string | any) => any;
+  __tunerBookmarkCancel?: () => any;
+  __tunerBookmarkExport?: (ref: string | any) => string | null;
+  __tunerAnchors?: () => any[];
 }
