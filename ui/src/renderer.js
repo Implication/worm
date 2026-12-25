@@ -3431,7 +3431,7 @@ const ARENA_CAST_SCALE = 0.8;
         camera.updateProjectionMatrix();
         // worm#148: a frozen bookmark composition keeps its pose across a
         // theme hop — near/far still follow the world, the pose does not.
-        if (bookmarkSession) return;
+        if (bookmarkSession || camOwner.observe) return;
         cam.az = DEFAULT_AZ;
         cam.el = DEFAULT_EL;
         cam.dist = DEFAULT_DIST;
@@ -5404,11 +5404,15 @@ const ARENA_CAST_SCALE = 0.8;
         glowTex.dispose();
       }
 
-      // worm#122: the viewer's camera pose before Observe, restored on exit so
-      // leaving the cinematic hands back the previous zoom/framing.
+      // worm#122: restore the viewer's pose only if the world is unchanged;
+      // after a theme tour, keep the current world's eased framing instead.
       let preObservePose = null;
       function restorePreObservePose() {
         if (!preObservePose) return;
+        if (preObservePose.theme !== game.env.theme) {
+          preObservePose = null;
+          return;
+        }
         cam.az = preObservePose.az;
         cam.el = preObservePose.el;
         cam.dist = preObservePose.dist;
@@ -5427,6 +5431,7 @@ const ARENA_CAST_SCALE = 0.8;
       function observeEnter(now) {
         // worm#122: remember the viewer's pose so exit restores their zoom.
         preObservePose = {
+          theme: game.env.theme,
           az: cam.az, el: cam.el, dist: cam.dist,
           target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
         };

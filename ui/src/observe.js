@@ -10,9 +10,9 @@ export const OBSERVE_EVENT = Object.freeze({
   HOP: "hop",
 });
 
-// The renderer's canonical head candidate id. A death respawn can land inside
-// the planner's teleport threshold, which would read as ordinary motion and
-// cut the camera, so a death requests a bounded reframe to this subject.
+// The renderer's canonical head candidate id. A respawn or rebuilt world can
+// put the same subject id in a new place; either event requests a bounded
+// reframe so reacquisition eases instead of cutting to that position.
 const WORM_CANDIDATE_ID = "worm";
 
 // Bounded trace: long watches must not grow an unbounded list in a probe.
@@ -102,10 +102,10 @@ export function createObserveSession(opts = {}) {
     },
 
     /**
-     * Record a world event for the trace (death / hop). A death also requests
-     * a bounded reframe to the worm, so reacquisition eases even when the
-     * respawn lands inside the planner's teleport threshold. Unknown kinds
-     * are rejected; events while inactive are dropped.
+     * Record a world event for the trace (death / hop). Death and hop events
+     * request a bounded reframe to the worm, so reacquisition eases even when
+     * the respawn or rebuilt world lands inside the planner's teleport threshold.
+     * Unknown kinds are rejected; events while inactive are dropped.
      * @param {string} kind an OBSERVE_EVENT value (death|hop)
      * @param {number} now injected clock (ms)
      * @returns {boolean} true when the event was recorded
@@ -114,9 +114,11 @@ export function createObserveSession(opts = {}) {
       if (!active) return false;
       if (kind !== OBSERVE_EVENT.DEATH && kind !== OBSERVE_EVENT.HOP) return false;
       record(kind, now);
-      // worm#122: a respawn under the teleport threshold would otherwise read
-      // as ordinary motion and cut; ask the planner for an eased reacquisition.
-      if (kind === OBSERVE_EVENT.DEATH && planner) planner.reframe(WORM_CANDIDATE_ID);
+      // A respawn or rebuilt world can put the same subject id in a new place;
+      // ask for an eased reacquisition rather than cutting to that position.
+      if ((kind === OBSERVE_EVENT.DEATH || kind === OBSERVE_EVENT.HOP) && planner) {
+        planner.reframe(WORM_CANDIDATE_ID);
+      }
       return true;
     },
 

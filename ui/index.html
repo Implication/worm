@@ -727,7 +727,10 @@
             <div class="space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <span class="w-label">Spectator Worlds</span>
-                <button id="btn-spectator" type="button" class="w-btn" title="Cinematic Observe — seeded wide/arc/follow shots; drag or scroll to take over, Esc to exit">Observe: Off</button>
+                <div class="flex items-center gap-1.5">
+                  <button id="btn-observe-rotation" type="button" class="w-btn wc-on" aria-pressed="true" title="Tour worlds automatically every 30s while Observe is active">Rotate: On</button>
+                  <button id="btn-spectator" type="button" class="w-btn" title="Cinematic Observe — seeded wide/arc/follow shots; drag or scroll to take over, Esc to exit">Observe: Off</button>
+                </div>
               </div>
               <div id="spectator-worlds" class="flex items-center gap-1.5 flex-wrap"></div>
             </div>
