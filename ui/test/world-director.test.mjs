@@ -358,6 +358,17 @@ test("theme gating: fronts only roll theme-supported weather", () => {
   }
 });
 
+test("front variety: consecutive fronts avoid immediate repeats", () => {
+  const dir = createWorldDirector({ ledger: recordingLedger(), chron: recordingChronicle() });
+  const bare = { ...CYBER, structures: [], landmarks: [] };
+  const fronts = forceFronts(dir, ctxFor({ arch: bare }), 40);
+  assert.equal(fronts.length, 40, "every forced front fired");
+  for (let i = 1; i < fronts.length; i++) {
+    assert.notEqual(fronts[i].proposal.weather, fronts[i - 1].proposal.weather,
+      `front ${i} repeated ${fronts[i].proposal.weather} immediately`);
+  }
+});
+
 test("front lifecycle: one front at a time, fires once, resolves to baseline", () => {
   const led = recordingLedger();
   const chr = recordingChronicle();
