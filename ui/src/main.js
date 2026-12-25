@@ -1521,7 +1521,13 @@ window.__decorBatches = () => {
   if (!(voxel3D && voxel3D.scene)) return null;
   const out = [];
   voxel3D.scene.traverse((o) => {
-    if (o.isInstancedMesh && o.name) out.push({ name: o.name, count: o.count });
+    if (o.isInstancedMesh && o.name) {
+      // worm#367: effective visibility (parent chain, as in __sceneCensus) so
+      // cleanup contracts can tell parked pools (hidden, count 0) from leaks.
+      let vis = true;
+      for (let p = o; p; p = p.parent) { if (!p.visible) { vis = false; break; } }
+      out.push({ name: o.name, count: o.count, visible: vis });
+    }
   });
   return out;
 };

@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePNG, pngStats, pngDiff } from "./visual-png.mjs";
 import { selectCapturePlan } from "./visual-smoke-plan.mjs";
+import { findLeakedDuskBatches } from "./dusk-cleanup-contract.mjs";
 import {
   BROWSER_ARGS,
   CONSOLE_ALLOWLIST,
@@ -575,8 +576,10 @@ async function runRoundTrip(browser, opts, outDir, ROUNDTRIP = DEFAULT_ROUNDTRIP
       const before = signature(a1);
       const after = signature(a2);
       const restored = JSON.stringify(before) === JSON.stringify(after);
-      const outgoingBatches = (phases[1].state.decorBatches || [])
-        .filter((batch) => String(batch.name).startsWith("dusk-"));
+      // worm#367: leaked CONTENT, not scene-graph membership — persistent
+      // dusk pools (dusk-sandbox-mist) stay in the scene parked hidden +
+      // zero-instance; only instances or live visibility are outgoing state.
+      const outgoingBatches = findLeakedDuskBatches(phases[1].state.decorBatches);
       entry.duskCleanup = {
         restored,
         before, after,
