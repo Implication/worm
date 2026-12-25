@@ -139,4 +139,13 @@ interface Window {
    *  driver can frame a far landmark; the landmark never moves. Returns the
    *  new head cell + body length, or null when unavailable. */
   __setWormCell?: (x: number, y: number) => { x: number, y: number, len: number } | null;
+  // worm#149 (share): scene-link + postcard seams for the headless e2e.
+  /** Builds the current scene link (whitelisted seed/theme/weather/pose). */
+  __shareSceneLink?: () => string;
+  /** Applies a scene link (full URL, ?search or bare payload) mid-session;
+   *  returns the apply result + parsed scene, or a stable error envelope. */
+  __shareApplySceneLink?: (ref: string) => any;
+  /** Captures the rendered canvas (no HUD) without downloading; opts.ts pins
+   *  the render clock for deterministic headless frames. */
+  __postcardCapture?: (opts?: { ts?: number, dt?: number }) => any;
 }
