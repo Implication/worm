@@ -11,6 +11,7 @@ import { syncWeatherHud } from './weather-hud.js';
 // Live binding: pickRenderer() assigns voxel3D asynchronously, so reading it
 // at reaction time (not at init) is what makes the wiring capture-proof.
 import { voxel3D } from './renderer.js';
+import { SIGNAL_REACTIONS } from './reaction-signals.js';
 
 /**
  * @typedef {"head" | "mid" | "tail"} BurstPart
@@ -220,6 +221,21 @@ export const THEME_REACTIONS = {
   },
 };
 
+/** Resolve a signal-specific reaction on top of the theme's native palette. */
+function reactionFor(evt, table) {
+  const preset = SIGNAL_REACTIONS[evt.payload?.signal];
+  const base = table[preset?.baseSeverity || evt.severity] || table.info;
+  if (!preset) return base;
+
+  const { baseSeverity, burstParts, ...overrides } = preset;
+  const bursts = burstParts.map((part, index) => {
+    const source = base.bursts.find((burst) => burst.part === part)
+      || base.bursts[index % base.bursts.length];
+    return { ...source, part };
+  });
+  return { ...base, ...overrides, bursts };
+}
+
 // Screen-edge flash: transparent center, severity color at the rim, so the
 // scene stays readable while the flash is unmistakable. Created lazily.
 function flashOverlay(color) {
@@ -319,7 +335,7 @@ export function initReactive(opts = {}) {
     // Unknown themes fall back to the CYBER presets; their weathers are
     // roster-free-safe (themes without weatherSupport accept everything).
     const table = THEME_REACTIONS[g.env.theme] || THEME_REACTIONS.CYBER;
-    const r = table[evt.severity] || table.info;
+    const r = reactionFor(evt, table);
     const v = vox();
     if (!v || !v.scene) return;            // 2D fallback — nothing to drive
     if (!baseline) captureBaseline();
