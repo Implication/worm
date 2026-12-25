@@ -16,7 +16,7 @@ import { createStuckGuard } from './stuck-guard.js';
 import { sfx } from './audio.js';
 import { rendererMode, voxel3D } from './renderer.js';
 import { resolveGpuBudget, createFramePacer } from './gpu-guard.js';
-import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeAction } from './species.js';
+import { SPECIES_BY_ID, SPECIES_IDS, residentSpeciesFor, warpSensors, shapeBehaviorAction, speciesStepInterval } from './species.js';
 import { createDreamScheduler } from './dreams.js';
 import { createEcosystem, stepEcosystem } from './ecosystem.js';
 import { createResidents, stepResidents, residentArrivals } from './residents.js';
@@ -82,6 +82,7 @@ const game = {
   directorSpeed: 1,
   replay: createReplayLog(),
   tick: 0,
+  speciesTick: 0,
   _replayCfg: "",
   _runConfig: /** @type {any} */ (null),
 };
@@ -254,6 +255,7 @@ function resetGame() {
   });
   const config = simConfig();
   Object.assign(game, sim.createWorld(config));
+  game.speciesTick = 0;
   game.pendingDir = null;
   game.particles = [];
   game.llmDriveStats.chaosTurns = 0;
@@ -874,7 +876,12 @@ function stepGame() {
       probs = sp.pilotBrain === "autopilot-v2"
         ? runPilotStep(warped).probs
         : runClassicPilotStep(warped, game.env.speed === "TURBO").probs;
-      action = shapeAction(sp, probs);
+      const target = nearestFood(game.worm[0]);
+      action = shapeBehaviorAction(sp, probs, {
+        tick: game.speciesTick,
+        danger: sensors.slice(0, 3),
+        foodNear: !!target && Math.abs(target.x - game.worm[0].x) + Math.abs(target.y - game.worm[0].y) <= 6,
+      });
     }
     if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;
     else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4;
@@ -1085,6 +1092,7 @@ function stepGame() {
       wormHit,
     }));
   }
+  game.speciesTick = (game.speciesTick + 1) | 0;
 }
 
 function drawGame(ts = 0) {
@@ -1229,6 +1237,10 @@ function gpuPacerDebug() {
 
 function gameLoop(ts) {
   let interval = SPEED_MS[game.env.speed] || 95;
+  if (game.aiMode && !game.llmDrive) {
+    const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
+    interval = speciesStepInterval(interval, sp, game.speciesTick || 0);
+  }
   if (game.llmDrive) {
     const lethalAhead = game.worm.length > 0 &&
       isLethal(nextPos(game.worm[0], game.dirIdx));
