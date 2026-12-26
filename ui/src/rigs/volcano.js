@@ -74,6 +74,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
   let lastWeather = "",
     crater = null,
     watchTime = 0;
+  let reactionUntil = 0, reactionPower = 0, reactionKind = "ember", reactionNow = 0, reactionKindNow = "";
   // K3 (worm#189): the tongue story machine (arena-only, pose-driven) and
   // its per-frame sample. null until a confirmed pose lands.
   let story = null;
@@ -102,6 +103,7 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       pools[i].count = 0;
     }
     ashCover = shake = boats = visitors = birds = bombs = umbrellas = crabs = 0;
+    reactionUntil = 0; reactionPower = 0; reactionKind = "ember"; reactionNow = 0; reactionKindNow = "";
     gen = -1;
     active = crater = null;
     lastWeather = "";
@@ -222,7 +224,8 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       const b = a.magma[i];
       if (live && (b.kind === "tongue" || b.kind === "delta")) continue;
       const pulse = 0.5 + 0.33 * sin(t * (haze ? 0.53 : 1.7) + b.phase) + 0.17 * sin(t * 3.1 + b.phase * 2);
-      let gain = eruption ? 1.18 + pulse * 0.92 : fall ? 0.9 + pulse * 0.58 : haze ? 0.49 + pulse * 0.39 : 0.67 + pulse * 0.42;
+      let gain = (eruption ? 1.18 + pulse * 0.92 : fall ? 0.9 + pulse * 0.58 : haze ? 0.49 + pulse * 0.39 : 0.67 + pulse * 0.42)
+        + reactionNow * (reactionKindNow === "eruption" ? 0.9 : reactionKindNow === "ash" ? 0.15 : 0.35);
       // Summer seam: warm pressure rides ONLY the head-kind anchors —
       // never the whole mountain (no global pulse).
       if (flowState && b.kind === "head") gain *= 1 + flowState.seam * 0.55;
@@ -546,6 +549,8 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       matte.roughness = wet ? 0.26 : 0.76;
     }
     t = ts * 0.001;
+    reactionNow = ts < reactionUntil ? reactionPower : 0;
+    reactionKindNow = ts < reactionUntil ? reactionKind : "";
     bombs = 0;
     // K3: the confirmed pose stream drives the tongue story (arena only —
     // the landmark lane never exists in sandbox). No pose, no story.
@@ -567,7 +572,8 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     }
     if (!eruption) watchTime += dt;
     ashCover = ash ? min(1, ashCover + dt * 0.42) : max(0, ashCover - dt * 0.62);
-    shake = eruption ? 0.042 * sin(37 * t) * max(0, sin(1.2 * t)) ** 6 : storm ? 0.014 * sin(24 * t) : 0;
+    shake = (eruption ? 0.042 * sin(37 * t) * max(0, sin(1.2 * t)) ** 6 : storm ? 0.014 * sin(24 * t) : 0)
+      + reactionNow * (reactionKindNow === "eruption" ? 0.025 : 0.008) * sin(31 * t);
     for (let i = 0; i < pools.length; i++) pools[i].count = 0;
     houses(a);
     greenery(a);
@@ -595,8 +601,15 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
     }
     ring.dispose();
   }
+  function react(ts, profile) {
+    if (!profile) return;
+    reactionUntil = ts + profile.durationMs;
+    reactionPower = profile.power;
+    reactionKind = profile.kind;
+  }
   return {
     update,
+    react,
     hideAll,
     mats,
     dispose,
@@ -604,6 +617,8 @@ export function createVolcanoRig(THREE, { box, dummy, scene, game, tmpColor, cam
       gen,
       ashCover,
       shake,
+      reaction: +reactionNow.toFixed(3),
+      reactionKind: reactionKindNow,
       boats,
       visitors,
       birds,

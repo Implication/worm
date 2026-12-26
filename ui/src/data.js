@@ -1,6 +1,7 @@
 // World foundation data: vocab, theme registry, fruit shapes, weather, cues.
 // Pure tables — no DOM, no three.js. Adding a theme = one entry here plus
 // (optionally) a decor builder and a rig module.
+import { THEME_MOODS } from './reactive-palettes.js';
 
 const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
 // The embedded wasm director is a legacy 4-theme mirror (fixed logit contract
@@ -16,7 +17,7 @@ const FOODS = ["SINGLE", "FEAST", "FRENZY"];
 const THEME_REGISTRY = {
   CYBER: {
     palette: { bg: "#090d1a", grid: "#161e38", head: "#22d3ee", body: "#6366f1", food: "#f43f5e", rock: "#475569", border: "#ec4899" },
-    atmosphere: { fog: 0.016, sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
+    atmosphere: { fog: 0.016, fogColor: "#090d1a", sun: "#9be7ff", sunI: 1.15, amb: "#26314f", ambI: 0.62, fill: "#ec4899", fillI: 0.30, motes: "drift" },
     chrome: { bg: "#090d1a", panel: "rgba(13,20,40,0.72)", inset: "rgba(4,8,18,0.55)", border: "rgba(148,163,184,0.18)", text: "#dbe4f5", dim: "#8296b8", strong: "#ffffff", accent: "#22d3ee", accent2: "#ec4899", onAccent: "#06121f", overlay: "rgba(4,8,18,0.74)" },
     fruits: ["datacore", "gem"],
     // worm#274: CYBER's baseline weather is AURORA — a CYBER-native,
@@ -30,7 +31,7 @@ const THEME_REGISTRY = {
     wormStyle: "smooth",
     buildingCutaway: false,
     palette: { bg: "#16221e", grid: "#364f3b", head: "#f6eee0", body: "#56a082", food: "#f97316", rock: "#7a867e", border: "#d94336" },
-    atmosphere: { fog: 0.015, sun: "#eef5ea", sunI: 1.24, amb: "#31463b", ambI: 0.80, fill: "#f5b041", fillI: 0.34, motes: "petals" },
+    atmosphere: { fog: 0.015, fogColor: "#16221e", sun: "#eef5ea", sunI: 1.24, amb: "#31463b", ambI: 0.80, fill: "#f5b041", fillI: 0.34, motes: "petals" },
     chrome: { bg: "#121c18", panel: "rgba(20,33,26,0.78)", inset: "rgba(9,16,12,0.55)", border: "rgba(138,160,142,0.24)", text: "#dde9df", dim: "#8ea693", strong: "#f6fbf7", accent: "#d94336", accent2: "#f9a8d4", onAccent: "#fff7f2", overlay: "rgba(11,18,14,0.78)" },
     fruits: ["berry", "apple"],
     audio: { synth: "lofiKoto", scale: [0, 2, 5, 7, 9], base: "D4", fx: { rev: 0.52, del: 0.18 }, death: "pluckDown" },
@@ -60,7 +61,7 @@ const THEME_REGISTRY = {
   VOLCANO: {
     buildingCutaway: true,
     palette: { bg: "#191a2a", grid: "#35303a", head: "#e69960", body: "#514554", food: "#fde68a", rock: "#74534b", border: "#dd784b" },
-    atmosphere: { fog: 0.015, sun: "#ffdfc4", sunI: 1.32, amb: "#586b83", ambI: 0.96, fill: "#f69b61", fillI: 0.56, motes: "embers" },
+    atmosphere: { fog: 0.015, fogColor: "#191a2a", sun: "#ffdfc4", sunI: 1.32, amb: "#586b83", ambI: 0.96, fill: "#f69b61", fillI: 0.56, motes: "embers" },
     chrome: { bg: "#141218", panel: "rgba(34,31,38,0.86)", inset: "rgba(12,15,23,0.65)", border: "rgba(245,173,112,0.3)", text: "#f2e7db", dim: "#c4b4af", strong: "#fff6e2", accent: "#fbbf59", accent2: "#f28d72", onAccent: "#211923", overlay: "rgba(20,18,24,0.8)" },
     fruits: ["amberFig", "sunstone"],
     audio: { synth: "tideDrum", scale: [0, 3, 5, 7, 10], base: "A2", fx: { rev: 0.32, del: 0.08 }, death: "pluckDown" },
@@ -89,7 +90,7 @@ const THEME_REGISTRY = {
     // #254 N1: sunlit morning — warm-white key so snow stays white (a gold
     // key turns it khaki), glacier-teal fill for the blue shadow side.
     palette: { bg: "#bae6fd", grid: "#dbeaf6", head: "#0ea5e9", body: "#38bdf8", food: "#f472b6", rock: "#94a3b8", border: "#0284c7" },
-    atmosphere: { fog: 0.009, sun: "#fff7e8", sunI: 1.42, amb: "#bcd8ec", ambI: 0.9, fill: "#38bdf8", fillI: 0.34, motes: "snow" },
+    atmosphere: { fog: 0.009, fogColor: "#bae6fd", sun: "#fff7e8", sunI: 1.42, amb: "#bcd8ec", ambI: 0.9, fill: "#38bdf8", fillI: 0.34, motes: "snow" },
     chrome: { bg: "#eaf4fb", panel: "rgba(255,255,255,0.78)", inset: "rgba(14,116,180,0.07)", border: "rgba(14,165,233,0.20)", text: "#35566b", dim: "#7ea0b5", strong: "#0b2231", accent: "#0ea5e9", accent2: "#f472b6", onAccent: "#f0fbff", overlay: "rgba(234,244,251,0.78)" },
     fruits: ["iceCrystal"],
     audio: { synth: "lofiFrost", scale: [0, 3, 5, 7, 10], base: "D4", fx: { rev: 0.56, del: 0.16 }, death: "bellDown" },
@@ -112,7 +113,7 @@ const THEME_REGISTRY = {
   },
   DESERT: {
     palette: { bg: "#f2e3c2", grid: "#e3cfa3", head: "#0d9488", body: "#0f766e", food: "#ef4444", rock: "#92400e", border: "#b45309" },
-    atmosphere: { fog: 0.010, sun: "#fff7e0", sunI: 1.32, amb: "#e6d3a8", ambI: 0.82, fill: "#fb923c", fillI: 0.24, motes: "drift" },
+    atmosphere: { fog: 0.010, fogColor: "#f2e3c2", sun: "#fff7e0", sunI: 1.32, amb: "#e6d3a8", ambI: 0.82, fill: "#fb923c", fillI: 0.24, motes: "drift" },
     chrome: { bg: "#f2e3c2", panel: "rgba(255,248,230,0.76)", inset: "rgba(146,64,14,0.07)", border: "rgba(180,83,9,0.18)", text: "#4a3826", dim: "#8a7458", strong: "#2b1d0e", accent: "#b45309", accent2: "#0d9488", onAccent: "#fff7ed", overlay: "rgba(242,227,194,0.78)" },
     fruits: ["gem", "cherry"],
     audio: { synth: "warm", scale: [0, 2, 4, 7, 9], base: "D3", fx: { rev: 0.35, del: 0.2 }, death: "warmDown" },
@@ -140,7 +141,7 @@ const THEME_REGISTRY = {
   },
   CHRISTMAS: {
     palette: { bg: "#0d1511", grid: "#20372a", head: "#f8fafc", body: "#dc2626", food: "#fbbf24", rock: "#3d4a52", border: "#22c55e" },
-    atmosphere: { fog: 0.014, sun: "#ffeed2", sunI: 1.10, amb: "#1d2f24", ambI: 0.68, fill: "#22c55e", fillI: 0.25, motes: "snow" },
+    atmosphere: { fog: 0.014, fogColor: "#0d1511", sun: "#ffeed2", sunI: 1.10, amb: "#1d2f24", ambI: 0.68, fill: "#22c55e", fillI: 0.25, motes: "snow" },
     chrome: { bg: "#0d1511", panel: "rgba(17,27,22,0.72)", inset: "rgba(7,13,10,0.55)", border: "rgba(34,197,94,0.18)", text: "#dcebe2", dim: "#7fa38c", strong: "#f6fffa", accent: "#22c55e", accent2: "#fbbf24", onAccent: "#04140a", overlay: "rgba(7,13,10,0.74)" },
     fruits: ["gift", "candyCane", "star"],
     audio: { synth: "lofiHearth", scale: [0, 2, 4, 7, 9], base: "A3", fx: { rev: 0.52, del: 0.16 }, death: "bellDown" },
@@ -203,6 +204,7 @@ function sandboxSkin(themeId) { return SANDBOX_SKINS[themeId] || SANDBOX_SKINS.D
 
 // Reactive mood palettes: while a reactive event holds, the renderer blends
 const MOODS = {
+  ...THEME_MOODS,
   THINKING: {
     palette: { bg: "#0b0217", grid: "#210a3e", head: "#a78bfa", body: "#7c3aed", food: "#d946ef", rock: "#3b2a52", border: "#8b5cf6" },
     atmosphere: { sun: "#c4b5fd", sunI: 1.05, amb: "#2a1650", ambI: 0.66, fill: "#7c3aed", fillI: 0.34 },

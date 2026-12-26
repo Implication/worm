@@ -446,3 +446,23 @@ test("DUSK Sandbox with no live anchors draws no fallback rig", () => {
     assert.equal(mesh.visible, false, `${name} stayed visible without live anchors`);
   }
 });
+
+test("reactive profiles drive fireflies and bell response", () => {
+  const { rig, game } = makeFixture();
+  game.env.weather = "CLEAR";
+  rig.update(0.1, 1000);
+  const rest = rig.debug();
+  rig.react(1000, { kind: "fireflies", power: 0.8, durationMs: 500 });
+  rig.update(0.1, 1100);
+  const lit = rig.debug();
+  assert.equal(lit.reactionKind, "fireflies");
+  assert.ok(lit.fireflyAmt > rest.fireflyAmt);
+  rig.react(1100, { kind: "bell", power: 1, durationMs: 500 });
+  rig.update(0.1, 1200);
+  const bell = rig.debug();
+  assert.equal(bell.reactionKind, "bell");
+  assert.ok(bell.eerieAmt > lit.eerieAmt);
+  rig.update(0.1, 2000);
+  assert.equal(rig.debug().reaction, 0);
+  assert.equal(rig.debug().reactionKind, "");
+});

@@ -199,6 +199,7 @@ export function createArcticRig(THREE, ctx) {
   let spindriftCount = 0;
   let floeCount = 0;
   let lastPulse = 0;
+  let reactionUntil = 0, reactionPower = 0, reactionKind = "aurora", reactionNow = 0, reactionKindNow = "";
   let domAngle = 0;
   let cableA = prepareCable(CABLE.upper, CABLE.lower, CABLE_OFF);
   let cableB = prepareCable(CABLE.upper, CABLE.lower, -CABLE_OFF);
@@ -225,6 +226,7 @@ export function createArcticRig(THREE, ctx) {
     spindriftCount = 0;
     floeCount = 0;
     lastPulse = 0;
+    reactionUntil = 0; reactionPower = 0; reactionKind = "aurora"; reactionNow = 0; reactionKindNow = "";
     domAngle = 0;
     motionInfo.gondola[0] = motionInfo.gondola[1] = motionInfo.gondola[2] = 0;
     motionInfo.gondolaB[0] = motionInfo.gondolaB[1] = motionInfo.gondolaB[2] = 0;
@@ -542,8 +544,16 @@ export function createArcticRig(THREE, ctx) {
     glowMesh.visible = true;
 
     const weather = game.env.weather;
-    storm = approach(storm, weather === "SNOWSTORM" ? 1 : 0, dts, 5.0, 3.2);
-    aurora = approach(aurora, weather === "AURORA" ? 1 : 0, dts, 2.4, 2.8);
+    reactionNow = ts < reactionUntil ? reactionPower : 0;
+    reactionKindNow = ts < reactionUntil ? reactionKind : "";
+    const stormTarget = weather === "SNOWSTORM" ? 1
+      : reactionKindNow === "spindrift" ? reactionNow * 0.65
+        : reactionKindNow === "ice" ? reactionNow * 0.9 : 0;
+    const auroraTarget = weather === "AURORA" ? 1
+      : reactionKindNow === "aurora" ? reactionNow
+        : reactionKindNow === "ice" ? reactionNow * 0.4 : 0;
+    storm = approach(storm, stormTarget, dts, 5.0, 3.2);
+    aurora = approach(aurora, auroraTarget, dts, 2.4, 2.8);
     if (sandbox) {
       // Sandbox keeps the old parity: no sky celestials, just the outpost.
       if (celestials) celestials.hide();
@@ -795,6 +805,8 @@ export function createArcticRig(THREE, ctx) {
       weather: game.env ? game.env.weather : null,
       storm,
       aurora,
+      reaction: +reactionNow.toFixed(3),
+      reactionKind: reactionKindNow,
       domeAngle: domAngle,
       beaconPulse: lastPulse,
       gondolaA: {
@@ -831,8 +843,16 @@ export function createArcticRig(THREE, ctx) {
     };
   }
 
+  function react(ts, profile) {
+    if (!profile) return;
+    reactionUntil = ts + profile.durationMs;
+    reactionPower = profile.power;
+    reactionKind = profile.kind;
+  }
+
   return {
     update, debug,
+    react,
     mats: [matStd, matGlow, matAurora],
     meshes: [stdMesh, glowMesh, auroraMesh],
     celestials,

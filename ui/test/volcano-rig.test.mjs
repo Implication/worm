@@ -143,3 +143,16 @@ test("stream generations replace the Arena anchors and require the island style"
   frame("CLEAR");
   assert.ok(meshes.every((m) => !m.visible && !m.count));
 });
+
+test("reactive rig profiles drive eruption response and expire cleanly", () => {
+  const { rig, frame } = fixture();
+  frame("CLEAR", 1000);
+  rig.react(1000, { kind: "eruption", power: 1, durationMs: 500 });
+  const hot = frame("CLEAR", 1200);
+  assert.equal(hot.reaction, 1);
+  assert.equal(hot.reactionKind, "eruption");
+  assert.notEqual(hot.shake, 0);
+  const expired = frame("CLEAR", 1700);
+  assert.equal(expired.reaction, 0);
+  assert.equal(expired.reactionKind, "");
+});
