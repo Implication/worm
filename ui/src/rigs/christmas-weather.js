@@ -117,6 +117,7 @@ export function createChristmasWeather(THREE, ctx) {
   let cover = 0;          // 0..1 global blanket coverage
   let src = "off";        // "arena" | "sandbox" | "off"
   let weatherId = "off";
+  let reactionUntil = 0, reactionPower = 0, reactionKind = "festiveAurora", reactionNow = 0, reactionKindNow = "", smokeBoost = 0;
 
   function hideAll() {
     if (slabMesh.count !== 0) slabMesh.count = 0;
@@ -124,6 +125,7 @@ export function createChristmasWeather(THREE, ctx) {
     for (const p of puffs) p.active = false;
     chimTimers.fill(0);
     if (cover !== 0) cover = 0;
+    reactionUntil = 0; reactionPower = 0; reactionKind = "festiveAurora"; reactionNow = 0; reactionKindNow = ""; smokeBoost = 0;
   }
 
   /**
@@ -253,7 +255,7 @@ export function createChristmasWeather(THREE, ctx) {
     const n = Math.min(ch.n, chimTimers.length);
     for (let i = 0; i < n; i++) {
       const a = ch[i];
-      chimTimers[i] += dt;
+      chimTimers[i] += dt * (1 + smokeBoost * 2.2);
       if (a.hasChimney === false || !Number.isFinite(a.chimneyY)) {
         chimTimers[i] = 0;
         continue;
@@ -282,7 +284,9 @@ export function createChristmasWeather(THREE, ctx) {
       );
       smokeMesh.setMatrixAt(drawn, tmpM);
       const grey = 0.84 + 0.12 * p.seed;
-      col.setRGB(grey, grey, grey * 1.02);
+      if (reactionKindNow === "hearth") col.setRGB(grey, grey * 0.78, grey * 0.52);
+      else if (reactionKindNow === "festiveAurora") col.setRGB(grey * 0.72, grey, grey * 0.88);
+      else col.setRGB(grey, grey, grey * 1.02);
       smokeMesh.setColorAt(drawn, col);
       drawn++;
     }
@@ -315,14 +319,18 @@ export function createChristmasWeather(THREE, ctx) {
     // falls back to the theme hint (CHRISTMAS hint is SNOW), exactly like
     // applyWeatherLook does for fog and light.
     weatherId = resolveThemeWeather(game.env.theme, game.env.weather);
-    const snowy = weatherId === "SNOW" || weatherId === "SNOWSTORM";
+    reactionNow = ts < reactionUntil ? reactionPower : 0;
+    reactionKindNow = ts < reactionUntil ? reactionKind : "";
+    smokeBoost = reactionKindNow === "festiveAurora" ? reactionNow : reactionKindNow === "hearth" ? reactionNow * 0.65 : 0;
+    const reactionCover = reactionKindNow === "gale" ? reactionNow * 0.8 : 0;
+    const snowy = weatherId === "SNOW" || weatherId === "SNOWSTORM" || reactionCover > 0;
     const reduced = reducedMotion();
     const dts = dt > 0 ? Math.min(0.1, dt) : 0;
 
     if (!reduced) {
       if (snowy) {
-        const rate = SETTLE_RATE * (weatherId === "SNOWSTORM" ? STORM_MUL : 1);
-        cover = Math.min(1, cover + rate * dts);
+        const rate = SETTLE_RATE * (weatherId === "SNOWSTORM" || reactionKindNow === "gale" ? STORM_MUL : 1);
+        cover = Math.min(1, cover + rate * dts + reactionCover * dts);
       } else {
         cover = Math.max(0, cover - THAW_RATE * dts);
       }
@@ -349,6 +357,9 @@ export function createChristmasWeather(THREE, ctx) {
       src,
       weather: weatherId,
       cover: Math.round(cover * 10000) / 10000,
+      reaction: +reactionNow.toFixed(3),
+      reactionKind: reactionKindNow,
+      smokeBoost: +smokeBoost.toFixed(3),
       slabs: slabCount,
       slabInstances: slabMesh.count,
       puffs: activePuffs,
@@ -358,8 +369,16 @@ export function createChristmasWeather(THREE, ctx) {
     };
   }
 
+  function react(ts, profile) {
+    if (!profile) return;
+    reactionUntil = ts + profile.durationMs;
+    reactionPower = profile.power;
+    reactionKind = profile.kind;
+  }
+
   return {
     update,
+    react,
     debug,
     slabMesh,
     smokeMesh,

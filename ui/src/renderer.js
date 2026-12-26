@@ -3168,6 +3168,9 @@ const ARENA_CAST_SCALE = 0.8;
       let weatherWX = 0, weatherWZ = 0;
       let appliedWeather = "";
       let baseFog = 0.016, curAtm = null;
+      function currentFogBase() {
+        return curAtm && Number.isFinite(curAtm.fog) ? curAtm.fog : baseFog;
+      }
       const vignetteEl = document.getElementById("weather-vignette");
 
       // Surface response per residue kind: the WETFOG wet-haze treatment
@@ -3205,7 +3208,8 @@ const ARENA_CAST_SCALE = 0.8;
         appliedWeather = game.env.weather;
         // Precipitation pools are configured by the weatherfx rig on its own
         // weather/tuner diff (worm#60) — no renderer-side rain state.
-        scene.fog.density = baseFog * (w.fogMul || 1) * (game.env.theme === "DUSK" && game.sandbox ? 1.18 : 1);
+        const fogBase = currentFogBase();
+        scene.fog.density = fogBase * (w.fogMul || 1) * (game.env.theme === "DUSK" && game.sandbox ? 1.18 : 1);
         if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
         flashChance = w.flash ? 1 : 0;
         if (!flashChance) weatherFlash = 0;
@@ -3717,12 +3721,15 @@ const ARENA_CAST_SCALE = 0.8;
           cam.target.y + Math.sin(cam.el) * dist + sh.y,
           cam.target.z + Math.cos(cam.az) * Math.cos(cam.el) * dist + sh.z);
         camera.lookAt(cam.target.x + sh.x * 0.5, cam.target.y + sh.y * 0.5, cam.target.z + sh.z * 0.5);
-        if (game.env.theme === "DUSK") {
-          const weather = effectiveWeather(game.env.theme, game.env.weather);
-          const density = (tune.fogDensity != null ? tune.fogDensity : baseFog * (weather.fogMul || 1))
-            * (game.sandbox ? 1.18 : 1);
+        const weather = effectiveWeather(game.env.theme, game.env.weather);
+        if (tune.fogDensity != null) {
+          scene.fog.density = tune.fogDensity;
+        } else if (game.env.theme === "DUSK") {
+          const density = currentFogBase() * (weather.fogMul || 1) * (game.sandbox ? 1.18 : 1);
           const wide = game.sandbox ? 1 + (1 - duskWideFogScale(dist)) * 0.18 : duskWideFogScale(dist);
           scene.fog.density = density * wide;
+        } else {
+          scene.fog.density = currentFogBase() * (weather.fogMul || 1);
         }
       }
 
@@ -4245,6 +4252,18 @@ const ARENA_CAST_SCALE = 0.8;
         // the shot planner's bounded-reframe contract (the respawned head is
         // a teleport away, so the next plan reframes to it without a cut).
         observeSession.onWorldEvent(OBSERVE_EVENT.DEATH, performance.now());
+      }
+
+      function reactRig(theme, profile) {
+        const rig = {
+          CYBER: cyberRig,
+          GARDEN: gardenRig,
+          VOLCANO: volcanoRig,
+          ARCTIC: arcticRig,
+          DUSK: duskRig,
+          CHRISTMAS: xmasWeather,
+        }[theme];
+        if (rig && typeof rig.react === "function") rig.react(performance.now(), profile);
       }
 
       function chew() {
@@ -5198,7 +5217,8 @@ const ARENA_CAST_SCALE = 0.8;
             arcticCycleWasOn = false;
             applySceneColors(livePal, curAtm);
             const w = effectiveWeather(game.env.theme, game.env.weather);
-            scene.fog.density = baseFog * (w.fogMul || 1) * (game.env.theme === "DUSK" && game.sandbox ? 1.18 : 1);
+            const fogBase = currentFogBase();
+            scene.fog.density = fogBase * (w.fogMul || 1) * (game.env.theme === "DUSK" && game.sandbox ? 1.18 : 1);
             if (tune.fogDensity != null) scene.fog.density = tune.fogDensity;
           }
           if (strobeOn) {
@@ -5983,6 +6003,7 @@ const ARENA_CAST_SCALE = 0.8;
         // worm#348: damped camera recoil for reactive warn/critical events
         // (strength in world units; the shake envelope caps it).
         kick(strength) { return camShake.trigger(strength); },
+        reactRig,
         setMood(id) {
           // Dream-event sweeps (worm#67) ride the same blend machinery as
           if (id !== null && !MOODS[id] && !DREAM_MOODS[id]) return false;

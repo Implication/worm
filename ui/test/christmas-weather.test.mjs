@@ -302,3 +302,22 @@ test("update() is allocation-free over a long run", () => {
   assert.ok(rig.slabMesh.count <= rig.slabMesh.capacity, "never exceeds the fixed slab pool");
   assert.ok(rig.smokeMesh.count <= rig.smokeMesh.capacity, "never exceeds the fixed smoke pool");
 });
+
+test("reactive profiles drive hearth smoke and gale coverage", () => {
+  const hearth = harness();
+  hearth.rig.update(0.1, 1000);
+  hearth.rig.react(1000, { kind: "hearth", power: 1, durationMs: 1500 });
+  for (let i = 1; i <= 10; i++) hearth.rig.update(0.1, 1000 + i * 100);
+  const smoke = hearth.rig.debug();
+  assert.equal(smoke.reactionKind, "hearth");
+  assert.ok(smoke.smokeBoost > 0);
+  assert.ok(smoke.puffs > 0);
+
+  const gale = harness();
+  gale.rig.update(0.1, 1000);
+  gale.rig.react(1000, { kind: "gale", power: 1, durationMs: 500 });
+  for (let i = 1; i <= 10; i++) gale.rig.update(0.1, 1000 + i * 100);
+  assert.ok(gale.rig.debug().cover > 0);
+  assert.equal(gale.rig.debug().reaction, 0);
+  assert.equal(gale.rig.debug().reactionKind, "");
+});

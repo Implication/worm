@@ -74,7 +74,7 @@ function setup(theme = "CYBER", weather = "CLEAR") {
   globalThis.clearTimeout = (t) => {
     if (live.has(t)) { live.delete(t); mockCT(t); }
   };
-  const calls = { bursts: [], pulses: [], kicks: [], moods: [], fogSets: [], renders: 0 };
+  const calls = { bursts: [], pulses: [], kicks: [], moods: [], fogSets: [], rigs: [], renders: 0 };
   const vox = {
     scene: {
       fog: {
@@ -90,6 +90,7 @@ function setup(theme = "CYBER", weather = "CLEAR") {
     burst(x, y, color, n, power) { calls.bursts.push({ x, y, color, n, power }); },
     pulseGround(x, y, power) { calls.pulses.push({ x, y, power }); },
     kick(s) { calls.kicks.push(s); return s; },
+    reactRig(theme, profile) { calls.rigs.push({ theme, ...profile }); },
     render() { calls.renders++; },
     _mood: null,
   };
@@ -170,9 +171,9 @@ test("non-CYBER themes react natively when enabled (GARDEN info, VOLCANO critica
     bus.emit({ source: "demo", severity: "info" });
     assert.equal(g.env.weather, "PETALS");
     assert.ok(calls.fogSets.includes("#241d22"), "GARDEN info fog not applied");
-    assert.equal(vox.mood.id, "THINKING");
+    assert.equal(vox.mood.id, THEME_REACTIONS.GARDEN.info.mood);
     assert.ok(calls.bursts.some((b) => b.x === 10 && b.y === 12), "head burst missing");
-    assert.deepEqual(calls.pulses, [{ x: 10, y: 12, power: 0.6 }]);
+    assert.deepEqual(calls.pulses, [{ x: 10, y: 12, power: THEME_REACTIONS.GARDEN.info.pulse }]);
     assert.equal(calls.kicks.length, 0, "info must not shake");
     assert.equal(window.__reactiveState().reactions, 1);
     assert.equal(window.__reactiveState().theme, "GARDEN");
@@ -183,10 +184,10 @@ test("non-CYBER themes react natively when enabled (GARDEN info, VOLCANO critica
     enable();
     bus.emit({ source: "demo", severity: "critical" });
     assert.equal(g.env.weather, "LAVARAIN");
-    assert.equal(vox.mood.id, "INFERNO");
+    assert.equal(vox.mood.id, THEME_REACTIONS.VOLCANO.critical.mood);
     assert.equal(calls.kicks.length, 1);
     assert.ok(calls.kicks[0] > 0 && calls.kicks[0] <= SHAKE.MAX_AMPLITUDE);
-    assert.deepEqual(calls.pulses, [{ x: 10, y: 12, power: 1.4 }]);
+    assert.deepEqual(calls.pulses, [{ x: 10, y: 12, power: THEME_REACTIONS.VOLCANO.critical.pulse }]);
     // Multi-segment bursts: head (10,12), mid (9,12), tail (8,12).
     const at = (x, y) => calls.bursts.filter((b) => b.x === x && b.y === y).length;
     assert.ok(at(10, 12) >= 1 && at(9, 12) >= 1 && at(8, 12) >= 1,
@@ -261,8 +262,8 @@ test("baseline restores cleanly on disable (weather, fog, mood)", () => {
   initReactive({ game: g, bus, voxel3D: vox });
   enable(); // captures { theme: CYBER, weather: CLEAR, fog: #123456 }
   bus.emit({ source: "demo", severity: "warn" });
-  assert.equal(g.env.weather, "SNOW");
-  assert.equal(vox.mood.id, "STRAINED");
+  assert.equal(g.env.weather, THEME_REACTIONS.CYBER.warn.weather);
+  assert.equal(vox.mood.id, THEME_REACTIONS.CYBER.warn.mood);
   window.__reactiveToggle(false);
   assert.equal(g.env.weather, "CLEAR");
   assert.equal("#" + vox.scene.fog.color.getHexString(), "#123456");
@@ -273,10 +274,11 @@ test("mood hold fades back after holdMs and never double-clears", () => {
   const { g, vox, bus, calls } = setup("CYBER", "CLEAR");
   initReactive({ game: g, bus, voxel3D: vox });
   enable();
-  bus.emit({ source: "demo", severity: "info" }); // holdMs 7000
-  assert.equal(vox.mood.id, "THINKING");
-  mock.timers.tick(6999);
-  assert.equal(vox.mood.id, "THINKING", "mood must hold for the full window");
+  bus.emit({ source: "demo", severity: "info" });
+  const holdMs = THEME_REACTIONS.CYBER.info.holdMs;
+  assert.equal(vox.mood.id, THEME_REACTIONS.CYBER.info.mood);
+  mock.timers.tick(holdMs - 1);
+  assert.equal(vox.mood.id, THEME_REACTIONS.CYBER.info.mood, "mood must hold for the full window");
   mock.timers.tick(1);
   assert.equal(vox.mood, null, "mood must fade back at holdMs");
   assert.equal(calls.moods[calls.moods.length - 1], null);
@@ -289,9 +291,9 @@ test("theme switch mid-reaction: no stale weather, fog, or mood left behind", ()
   const { g, vox, bus, calls } = setup("CYBER", "CLEAR");
   initReactive({ game: g, bus, voxel3D: vox });
   enable(); // captures the CYBER baseline
-  bus.emit({ source: "demo", severity: "critical" }); // LAVARAIN + INFERNO held
-  assert.equal(g.env.weather, "LAVARAIN");
-  assert.equal(vox.mood.id, "INFERNO");
+  bus.emit({ source: "demo", severity: "critical" });
+  assert.equal(g.env.weather, THEME_REACTIONS.CYBER.critical.weather);
+  assert.equal(vox.mood.id, THEME_REACTIONS.CYBER.critical.mood);
   // Theme hop while the reaction holds (the world-control lane's path).
   g.env = { ...g.env, theme: "GARDEN", weather: "RAIN" };
   window.__reactiveToggle(false);
@@ -321,4 +323,45 @@ test("restore never clobbers a mood it does not own", () => {
   vox.setMood("STRAINED");
   window.__reactiveToggle(false);
   assert.equal(vox.mood.id, "STRAINED", "a mood not set by this reaction must survive");
+});
+
+test("invested themes use bespoke palettes, cadence, weather and rig profiles", () => {
+  const invested = ["CYBER", "GARDEN", "VOLCANO", "ARCTIC", "DUSK", "CHRISTMAS"];
+  const expectedWeather = {
+    CYBER: ["AURORA", "METEORS", "STORM"],
+    GARDEN: ["PETALS", "RAIN", "METEORS"],
+    VOLCANO: ["EMBERFALL", "ASHFALL", "LAVARAIN"],
+    ARCTIC: ["AURORA", "SNOW", "SNOWSTORM"],
+    DUSK: ["FIREFLIES", "WETFOG", "EERIE"],
+    CHRISTMAS: ["AURORA", "NIGHT", "SNOWSTORM"],
+  };
+  const globalMoods = new Set(["THINKING", "STRAINED", "INFERNO"]);
+  const moods = new Set();
+  const rigKinds = new Set();
+  const infoHolds = new Set();
+  for (const theme of invested) {
+    for (const [index, severity] of SEVERITIES.entries()) {
+      const r = THEME_REACTIONS[theme][severity];
+      assert.ok(!globalMoods.has(r.mood), `${theme}/${severity} reused a global mood`);
+      assert.ok(MOODS[r.mood], `${theme}/${severity} mood ${r.mood} is not registered`);
+      assert.equal(r.weather, expectedWeather[theme][index], `${theme}/${severity} weather drifted`);
+      assert.ok(r.rig && typeof r.rig.kind === "string", `${theme}/${severity} missing rig profile`);
+      assert.ok(r.rig.power > 0 && r.rig.durationMs > 0, `${theme}/${severity} invalid rig profile`);
+      assert.ok(r.rig.durationMs <= r.holdMs, `${theme}/${severity} rig outlives its mood`);
+      moods.add(r.mood);
+      rigKinds.add(r.rig.kind);
+      if (severity === "info") infoHolds.add(r.holdMs);
+    }
+  }
+  assert.equal(moods.size, 18, "each invested theme/severity needs its own mood");
+  assert.equal(rigKinds.size, 18, "each invested theme/severity needs a distinct rig response");
+  assert.equal(infoHolds.size, 6, "info hold cadence must differ by theme");
+});
+
+test("reactions dispatch the matching native rig profile", () => {
+  const { g, vox, bus, calls } = setup("GARDEN", "CLEAR");
+  initReactive({ game: g, bus, voxel3D: vox });
+  enable();
+  bus.emit({ source: "demo", severity: "info" });
+  assert.deepEqual(calls.rigs, [{ theme: "GARDEN", ...THEME_REACTIONS.GARDEN.info.rig }]);
 });

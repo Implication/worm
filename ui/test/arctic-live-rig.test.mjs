@@ -715,3 +715,23 @@ test("the voxel sun/moon crosses are gone from the rig source and glow pool", ()
       `no far big-block glow instance left (z=${m.z}, sz=${m.sz})`);
   }
 });
+
+test("reactive profiles drive aurora, spindrift and expiry", () => {
+  const { rig, game } = makeRig();
+  game.env.weather = "CLEAR";
+  rig.update(0.1, 1000);
+  const rest = rig.debug();
+  rig.react(1000, { kind: "aurora", power: 0.8, durationMs: 500 });
+  rig.update(0.1, 1100);
+  const lit = rig.debug();
+  assert.equal(lit.reactionKind, "aurora");
+  assert.ok(lit.aurora > rest.aurora);
+  rig.react(1100, { kind: "spindrift", power: 1, durationMs: 500 });
+  rig.update(0.1, 1200);
+  const drift = rig.debug();
+  assert.equal(drift.reactionKind, "spindrift");
+  assert.ok(drift.storm > lit.storm);
+  rig.update(0.1, 2000);
+  assert.equal(rig.debug().reaction, 0);
+  assert.equal(rig.debug().reactionKind, "");
+});

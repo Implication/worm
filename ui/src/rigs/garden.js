@@ -66,11 +66,14 @@ export function createGardenRig(THREE, ctx) {
   // --- eased state ---------------------------------------------------------
   let snowCover = 0;           // 0..1 buildup, eases toward weather target
   let tSec = 0;                // rig-local clock (seconds)
+  let reactionUntil = 0, reactionPower = 0, reactionKind = "bloom";
   const stats = { on: false, koi: 0, ripples: 0, bamboo: 0, flames: 0, caps: 0, petals: 0, flies: 0, frogs: 0, birds: 0, people: 0, wildlife: 0, cover: 0, trees: 0, lanterns: 0 };
 
   function hideAll() {
     koi.count = ripples.count = bamboo.count = flames.count = caps.count = petals.count = flies.count = wildlife.count = 0;
     stats.on = false; stats.koi = stats.ripples = stats.bamboo = stats.flames = stats.caps = stats.petals = stats.flies = stats.frogs = stats.birds = stats.people = stats.wildlife = 0;
+    stats.reaction = 0; stats.reactionKind = "";
+    reactionUntil = 0; reactionPower = 0; reactionKind = "bloom";
   }
 
   function update(dt, ts) {
@@ -95,7 +98,10 @@ export function createGardenRig(THREE, ctx) {
     const wet = w.residue === "wet";
     const night = weather === "CLEAR" || weather === "FIREFLIES";
     const storm = weather === "STORM";
-    const windy = (w.wind || 0) + (storm ? 1.2 : 0);
+    const reaction = ts < reactionUntil ? reactionPower : 0;
+    const activeReactionKind = ts < reactionUntil ? reactionKind : "";
+    const windy = (w.wind || 0) + (storm ? 1.2 : 0)
+      + reaction * (activeReactionKind === "storm" ? 1.1 : activeReactionKind === "rain" ? 0.45 : 0.25);
 
     // Snow buildup eases toward the registry target (tuner override rides on
     // top, same contract as the citylife rig).
@@ -107,7 +113,8 @@ export function createGardenRig(THREE, ctx) {
     // above the opaque water slab surface in both Sandbox and Arena.
     let ki = 0;
     const wN = active.waters.n;
-    const koiGlow = night ? 1.45 : wet ? 1.15 : 1.05;
+    const koiGlow = (night ? 1.45 : wet ? 1.15 : 1.05)
+      + reaction * (activeReactionKind === "bloom" ? 0.35 : 0.12);
     const surfOff = game.sandbox ? 0.115 : 0.025;
     if (wN > 0) {
       const koiWant = Math.min(KOI_MAX, game.sandbox ? KOI_MAX : Math.max(10, wN));
@@ -225,6 +232,7 @@ export function createGardenRig(THREE, ctx) {
       } else {
         inten *= 0.92 + 0.08 * Math.sin(tSec * 2.2 + a.phase * 7);
       }
+      inten += reaction * (activeReactionKind === "bloom" ? 0.55 : activeReactionKind === "rain" ? 0.3 : 0.8);
       dummy.position.set(a.fx, a.fy, a.fz);
       dummy.rotation.set(0, 0, 0);
       const s = 0.17 * inten;
@@ -584,6 +592,8 @@ export function createGardenRig(THREE, ctx) {
     stats.birds = birdCount;
     stats.people = peopleCount;
     stats.wildlife = wi;
+    stats.reaction = +reaction.toFixed(3);
+    stats.reactionKind = activeReactionKind;
 
     // --- pond as ambient light ---------------------------------------------------
     const mw = ctx.matWater;
@@ -597,12 +607,20 @@ export function createGardenRig(THREE, ctx) {
     stats.cover = +snowCover.toFixed(3);
   }
 
+  function react(ts, profile) {
+    if (!profile) return;
+    reactionUntil = ts + profile.durationMs;
+    reactionPower = profile.power;
+    reactionKind = profile.kind;
+  }
+
   const WATER_COL = new THREE.Color("#16324a");
   const SNOW_COL = new THREE.Color("#eef4f8");
   const BAMBOO_COL = ["#4d7c3a", "#5f8f42", "#6a994e"];
 
   return {
     update,
+    react,
     debug: () => ({ ...stats }),
     mats: [matKoi, matRipple, matBamboo, matFlame, matCap, matPetal, matFly, matLife],
     meshes: { koi, ripples, bamboo, flames, caps, petals, flies, wildlife },

@@ -11,6 +11,7 @@ import { syncWeatherHud } from './weather-hud.js';
 // Live binding: pickRenderer() assigns voxel3D asynchronously, so reading it
 // at reaction time (not at init) is what makes the wiring capture-proof.
 import { voxel3D } from './renderer.js';
+import { THEME_RIG_PROFILES } from './reactive-palettes.js';
 
 /**
  * @typedef {"head" | "mid" | "tail"} BurstPart
@@ -18,120 +19,117 @@ import { voxel3D } from './renderer.js';
  * @typedef {{
  *   weather: string, fog: string, flash: string, mood: string, holdMs: number,
  *   shake?: number, pulse: number, toast: string, bursts: ReactionBurst[],
+ *   rig?: { kind: string, power: number, durationMs: number },
  * }} ThemeReaction
  */
 
-// Per-theme reaction table (worm#348). The severity cadence (7/11/15 s holds)
-// and the CYBER presets keep the shipped look; every other theme gets native
-// weathers (inside its weatherSupport), theme-harmonized fog tints (mostly the
-// theme's own weatherOverrides fogColor), severity flashes, damped camera
-// recoil on warn/critical, and a theme-tinted arena ground pulse. `mood` keys
-// resolve through MOODS — the renderer's palette-blend machinery. Bursts scale
-// with severity: info = head, warn = head+mid, critical = head+mid+tail.
+// Per-theme reaction table. Invested themes use bespoke moods, native weather,
+// cadence and rig profiles; DESERT retains its shipped fallback presets. Bursts
+// scale with severity: info = head, warn = head+mid, critical = head+mid+tail.
 /** @type {Record<string, { info: ThemeReaction, warn: ThemeReaction, critical: ThemeReaction }>} */
 export const THEME_REACTIONS = {
   CYBER: {
     info: {
-      weather: "AURORA", fog: "#0e2a33", flash: "#22d3ee", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — aurora drift",
-      bursts: [{ part: "head", n: 8, power: 1.0, color: "#22d3ee" }],
+      weather: "AURORA", fog: "#07101f", flash: "#22d3ee", mood: "CYBER_SIGNAL", holdMs: 4200,
+      pulse: 0.45, toast: "INFO event — data aurora", rig: THEME_RIG_PROFILES.CYBER.info,
+      bursts: [{ part: "head", n: 6, power: 0.8, color: "#22d3ee" }],
     },
     warn: {
-      weather: "SNOW", fog: "#2a1245", flash: "#a78bfa", mood: "STRAINED", holdMs: 11000,
-      shake: 0.055, pulse: 0.9, toast: "WARN event — snowfall front",
+      weather: "METEORS", fog: "#171032", flash: "#a78bfa", mood: "CYBER_SCAN", holdMs: 6800,
+      shake: 0.045, pulse: 0.75, toast: "WARN event — neon meteor scan", rig: THEME_RIG_PROFILES.CYBER.warn,
       bursts: [
-        { part: "head", n: 14, power: 1.2, color: "#a78bfa" },
-        { part: "mid", n: 10, power: 1.1, color: "#6366f1" },
+        { part: "head", n: 12, power: 1.1, color: "#a78bfa" },
+        { part: "mid", n: 8, power: 1.0, color: "#22d3ee" },
       ],
     },
     critical: {
-      weather: "LAVARAIN", fog: "#4a0e1c", flash: "#ff2a3c", mood: "INFERNO", holdMs: 15000,
-      shake: 0.10, pulse: 1.3, toast: "CRITICAL event — lava rain inbound",
+      weather: "STORM", fog: "#25082d", flash: "#f43f5e", mood: "CYBER_BLACKOUT", holdMs: 9500,
+      shake: 0.08, pulse: 1.15, toast: "CRITICAL event — grid blackout storm", rig: THEME_RIG_PROFILES.CYBER.critical,
       bursts: [
-        { part: "head", n: 24, power: 1.5, color: "#ff4d5e" },
-        { part: "mid", n: 20, power: 1.4, color: "#ff8a3c" },
-        { part: "tail", n: 20, power: 1.4, color: "#ff4d5e" },
+        { part: "head", n: 20, power: 1.4, color: "#f43f5e" },
+        { part: "mid", n: 16, power: 1.3, color: "#22d3ee" },
+        { part: "tail", n: 16, power: 1.3, color: "#a78bfa" },
       ],
     },
   },
   GARDEN: {
     info: {
-      weather: "PETALS", fog: "#241d22", flash: "#f9a8d4", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — blossom gust",
+      weather: "PETALS", fog: "#241d22", flash: "#f9a8d4", mood: "GARDEN_BLOOM", holdMs: 6200,
+      pulse: 0.5, toast: "INFO event — blossom bloom", rig: THEME_RIG_PROFILES.GARDEN.info,
       bursts: [
-        { part: "head", n: 9, power: 1.0, color: "#f9a8d4" },
-        { part: "mid", n: 7, power: 0.9, color: "#fbbf24" },
+        { part: "head", n: 7, power: 0.8, color: "#f9a8d4" },
+        { part: "mid", n: 5, power: 0.7, color: "#fbbf24" },
       ],
     },
     warn: {
-      weather: "RAIN", fog: "#14201c", flash: "#86efac", mood: "STRAINED", holdMs: 11000,
-      shake: 0.055, pulse: 0.9, toast: "WARN event — misty squall",
+      weather: "RAIN", fog: "#14201c", flash: "#86efac", mood: "GARDEN_RAIN", holdMs: 9200,
+      shake: 0.04, pulse: 0.75, toast: "WARN event — garden rain", rig: THEME_RIG_PROFILES.GARDEN.warn,
       bursts: [
-        { part: "head", n: 13, power: 1.2, color: "#56a082" },
-        { part: "mid", n: 10, power: 1.1, color: "#34d399" },
+        { part: "head", n: 11, power: 1.0, color: "#56a082" },
+        { part: "mid", n: 8, power: 0.9, color: "#34d399" },
       ],
     },
     critical: {
-      weather: "STORM", fog: "#0e1718", flash: "#fbbf24", mood: "INFERNO", holdMs: 15000,
-      shake: 0.10, pulse: 1.3, toast: "CRITICAL event — thunderhead over the lanterns",
+      weather: "METEORS", fog: "#0e1718", flash: "#fbbf24", mood: "GARDEN_STORM", holdMs: 13000,
+      shake: 0.075, pulse: 1.1, toast: "CRITICAL event — jade meteor over the lanterns", rig: THEME_RIG_PROFILES.GARDEN.critical,
       bursts: [
-        { part: "head", n: 22, power: 1.5, color: "#d94336" },
-        { part: "mid", n: 18, power: 1.4, color: "#fbbf24" },
-        { part: "tail", n: 18, power: 1.4, color: "#f97316" },
+        { part: "head", n: 18, power: 1.3, color: "#6ee7b7" },
+        { part: "mid", n: 14, power: 1.2, color: "#f9a8d4" },
+        { part: "tail", n: 14, power: 1.2, color: "#fbbf24" },
       ],
     },
   },
   VOLCANO: {
     info: {
-      weather: "EMBERFALL", fog: "#442936", flash: "#fbbf59", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — warm ash drift",
+      weather: "EMBERFALL", fog: "#442936", flash: "#fbbf59", mood: "VOLCANO_EMBER", holdMs: 5200,
+      pulse: 0.5, toast: "INFO event — hearth embers", rig: THEME_RIG_PROFILES.VOLCANO.info,
       bursts: [
-        { part: "head", n: 9, power: 1.0, color: "#fbbf59" },
-        { part: "mid", n: 7, power: 0.9, color: "#f97316" },
+        { part: "head", n: 8, power: 0.9, color: "#fbbf59" },
+        { part: "mid", n: 6, power: 0.8, color: "#f97316" },
       ],
     },
     warn: {
-      weather: "ASHFALL", fog: "#514859", flash: "#c9cf8e", mood: "STRAINED", holdMs: 11000,
-      shake: 0.06, pulse: 0.9, toast: "WARN event — sulfur haze, rumble",
+      weather: "ASHFALL", fog: "#514859", flash: "#c9cf8e", mood: "VOLCANO_ASH", holdMs: 8400,
+      shake: 0.05, pulse: 0.8, toast: "WARN event — sulfur ashfall", rig: THEME_RIG_PROFILES.VOLCANO.warn,
       bursts: [
-        { part: "head", n: 13, power: 1.2, color: "#b9b2c8" },
-        { part: "mid", n: 10, power: 1.1, color: "#d6c26a" },
+        { part: "head", n: 13, power: 1.1, color: "#b9b2c8" },
+        { part: "mid", n: 10, power: 1.0, color: "#d6c26a" },
       ],
     },
     critical: {
-      weather: "LAVARAIN", fog: "#542a2c", flash: "#ff5a1f", mood: "INFERNO", holdMs: 15000,
-      shake: 0.11, pulse: 1.4, toast: "CRITICAL event — eruption surge",
+      weather: "LAVARAIN", fog: "#542a2c", flash: "#ff5a1f", mood: "VOLCANO_ERUPTION", holdMs: 12000,
+      shake: 0.11, pulse: 1.25, toast: "CRITICAL event — eruption surge", rig: THEME_RIG_PROFILES.VOLCANO.critical,
       bursts: [
-        { part: "head", n: 24, power: 1.5, color: "#ff5a1f" },
-        { part: "mid", n: 20, power: 1.4, color: "#fde047" },
-        { part: "tail", n: 20, power: 1.4, color: "#f97316" },
+        { part: "head", n: 22, power: 1.5, color: "#ff5a1f" },
+        { part: "mid", n: 18, power: 1.4, color: "#fde047" },
+        { part: "tail", n: 18, power: 1.4, color: "#f97316" },
       ],
     },
   },
   ARCTIC: {
     info: {
-      weather: "AURORA", fog: "#0d1b2a", flash: "#67e8f9", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — aurora ribbon",
+      weather: "AURORA", fog: "#0d1b2a", flash: "#67e8f9", mood: "ARCTIC_AURORA", holdMs: 5800,
+      pulse: 0.45, toast: "INFO event — polar aurora ribbon", rig: THEME_RIG_PROFILES.ARCTIC.info,
       bursts: [
-        { part: "head", n: 9, power: 1.0, color: "#67e8f9" },
-        { part: "mid", n: 7, power: 0.9, color: "#a5f3fc" },
+        { part: "head", n: 7, power: 0.8, color: "#a7f3d0" },
+        { part: "mid", n: 6, power: 0.8, color: "#c4b5fd" },
       ],
     },
     warn: {
-      weather: "SNOW", fog: "#d6eafa", flash: "#e0f2fe", mood: "STRAINED", holdMs: 11000,
-      shake: 0.055, pulse: 0.9, toast: "WARN event — whiteout gust",
+      weather: "SNOW", fog: "#d6eafa", flash: "#e0f2fe", mood: "ARCTIC_WHITEOUT", holdMs: 8800,
+      shake: 0.045, pulse: 0.75, toast: "WARN event — ice spindrift", rig: THEME_RIG_PROFILES.ARCTIC.warn,
       bursts: [
-        { part: "head", n: 13, power: 1.2, color: "#e0f2fe" },
-        { part: "mid", n: 10, power: 1.1, color: "#bae6fd" },
+        { part: "head", n: 12, power: 1.1, color: "#e0f2fe" },
+        { part: "mid", n: 9, power: 1.0, color: "#bae6fd" },
       ],
     },
     critical: {
-      weather: "SNOWSTORM", fog: "#dceaf5", flash: "#38bdf8", mood: "INFERNO", holdMs: 15000,
-      shake: 0.11, pulse: 1.3, toast: "CRITICAL event — blizzard surge",
+      weather: "SNOWSTORM", fog: "#dceaf5", flash: "#38bdf8", mood: "ARCTIC_BLIZZARD", holdMs: 11800,
+      shake: 0.09, pulse: 1.15, toast: "CRITICAL event — blue ice blizzard", rig: THEME_RIG_PROFILES.ARCTIC.critical,
       bursts: [
-        { part: "head", n: 24, power: 1.5, color: "#0ea5e9" },
-        { part: "mid", n: 20, power: 1.4, color: "#38bdf8" },
-        { part: "tail", n: 20, power: 1.4, color: "#7dd3fc" },
+        { part: "head", n: 20, power: 1.4, color: "#0ea5e9" },
+        { part: "mid", n: 16, power: 1.3, color: "#38bdf8" },
+        { part: "tail", n: 16, power: 1.3, color: "#7dd3fc" },
       ],
     },
   },
@@ -164,57 +162,55 @@ export const THEME_REACTIONS = {
   },
   DUSK: {
     info: {
-      weather: "FIREFLIES", fog: "#271d3a", flash: "#fbbf24", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — firefly bloom",
+      weather: "FIREFLIES", fog: "#271d3a", flash: "#fbbf24", mood: "DUSK_FIREFLIES", holdMs: 7400,
+      pulse: 0.5, toast: "INFO event — firefly bloom", rig: THEME_RIG_PROFILES.DUSK.info,
       bursts: [
-        { part: "head", n: 9, power: 1.0, color: "#fbbf24" },
-        { part: "mid", n: 7, power: 0.9, color: "#fde68a" },
+        { part: "head", n: 8, power: 0.8, color: "#fbbf24" },
+        { part: "mid", n: 6, power: 0.8, color: "#fde68a" },
       ],
     },
     warn: {
-      weather: "WETFOG", fog: "#635a73", flash: "#c4b5fd", mood: "STRAINED", holdMs: 11000,
-      shake: 0.055, pulse: 0.9, toast: "WARN event — luminous twilight surge",
+      weather: "WETFOG", fog: "#464059", flash: "#c4b5fd", mood: "DUSK_MIST", holdMs: 10600,
+      shake: 0.05, pulse: 0.8, toast: "WARN event — luminous mist", rig: THEME_RIG_PROFILES.DUSK.warn,
       bursts: [
-        { part: "head", n: 13, power: 1.2, color: "#c4b5fd" },
-        { part: "mid", n: 10, power: 1.1, color: "#fda4af" },
+        { part: "head", n: 12, power: 1.1, color: "#c4b5fd" },
+        { part: "mid", n: 9, power: 1.0, color: "#fda4af" },
       ],
     },
     critical: {
-      // STORM over EERIE: the gothic thunder + lightning flash reads as the
-      // belltower flash the dusk world answers a critical event with.
-      weather: "STORM", fog: "#2a233d", flash: "#a855f7", mood: "INFERNO", holdMs: 15000,
-      shake: 0.11, pulse: 1.3, toast: "CRITICAL event — gothic storm at the belfry",
+      weather: "EERIE", fog: "#201e33", flash: "#a855f7", mood: "DUSK_BELL", holdMs: 14200,
+      shake: 0.10, pulse: 1.2, toast: "CRITICAL event — belltower bell", rig: THEME_RIG_PROFILES.DUSK.critical,
       bursts: [
-        { part: "head", n: 24, power: 1.5, color: "#8b5cf6" },
-        { part: "mid", n: 20, power: 1.4, color: "#c89098" },
-        { part: "tail", n: 20, power: 1.4, color: "#fbbf24" },
+        { part: "head", n: 20, power: 1.4, color: "#8b5cf6" },
+        { part: "mid", n: 16, power: 1.3, color: "#c89098" },
+        { part: "tail", n: 16, power: 1.3, color: "#fbbf24" },
       ],
     },
   },
   CHRISTMAS: {
     info: {
-      weather: "AURORA", fog: "#0b1a1c", flash: "#6ee7b7", mood: "THINKING", holdMs: 7000,
-      pulse: 0.6, toast: "INFO event — festive aurora",
+      weather: "AURORA", fog: "#0b1a1c", flash: "#6ee7b7", mood: "CHRISTMAS_AURORA", holdMs: 6600,
+      pulse: 0.5, toast: "INFO event — festive aurora", rig: THEME_RIG_PROFILES.CHRISTMAS.info,
       bursts: [
-        { part: "head", n: 9, power: 1.0, color: "#fbbf24" },
-        { part: "mid", n: 7, power: 0.9, color: "#34d399" },
+        { part: "head", n: 8, power: 0.8, color: "#fbbf24" },
+        { part: "mid", n: 6, power: 0.8, color: "#34d399" },
       ],
     },
     warn: {
-      weather: "SNOW", fog: "#16222c", flash: "#fbbf24", mood: "STRAINED", holdMs: 11000,
-      shake: 0.055, pulse: 0.9, toast: "WARN event — heavy snowfall, hearth glow",
+      weather: "NIGHT", fog: "#071022", flash: "#fbbf24", mood: "CHRISTMAS_HEARTH", holdMs: 9800,
+      shake: 0.045, pulse: 0.8, toast: "WARN event — hearth glow through the village night", rig: THEME_RIG_PROFILES.CHRISTMAS.warn,
       bursts: [
-        { part: "head", n: 13, power: 1.2, color: "#f8fafc" },
-        { part: "mid", n: 10, power: 1.1, color: "#fbbf24" },
+        { part: "head", n: 12, power: 1.1, color: "#f8fafc" },
+        { part: "mid", n: 9, power: 1.0, color: "#fbbf24" },
       ],
     },
     critical: {
-      weather: "SNOWSTORM", fog: "#1b2836", flash: "#dc2626", mood: "INFERNO", holdMs: 15000,
-      shake: 0.11, pulse: 1.3, toast: "CRITICAL event — alpine gale",
+      weather: "SNOWSTORM", fog: "#1b2836", flash: "#dc2626", mood: "CHRISTMAS_GALE", holdMs: 13600,
+      shake: 0.10, pulse: 1.2, toast: "CRITICAL event — alpine gale", rig: THEME_RIG_PROFILES.CHRISTMAS.critical,
       bursts: [
-        { part: "head", n: 24, power: 1.5, color: "#dc2626" },
-        { part: "mid", n: 20, power: 1.4, color: "#fbbf24" },
-        { part: "tail", n: 20, power: 1.4, color: "#f8fafc" },
+        { part: "head", n: 20, power: 1.4, color: "#dc2626" },
+        { part: "mid", n: 16, power: 1.3, color: "#fbbf24" },
+        { part: "tail", n: 16, power: 1.3, color: "#f8fafc" },
       ],
     },
   },
@@ -346,6 +342,7 @@ export function initReactive(opts = {}) {
         heldMood = null;
       }, r.holdMs);
     }
+    if (r.rig && v.reactRig) v.reactRig(g.env.theme, r.rig);
     if (g.worm && g.worm.length && r.bursts) {
       const parts = {
         head: g.worm[0],
