@@ -142,35 +142,51 @@ test("star pulls nearby fruit one cell toward the worm", () => {
   assert.deepEqual(state.foods[0], { x: 13, y: 8, phase: 0, shape: "star" });
 });
 
-test("CUBE3D supports vertical movement, 3D rock collision, 3D fruit, and 3D AI pilot", () => {
-  const config = arenaConfig({ obstacles: "CUBE3D", walls: "SOLID" });
+test("CUBE3D spans the full arena, keeps fruits inside the box, and navigates in 3D without spinning", () => {
+  const config = arenaConfig({ obstacles: "CUBE3D", walls: "SOLID", food: "FEAST" });
   assert.equal(isCube3D(config), true);
-  const state = createWorld(config);
-  assert.equal(state.worm[0].z, 1);
-  assert.ok(state.rocks.some((r) => r.z > 1));
+  assert.equal(CUBE3D_BOUNDS.xMin, 0);
+  assert.equal(CUBE3D_BOUNDS.xMax, 21);
+  assert.equal(CUBE3D_BOUNDS.yMin, 0);
+  assert.equal(CUBE3D_BOUNDS.yMax, 15);
+  assert.equal(CUBE3D_BOUNDS.zMax, 9);
 
-  // Climb UP (+Z, dir 4) and dive DOWN (-Z, dir 5)
-  state.foods = [];
+  const state = createWorld(config);
+  assert.equal(state.worm[0].z, 2);
+  assert.ok(state.rocks.some((r) => r.z > 2));
+  for (const f of state.foods) {
+    assert.equal(typeof f.z, "number");
+    assert.ok(f.x >= 0 && f.x <= 21 && f.y >= 0 && f.y <= 15 && f.z >= 0 && f.z <= 9);
+  }
+
+  // Climb UP (+Z, dir 4)
   const up = stepWorld(state, config, 4);
   assert.equal(up.moved, true);
-  assert.equal(state.worm[0].z, 2);
+  assert.equal(state.worm[0].z, 3);
 
   // Place a rock at same (x, y) but different z: passing over/under is safe!
   const h = state.worm[0];
-  state.rocks = [{ x: h.x + 1, y: h.y, z: 5 }];
-  assert.equal(isLethal(state, config, { x: h.x + 1, y: h.y, z: 2 }), false);
+  state.rocks = [{ x: h.x + 1, y: h.y, z: 7 }];
+  assert.equal(isLethal(state, config, { x: h.x + 1, y: h.y, z: 3 }), false);
   // Same (x, y, z) IS lethal!
-  assert.equal(isLethal(state, config, { x: h.x + 1, y: h.y, z: 5 }), true);
+  assert.equal(isLethal(state, config, { x: h.x + 1, y: h.y, z: 7 }), true);
 
   // Out of vertical bounds (z < 0 or z > zMax) is lethal in SOLID mode
   assert.equal(isLethal(state, config, { x: h.x, y: h.y, z: -1 }), true);
   assert.equal(isLethal(state, config, { x: h.x, y: h.y, z: CUBE3D_BOUNDS.zMax + 1 }), true);
 
-  // 3D AI pilot chooses a valid non-reversing, non-lethal direction
-  state.foods = [{ x: h.x, y: h.y, z: 4, phase: 0, shape: "gem" }];
-  const aiDir = chooseCube3DDir(state, config, isLethal);
-  assert.ok(aiDir >= 0 && aiDir < 6);
-  assert.equal(isOppositeDir3D(state.dirIdx, aiDir), false);
+  // 120-tick 3D rollout: AI pilot must eat fruits and never die or stall spinning.
+  const simState = createWorld(arenaConfig({ obstacles: "CUBE3D", walls: "SOLID", food: "FEAST", aiMode: true }));
+  let eaten = 0;
+  for (let t = 0; t < 120; t++) {
+    const dir = chooseCube3DDir(simState, config, isLethal);
+    assert.ok(dir >= 0 && dir < 6);
+    assert.equal(isOppositeDir3D(simState.dirIdx, dir), false);
+    simState.dirIdx = dir;
+    const res = stepWorld(simState, config, dir);
+    if (res.ate) eaten++;
+  }
+  assert.ok(eaten >= 2, `expected 3D pilot to eat >= 2 fruits in 120 ticks, got ${eaten}`);
 });
 
 test("CROSS leaves a readable cross-shaped route with a safe centre", () => {

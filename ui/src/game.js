@@ -22,7 +22,7 @@ import { createEcosystem, stepEcosystem } from './ecosystem.js';
 import { createResidents, stepResidents, residentArrivals } from './residents.js';
 import { showToast } from './toast.js';
 import * as sim from './sim.js';
-import { isCube3D, sameCell, isOppositeDir3D, isCube3DOutOfBounds, chooseCube3DDir, CUBE3D_BOUNDS } from './arena-3d.js';
+import { isCube3D, sameCell, isOppositeDir3D, isCube3DOutOfBounds, chooseCube3DDir, CUBE3D_BOUNDS, randomCube3DSpot } from './arena-3d.js';
 import { activeWormFx, wormFxSegmentStyle } from './arena-fx.js';
 import { createReplayLog } from './replay.js';
 
@@ -130,10 +130,11 @@ function simConfigKey(c) {
   return [c.seed, c.sandbox, c.walls, c.obstacles, c.food, c.aiMode, c.endless, c.arenaEffects, c.theme].join("|");
 }
 
-function isOccupied(x, y) {
-  return game.worm.some(s => s.x === x && s.y === y)
-    || game.rocks.some(r => r.x === x && r.y === y)
-    || game.foods.some(f => f.x === x && f.y === y);
+function isOccupied(x, y, z = 0) {
+  const probe = { x, y, z };
+  return game.worm.some(s => sameCell(s, probe))
+    || game.rocks.some(r => sameCell(r, probe))
+    || game.foods.some(f => sameCell(f, probe));
 }
 
 function isPhaseable(pos) {
@@ -194,12 +195,27 @@ function syncFoodCount() {
     }
     return;
   }
+  const cube = isCube3D({ sandbox: game.sandbox, obstacles: game.env.obstacles });
+  if (cube) {
+    // Ensure every fruit in CUBE3D lives inside the 3D box with a valid z layer.
+    for (let i = game.foods.length - 1; i >= 0; i--) {
+      const f = game.foods[i];
+      if (typeof f.z !== "number" || isCube3DOutOfBounds(f)) game.foods.splice(i, 1);
+    }
+  }
   let tries = 0;
   while (game.foods.length < target && tries < 200) {
     tries++;
-    const x = Math.floor(Math.random() * COLS);
-    const y = Math.floor(Math.random() * ROWS);
-    if (!isOccupied(x, y)) game.foods.push({ x, y, phase: Math.random() * Math.PI * 2, shape: pickFruitShape() });
+    if (cube) {
+      const spot = randomCube3DSpot(Math.random);
+      if (!isOccupied(spot.x, spot.y, spot.z)) {
+        game.foods.push({ x: spot.x, y: spot.y, z: spot.z, phase: Math.random() * Math.PI * 2, shape: pickFruitShape() });
+      }
+    } else {
+      const x = Math.floor(Math.random() * COLS);
+      const y = Math.floor(Math.random() * ROWS);
+      if (!isOccupied(x, y)) game.foods.push({ x, y, phase: Math.random() * Math.PI * 2, shape: pickFruitShape() });
+    }
   }
 }
 
