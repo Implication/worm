@@ -6,10 +6,11 @@
 // 3. Worm FX: subtle head aura ring matching active fruit buff color.
 
 import { CUBE3D_BOUNDS, isCube3D } from "./arena-3d.js";
-import { activeWormFx } from "./arena-fx.js";
+import { activeWormFx, powerupFruitVisual } from "./arena-fx.js";
 
 const WARN_MAX = 8;
 const PLUMB_FRUIT_MAX = 8;
+const POWERUP_FRUIT_MAX = 12;
 
 /**
  * Create the arena 3D visual rig and attach its group to `scene`.
@@ -129,6 +130,40 @@ export function createArena3DRig(THREE, scene, cx, cz) {
   auraRing.visible = false;
   root.add(auraRing);
 
+  // ---- 4. Distinct Power-Up Fruit Beacons (only when fruitEffects is ON) ---
+  const puGroup = new THREE.Group();
+  root.add(puGroup);
+  const puRingGeo = new THREE.RingGeometry(0.42, 0.56, 20);
+  puRingGeo.rotateX(-Math.PI / 2);
+  const puCrystalGeo = new THREE.OctahedronGeometry(0.22, 0);
+  const puWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.68, 0.68, 0.68));
+  const puSlots = [];
+  for (let i = 0; i < POWERUP_FRUIT_MAX; i++) {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8, transparent: true, opacity: 0.8,
+      side: THREE.DoubleSide, depthWrite: false,
+    });
+    const ring = new THREE.Mesh(puRingGeo, ringMat);
+    ring.visible = false;
+    puGroup.add(ring);
+
+    const crystalMat = new THREE.MeshBasicMaterial({
+      color: 0xf472b6, transparent: true, opacity: 0.9, depthWrite: false,
+    });
+    const crystal = new THREE.Mesh(puCrystalGeo, crystalMat);
+    crystal.visible = false;
+    puGroup.add(crystal);
+
+    const wireMat = new THREE.LineBasicMaterial({
+      color: 0x22d3ee, transparent: true, opacity: 0.85,
+    });
+    const wire = new THREE.LineSegments(puWireGeo, wireMat);
+    wire.visible = false;
+    puGroup.add(wire);
+
+    puSlots.push({ ring, ringMat, crystal, crystalMat, wire, wireMat });
+  }
+
   // Track smoothed drop Y per rock coordinate+spawnTick so newly spawned
   // ROCKFALL blocks drop cleanly from the sky.
   const dropAnim = new Map();
@@ -218,7 +253,7 @@ export function createArena3DRig(THREE, scene, cx, cz) {
     }
 
     // 3. Worm FX head aura ring
-    const fx = !game.sandbox ? activeWormFx(game.arena, game.tick) : null;
+    const fx = !game.sandbox && game.fruitEffects ? activeWormFx(game.arena, game.tick) : null;
     if (fx && headPos) {
       auraRing.visible = true;
       auraRing.position.set(headPos.x, Math.max(0.06, headPos.y - 0.35), headPos.z);
@@ -228,6 +263,76 @@ export function createArena3DRig(THREE, scene, cx, cz) {
       auraMat.opacity = 0.55 * (0.4 + 0.6 * fx.progress);
     } else {
       auraRing.visible = false;
+    }
+
+    // 4. Distinct Power-Up Fruit Beacons (only active when fruitEffects is ON)
+    const showPowerups = !game.sandbox && !!game.fruitEffects;
+    const foods = showPowerups ? (game.foods || []) : [];
+    for (let i = 0; i < POWERUP_FRUIT_MAX; i++) {
+      const slot = puSlots[i];
+      if (i < foods.length) {
+        const f = foods[i];
+        const vis = powerupFruitVisual(f.shape, ts + (f.phase || 0) * 400);
+        if (!vis) {
+          slot.ring.visible = false;
+          slot.crystal.visible = false;
+          slot.wire.visible = false;
+          continue;
+        }
+        const fxPos = f.x - cx;
+        const fzPos = f.y - cz;
+        const baseY = cube ? (f.z || 0) : 0;
+        const tSpin = ts * vis.spinSpeed + (f.phase || 0);
+
+        // Glowing halo ring around the power-up fruit
+        slot.ring.visible = true;
+        slot.ringMat.color.set(vis.color);
+        if (vis.pulseMode === "wave") {
+          const w = ((ts * 0.0014 + (f.phase || 0)) % 1);
+          slot.ring.position.set(fxPos, baseY + 0.14, fzPos);
+          slot.ring.rotation.set(0, tSpin, 0);
+          slot.ring.scale.setScalar(0.65 + w * 0.95);
+          slot.ringMat.opacity = (1 - w) * 0.85;
+        } else if (vis.pulseMode === "tilt") {
+          slot.ring.position.set(fxPos, baseY + 0.36, fzPos);
+          slot.ring.rotation.set(0.55, tSpin * 1.4, 0.35);
+          slot.ring.scale.setScalar(1.0 + Math.sin(ts * 0.01) * 0.12);
+          slot.ringMat.opacity = 0.85;
+        } else if (vis.pulseMode === "rise") {
+          const r = ((ts * 0.0012 + (f.phase || 0)) % 1);
+          slot.ring.position.set(fxPos, baseY + 0.08 + r * 0.72, fzPos);
+          slot.ring.rotation.set(0, tSpin, 0);
+          slot.ring.scale.setScalar(0.95 - r * 0.25);
+          slot.ringMat.opacity = (1 - r) * 0.85;
+        } else {
+          slot.ring.position.set(fxPos, baseY + 0.12, fzPos);
+          slot.ring.rotation.set(0, tSpin, 0);
+          slot.ring.scale.setScalar(0.95 + Math.sin(ts * 0.006 + (f.phase || 0)) * 0.15);
+          slot.ringMat.opacity = 0.78;
+        }
+
+        // Floating geometric beacon above or framing the fruit
+        if (vis.beacon === "wirebox") {
+          slot.crystal.visible = false;
+          slot.wire.visible = true;
+          slot.wireMat.color.set(vis.accent);
+          slot.wire.position.set(fxPos, baseY + 0.42 + Math.sin(ts * 0.005) * 0.06, fzPos);
+          slot.wire.rotation.set(tSpin * 0.5, tSpin, 0);
+        } else {
+          slot.wire.visible = false;
+          slot.crystal.visible = true;
+          slot.crystalMat.color.set(vis.accent);
+          const hoverY = baseY + 0.95 + Math.sin(ts * 0.007 + (f.phase || 0)) * 0.12;
+          slot.crystal.position.set(fxPos, hoverY, fzPos);
+          slot.crystal.rotation.set(vis.beacon === "diamond" ? 0.5 : 0, tSpin * 1.3, 0);
+          const s = vis.beacon === "orb" ? 0.85 : 1.05;
+          slot.crystal.scale.set(s, vis.beacon === "crystal" ? 1.35 : s, s);
+        }
+      } else {
+        slot.ring.visible = false;
+        slot.crystal.visible = false;
+        slot.wire.visible = false;
+      }
     }
   }
 
@@ -249,6 +354,14 @@ export function createArena3DRig(THREE, scene, cx, cz) {
     fruitPlumbMat.dispose();
     auraGeo.dispose();
     auraMat.dispose();
+    puRingGeo.dispose();
+    puCrystalGeo.dispose();
+    puWireGeo.dispose();
+    for (const s of puSlots) {
+      s.ringMat.dispose();
+      s.crystalMat.dispose();
+      s.wireMat.dispose();
+    }
     scene.remove(root);
   }
 

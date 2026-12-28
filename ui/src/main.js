@@ -11,7 +11,7 @@ import {
   capturePostcardPng, copyImageToClipboard, copyTextToClipboard,
   downloadDataUrl, postcardFilename, POSTCARD_ERRORS,
 } from './postcard.js';
-import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, reseedWorld, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled, gpuPacerDebug } from './game.js';
+import { game, resetGame, resizeCanvas, gameLoop, spawnRocks, syncFoodCount, stepGame, setSandbox, setFruitEffects, reseedWorld, refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, forceDirector, resetDirector, setDirectorEnabled, gpuPacerDebug } from './game.js';
 import { cellSolid, cellAt, SAFE_RADIUS } from './sandbox.js';
 import { makeEvent, loreFor, overlayOf, CHRONICLE_PREF_KEY } from './chronicle.js';
 import { makeMutation } from './world-ledger.js';
@@ -109,6 +109,7 @@ function syncWorldUI() {
   syncSandboxBtn(); // theme gate: the sandbox toggle follows the active theme
   syncCutawayBtn(); // per-theme default (OFF in GARDEN, ON in CYBER) unless overridden
   syncFreeCamBtn();
+  syncFruitEffectsBtn();
 }
 
 // Theme, weather and layout buttons are generated from their registries.
@@ -537,6 +538,25 @@ document.getElementById("btn-mode").addEventListener("click", () => {
 });
 
 // Endless mode (worm#99): deathless play in ALL modes — lethal moves degrade
+function syncFruitEffectsBtn() {
+  const b = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-fruit-effects"));
+  if (!b) return;
+  b.disabled = !!game.sandbox;
+  b.textContent = game.sandbox
+    ? "Fruit FX: Arena Only"
+    : (game.fruitEffects ? "Fruit FX: On" : "Fruit FX: Off");
+  b.classList.toggle("wc-on", !game.sandbox && !!game.fruitEffects);
+}
+document.getElementById("btn-fruit-effects")?.addEventListener("click", () => {
+  if (game.sandbox) return;
+  const r = setFruitEffects(!game.fruitEffects);
+  syncFruitEffectsBtn();
+  sfx.play("ui");
+  showToast(r.on
+    ? "Fruit Power-Ups ON — distinct glowing power-up fruits active"
+    : "Fruit Power-Ups OFF — classic arena fruits");
+});
+
 function syncEndlessBtn() {
   const b = /** @type {HTMLButtonElement} */ (document.getElementById("btn-endless"));
   b.textContent = game.endless ? "Endless: On" : "Endless: Off";
@@ -2227,6 +2247,10 @@ window.onload = async () => {
   if (new URLSearchParams(location.search).get("endless") === "1") {
     game.endless = true;
     syncEndlessBtn();
+  }
+  if (new URLSearchParams(location.search).get("fruitEffects") === "1") {
+    game.fruitEffects = true;
+    syncFruitEffectsBtn();
   }
   await pickRenderer();
   // Live tuner (worm#60): ?tune=1 / Shift+G — dev-only, fire-and-forget. The

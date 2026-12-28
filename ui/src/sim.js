@@ -245,7 +245,7 @@ export function stepWorld(state, config, dir) {
   if (state.gameOver) return { moved: false, ate: false, died: false, respawned: false };
   state.tick += 1;
 
-  if (!config.sandbox && config.arenaEffects) advanceArena(state, config);
+  if (!config.sandbox) advanceArena(state, config);
 
   // Sandbox: food left far behind the roaming head is re-homed onto a fresh
   // ring spot so there is always something reachable to chase (game.js parity).
