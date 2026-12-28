@@ -512,13 +512,17 @@ export function initReactive(opts = {}) {
     return window.__reactiveState();
   };
   window.__reactiveClear = () => {
+    history.length = 0;
+    lastEvent = null;
     if (enabled) {
       restoreBaseline();
       captureBaseline();
     } else {
+      clearTimeout(expiryTimer);
+      expiryTimer = 0;
       activeEvents.clear();
-      notify();
     }
+    notify();
     return window.__reactiveState();
   };
   window.__reactiveState = () => {
