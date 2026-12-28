@@ -4619,7 +4619,7 @@ const ARENA_CAST_SCALE = 0.8;
         }
         let bodyCount = 0;
         const cube3d = isCube3D({ sandbox: game.sandbox, obstacles: game.env.obstacles });
-        const wormFx = !game.sandbox ? activeWormFx(game.arena, game.tick) : null;
+        const wormFx = (!game.sandbox && game.fruitEffects) ? activeWormFx(game.arena, game.tick) : null;
         const headFxStyle = wormFx ? wormFxSegmentStyle(wormFx, 0, Math.max(1, n), ts, pal.head, pal.body) : null;
         if (headFxStyle && !wormEerie) {
           matHead.color.set(headFxStyle.color);

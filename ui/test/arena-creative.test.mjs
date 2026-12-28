@@ -5,7 +5,7 @@ import {
   magnetStep, advanceRockfall, ROCKFALL_CADENCE, ROCKFALL_WARN_TICKS, ROCKFALL_MAX,
 } from "../src/arena.js";
 import { isCube3D, chooseCube3DDir, CUBE3D_BOUNDS, isOppositeDir3D } from "../src/arena-3d.js";
-import { activeWormFx, wormFxSegmentStyle } from "../src/arena-fx.js";
+import { activeWormFx, wormFxSegmentStyle, powerupFruitVisual, POWERUP_FRUIT_POOL } from "../src/arena-fx.js";
 import { createWorld, stepWorld, isLethal } from "../src/sim.js";
 import { OBSTACLES, FRUIT_SHAPES, FRUIT_EFFECTS } from "../src/data.js";
 
@@ -204,4 +204,41 @@ test("RINGS creates a sculpted arena without blocking the spawn", () => {
   for (const segment of worm) {
     assert.ok(!rocks.some((r) => r.x === segment.x && r.y === segment.y));
   }
+});
+
+test("fruit power-ups are opt-in: disabled mode applies no effects while ROCKFALL still runs", () => {
+  const config = arenaConfig({ arenaEffects: false, obstacles: "ROCKFALL", fruits: ["berry"] });
+  const state = createWorld(config);
+  const head = state.worm[0];
+  state.foods = [{ x: head.x + 1, y: head.y, phase: 0, shape: "berry" }];
+  const outcome = stepWorld(state, config, 0);
+  assert.equal(outcome.ate, true);
+  assert.equal(outcome.effect, null);
+  assert.equal(speedMultiplier(state), 1);
+  assert.equal(activeWormFx(state.arena, state.tick), null);
+
+  // ROCKFALL layout still telegraphs drops even when fruit power-ups are OFF.
+  state.tick = ROCKFALL_CADENCE - 1;
+  state.foods = [];
+  stepWorld(state, config, 0);
+  assert.equal(state.arena.pendingDrops.length, 1);
+});
+
+test("power-up fruits have distinct visual beacons, colors, and glyphs across kinds", () => {
+  assert.ok(POWERUP_FRUIT_POOL.length >= 8);
+  const colors = new Set();
+  const glyphs = new Set();
+  const beacons = new Set();
+  for (const shape of POWERUP_FRUIT_POOL) {
+    const vis = powerupFruitVisual(shape, 1000);
+    assert.ok(vis, `missing visual for ${shape}`);
+    assert.match(vis.color, /^#[0-9a-f]{6}$/i);
+    assert.match(vis.accent, /^#[0-9a-f]{6}$/i);
+    colors.add(vis.color);
+    glyphs.add(vis.glyph);
+    beacons.add(vis.beacon);
+  }
+  assert.ok(colors.size >= 6, "power-up fruits must be visually color-distinguished");
+  assert.ok(glyphs.size >= 6, "power-up fruits must have distinct 2D glyphs");
+  assert.ok(beacons.size >= 3, "power-up fruits must use distinct 3D beacon silhouettes");
 });

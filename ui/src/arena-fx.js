@@ -2,7 +2,57 @@
 // cryo frost, neon scanline, turbo afterburner, magnet halo, and theme-palette
 // morphing). Consumed by both 3D renderer.js and 2D game.js.
 
-import { THEME_PALETTES } from "./data.js";
+import { THEME_PALETTES, FRUIT_EFFECTS } from "./data.js";
+
+export const POWERUP_FRUIT_POOL = Object.freeze([
+  "berry", "star", "gem", "iceCrystal", "datacore", "sunstone", "cherry", "amberFig", "gift",
+]);
+
+const POWERUP_SPECS = {
+  speed:     { color: "#38bdf8", accent: "#f472b6", glyph: "⚡", beacon: "diamond", spinSpeed: 0.008, pulseMode: "tilt" },
+  slow:      { color: "#7dd3fc", accent: "#e0f2fe", glyph: "❄", beacon: "crystal", spinSpeed: 0.002, pulseMode: "breathe" },
+  overclock: { color: "#22d3ee", accent: "#f472b6", glyph: "◈", beacon: "wirebox", spinSpeed: 0.005, pulseMode: "scan" },
+  magnet:    { color: "#c084fc", accent: "#fde047", glyph: "◎", beacon: "orb",     spinSpeed: 0.004, pulseMode: "wave" },
+  score:     { color: "#fbbf24", accent: "#fef08a", glyph: "☀", beacon: "crystal", spinSpeed: 0.004, pulseMode: "breathe" },
+  palette:   { color: "#fb7185", accent: "#34d399", glyph: "◐", beacon: "orb",     spinSpeed: 0.004, pulseMode: "morph" },
+  shrink:    { color: "#34d399", accent: "#fb7185", glyph: "◐", beacon: "orb",     spinSpeed: 0.004, pulseMode: "morph" },
+  grow:      { color: "#fb923c", accent: "#fde047", glyph: "+", beacon: "diamond", spinSpeed: 0.003, pulseMode: "rise" },
+  mystery:   { color: "#f472b6", accent: "#38bdf8", glyph: "✦", beacon: "crystal", spinSpeed: 0.006, pulseMode: "rainbow" },
+};
+
+/**
+ * Distinct per-power-up visual descriptor for 3D beacons and 2D glyphs.
+ * @param {string} shape
+ * @param {number} ts
+ */
+export function powerupFruitVisual(shape, ts = 0) {
+  const eff = FRUIT_EFFECTS[shape];
+  if (!eff) return null;
+  const spec = POWERUP_SPECS[eff.kind] || POWERUP_SPECS.score;
+  const isRainbow = eff.wormFx === "rainbow" || spec.pulseMode === "rainbow";
+  const isMorph = spec.pulseMode === "morph";
+  let color = spec.color;
+  let accent = spec.accent;
+  if (isRainbow) {
+    const hue = (ts * 0.0004) % 1;
+    color = hslToHex(hue, 0.95, 0.62);
+    accent = hslToHex((hue + 0.33) % 1, 0.95, 0.68);
+  } else if (isMorph) {
+    const flip = Math.sin(ts * 0.005) > 0;
+    color = flip ? spec.color : spec.accent;
+    accent = flip ? spec.accent : spec.color;
+  }
+  return {
+    kind: eff.kind,
+    label: eff.label,
+    color,
+    accent,
+    glyph: eff.wormFx === "rainbow" ? "✦" : spec.glyph,
+    beacon: spec.beacon,
+    spinSpeed: spec.spinSpeed,
+    pulseMode: spec.pulseMode,
+  };
+}
 
 function hslToHex(h, s, l) {
   const hue = ((h % 1) + 1) % 1;

@@ -23,7 +23,7 @@ import { createResidents, stepResidents, residentArrivals } from './residents.js
 import { showToast } from './toast.js';
 import * as sim from './sim.js';
 import { isCube3D, sameCell, isOppositeDir3D, isCube3DOutOfBounds, chooseCube3DDir, CUBE3D_BOUNDS, randomCube3DSpot } from './arena-3d.js';
-import { activeWormFx, wormFxSegmentStyle } from './arena-fx.js';
+import { activeWormFx, wormFxSegmentStyle, powerupFruitVisual, POWERUP_FRUIT_POOL } from './arena-fx.js';
 import { createReplayLog } from './replay.js';
 
 const ECO_PREF_KEY = "worm-ecosystem";
@@ -48,6 +48,7 @@ const game = {
   envRuns: 0,
   sandbox: false,
   endless: false,
+  fruitEffects: false,
   seed: 1337,
   focusView: /** @type {{ x: number, y: number, until: number } | null} */ (null),
   archOverride: null,
@@ -115,10 +116,12 @@ function simConfig() {
     walls: game.env.walls,
     obstacles: game.env.obstacles,
     food: game.env.food,
-    fruits: (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"],
+    fruits: (!game.sandbox && game.fruitEffects)
+      ? [...POWERUP_FRUIT_POOL]
+      : ((THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"]),
     aiMode: game.aiMode,
     endless: game.endless,
-    arenaEffects: !game.sandbox,
+    arenaEffects: !game.sandbox && !!game.fruitEffects,
     theme: game.env.theme,
     chron: game.chron,
     arch: game.arch,
@@ -170,7 +173,16 @@ function spawnRocks() {
 }
 
 function fruitPool() {
+  if (!game.sandbox && game.fruitEffects) return [...POWERUP_FRUIT_POOL];
   return (THEME_REGISTRY[game.env.theme] || THEME_REGISTRY.CYBER).fruits || ["apple"];
+}
+
+function setFruitEffects(on) {
+  const next = !!on;
+  if (game.fruitEffects === next) return { on: next };
+  game.fruitEffects = next;
+  if (!game.sandbox) resetGame();
+  return { on: next };
 }
 
 function pickFruitShape(pool = fruitPool()) {
@@ -1211,16 +1223,40 @@ function drawGame(ts = 0) {
     ctx.restore();
   }
 
+  const showPowerups2d = !game.sandbox && !!game.fruitEffects;
   for (const f of game.foods) {
     const pulse = 1 + Math.sin(ts * 0.008 + f.phase) * 0.14;
     const rad = (cellSize * 0.34) * pulse;
+    const pu = showPowerups2d ? powerupFruitVisual(f.shape, ts + (f.phase || 0) * 400) : null;
+    const fx2 = (f.x - vx + 0.5) * cellSize;
+    const fy2 = (f.y - vy + 0.5) * cellSize;
     ctx.save();
-    ctx.shadowColor = pal.food;
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = pal.food;
-    ctx.beginPath();
-    ctx.arc((f.x - vx + 0.5) * cellSize, (f.y - vy + 0.5) * cellSize, rad, 0, Math.PI * 2);
-    ctx.fill();
+    if (pu) {
+      ctx.strokeStyle = pu.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(fx2, fy2, rad * 1.45, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowColor = pu.color;
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = pu.color;
+      ctx.beginPath();
+      ctx.arc(fx2, fy2, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 10px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pu.glyph, fx2, fy2 + 0.5);
+    } else {
+      ctx.shadowColor = pal.food;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = pal.food;
+      ctx.beginPath();
+      ctx.arc(fx2, fy2, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (cube2d) {
       ctx.shadowBlur = 0;
       ctx.fillStyle = "#ffffff";
@@ -1230,7 +1266,7 @@ function drawGame(ts = 0) {
     ctx.restore();
   }
 
-  const fx2d = !game.sandbox ? activeWormFx(game.arena, game.tick) : null;
+  const fx2d = (!game.sandbox && game.fruitEffects) ? activeWormFx(game.arena, game.tick) : null;
   for (let i = game.worm.length - 1; i >= 0; i--) {
     const seg = game.worm[i];
     const isHead = i === 0;
@@ -1331,7 +1367,7 @@ function gameLoop(ts) {
 newWorldSchedule();
 
 export {
-  game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox,
+  game, gameLoop, resetGame, resizeCanvas, spawnRocks, syncFoodCount, stepGame, setSandbox, setFruitEffects,
   reseedWorld,
   refreshArch, forceDream, clearDream, setDreamsEnabled, resetDreams, setSpecies, cycleSpecies, resetEco, setEcoEnabled, setResidentsEnabled, setPhaseThrough, llmStepInterval, gpuPacerDebug,
   forceDirector, resetDirector, setDirectorEnabled,

@@ -181,11 +181,13 @@ export function magnetStep(state, config) {
 }
 
 export function advanceArena(state, config) {
-  if (config.sandbox || !config.arenaEffects) return;
+  if (config.sandbox) return;
   if (config.obstacles === "ROCKFALL") {
     advanceRockfall(state, config);
   }
-  magnetStep(state, config);
+  if (config.arenaEffects) {
+    magnetStep(state, config);
+  }
 }
 
 function pickShiftTheme(currentTheme, tick, seed) {
