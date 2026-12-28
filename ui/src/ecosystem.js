@@ -1,7 +1,7 @@
 // Multi-worm ecosystem (issue #67). Pure population simulation for sandbox
 
 import { DIRS } from "./data.js";
-import { SPECIES_BY_ID, SPECIES_IDS } from "./species.js";
+import { SPECIES_BY_ID, SPECIES_IDS, shapeBehaviorAction, movementUnits } from "./species.js";
 
 const START_LEN = 4;
 const BAND = 40;              // Chebyshev containment radius around focus
@@ -124,7 +124,7 @@ function rehome(worm, eco, focus, blocked) {
 /**
  * Score the 3 legal directions for one worm. Pure given (worm, ctx).
  * @param {EcoWorm} worm
- * @param {{ foods: {x:number,y:number}[], focus: {x:number,y:number}, blocked?: (x:number,y:number)=>boolean, rng: () => number }} ctx
+ * @param {{ foods: {x:number,y:number}[], focus: {x:number,y:number}, blocked?: (x:number,y:number)=>boolean, rng: () => number, tick?: number }} ctx
  */
 function chooseDir(worm, ctx) {
   const sp = SPECIES_BY_ID[worm.species];
@@ -150,24 +150,38 @@ function chooseDir(worm, ctx) {
     }
   }
 
+  const relativeDirs = [worm.dirIdx, (worm.dirIdx + 3) % 4, (worm.dirIdx + 1) % 4];
+  const relativeScores = [0, 0, 0];
+  const relativeDanger = [0, 0, 0];
   let best = -1, bestScore = -Infinity;
   for (let d = 0; d < 4; d++) {
     if (d === (worm.dirIdx + 2) % 4) continue; // no reversal (same rule as the player)
+    const k = d === worm.dirIdx ? 0 : d === (worm.dirIdx + 3) % 4 ? 1 : 2;
     const nx = head.x + DIRS[d].x, ny = head.y + DIRS[d].y;
     let score = 0;
     if (target) score += pol.food / (1 + manhattan({ x: nx, y: ny }, target));
     const blockedHere = ctx.blocked ? !!ctx.blocked(nx, ny) : false;
+    let adj = 0;
     if (blockedHere) score -= pol.safe;
     else {
       // Adjacent-matter penalty: cautious worms keep a wider berth.
-      let adj = 0;
       for (const v of DIRS) if (ctx.blocked && ctx.blocked(nx + v.x, ny + v.y)) adj++;
       score -= pol.safe * 0.25 * adj;
     }
+    relativeDanger[k] = blockedHere || adj > 0 ? 1 : 0;
     if (blockedHere) score += pol.glitch; // Apex hunts phase-zone matter
     if (cheb({ x: nx, y: ny }, ctx.focus) > BAND) score -= CONTAINMENT_PENALTY;
     score += pol.wander * ctx.rng();
+    relativeScores[k] = score;
     if (score > bestScore) { bestScore = score; best = d; }
+  }
+  if (sp.behavior) {
+    const action = shapeBehaviorAction(sp, relativeScores, {
+      tick: ctx.tick,
+      danger: relativeDanger,
+      foodNear: target ? manhattan(head, target) <= 6 : false,
+    });
+    return relativeDirs[action];
   }
   return best === -1 ? (worm.dirIdx + 1) % 4 : best;
 }
@@ -182,13 +196,13 @@ function stepEcosystem(eco, ctx) {
   if (Number.isFinite(ctx.nowMs)) eco.lastNowMs = ctx.nowMs;
   // Telemetry clock: first step anchors the elapsed window (apples/sec).
   if (!eco.startedAt && Number.isFinite(ctx.nowMs)) eco.startedAt = ctx.nowMs;
-  const stepCtx = { foods: ctx.foods, focus: ctx.focus, blocked: ctx.blocked, rng: eco.rng };
+  const stepCtx = { foods: ctx.foods, focus: ctx.focus, blocked: ctx.blocked, rng: eco.rng, tick: eco.tick };
   for (const worm of eco.worms) {
     const sp = SPECIES_BY_ID[worm.species];
     if (!worm.alive) { rehome(worm, eco, ctx.focus, ctx.blocked); continue; }
     // Stray containment check even without a move (teleported focus cases).
     if (cheb(worm.segments[0], ctx.focus) > BAND + 8) { rehome(worm, eco, ctx.focus, ctx.blocked); continue; }
-    worm.acc += sp.speedMul;
+    worm.acc += movementUnits(sp, eco.tick);
     let guard = 0;
     while (worm.acc >= 1 && worm.alive && guard++ < 4) {
       worm.acc -= 1;

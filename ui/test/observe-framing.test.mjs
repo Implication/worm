@@ -10,7 +10,8 @@
 //     every unprofiled theme the session opts spread `null`, so the seeded
 //     schedule is BYTE-IDENTICAL to the pre-#203 planner (same seed, same
 //     inputs, deep-equal shots), and the GARDEN/VOLCANO signature compositions
-//     keep their exact authored frame values. DUSK has its own wide profile.
+//     keep their exact authored frame values. DUSK keeps the shared framing
+//     too (worm#381 unified its former wide profile with the standard themes).
 //
 // Plus the wiring contracts: the session resolves the profile per watch
 // (function opts at enter()), the object form still works, and the CYBER
@@ -22,7 +23,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CYBER_OBSERVE_FRAME, DUSK_OBSERVE_FRAME, observeFrameOpts } from "../src/observe-framing.js";
+import { CYBER_OBSERVE_FRAME, observeFrameOpts } from "../src/observe-framing.js";
 import { SHOT_DEFAULTS, createShotPlanner } from "../src/shot-planner.js";
 import { createObserveSession } from "../src/observe.js";
 import { collectSignatureCandidates } from "../src/signature-shots.js";
@@ -103,15 +104,14 @@ test("CYBER profile: frozen, finite, strictly above the shared sightline floor",
   assert.ok(CYBER_OBSERVE_FRAME.wideDist <= SHOT_DEFAULTS.finalDistMax);
 });
 
-// ---- 2. theme gating: CYBER + DUSK profiles ----------------------------------
+// ---- 2. theme gating: only CYBER keeps a profile -------------------------------
 
-test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null", () => {
+test("observeFrameOpts: CYBER gets a profile; DUSK (worm#381) and unrelated themes keep null", () => {
   assert.equal(observeFrameOpts("CYBER"), CYBER_OBSERVE_FRAME);
-  assert.equal(observeFrameOpts("DUSK"), DUSK_OBSERVE_FRAME);
   // The spectator roster, the arch-registry contrast themes, the kept but
   // unprofiled DESERT and anything unknown all spread `null` — the shared framing.
   const others = [
-    "GARDEN", "VOLCANO", "DESERT", "ARCADE",
+    "DUSK", "GARDEN", "VOLCANO", "DESERT", "ARCADE",
     "CHRISTMAS", "ARCTIC", "NOT_A_THEME", "",
   ];
   for (const theme of others) {
@@ -125,7 +125,7 @@ test("observeFrameOpts: CYBER and DUSK get profiles; unrelated themes keep null"
 
 test("unprofiled schedules are byte-identical to the pre-#203 planner", () => {
   const shared = { ...BASE };
-  const themes = ["GARDEN", "VOLCANO", "DESERT", "ARCADE", undefined];
+  const themes = ["GARDEN", "VOLCANO", "DESERT", "ARCADE", "DUSK", undefined];
   for (const theme of themes) {
     // Exactly what the renderer builds: shared band + spread(profile|null).
     const themed = { ...BASE, ...observeFrameOpts(theme) };
@@ -216,19 +216,9 @@ test("CYBER: the opening wide lands on the profile distance and elevation", () =
   assert.ok(Math.abs(SHOT_DEFAULTS.defaultEl - (41 * Math.PI) / 180) < 1e-12);
 });
 
-test("DUSK: Observe opens at the authored full-canvas wide", () => {
-  const planner = createShotPlanner({ ...BASE, ...DUSK_OBSERVE_FRAME });
-  const shot = planner.plan({ t: 1 / 60, aspect: 16 / 9, motion: "full", candidates: [] });
-  assert.ok(Math.abs(shot.distance - DUSK_OBSERVE_FRAME.wideDist) < 1e-9);
-  assert.ok(Math.abs(shot.elevation - DUSK_OBSERVE_FRAME.defaultEl) < 1e-9);
-});
-
-test("DUSK: portrait reduced motion can reach the extended distance ceiling", () => {
-  const planner = createShotPlanner({ ...BASE, ...DUSK_OBSERVE_FRAME });
-  const shot = planner.plan({ t: 1 / 60, aspect: 0.2, motion: "reduced", candidates: [] });
-  assert.ok(shot.distance > SHOT_DEFAULTS.finalDistMax);
-  assert.ok(Math.abs(shot.distance - DUSK_OBSERVE_FRAME.finalDistMax) < 1e-9);
-});
+// DUSK's former wide-opening and extended-ceiling tests were removed with
+// its profile (worm#381): DUSK now spreads `null` and is covered by the
+// byte-identity test above.
 
 // ---- 6. signature compositions: CYBER lifted, GARDEN/VOLCANO golden -------------
 

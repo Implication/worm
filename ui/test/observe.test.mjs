@@ -344,6 +344,22 @@ test("the module is DOM-free: no DOM, timer or clock references in source", () =
   }
 });
 
+test("theme hop requests an eased reacquisition instead of cutting the camera", () => {
+  const s = createObserveSession();
+  s.enter(T0);
+  let pose = null;
+  for (const t of grid60(0, 2)) {
+    const shot = s.frame({ t, aspect: 16 / 9, motion: MOTION.FULL, pose, candidates: CANDIDATES() });
+    pose = poseOf(shot);
+  }
+  const before = s.snapshot().planner.version;
+  assert.equal(s.onWorldEvent(OBSERVE_EVENT.HOP, T0 + 2000), true);
+  const shot = s.frame({ t: 2 + 1 / 60, aspect: 16 / 9, motion: MOTION.FULL, pose, candidates: CANDIDATES() });
+  assert.equal(shot.targetId, "worm", "the new world reacquires its worm subject");
+  assert.ok(s.snapshot().planner.version > before, "the hop starts a bounded reframe");
+  s.exit(T0 + 3000);
+});
+
 test("death event: a sub-threshold respawn reacquires the worm with a bounded ease (no cut, no false takeover)", () => {
   // Blocker 3 at the session layer: onWorldEvent(DEATH) must drive the
   // planner's eased reframe. The respawn lands inside the teleport threshold,

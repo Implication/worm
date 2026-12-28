@@ -17,6 +17,7 @@
  * @property {string} color        identification color (NPC worms + HUD chips)
  * @property {string} brainVariant A/B telemetry tag (#9 bridge)
  * @property {"classic-v1"|"autopilot-v2"} pilotBrain which player autopilot net this species drives
+ * @property {"roam"|"probe"|"dash"|"sweep"|"phase"} [behavior] movement program
  * @property {{ danger: number, food: number }} sensorGain
  * @property {[number, number, number]} actionBias  logit bias: [straight, left, right]
  * @property {number} speedMul     movement cadence multiplier (1 = one cell per tick)
@@ -42,6 +43,7 @@ const SPECIES_REGISTRY = {
     id: "CAUTIOUS", label: "Cautious",
     blurb: "Keeps its distance from matter — slow, safe, deliberate.",
     color: "#38bdf8", brainVariant: "policy-v1", pilotBrain: "classic-v1",
+    behavior: "probe",
     sensorGain: { danger: 2.1, food: 0.6 },
     // Straight-committing bias: fewer erratic turns near the edge of things.
     actionBias: [0.3, -0.15, -0.15],
@@ -52,6 +54,7 @@ const SPECIES_REGISTRY = {
     id: "SPRINT", label: "Greedy Sprinter",
     blurb: "All food, all the time — outruns danger it should have respected.",
     color: "#facc15", brainVariant: "policy-v1", pilotBrain: "classic-v1",
+    behavior: "dash",
     sensorGain: { danger: 0.45, food: 1.9 },
     actionBias: [0.15, 0, 0],
     speedMul: 1.35, maxLen: 16,
@@ -61,6 +64,7 @@ const SPECIES_REGISTRY = {
     id: "SCAVENGER", label: "Scavenger",
     blurb: "Hunts the distant scraps other worms leave behind.",
     color: "#a3a3a3", brainVariant: "policy-v1", pilotBrain: "classic-v1",
+    behavior: "sweep",
     sensorGain: { danger: 1.15, food: 0.85 },
     actionBias: [0, 0.1, 0.1],
     speedMul: 0.85, maxLen: 11,
@@ -144,7 +148,48 @@ function shapeAction(species, probs) {
   return best;
 }
 
+function shapeBehaviorAction(species, probs, ctx = {}) {
+  const fallback = shapeAction(species, probs);
+  if (species.behavior !== "probe" && species.behavior !== "dash" && species.behavior !== "sweep") return fallback;
+  const danger = ctx.danger || [0, 0, 0];
+  const tick = Number.isFinite(ctx.tick) ? Math.floor(ctx.tick) : 0;
+  const safe = (preferred) => {
+    if (!danger[preferred]) return preferred;
+    let best = preferred;
+    for (let k = 0; k < 3; k++) {
+      if ((danger[k] || 0) < (danger[best] || 0)) best = k;
+    }
+    return best;
+  };
+  if (species.behavior === "sweep" && ctx.foodNear) return danger[fallback] ? safe(fallback) : fallback;
+  if (species.behavior === "dash") return safe(0);
+  if (species.behavior === "sweep") {
+    const turn = Math.floor(tick / 6) % 2 === 0 ? 1 : 2;
+    return safe(turn);
+  }
+  const phase = ((tick % 4) + 4) % 4;
+  if (phase === 1) return safe(1);
+  if (phase === 3) return safe(2);
+  return safe(0);
+}
+
+/** Movement units for one simulation tick; zero is a deliberate recovery tick. */
+function movementUnits(species, tick) {
+  const t = Number.isFinite(tick) ? Math.floor(tick) : 0;
+  if (species.behavior === "probe") return ((t % 5) + 5) % 5 === 4 ? 0 : 0.75;
+  if (species.behavior === "dash") return ((t % 6) + 6) % 6 < 4 ? 2 : 0;
+  return species.speedMul;
+}
+
+/** Player cadence uses a longer recovery interval when NPC movement would pause. */
+function speciesStepInterval(baseMs, species, tick) {
+  if (species.behavior !== "probe" && species.behavior !== "dash" && species.behavior !== "sweep") return baseMs;
+  const units = movementUnits(species, tick);
+  return units > 0 ? baseMs / units : baseMs * 2;
+}
+
 export {
   SPECIES_REGISTRY, SPECIES_IDS, SPECIES_BY_ID,
   residentSpeciesFor, warpSensors, shapeAction,
+  shapeBehaviorAction, movementUnits, speciesStepInterval,
 };

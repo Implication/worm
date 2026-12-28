@@ -17,9 +17,14 @@ import {
   STORM_TABLES, AURORA_RIBBONS, AURORA_COLS, AURORA_BANDS,
 } from "./arctic-motion.js";
 import { arcticDayLook, arcticDayNow } from "../arctic-day.js";
+import { createSkyCelestials } from "../decor/sky-celestials.js";
 
 const STD_MAX = 3200;
 const GLOW_MAX = 640;
+// worm#382: sun/moon billboard scales on the far celestial arc (~149 units
+// out), sized so the disc reads ~1.5° across with a soft ~5° halo.
+const SUN_BACKDROP_SCALE = 15;
+const MOON_BACKDROP_SCALE = 9.5;
 const AURORA_MAX = AURORA_RIBBONS.length * AURORA_COLS * AURORA_BANDS;
 const SPINDRIFT_COUNT = 36;
 const SMOKE_PUFFS = 4;
@@ -63,6 +68,12 @@ export function createArcticRig(THREE, ctx) {
   }
   auroraMesh.visible = false;
   auroraMesh.renderOrder = 4;
+
+  // worm#382: sun/moon are soft sky-backdrop billboards (shared pattern in
+  // decor/sky-celestials.js), not voxel blocks hanging in the scene. Null
+  // without Sprite support — callers treat the layer as optional.
+  const celestials = createSkyCelestials(THREE);
+  if (celestials) scene.add(celestials.group);
 
   // --- Template compilation -------------------------------------------------
   const TEMPLATE_SRC = Object.assign({}, PROPS, EXPEDITION_PROPS, {
@@ -241,32 +252,34 @@ export function createArcticRig(THREE, ctx) {
     }
   }
 
+  // worm#382: the sun/moon ride a distant celestial arc as soft additive
+  // billboards on the sky backdrop instead of 5-cube voxel crosses floating
+  // in the scene. Same angular path as the old blocks (cos/sin arc behind the
+  // diorama), pushed out to ~149 units so they read as sky, with alpha fading
+  // through the horizon band so discs rise/set softly.
   function drawSunMoonStars(polarNight) {
-    const theta = day.phase * Math.PI * 2;
-    if (!polarNight) {
-      const sunEl = Math.sin(theta);
-      if (sunEl > -0.06) {
-        const sx = Math.cos(theta) * 64;
-        const sy = 4 + Math.max(-0.06, sunEl) * 11;
-        const sz = -56 - Math.max(0, sunEl) * 4;
-        col.set(day.sunGlow);
-        drawRaw(true, sx, sy, sz, 4.8, 4.8, 4.8, col);
-        drawRaw(true, sx - 3.8, sy, sz, 2.7, 2.7, 2.7, col);
-        drawRaw(true, sx + 3.8, sy, sz, 2.7, 2.7, 2.7, col);
-        drawRaw(true, sx, sy + 3.8, sz, 2.7, 2.7, 2.7, col);
-        drawRaw(true, sx, sy - 3.8, sz, 2.7, 2.7, 2.7, col);
-      }
-      if (-sunEl > 0.02) {
+    if (celestials) {
+      if (polarNight) {
+        celestials.hide();
+      } else {
+        const theta = day.phase * Math.PI * 2;
+        const sunEl = Math.sin(theta);
+        const sunAlpha = sunEl > -0.06 ? Math.min(1, (sunEl + 0.06) / 0.12) : 0;
+        celestials.setSun(
+          Math.cos(theta) * 112,
+          8 + Math.max(-0.06, sunEl) * 20,
+          -98 - Math.max(0, sunEl) * 7,
+          day.sunGlow, SUN_BACKDROP_SCALE, sunAlpha,
+        );
         const mt = theta + Math.PI;
-        const mx = Math.cos(mt) * 64;
-        const my = 4 + (-sunEl) * 11;
-        const mz = -56 - Math.max(0, -sunEl) * 4;
-        col.set(day.moonGlow);
-        drawRaw(true, mx, my, mz, 3.4, 3.4, 3.4, col);
-        drawRaw(true, mx - 2.7, my, mz, 1.8, 1.8, 1.8, col);
-        drawRaw(true, mx + 2.7, my, mz, 1.8, 1.8, 1.8, col);
-        drawRaw(true, mx, my + 2.7, mz, 1.8, 1.8, 1.8, col);
-        drawRaw(true, mx, my - 2.7, mz, 1.8, 1.8, 1.8, col);
+        const moonEl = -sunEl;
+        const moonAlpha = moonEl > 0.02 ? Math.min(1, (moonEl - 0.02) / 0.12) : 0;
+        celestials.setMoon(
+          Math.cos(mt) * 112,
+          8 + Math.max(0, moonEl) * 20,
+          -98 - Math.max(0, moonEl) * 7,
+          day.moonGlow, MOON_BACKDROP_SCALE, moonAlpha,
+        );
       }
     }
     const starAlpha = polarNight ? 0.95 : day.starAlpha;
@@ -505,6 +518,7 @@ export function createArcticRig(THREE, ctx) {
       stdMesh.count = 0; glowMesh.count = 0; auroraMesh.count = 0;
       stdMesh.visible = false; glowMesh.visible = false; auroraMesh.visible = false;
       matAurora.opacity = 0;
+      if (celestials) celestials.hide();
       si = 0; gi = 0; ai = 0;
       return;
     }
@@ -531,6 +545,8 @@ export function createArcticRig(THREE, ctx) {
     storm = approach(storm, weather === "SNOWSTORM" ? 1 : 0, dts, 5.0, 3.2);
     aurora = approach(aurora, weather === "AURORA" ? 1 : 0, dts, 2.4, 2.8);
     if (sandbox) {
+      // Sandbox keeps the old parity: no sky celestials, just the outpost.
+      if (celestials) celestials.hide();
       updateSandbox();
       updateMesh();
       return;
@@ -800,6 +816,18 @@ export function createArcticRig(THREE, ctx) {
       clock: t,
       motion: motionInfo,
       day: { phase: day.phase, day: day.day, night: day.night },
+      celestial: celestials ? {
+        sun: {
+          visible: celestials.sun.visible,
+          x: celestials.sun.position.x, y: celestials.sun.position.y, z: celestials.sun.position.z,
+          alpha: celestials.sun.material.opacity,
+        },
+        moon: {
+          visible: celestials.moon.visible,
+          x: celestials.moon.position.x, y: celestials.moon.position.y, z: celestials.moon.position.z,
+          alpha: celestials.moon.material.opacity,
+        },
+      } : null,
     };
   }
 
@@ -807,5 +835,6 @@ export function createArcticRig(THREE, ctx) {
     update, debug,
     mats: [matStd, matGlow, matAurora],
     meshes: [stdMesh, glowMesh, auroraMesh],
+    celestials,
   };
 }

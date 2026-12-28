@@ -108,3 +108,54 @@ test("current() tracks the live theme (hop is a live presentation swap)", () => 
   assert.equal(s.current(), "VOLCANO");
   assert.deepEqual(s.worlds(), ["CYBER", "GARDEN", "VOLCANO", "DUSK", "CHRISTMAS", "ARCTIC"]);
 });
+
+test("Observe rotation follows the injected cadence and cycles through the roster", () => {
+  const game = { env: { theme: "CYBER" } };
+  const hops = [];
+  const s = createSpectator(game, {
+    onHop: (t) => { hops.push(t); game.env.theme = t; },
+  }, { rotationMs: 1000 });
+
+  assert.equal(s.tick(0), null, "inactive Observe never rotates");
+  s.setActive(true, 0);
+  assert.equal(s.tick(999), null);
+  assert.equal(s.tick(1000), "GARDEN");
+  assert.equal(s.tick(1999), null);
+  assert.equal(s.tick(2000), "VOLCANO");
+  assert.deepEqual(hops, ["GARDEN", "VOLCANO"]);
+});
+
+test("an external world change restarts the rotation cadence", () => {
+  const game = { env: { theme: "CYBER" } };
+  const hops = [];
+  const s = createSpectator(game, {
+    onHop: (t) => { hops.push(t); game.env.theme = t; },
+  }, { rotationMs: 1000 });
+  s.setActive(true, 0);
+  game.env.theme = "DUSK";
+  assert.equal(s.tick(500), null);
+  assert.equal(s.tick(1499), null);
+  assert.equal(s.tick(1500), "CHRISTMAS");
+  assert.deepEqual(hops, ["CHRISTMAS"]);
+});
+
+test("rotation lock and manual hops pause the automatic tour without ending Observe", () => {
+  const game = { env: { theme: "CYBER" } };
+  const hops = [];
+  const s = createSpectator(game, {
+    onHop: (t) => { hops.push(t); game.env.theme = t; },
+  }, { rotationMs: 1000 });
+  s.setActive(true, 0);
+  assert.equal(s.toggleRotationLock(0), true);
+  assert.equal(s.tick(5000), null);
+  assert.equal(s.active, true);
+  assert.equal(s.toggleRotationLock(5000), false);
+  assert.equal(s.tick(5999), null);
+  assert.equal(s.tick(6000), "GARDEN");
+  assert.equal(s.hop("VOLCANO", 6000), true);
+  assert.equal(s.tick(6999), null, "a manual hop starts a fresh cadence");
+  assert.equal(s.tick(7000), "DUSK");
+  assert.deepEqual(hops, ["GARDEN", "VOLCANO", "DUSK"]);
+  s.setActive(false, 7000);
+  assert.equal(s.tick(8000), null);
+});
