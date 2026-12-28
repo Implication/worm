@@ -44,6 +44,10 @@ const LANE_WEIGHTS = Object.freeze({ CONSTRUCT: 3, REPAIR: 2, WEATHER_FRONT: 2, 
 const REPAIR_WEIGHT_PER_DAMAGE = 1;
 const REPAIR_WEIGHT_CAP = 6;
 const BUILD_ATTEMPTS = 4;
+const FRONT_HISTORY_CAP = 12;
+const FRONT_RECENCY_DECAY = 0.72;
+const FRONT_RECENT_PENALTY = 0.85;
+const FRONT_MIN_WEIGHT = 0.08;
 
 export function districtOfSlot(sx, sy) {
   return [Math.floor(sx / DISTRICT_SPAN), Math.floor(sy / DISTRICT_SPAN)];
@@ -100,6 +104,8 @@ export function createWorldDirector(opts = {}) {
   const frontsByWorld = new Map();
   let frontCooldownUntil = 0;
   const history = [];
+  /** @type {Map<string, string[]>} */
+  const frontHistory = new Map();
   let lastStats = null;
   let lastGate = null;
 
@@ -116,6 +122,50 @@ export function createWorldDirector(opts = {}) {
     while (frontsByWorld.size > FRONT_STORE_CAP) {
       frontsByWorld.delete(frontsByWorld.keys().next().value);
     }
+  }
+
+  function frontHistoryForTheme() {
+    const key = themeId || "";
+    let entries = frontHistory.get(key);
+    if (!entries) {
+      entries = [];
+      frontHistory.set(key, entries);
+    }
+    return entries;
+  }
+
+  function rememberFrontWeather(weather) {
+    const entries = frontHistoryForTheme();
+    entries.push(weather);
+    while (entries.length > FRONT_HISTORY_CAP) entries.shift();
+  }
+
+  /** @param {string[]} candidates */
+  function pickFrontWeather(candidates) {
+    const entries = frontHistoryForTheme();
+    // Preserve the original first draw so replay/debug sequences stay stable.
+    if (!entries.length) return candidates[rng.pick(candidates.length)];
+    const recent = entries[entries.length - 1];
+    let pool = candidates;
+    if (recent && candidates.length > 1) {
+      const withoutRecent = candidates.filter((weather) => weather !== recent);
+      if (withoutRecent.length) pool = withoutRecent;
+    }
+    const weights = pool.map((weather) => {
+      const index = entries.lastIndexOf(weather);
+      if (index < 0) return 1;
+      const age = entries.length - 1 - index;
+      return Math.max(FRONT_MIN_WEIGHT,
+        1 - FRONT_RECENT_PENALTY * FRONT_RECENCY_DECAY ** age);
+    });
+    let total = 0;
+    for (const weight of weights) total += weight;
+    let roll = rng.next() * total;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= weights[i];
+      if (roll < 0) return pool[i];
+    }
+    return pool[pool.length - 1];
   }
 
   function resync(nextSeed, nextTheme) {
@@ -136,6 +186,7 @@ export function createWorldDirector(opts = {}) {
     lastStats = null;
     lastGate = null;
     history.length = 0;
+    frontHistory.clear();
     front = null;
     // A queued force survives resync so debug triggers fire on the new world.
     const remembered = frontsByWorld.get(nextSeed);
@@ -144,6 +195,7 @@ export function createWorldDirector(opts = {}) {
       if (ctxRef.nowMs >= remembered.endsAtMs) {
         return { resolved: { weather: remembered.weather, baseline: remembered.baseline, resync: true } };
       }
+      rememberFrontWeather(remembered.weather);
       front = {
         weather: remembered.weather,
         baseline: remembered.baseline,
@@ -373,7 +425,8 @@ export function createWorldDirector(opts = {}) {
   function execFront(a, focus, gate) {
     if (front) return { ok: false, reason: "a front is already active" };
     if (!gate.candidates.length) return { ok: false, reason: gate.gate || "no theme-supported front available" };
-    const weather = gate.candidates[rng.pick(gate.candidates.length)];
+    const weather = pickFrontWeather(gate.candidates);
+    rememberFrontWeather(weather);
     const durationTicks = Math.round(FRONT_MIN_TICKS + rng.next() * (FRONT_MAX_TICKS - FRONT_MIN_TICKS));
     const baseline = typeof ctxRef.weather === "string" ? ctxRef.weather : "CLEAR";
     front = {
