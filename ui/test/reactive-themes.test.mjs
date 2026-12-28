@@ -206,6 +206,33 @@ test("non-CYBER themes react natively when enabled (GARDEN info, VOLCANO critica
   }
 });
 
+test("signal kind selects the reaction instead of a flat severity", () => {
+  {
+    const { g, vox, bus, calls } = setup("CYBER", "CLEAR");
+    initReactive({ game: g, bus, voxel3D: vox });
+    enable();
+    bus.emit({
+      source: "llm", severity: "critical",
+      payload: { category: "workload", signal: "throughput" },
+    });
+    assert.equal(g.env.weather, "AURORA", "workload must not trigger critical fire weather");
+    assert.equal(vox.mood.id, "THINKING");
+    assert.equal(calls.kicks.length, 0);
+  }
+  {
+    const { g, vox, bus, calls } = setup("GARDEN", "CLEAR");
+    initReactive({ game: g, bus, voxel3D: vox });
+    enable();
+    bus.emit({
+      source: "llm", severity: "info",
+      payload: { category: "fault", signal: "alertmanager" },
+    });
+    assert.equal(g.env.weather, THEME_REACTIONS.GARDEN.critical.weather, "fault must use the theme's critical reaction");
+    assert.equal(vox.mood.id, "INFERNO");
+    assert.equal(calls.kicks.length, 1);
+  }
+});
+
 test("disabled: events are logged but the world ignores them", () => {
   const { g, vox, bus, calls } = setup("GARDEN", "RAIN");
   initReactive({ game: g, bus, voxel3D: vox });
@@ -364,4 +391,32 @@ test("reactions dispatch the matching native rig profile", () => {
   enable();
   bus.emit({ source: "demo", severity: "info" });
   assert.deepEqual(calls.rigs, [{ theme: "GARDEN", ...THEME_REACTIONS.GARDEN.info.rig }]);
+});
+
+test("multi-event priority keeps highest severity driving the scene while queuing lower signals", () => {
+  const { g, vox, bus } = setup("CYBER", "CLEAR");
+  const r = initReactive({ game: g, bus, voxel3D: vox });
+  enable();
+
+  // Fire critical OOM fault
+  bus.emit({ source: "cluster", severity: "critical", payload: { signal: "oom", detail: "pod worker-1 OOMKilled" } });
+  assert.equal(g.env.weather, THEME_REACTIONS.CYBER.critical.weather);
+  assert.equal(r.state().driving.signal, "oom");
+  assert.equal(r.state().active.length, 1);
+
+  // Concurrent lower-priority info throughput arrives: must NOT downgrade the scene!
+  bus.emit({ source: "llm", severity: "info", payload: { signal: "throughput", detail: "strix: 4 workers" } });
+  assert.equal(g.env.weather, THEME_REACTIONS.CYBER.critical.weather);
+  const st = r.state();
+  assert.equal(st.active.length, 2);
+  assert.equal(st.active[0].signal, "oom");
+  assert.equal(st.active[0].driving, true);
+  assert.equal(st.active[1].signal, "throughput");
+  assert.equal(st.active[1].driving, false);
+  assert.equal(st.history.length, 2);
+
+  // Clear restores baseline and empties active queue
+  r.clear();
+  assert.equal(r.state().active.length, 0);
+  assert.equal(g.env.weather, "CLEAR");
 });

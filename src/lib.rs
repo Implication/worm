@@ -29,7 +29,7 @@ const UI: &str = include_str!("../ui/index.html");
 /// with `npm --prefix ui run build` before `cargo build`.
 const UI_BUNDLE: &str = include_str!("../ui/dist/bundle.js");
 /// Upstreams for /llm-status: Prometheus metrics from Dusk's two local
-const HALOGEN_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8731/metrics";
+const STRIX_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8731/metrics";
 const VLLM_METRICS_URL: &str = "http://framework.alligator-darter.ts.net:8100/metrics";
 /// worm#112 NPC World Journal upstream: the local inference endpoint already
 /// allowlisted in spin.toml (OpenAI-compatible chat completions). Verified
@@ -153,7 +153,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "endpoints": [
                     "GET /            game UI — theme-driven voxel client",
                     "GET /healthz     liveness",
-                    "GET /llm-status  inference activity proxy — ?engine=halogen|vllm|all (default all)",
+                    "GET /llm-status  inference activity proxy — ?engine=strix|vllm|all (default all)",
                     "GET /api         this page",
                     "GET /api/meta    model card",
                     "POST /api/step   {sensors:[12]} -> {action,label,probs} (12-dim v2 contract; 8-dim v1 callers dropped per #64)",
@@ -327,14 +327,20 @@ async fn fetch_metrics(url: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&collected.to_bytes()).into_owned())
 }
 
-fn halogen_gauges(text: &str) -> serde_json::Value {
+fn strix_gauges(text: &str) -> serde_json::Value {
     serde_json::json!({
         "ok": true,
         "workers": metric_value(text, "llamacpp:requests_processing").unwrap_or(0.0),
         "deferred": metric_value(text, "llamacpp:requests_deferred").unwrap_or(0.0),
-        "kv_waiting": metric_value(text, "halogen:kv_pool_waiting_for_room").unwrap_or(0.0),
-        "busy_for": metric_value(text, "halogen:busy_for_seconds").unwrap_or(0.0),
-        "engine_up": metric_value(text, "halogen:engine_up").unwrap_or(0.0),
+        "kv_waiting": metric_value(text, "strix:kv_pool_waiting_for_room")
+            .or_else(|| metric_value(text, "halogen:kv_pool_waiting_for_room"))
+            .unwrap_or(0.0),
+        "busy_for": metric_value(text, "strix:busy_for_seconds")
+            .or_else(|| metric_value(text, "halogen:busy_for_seconds"))
+            .unwrap_or(0.0),
+        "engine_up": metric_value(text, "strix:engine_up")
+            .or_else(|| metric_value(text, "halogen:engine_up"))
+            .unwrap_or(1.0),
     })
 }
 
@@ -354,7 +360,7 @@ fn vllm_gauges(text: &str) -> serde_json::Value {
 fn engine_of(query: Option<&str>) -> &'static str {
     for part in query.unwrap_or("").split('&') {
         if let Some(v) = part.strip_prefix("engine=") {
-            if v == "halogen" { return "halogen"; }
+            if v == "strix" || v == "halogen" { return "strix"; }
             if v == "vllm" { return "vllm"; }
         }
     }
@@ -815,9 +821,9 @@ fn apply_force(w: &mut World, front: Option<&str>, next_event: bool) -> Result<S
 
 /// Same-origin proxy for inference activity: {ok, engine, workers, deferred,
 async fn llm_status(engine: &str) -> anyhow::Result<WasipResponse> {
-    let halogen_text = if engine != "vllm" { fetch_metrics(HALOGEN_METRICS_URL).await.ok() } else { None };
-    let vllm_text = if engine != "halogen" { fetch_metrics(VLLM_METRICS_URL).await.ok() } else { None };
-    let halogen = halogen_text.as_deref().map(halogen_gauges)
+    let strix_text = if engine != "vllm" { fetch_metrics(STRIX_METRICS_URL).await.ok() } else { None };
+    let vllm_text = if engine != "strix" { fetch_metrics(VLLM_METRICS_URL).await.ok() } else { None };
+    let strix = strix_text.as_deref().map(strix_gauges)
         .unwrap_or_else(|| serde_json::json!({"ok": false}));
     let vllm = vllm_text.as_deref().map(vllm_gauges)
         .unwrap_or_else(|| serde_json::json!({"ok": false}));
@@ -826,17 +832,17 @@ async fn llm_status(engine: &str) -> anyhow::Result<WasipResponse> {
     let is_ok = |v: &serde_json::Value| v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
 
     let value = match engine {
-        "halogen" => halogen.clone(),
+        "strix" => strix.clone(),
         "vllm" => vllm.clone(),
         _ => serde_json::json!({
-            "ok": is_ok(&halogen) || is_ok(&vllm),
-            "workers": num(&halogen, "workers") + num(&vllm, "workers"),
-            "deferred": num(&halogen, "deferred") + num(&vllm, "deferred"),
-            "kv_waiting": num(&halogen, "kv_waiting"),
-            "busy_for": num(&halogen, "busy_for"),
+            "ok": is_ok(&strix) || is_ok(&vllm),
+            "workers": num(&strix, "workers") + num(&vllm, "workers"),
+            "deferred": num(&strix, "deferred") + num(&vllm, "deferred"),
+            "kv_waiting": num(&strix, "kv_waiting"),
+            "busy_for": num(&strix, "busy_for"),
             // Either engine breathing counts as alive — the worm only needs
             // a pulse from one model to keep moving.
-            "engine_up": if num(&halogen, "engine_up") > 0.0 || is_ok(&vllm) { 1.0 } else { 0.0 },
+            "engine_up": if num(&strix, "engine_up") > 0.0 || is_ok(&vllm) { 1.0 } else { 0.0 },
         }),
     };
 
@@ -845,7 +851,7 @@ async fn llm_status(engine: &str) -> anyhow::Result<WasipResponse> {
         other => serde_json::json!({ "value": other }).as_object().cloned().unwrap_or_default(),
     };
     map.insert("engine".to_string(), serde_json::json!(engine));
-    map.insert("sources".to_string(), serde_json::json!({ "halogen": halogen, "vllm": vllm }));
+    map.insert("sources".to_string(), serde_json::json!({ "strix": strix, "vllm": vllm }));
     json(200, serde_json::Value::Object(map))
 }
 

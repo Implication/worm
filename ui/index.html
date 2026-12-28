@@ -526,8 +526,7 @@
               </div>
               <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="obstacles">
                 <span class="w-rowlabel">Obstacles</span>
-                <button type="button" class="wc-btn" data-val="CLEAR">CLEAR</button>
-                <button type="button" class="wc-btn" data-val="MAZE">MAZE</button>
+                <!-- layout buttons are generated from OBSTACLES -->
               </div>
               <div class="wc-row flex items-center gap-1.5 flex-wrap" data-attr="food">
                 <span class="w-rowlabel">Food</span>
@@ -625,7 +624,7 @@
               <div class="flex items-center gap-1.5 flex-wrap">
                 <button id="btn-llm" type="button" class="w-btn" title="Drive the worm from local inference load">LLM: Off</button>
                 <div id="llm-engine" class="inline-flex items-center gap-1" role="group" aria-label="Inference engine source">
-                  <button type="button" data-engine="halogen" class="w-btn" title="Drive from halogen (port 8731) only">Halogen</button>
+                  <button type="button" data-engine="strix" class="w-btn" title="Drive from Strix (port 8731) only">Strix</button>
                   <button type="button" data-engine="vllm" class="w-btn" title="Drive from vLLM (port 8100) only">vLLM</button>
                   <button type="button" data-engine="all" class="w-btn" title="Sum of both local models">All</button>
                 </div>
@@ -736,10 +735,25 @@
             </div>
 
             <div class="pt-3 space-y-2" style="border-top:1px solid var(--w-border)">
-              <div class="w-label">Cluster Reactive</div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="w-label">Cluster Reactive</span>
+                <span id="reactive-status-pill" class="text-[10px] font-mono px-1.5 py-0.5 rounded" style="background:var(--w-bg);color:var(--w-dim)">IDLE</span>
+              </div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <button id="btn-reactive" type="button" class="w-btn" title="Cluster-event reactive world — theme-native reactions on every theme">Reactive: Off</button>
-                <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo event pulse">Pulse</button>
+                <button id="btn-pulse" type="button" class="w-btn" title="Fire a demo signal pulse">Pulse</button>
+                <button id="btn-reactive-menu" type="button" class="w-btn" aria-expanded="false" aria-controls="reactive-signals-panel" title="Inspect active reactions, priority, and signal causes">Signals</button>
+              </div>
+              <div id="reactive-signals-panel" class="hidden rounded-lg p-2.5 space-y-2 text-xs" style="background:var(--w-bg);border:1px solid var(--w-border)">
+                <div class="flex items-center justify-between gap-2">
+                  <span id="reactive-driver-summary" class="font-mono text-[11px] tx-dim">No active reactions</span>
+                  <button id="btn-reactive-clear" type="button" class="wc-btn" title="Clear active reactions and restore baseline">Clear</button>
+                </div>
+                <div id="reactive-active-list" class="space-y-1.5"></div>
+                <div class="pt-1.5 space-y-1" style="border-top:1px solid var(--w-border)">
+                  <div class="text-[10px] uppercase tracking-wider tx-dim">Recent Signals</div>
+                  <div id="reactive-history-list" class="space-y-1 max-h-32 overflow-y-auto font-mono text-[10px]"></div>
+                </div>
               </div>
             </div>
 
