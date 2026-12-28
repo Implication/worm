@@ -349,3 +349,31 @@ test("restore never clobbers a mood it does not own", () => {
   window.__reactiveToggle(false);
   assert.equal(vox.mood.id, "STRAINED", "a mood not set by this reaction must survive");
 });
+
+test("multi-event priority keeps highest severity driving the scene while queuing lower signals", () => {
+  const { g, vox, bus } = setup("CYBER", "CLEAR");
+  const r = initReactive({ game: g, bus, voxel3D: vox });
+  enable();
+
+  // Fire critical OOM fault
+  bus.emit({ source: "cluster", severity: "critical", payload: { signal: "oom", detail: "pod worker-1 OOMKilled" } });
+  assert.equal(g.env.weather, "LAVARAIN");
+  assert.equal(r.state().driving.signal, "oom");
+  assert.equal(r.state().active.length, 1);
+
+  // Concurrent lower-priority info throughput arrives: must NOT downgrade the scene!
+  bus.emit({ source: "llm", severity: "info", payload: { signal: "throughput", detail: "strix: 4 workers" } });
+  assert.equal(g.env.weather, "LAVARAIN");
+  const st = r.state();
+  assert.equal(st.active.length, 2);
+  assert.equal(st.active[0].signal, "oom");
+  assert.equal(st.active[0].driving, true);
+  assert.equal(st.active[1].signal, "throughput");
+  assert.equal(st.active[1].driving, false);
+  assert.equal(st.history.length, 2);
+
+  // Clear restores baseline and empties active queue
+  r.clear();
+  assert.equal(r.state().active.length, 0);
+  assert.equal(g.env.weather, "CLEAR");
+});

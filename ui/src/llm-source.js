@@ -7,7 +7,7 @@ import { SIGNAL_TAXONOMY, classifySnapshot } from './reaction-signals.js';
 
 const POLL_MS = 3500;
 const STATUS_URL = '/llm-status';
-const ENGINES = ['halogen', 'vllm', 'all'];
+const ENGINES = ['strix', 'vllm', 'all'];
 
 // Tier table: in-flight workers (+ queued strain) -> worm drive + bus severity.
 // These tiers describe movement demand, not cluster health; only fault signals
@@ -72,6 +72,8 @@ function emitTier(tier, snap) {
     kv_waiting: snap.kv_waiting || 0,
     busy_for: snap.busy_for || 0,
     tier: tier.id,
+    engine: snap.engine || engine,
+    detail: `${snap.engine || engine}: ${Math.round(snap.workers || 0)} workers${(snap.deferred || 0) > 0 ? `, ${snap.deferred} queued` : ''}`,
     category: meta.category,
     signal,
   });
@@ -178,8 +180,9 @@ async function pollOnce() {
 // Switch engine source. Re-poll immediately and clear the tier so the new
 // source's load fires fresh transitions (no stale drive carried over).
 export function setLlmEngine(next) {
-  if (!ENGINES.includes(next) || next === engine) return;
-  engine = next;
+  const normalized = next === 'halogen' ? 'strix' : next;
+  if (!ENGINES.includes(normalized) || normalized === engine) return;
+  engine = normalized;
   curTier = null;
   pendingTier = null; // fresh source → fresh transitions, no stale candidate
   pendingPolls = 0;

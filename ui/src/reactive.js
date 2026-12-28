@@ -11,7 +11,24 @@ import { syncWeatherHud } from './weather-hud.js';
 // Live binding: pickRenderer() assigns voxel3D asynchronously, so reading it
 // at reaction time (not at init) is what makes the wiring capture-proof.
 import { voxel3D } from './renderer.js';
-import { SIGNAL_REACTIONS } from './reaction-signals.js';
+import { SIGNAL_REACTIONS, SIGNAL_TAXONOMY } from './reaction-signals.js';
+
+const SEVERITY_RANK = { info: 1, warn: 2, critical: 3 };
+const HISTORY_CAP = 12;
+
+function severityRank(sev) {
+  return SEVERITY_RANK[sev] || 1;
+}
+
+function eventDetail(evt, reaction) {
+  const p = evt.payload || {};
+  if (typeof p.detail === "string" && p.detail.trim()) return p.detail.trim();
+  if (typeof p.note === "string" && p.note.trim()) return p.note.trim();
+  if (typeof p.tier === "string" && p.workers !== undefined) {
+    return `${p.engine || evt.source || "llm"}: ${p.tier} (${p.workers} workers)`;
+  }
+  return reaction.toast;
+}
 
 /**
  * @typedef {"head" | "mid" | "tail"} BurstPart
@@ -275,8 +292,71 @@ export function initReactive(opts = {}) {
   let baseline = null;   // { theme, weather, fog } captured on enable, restored on disable
   let lastEvent = null;
   let reactions = 0;
-  let moodTimer = 0;     // holds the severity mood, then fades back to theme
+  let expiryTimer = 0;   // single timer tracking the soonest active reaction expiry
   let heldMood = null;   // the mood THIS reaction set (self-clear guard)
+  const activeEvents = new Map(); // key -> active reaction entry
+  const history = [];             // recent events (newest first, capped)
+  const listeners = new Set();
+
+  function notify() {
+    if (listeners.size === 0) return;
+    const snap = window.__reactiveState();
+    for (const fn of listeners) {
+      try { fn(snap); } catch (_) { /* ignore UI subscriber errors */ }
+    }
+  }
+
+  function pruneExpired(now = Date.now()) {
+    let removed = false;
+    for (const [k, entry] of activeEvents.entries()) {
+      if (entry.expiresAt <= now) {
+        activeEvents.delete(k);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
+  function sortedActive(now = Date.now()) {
+    pruneExpired(now);
+    return Array.from(activeEvents.values()).sort((a, b) =>
+      (b.rank - a.rank) || (b.startedAt - a.startedAt)
+    );
+  }
+
+  function scheduleExpiry(now = Date.now()) {
+    clearTimeout(expiryTimer);
+    expiryTimer = 0;
+    if (activeEvents.size === 0) return;
+    let soonest = Infinity;
+    for (const entry of activeEvents.values()) {
+      if (entry.expiresAt < soonest) soonest = entry.expiresAt;
+    }
+    const delay = Math.max(10, soonest - now);
+    const targetTime = soonest;
+    expiryTimer = setTimeout(() => {
+      const nowTick = Math.max(Date.now(), targetTime);
+      const prevTop = sortedActive(targetTime - 1)[0] || null;
+      pruneExpired(nowTick);
+      const nextList = sortedActive(nowTick);
+      const nextTop = nextList[0] || null;
+      if (nextTop && (!prevTop || nextTop.key !== prevTop.key)) {
+        applySceneReaction(nextTop.evt, nextTop.reaction, false);
+      } else if (!nextTop) {
+        const vx = vox();
+        if (vx && vx.setMood && heldMood && vx.mood && vx.mood.id === heldMood) vx.setMood(null);
+        heldMood = null;
+        if (baseline && !g.dream && baseline.theme === g.env.theme) {
+          g.env.weather = baseline.weather;
+          syncWeatherPill(baseline.weather, g.env.theme);
+          if (vx && vx.scene && vx.scene.fog && baseline.fog) vx.scene.fog.color.set(baseline.fog);
+          syncFrame();
+        }
+      }
+      scheduleExpiry(nowTick);
+      notify();
+    }, delay);
+  }
 
   function captureBaseline() {
     const v = vox();
@@ -290,29 +370,26 @@ export function initReactive(opts = {}) {
   }
 
   function restoreBaseline() {
-    if (!baseline) return;
+    clearTimeout(expiryTimer);
+    expiryTimer = 0;
+    activeEvents.clear();
+    if (!baseline) { notify(); return; }
     const v = vox();
     // A dream sweep (worm#67) owns the morph while it holds — its resolve
     // restores the true baseline. A reactive capture taken mid-sweep would
     // stomp the sweep's weather; skip the restore and let the sweep land.
     if (!g.dream) {
-      // Theme switched while reactions were held: the captured weather/fog
-      // belong to the OLD theme — restoring them would leave stale, possibly
-      // unsupported weather on the new world (applyWorld's own hop guard
-      // would resolve it anyway). The held mood is still ours to clear.
       if (baseline.theme === g.env.theme) {
         g.env.weather = baseline.weather;
         syncWeatherPill(baseline.weather, g.env.theme);
         if (v && v.scene && v.scene.fog && baseline.fog) v.scene.fog.color.set(baseline.fog);
       }
-      clearTimeout(moodTimer);
-      // Only clear a mood THIS reaction set — a dream sweep (or a newer
-      // reaction) may own the blend now.
       if (v && v.setMood && heldMood && v.mood && v.mood.id === heldMood) v.setMood(null);
       heldMood = null;
     }
     baseline = null;
     syncFrame();
+    notify();
   }
 
   // The renderer applies weather looks (rain count, fog density) inside its
@@ -323,72 +400,106 @@ export function initReactive(opts = {}) {
     if (v && v.render) v.render(performance.now(), 1 / 60);
   }
 
-  function react(evt) {
-    lastEvent = evt;
-    if (!enabled) return;                  // OFF: the bus logged it; the world ignores it
-    // Dream events (worm#67) own the morph: the bus still logs them, but
-    if (evt.source === "dream" || g.dream) return;
-    // Theme moved since the baseline capture: the old theme's weather/fog are
-    // not this world's state — drop the stale baseline so the next capture (and
-    // any later restore) is scoped to the active theme (worm#348).
-    if (baseline && baseline.theme !== g.env.theme) baseline = null;
-    // Unknown themes fall back to the CYBER presets; their weathers are
-    // roster-free-safe (themes without weatherSupport accept everything).
-    const table = THEME_REACTIONS[g.env.theme] || THEME_REACTIONS.CYBER;
-    const r = reactionFor(evt, table);
+  function applySceneReaction(evt, r, withImpact = true) {
     const v = vox();
-    if (!v || !v.scene) return;            // 2D fallback — nothing to drive
+    if (!v || !v.scene) return false;
     if (!baseline) captureBaseline();
-    // Never trigger a weather outside the theme's roster (worm#348
-    // non-goal): resolve to the theme's own front if a table entry ever drifts.
     const weather = resolveThemeWeather(g.env.theme, r.weather);
     if (weather && g.env.weather !== weather) {
       g.env.weather = weather;
       syncWeatherPill(weather, g.env.theme);
     }
     if (r.fog) v.scene.fog.color.set(r.fog);
-    // World-color morph: the headline reaction — the whole palette slides
-    // toward the severity mood and holds, then fades back to the theme.
     if (r.mood && v.setMood) {
       v.setMood(r.mood);
       heldMood = r.mood;
-      clearTimeout(moodTimer);
-      moodTimer = setTimeout(() => {
-        const vx = vox();
-        // Only clear the mood if it is still ours — a dream sweep (or a newer
-        // reaction) may own the blend now; clobbering it would cut a sweep
-        // short mid-hold.
-        if (vx && vx.setMood && vx.mood && vx.mood.id === heldMood) vx.setMood(null);
-        heldMood = null;
-      }, r.holdMs);
     }
-    if (g.worm && g.worm.length && r.bursts) {
-      const parts = {
-        head: g.worm[0],
-        mid: g.worm[Math.floor(g.worm.length / 2)],
-        tail: g.worm[g.worm.length - 1],
-      };
-      for (const b of r.bursts) {
-        const p = parts[b.part] || parts.head;
-        v.burst(p.x, p.y, b.color, b.n, b.power);
+    if (withImpact) {
+      if (g.worm && g.worm.length && r.bursts) {
+        const parts = {
+          head: g.worm[0],
+          mid: g.worm[Math.floor(g.worm.length / 2)],
+          tail: g.worm[g.worm.length - 1],
+        };
+        for (const b of r.bursts) {
+          const p = parts[b.part] || parts.head;
+          v.burst(p.x, p.y, b.color, b.n, b.power);
+        }
       }
+      if (r.pulse && !g.sandbox && g.worm && g.worm.length && v.pulseGround) {
+        const h = g.worm[0];
+        v.pulseGround(h.x, h.y, r.pulse);
+      }
+      if (r.shake && v.kick) v.kick(r.shake);
+      flashOverlay(r.flash);
+      showToast(r.toast);
     }
-    // Theme-tinted arena ground pulse (worm#348): a subtle wave around the
-    // head, scaled by severity. The sandbox floor carries its reactive wash
-    // through the mood blend instead (updateSandMoodTint), so skip it there.
-    if (r.pulse && !g.sandbox && g.worm && g.worm.length && v.pulseGround) {
-      const h = g.worm[0];
-      v.pulseGround(h.x, h.y, r.pulse);
-    }
-    // Damped camera recoil on warn/critical (worm#348).
-    if (r.shake && v.kick) v.kick(r.shake);
-    flashOverlay(r.flash);
-    showToast(r.toast);
     syncFrame();
-    reactions++;
+    return true;
   }
 
-  bus.subscribe(null, react); // all sources; severity picks the reaction
+  function react(evt) {
+    lastEvent = evt;
+    const now = Date.now();
+    const table = THEME_REACTIONS[g.env.theme] || THEME_REACTIONS.CYBER;
+    const r = reactionFor(evt, table);
+    const signal = evt.payload?.signal || null;
+    const tax = signal ? SIGNAL_TAXONOMY[signal] : null;
+    const severity = tax ? tax.severity : (evt.severity || "info");
+    const category = evt.payload?.category || (tax ? tax.category : (severity === "info" ? "workload" : "fault"));
+    const detail = eventDetail(evt, r);
+
+    history.unshift({
+      time: now,
+      severity,
+      signal: signal || severity,
+      category,
+      source: evt.source || "unknown",
+      detail,
+      toast: r.toast,
+    });
+    if (history.length > HISTORY_CAP) history.length = HISTORY_CAP;
+
+    if (!enabled) { notify(); return; }    // OFF: logged in history; world ignores it
+    if (evt.source === "dream" || g.dream) { notify(); return; }
+    if (baseline && baseline.theme !== g.env.theme) baseline = null;
+
+    const v = vox();
+    if (!v || !v.scene) { notify(); return; }
+
+    pruneExpired(now);
+    const key = `${evt.source || "bus"}:${signal || severity}`;
+    const entry = {
+      key,
+      signal: signal || severity,
+      category,
+      severity,
+      rank: severityRank(severity),
+      source: evt.source || "unknown",
+      detail,
+      toast: r.toast,
+      weather: resolveThemeWeather(g.env.theme, r.weather),
+      mood: r.mood,
+      startedAt: now,
+      expiresAt: now + r.holdMs,
+      holdMs: r.holdMs,
+      evt,
+      reaction: r,
+    };
+    activeEvents.set(key, entry);
+
+    // Multi-event priority arbitration: highest severity wins the scene;
+    // lower-priority concurrent events stay queued & visible in the Signals menu.
+    const top = sortedActive(now)[0];
+    if (top && top.key === key) {
+      applySceneReaction(evt, r, true);
+      reactions++;
+    }
+    scheduleExpiry(now);
+    notify();
+  }
+
+  bus.subscribe(null, react); // all sources; priority + severity pick the reaction
   installDebugHooks(bus);
 
   window.__reactiveToggle = (on) => {
@@ -396,11 +507,35 @@ export function initReactive(opts = {}) {
     if (next !== enabled) {
       enabled = next;
       if (enabled) captureBaseline(); else restoreBaseline();
+      notify();
+    }
+    return window.__reactiveState();
+  };
+  window.__reactiveClear = () => {
+    if (enabled) {
+      restoreBaseline();
+      captureBaseline();
+    } else {
+      activeEvents.clear();
+      notify();
     }
     return window.__reactiveState();
   };
   window.__reactiveState = () => {
     const v = vox();
+    const now = Date.now();
+    const active = sortedActive(now).map((e, i) => ({
+      key: e.key,
+      signal: e.signal,
+      category: e.category,
+      severity: e.severity,
+      source: e.source,
+      detail: e.detail,
+      toast: e.toast,
+      weather: e.weather,
+      driving: i === 0,
+      remainingMs: Math.max(0, e.expiresAt - now),
+    }));
     return {
       enabled,
       theme: g.env.theme,
@@ -408,7 +543,16 @@ export function initReactive(opts = {}) {
       mood: v && v.mood ? v.mood : null,
       lastEvent,
       reactions,
+      driving: active[0] || null,
+      active,
+      history: history.slice(),
     };
   };
-  return { bus, toggle: window.__reactiveToggle, state: window.__reactiveState };
+  return {
+    bus,
+    toggle: window.__reactiveToggle,
+    clear: window.__reactiveClear,
+    state: window.__reactiveState,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+  };
 }

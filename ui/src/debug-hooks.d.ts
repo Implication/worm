@@ -4,6 +4,7 @@ interface Window {
   __fireEvent?: (evt: Record<string, any>) => any;
   __eventLog?: () => any[];
   __reactiveToggle?: (on: boolean) => any;
+  __reactiveClear?: () => any;
   __reactiveState?: () => any;
   __llmToggle?: () => any;
   __llmEngine?: (id: string) => any;
