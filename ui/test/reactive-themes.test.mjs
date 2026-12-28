@@ -415,8 +415,10 @@ test("multi-event priority keeps highest severity driving the scene while queuin
   assert.equal(st.active[1].driving, false);
   assert.equal(st.history.length, 2);
 
-  // Clear restores baseline and empties active queue
+  // Clear restores baseline and empties both active queue and history
   r.clear();
   assert.equal(r.state().active.length, 0);
+  assert.equal(r.state().history.length, 0);
+  assert.equal(r.state().lastEvent, null);
   assert.equal(g.env.weather, "CLEAR");
 });

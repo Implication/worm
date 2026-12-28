@@ -130,7 +130,8 @@ export function mountReactiveMenu(reactive) {
   });
 
   if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
+    clearBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
       reactive.clear();
       render(reactive.state());
     });
