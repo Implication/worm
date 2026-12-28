@@ -212,6 +212,7 @@ export function createDuskRig(THREE, ctx) {
 
   // Rig clock, anchor cache, and smooth eased weather state (reused per frame).
   let tSec = 0, lastGen = -1, lastActiveRef = null, lastSandboxMode = null, currentWeather = "";
+  let reactionUntil = 0, reactionPower = 0, reactionKind = "fireflies", reactionNow = 0, reactionKindNow = "";
   let statActive = false, statProcession = 0, statValleyWalkers = 0, statLanternGlow = 0, statGlassGlow = 0;
   let statCottageGlow = 0, statRavens = 0, statFronds = 0;
   const wState = {
@@ -251,6 +252,7 @@ export function createDuskRig(THREE, ctx) {
     wState.petalAmt = wState.snowAmt = wState.fireflyAmt = wState.eerieAmt = 0;
     wOut.mist = wOut.valleyMist = wOut.smoke = wOut.leaves = wOut.caps = wOut.fireflies = wOut.sheen = wOut.lightning = wOut.stormFlash = 0;
     currentWeather = "";
+    reactionUntil = 0; reactionPower = 0; reactionKind = "fireflies"; reactionNow = 0; reactionKindNow = "";
     lastGen = -1;
     lastActiveRef = null;
     routeN = routeLen = gravePerchN = 0;
@@ -604,7 +606,7 @@ export function createDuskRig(THREE, ctx) {
     }
   }
 
-  function update(dt, _ts) {
+  function update(dt, ts) {
     const safeDt = dt > 0 ? min(MAX_DT, dt) : 0;
     const env = game && game.env;
     const active = game && game.sandbox ? anchors : arenaAnchors;
@@ -648,13 +650,16 @@ export function createDuskRig(THREE, ctx) {
     const camTarget = ctx.cam && ctx.cam.target;
     wState.focusX = camTarget && Number.isFinite(camTarget.x) ? camTarget.x : 0;
     wState.focusZ = camTarget && Number.isFinite(camTarget.z) ? camTarget.z : 0;
-    wState.fogAmt = easeLinear(wState.fogAmt, isFog ? 1 : isWetFog ? 0.85 : isEerie ? 0.72 : MIST_BASE_CLEAR, safeDt * 0.9);
+    reactionNow = ts < reactionUntil ? reactionPower : 0;
+    reactionKindNow = ts < reactionUntil ? reactionKind : "";
+    wState.fogAmt = easeLinear(wState.fogAmt, min(1, (isFog ? 1 : isWetFog ? 0.85 : isEerie ? 0.72 : MIST_BASE_CLEAR)
+      + reactionNow * (reactionKindNow === "mist" ? 0.35 : reactionKindNow === "bell" ? 0.2 : 0)), safeDt * 0.9);
     wState.wetAmt = easeLinear(wState.wetAmt, isWet ? 1 : 0, safeDt * (isWet ? 0.95 : 1.9));
     wState.stormAmt = easeLinear(wState.stormAmt, isStorm ? 1 : 0, safeDt * (isStorm ? 1.1 : 2.0));
     wState.petalAmt = easeLinear(wState.petalAmt, isPetals ? 1 : 0, safeDt * (isPetals ? 0.9 : 1.8));
     wState.snowAmt = easeLinear(wState.snowAmt, isSnow ? 1 : 0, safeDt * (isSnow ? 0.52 : 2.0));
-    wState.fireflyAmt = easeLinear(wState.fireflyAmt, isFireflies ? 1 : 0, safeDt * (isFireflies ? 0.95 : 1.8));
-    wState.eerieAmt = easeLinear(wState.eerieAmt, isEerie ? 1 : 0, safeDt * (isEerie ? 1.0 : 1.8));
+    wState.fireflyAmt = easeLinear(wState.fireflyAmt, min(1, (isFireflies ? 1 : 0) + (reactionKindNow === "fireflies" ? reactionNow : 0)), safeDt * (isFireflies ? 0.95 : 1.8));
+    wState.eerieAmt = easeLinear(wState.eerieAmt, min(1, (isEerie ? 1 : 0) + (reactionKindNow === "bell" ? reactionNow : 0)), safeDt * (isEerie ? 1.0 : 1.8));
 
     for (let i = 0; i < pools.length; i++) pools[i].count = 0;
     statProcession = statValleyWalkers = statLanternGlow = statGlassGlow = statCottageGlow = statRavens = statFronds = 0;
@@ -696,8 +701,16 @@ export function createDuskRig(THREE, ctx) {
     if (flatGeo !== box && typeof flatGeo.dispose === "function") flatGeo.dispose();
   }
 
+  function react(ts, profile) {
+    if (!profile) return;
+    reactionUntil = ts + profile.durationMs;
+    reactionPower = profile.power;
+    reactionKind = profile.kind;
+  }
+
   return {
     update,
+    react,
     hideAll,
     reset,
     dispose,
@@ -714,6 +727,7 @@ export function createDuskRig(THREE, ctx) {
       sheen: wOut.sheen, lightning: wOut.lightning, stormFlash: wOut.stormFlash,
       fogAmt: wState.fogAmt, wetAmt: wState.wetAmt, stormAmt: wState.stormAmt,
       petalAmt: wState.petalAmt, snowAmt: wState.snowAmt, fireflyAmt: wState.fireflyAmt, eerieAmt: wState.eerieAmt,
+      reaction: +reactionNow.toFixed(3), reactionKind: reactionKindNow,
       counts: {
         glow: glowPool.count, cores: corePool.count, willows: willowPool.count, life: lifePool.count,
         mist: mistPool.count, caps: capPool.count, leaves: leafPool.count, sheen: sheenPool.count, halos: haloPool.count,

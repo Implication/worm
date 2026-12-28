@@ -87,7 +87,7 @@ export function createCyberRig(THREE, ctx) {
     spine.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     spine.count = 0;
     cyber.group.add(spine);
-    const state = { surgeUntil: 0, sparkTimer: 0 };
+    const state = { surgeUntil: 0, surgePower: 0, surgeKind: "surge", sparkTimer: 0 };
   
 
     // Cybernetic head rig: chassis plating, visor with scanner glint,
@@ -142,13 +142,18 @@ export function createCyberRig(THREE, ctx) {
     }
 
     function updateCyberRig(dt, ts) {
-      if (!cyber.group.visible) return;
+      if (!cyber.group.visible) {
+        state.surgeUntil = 0; state.surgePower = 0; state.surgeKind = "surge";
+        return;
+      }
       updateSteam(dt);
+      const activeSurge = ts < state.surgeUntil ? state.surgePower : 0;
+      const blackout = activeSurge > 0 && state.surgeKind === "blackout";
       // Sandbox has no wrap edges, so the portal emitters stay hidden.
       portalGroup.visible = game.env.walls === "WRAP" && !game.sandbox;
       if (portalGroup.visible) {
         for (const s of scans) {
-          const k = Math.sin(ts * 0.0009 + s.phase);
+          const k = Math.sin(ts * (0.0009 + activeSurge * (blackout ? -0.0005 : 0.0025)) + s.phase);
           s.mesh.position.x = s.horiz ? k * (COLS / 2) : s.side * halfW;
           s.mesh.position.z = s.horiz ? s.side * halfH : k * (ROWS / 2);
         }
@@ -173,17 +178,25 @@ export function createCyberRig(THREE, ctx) {
       // Head rig scanner + vent pulse.
       if (cyberHead.visible) {
         glint.position.x = 0.33 * Math.sin(ts * 0.004);
-        const pulse = 0.6 + 0.4 * Math.sin(ts * 0.008);
+        const pulse = (0.6 + 0.4 * Math.sin(ts * 0.008)) * (blackout ? 1 - activeSurge * 0.65 : 1 + activeSurge * 0.9);
         matVisor.color.setRGB(0.13 * pulse + 0.05, 0.83 * pulse, 0.93 * pulse);
         for (const v of vents) v.tip.scale.setScalar(0.05 + 0.02 * pulse);
       }
     }
 
 
+    function react(ts, profile) {
+      if (!profile) return;
+      state.surgeUntil = ts + profile.durationMs;
+      state.surgePower = profile.power;
+      state.surgeKind = profile.kind;
+    }
+
   return {
     state,
     group: cyber.group, headRig: cyberHead, mats: cyber.mats,
     spine, reticles, portalGroup,
     update: updateCyberRig,
+    react,
   };
 }
