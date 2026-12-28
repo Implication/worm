@@ -176,9 +176,9 @@ test("tier hysteresis: oscillation never flips; sustained transition applies onc
 
   // A sustained transition applies after TIER_CONFIRM_POLLS consecutive
   // snapshots — exactly ONE tier change per load transition.
-  llmSource.onSnapshot(snap(5)); // pending — not applied yet
+  llmSource.onSnapshot(snap(9)); // pending — not applied yet
   assert.equal(llmSource.llmState().tier, "active", "single snapshot must not flip the tier");
-  llmSource.onSnapshot(snap(6)); // confirmed
+  llmSource.onSnapshot(snap(10)); // confirmed
   assert.equal(llmSource.llmState().tier, "overload");
   assert.equal(game.llmDrive.speedMul, 3.2);
   assert.equal(game.llmDrive.chaos, 0.35);
@@ -189,6 +189,60 @@ test("tier hysteresis: oscillation never flips; sustained transition applies onc
   assert.equal(llmSource.llmState().tier, "engine-down");
   assert.equal(game.llmDrive.frozen, true);
   llmSource.setLlmEnabled(false); // cleanup
+});
+
+test("sustained LLM workload stays a non-critical throughput signal", () => {
+  const events = [];
+  const previousFire = window.__fireEvent;
+  window.__fireEvent = (evt) => events.push(evt);
+  llmSource.setLlmEnabled(false);
+  const snap = (workers) => ({ ok: true, engine_up: true, workers });
+
+  try {
+    llmSource.onSnapshot(snap(1));
+    llmSource.onSnapshot(snap(10));
+    llmSource.onSnapshot(snap(10));
+    assert.ok(events.length >= 2, "tier transitions should emit events");
+    assert.ok(events.every((evt) => evt.severity !== "critical"),
+      "healthy concurrent inference must not fire critical alerts");
+    assert.ok(events.every((evt) => evt.payload.category === "workload"),
+      "throughput events need an explicit workload taxonomy");
+
+    const settled = events.length;
+    for (let i = 0; i < 20; i++) llmSource.onSnapshot(snap(10));
+    assert.equal(events.length, settled, "sustained workload must not re-fire reactions");
+  } finally {
+    llmSource.setLlmEnabled(false);
+    window.__fireEvent = previousFire;
+  }
+});
+
+test("cluster faults use the fault taxonomy", () => {
+  const events = [];
+  const previousFire = window.__fireEvent;
+  window.__fireEvent = (evt) => events.push(evt);
+  llmSource.setLlmEnabled(false);
+
+  try {
+    llmSource.onSnapshot({ ok: true, engine_up: true, workers: 1 });
+    llmSource.onSnapshot({
+      ok: true, engine_up: true, workers: 1,
+      alertmanager: [{ status: "firing", labels: { alertname: "PodCrashLooping" } }],
+    });
+    const alert = events.at(-1);
+    assert.equal(alert.severity, "critical");
+    assert.equal(alert.payload.category, "fault");
+    assert.equal(alert.payload.signal, "alertmanager");
+
+    llmSource.onSnapshot({ ok: true, engine_up: false });
+    const down = events.at(-1);
+    assert.equal(down.severity, "warn");
+    assert.equal(down.payload.category, "fault");
+    assert.equal(down.payload.signal, "engine_down");
+  } finally {
+    llmSource.setLlmEnabled(false);
+    window.__fireEvent = previousFire;
+  }
 });
 
 // ---- acceptance probe 1: arena, overload forced ----------------------------

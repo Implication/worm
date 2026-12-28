@@ -27,6 +27,7 @@ import { SPECIES_BY_ID, SPECIES_IDS } from './species.js';
 import { rendererMode, voxel3D, pickRenderer } from './renderer.js';
 import { initTuner } from './tuner.js';
 import { initReactive } from './reactive.js';
+import { mountReactiveMenu } from './reactive-menu.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
 import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
 import {
@@ -612,7 +613,11 @@ if (masterVolEl) {
 // Reactive world: bus-driven theme-native scene reactions (worm#348 — every
 // active theme has its own reaction table), default OFF.
 // Pulse fires demo events so the lane is visible before the cluster source lands.
-const PULSE_CYCLE = ["critical", "warn", "info"];
+const PULSE_CYCLE = [
+  { severity: "critical", signal: "alertmanager", category: "fault", detail: "Alertmanager: HighMemoryPressure firing" },
+  { severity: "warn", signal: "engine_down", category: "fault", detail: "Strix inference engine unreachable" },
+  { severity: "info", signal: "throughput", category: "workload", detail: "strix: 4 workers active" },
+];
 let pulseIdx = 0;
 document.getElementById("btn-reactive").addEventListener("click", () => {
   const on = !window.__reactiveState().enabled;
@@ -623,9 +628,13 @@ document.getElementById("btn-reactive").addEventListener("click", () => {
   if (on) sfx.play("ui");
 });
 document.getElementById("btn-pulse").addEventListener("click", () => {
-  const severity = PULSE_CYCLE[pulseIdx % PULSE_CYCLE.length];
+  const sample = PULSE_CYCLE[pulseIdx % PULSE_CYCLE.length];
   pulseIdx += 1;
-  window.__fireEvent({ source: "demo", severity, payload: { note: "test pulse" } });
+  window.__fireEvent({
+    source: "demo",
+    severity: sample.severity,
+    payload: { signal: sample.signal, category: sample.category, detail: sample.detail },
+  });
   if (!window.__reactiveState().enabled) {
     showToast("Reactive is off — enable it and pulse again");
   } else {
@@ -640,7 +649,7 @@ let dreamIdx = 0;
 
 // Engine source selector: which local model drives the worm. "All" sums
 // both engines' in-flight workers (the default).
-const ENGINE_IDS = ["halogen", "vllm", "all"];
+const ENGINE_IDS = ["strix", "vllm", "all"];
 function markEngine(id) {
   for (const e of ENGINE_IDS) {
     const b = document.querySelector(`#llm-engine [data-engine="${e}"]`);
@@ -671,7 +680,7 @@ document.getElementById("btn-llm").addEventListener("click", () => {
     sfx.play("ui");
     const rs = window.__reactiveState ? window.__reactiveState() : null;
     showToast(rs && rs.enabled
-      ? "LLM drive on — the worm moves with halogen load"
+      ? "LLM drive on — the worm moves with Strix/vLLM load"
       : "LLM drive on — enable Reactive to see load storms too");
   }
 });
@@ -2039,7 +2048,7 @@ window.onload = async () => {
   // reflect the honest autoplay state on the SFX button (click-to-enable
   // while the browser still holds the context suspended).
   sfx.init().then(() => syncSfxButton()).catch(() => {});
-  initReactive();
+  mountReactiveMenu(initReactive());
   // Debug/test hooks for the LLM drive lane.
   window.__llmToggle = () => document.getElementById("btn-llm").click();
   window.__llmEngine = (id) => {
