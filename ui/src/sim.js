@@ -3,7 +3,8 @@
 import { COLS, ROWS, DIRS, FOOD_COUNT, ENDLESS_MAX_LENGTH } from "./data.js";
 import { cellSolid, cellBlocked } from "./sandbox.js";
 import { createRng } from "./rng.js";
-import { layoutRocks, createArenaState, applyFruitEffect, scoreMultiplier, phaseActive, advanceArena } from "./arena.js";
+import { layoutRocks, createArenaState, applyFruitEffect, scoreMultiplier, advanceArena } from "./arena.js";
+import { isCube3D, sameCell, isCube3DOutOfBounds, stepCube3DPos, cube3DInitialWorm, randomCube3DSpot } from "./arena-3d.js";
 export { speedMultiplier, scoreMultiplier, applyFruitEffect, advanceArena } from "./arena.js";
 
 // Arena layouts live in arena.js; MAZE retains the original pillar coordinates.
@@ -15,10 +16,11 @@ const MAX_SPOT_TRIES = 200;       // spawn attempts before giving up (matches ga
 const SANDBOX_SPOT_TRIES = 60;    // ring-spot attempts per food (matches game.js)
 export const FLOOD_CAP = 48;      // worm#58: bounded flood-fill cap for openArea escape scoring (worm#64: exported so game.js's coil channel + harvest harness share ONE cap)
 
-function isOccupied(state, x, y) {
-  return state.worm.some(s => s.x === x && s.y === y)
-    || state.rocks.some(r => r.x === x && r.y === y)
-    || state.foods.some(f => f.x === x && f.y === y);
+function isOccupied(state, x, y, z = 0) {
+  const probe = { x, y, z };
+  return state.worm.some(s => sameCell(s, probe))
+    || state.rocks.some(r => sameCell(r, probe))
+    || state.foods.some(f => sameCell(f, probe));
 }
 
 // Sandbox food spot: a ring around the head on non-blocked, unoccupied ground.
@@ -43,8 +45,10 @@ function pickFruitShape(rng, config) {
   return pool[rng.nextInt(0, pool.length - 1)];
 }
 
-function makeFood(state, config, x, y) {
-  return { x, y, phase: state.rng.next() * Math.PI * 2, shape: pickFruitShape(state.rng, config) };
+function makeFood(state, config, x, y, z = 0) {
+  const f = { x, y, phase: state.rng.next() * Math.PI * 2, shape: pickFruitShape(state.rng, config) };
+  if (isCube3D(config)) f.z = z;
+  return f;
 }
 
 // Top the food pool up to the mode's target (drops the excess first). Sandbox
@@ -64,11 +68,17 @@ export function syncFoodCount(state, config) {
     return;
   }
   let tries = 0;
+  const cube = isCube3D(config);
   while (state.foods.length < target && tries < MAX_SPOT_TRIES) {
     tries++;
-    const x = Math.floor(state.rng.next() * COLS);
-    const y = Math.floor(state.rng.next() * ROWS);
-    if (!isOccupied(state, x, y)) state.foods.push(makeFood(state, config, x, y));
+    if (cube) {
+      const spot = randomCube3DSpot(state.rng);
+      if (!isOccupied(state, spot.x, spot.y, spot.z)) state.foods.push(makeFood(state, config, spot.x, spot.y, spot.z));
+    } else {
+      const x = Math.floor(state.rng.next() * COLS);
+      const y = Math.floor(state.rng.next() * ROWS);
+      if (!isOccupied(state, x, y)) state.foods.push(makeFood(state, config, x, y));
+    }
   }
 }
 
@@ -82,8 +92,12 @@ export function spawnRocks(state, config) {
 // WRAP wraps, SOLID/other clamp to the raw step (bounds are caught by
 // isDanger). Mirrors game.js nextPos + renderer/src/game.rs next_pos.
 export function nextPos(state, config, head, dIdx) {
-  let nx = head.x + DIRS[dIdx].x;
-  let ny = head.y + DIRS[dIdx].y;
+  if (isCube3D(config)) {
+    return stepCube3DPos(head, dIdx, config.walls === "WRAP");
+  }
+  const d = DIRS[dIdx] || DIRS[0];
+  let nx = head.x + d.x;
+  let ny = head.y + d.y;
   if (config.sandbox) return { x: nx, y: ny };
   if (config.walls === "WRAP") {
     nx = (nx + COLS) % COLS;
@@ -93,36 +107,43 @@ export function nextPos(state, config, head, dIdx) {
 }
 
 // Self-collision: the tail tip is ignored (it moves away unless growing).
-export function hitsBody(state, x, y) {
+export function hitsBody(state, x, y, z = 0) {
+  const probe = { x, y, z };
   for (let i = 0; i < state.worm.length - 1; i++) {
-    if (state.worm[i].x === x && state.worm[i].y === y) return true;
+    if (sameCell(state.worm[i], probe)) return true;
   }
   return false;
 }
 
 // Lethal cell? Sandbox: terrain solidity (phase-through solids still kill on
 // entry in the arena sense is NOT applied — sandbox only dies on self-collision,
-// see stepWorld). Arena: out of bounds, rocks, or body.
+// see stepWorld). Arena: out of bounds, rocks (ALWAYS solid), or body.
 export function isDanger(state, config, pos) {
   if (config.sandbox) {
     // Chronicle-aware (World Scribe / worm#66): sensors see chronicle-decorated
     if (cellSolid(config.seed, pos.x, pos.y, config.chron, config.obstacles, config.arch, config.ledger)) return true;
   } else {
-    if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
-    const phasing = config.arenaEffects && phaseActive(state);
-    if (!phasing && state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+    if (isCube3D(config)) {
+      if (isCube3DOutOfBounds(pos)) return true;
+    } else if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) {
+      return true;
+    }
+    if (state.rocks.some(r => sameCell(r, pos))) return true;
   }
-  return hitsBody(state, pos.x, pos.y);
+  return hitsBody(state, pos.x, pos.y, pos.z || 0);
 }
 
 // ---- Collision / escape domains (worm#58, wired through worm#68) -----------
 export function isLethal(state, config, pos) {
   if (!config.sandbox) {
-    if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) return true;
-    const phasing = config.arenaEffects && phaseActive(state);
-    if (!phasing && state.rocks.some(r => r.x === pos.x && r.y === pos.y)) return true;
+    if (isCube3D(config)) {
+      if (isCube3DOutOfBounds(pos)) return true;
+    } else if (pos.x < 0 || pos.x >= COLS || pos.y < 0 || pos.y >= ROWS) {
+      return true;
+    }
+    if (state.rocks.some(r => sameCell(r, pos))) return true;
   }
-  return hitsBody(state, pos.x, pos.y);
+  return hitsBody(state, pos.x, pos.y, pos.z || 0);
 }
 
 // Nearest fruit to `head` (Manhattan), or null when the field is empty. Feeds
@@ -131,8 +152,8 @@ export function nearestFood(state, head) {
   let best = null;
   let bestDist = 1e9;
   for (const f of state.foods) {
-    const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y);
-    if (d < bestDist) { bestDist = d; best = { x: f.x, y: f.y }; }
+    const d = Math.abs(f.x - head.x) + Math.abs(f.y - head.y) + Math.abs((f.z || 0) - (head.z || 0));
+    if (d < bestDist) { bestDist = d; best = { x: f.x, y: f.y, z: f.z || 0 }; }
   }
   return best;
 }
@@ -148,15 +169,18 @@ export function blockedAhead(state, config, head, dIdx, steps) {
 export function openArea(state, config, head, dIdx) {
   const start = nextPos(state, config, head, dIdx);
   if (isLethal(state, config, start)) return 0;
-  const seen = new Set([`${start.x},${start.y}`]);
+  const cube = isCube3D(config);
+  const dirs = cube ? 6 : 4;
+  const keyOf = (p) => cube ? `${p.x},${p.y},${p.z || 0}` : `${p.x},${p.y}`;
+  const seen = new Set([keyOf(start)]);
   const queue = [start];
   let reached = 0;
   while (queue.length > 0 && reached < FLOOD_CAP) {
     const p = queue.shift();
     reached++;
-    for (let d = 0; d < 4; d++) {
+    for (let d = 0; d < dirs; d++) {
       const np = nextPos(state, config, p, d);
-      const k = `${np.x},${np.y}`;
+      const k = keyOf(np);
       if (seen.has(k) || isLethal(state, config, np)) continue;
       seen.add(k);
       queue.push(np);
@@ -166,9 +190,9 @@ export function openArea(state, config, head, dIdx) {
 }
 
 function initialWorm(config) {
-  return config.sandbox
-    ? [{ x: 0, y: 0 }, { x: -1, y: 0 }, { x: -2, y: 0 }, { x: -3, y: 0 }]
-    : [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }];
+  if (config.sandbox) return [{ x: 0, y: 0 }, { x: -1, y: 0 }, { x: -2, y: 0 }, { x: -3, y: 0 }];
+  if (isCube3D(config)) return cube3DInitialWorm();
+  return [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }];
 }
 
 // Reset the worm + field to a fresh run WITHOUT re-seeding the rng (used for
@@ -215,7 +239,7 @@ export function createWorld(config) {
  * mirrors game.js killWorm so a replay reproduces the exact life/death history.
  *
  * @param state @param config @param {number} dir
- * @returns {{moved:boolean, ate:boolean, died:boolean, respawned:boolean, atePos?:{x:number,y:number}, deathPos?:{x:number,y:number}, effect?:{kind:string,label:string,duration?:number}}}
+ * @returns {{moved:boolean, ate:boolean, died:boolean, respawned:boolean, atePos?:{x:number,y:number,z?:number}, deathPos?:{x:number,y:number}, effect?:{kind:string,label:string,duration?:number}}}
  */
 export function stepWorld(state, config, dir) {
   if (state.gameOver) return { moved: false, ate: false, died: false, respawned: false };
@@ -250,7 +274,7 @@ export function stepWorld(state, config, dir) {
   }
 
   state.worm.unshift(next);
-  const fIdx = state.foods.findIndex(f => f.x === next.x && f.y === next.y);
+  const fIdx = state.foods.findIndex(f => sameCell(f, next));
   if (fIdx !== -1) {
     const food = state.foods[fIdx];
     state.foods.splice(fIdx, 1);
@@ -259,7 +283,7 @@ export function stepWorld(state, config, dir) {
     syncFoodCount(state, config);
     // Length cap (worm#99): endless runs (any mode) hold growth at
     if (config.endless && state.worm.length > ENDLESS_MAX_LENGTH) state.worm.pop();
-    return { moved: true, ate: true, atePos: { x: next.x, y: next.y }, died: false, respawned: false, effect };
+    return { moved: true, ate: true, atePos: { x: next.x, y: next.y, z: next.z || 0 }, died: false, respawned: false, effect };
   }
   if (state.arena && state.arena.growthBonus > 0) state.arena.growthBonus -= 1;
   else state.worm.pop();

@@ -22,6 +22,8 @@ import { createEcosystem, stepEcosystem } from './ecosystem.js';
 import { createResidents, stepResidents, residentArrivals } from './residents.js';
 import { showToast } from './toast.js';
 import * as sim from './sim.js';
+import { isCube3D, sameCell, isOppositeDir3D, isCube3DOutOfBounds, chooseCube3DDir, CUBE3D_BOUNDS } from './arena-3d.js';
+import { activeWormFx, wormFxSegmentStyle } from './arena-fx.js';
 import { createReplayLog } from './replay.js';
 
 const ECO_PREF_KEY = "worm-ecosystem";
@@ -688,7 +690,7 @@ function blockedAhead(head, dIdx, steps) { return sim.blockedAhead(game, simConf
 function openArea(head, dIdx) { return sim.openArea(game, simConfig(), head, dIdx); }
 function nearestFood(head) { return sim.nearestFood(game, head); }
 function isLethal(pos) { return sim.isLethal(game, simConfig(), pos); }
-function hitsBody(x, y) { return sim.hitsBody(game, x, y); }
+function hitsBody(x, y, z = 0) { return sim.hitsBody(game, x, y, z); }
 
 const FLOOD_CAP = sim.FLOOD_CAP;
 
@@ -763,7 +765,7 @@ function killWorm(deathPos) {
 
 function moveHead(cell) {
   game.worm.unshift(cell);
-  const fIdx = game.foods.findIndex(f => f.x === cell.x && f.y === cell.y);
+  const fIdx = game.foods.findIndex(f => sameCell(f, cell));
   if (fIdx !== -1) {
     const food = game.foods[fIdx];
     const pal = THEME_PALETTES[game.env.theme] || THEME_PALETTES.CYBER;
@@ -790,34 +792,32 @@ function moveHead(cell) {
   appendTrailSample(game.trail, game.worm[0], game.trailStep);
 }
 
-// Endless / LLM-drive fallback: slide around obstacles, phase through self-coil or rocks if boxed, hold on solid walls.
+// Endless / LLM-drive fallback: slide around obstacles, hold on solid walls or
+// arena rocks (never phase through rocks in non-sandbox mode).
 function degradeLethalStep() {
   const next = nextPos(game.worm[0], game.dirIdx);
   if (!isLethal(next)) { moveHead(next); return true; }
   const head = game.worm[0];
-  const onRock = game.rocks.some(r => r.x === next.x && r.y === next.y);
-  const outOfBounds = !game.sandbox &&
-    (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS);
-  if (hitsBody(next.x, next.y) && !onRock && !outOfBounds) {
+  const cube = isCube3D(simConfig());
+  const onRock = game.rocks.some(r => sameCell(r, next));
+  const outOfBounds = !game.sandbox && (cube
+    ? isCube3DOutOfBounds(next)
+    : (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS));
+  if (hitsBody(next.x, next.y, next.z || 0) && !onRock && !outOfBounds) {
     if (game.llmDrive) game.llmDriveStats.phases += 1;
     moveHead(next);
     return true;
-  } else {
-    let slid = false;
-    for (const d of [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4]) {
-      const alt = nextPos(head, d);
-      if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); slid = true; break; }
-    }
-    if (slid) { return true; }
-    else if (onRock && !outOfBounds) {
-      if (game.llmDrive) game.llmDriveStats.phases += 1;
-      moveHead(next);
-      return true;
-    } else {
-      if (game.llmDrive) game.llmDriveStats.holds += 1;
-      return false;
-    }
   }
+  const alts = cube
+    ? [0, 1, 2, 3, 4, 5].filter((d) => d !== game.dirIdx && !isOppositeDir3D(game.dirIdx, d))
+    : [(game.dirIdx + 1) % 4, (game.dirIdx + 3) % 4, (game.dirIdx + 2) % 4];
+  for (const d of alts) {
+    const alt = nextPos(head, d);
+    if (!isLethal(alt)) { game.dirIdx = d; moveHead(alt); return true; }
+  }
+  // Never phase through solid rocks or walls in non-sandbox mode; hold cleanly.
+  if (game.llmDrive) game.llmDriveStats.holds += 1;
+  return false;
 }
 function stepGame() {
   if (game.paused || game.gameOver || game.scrubber?.reviewing) return;
@@ -855,45 +855,53 @@ function stepGame() {
     if (dirRes.fired) applyDirectorProposal(dirRes.fired);
   }
 
+  const cube = isCube3D(config);
   let sensors = null;
   if (game.aiMode) {
-    let probs;
-    let action;
-    if (game.pilotOverride) {
-      sensors = game.pilotOverride.sensors();
-      const out = game.pilotOverride.act(sensors);
-      probs = out.probs;
-      action = out.action;
+    if (cube && !game.pilotOverride) {
+      game.dirIdx = chooseCube3DDir(game, config, sim.isLethal);
+      const pill = document.getElementById("pilot-action-pill");
+      if (pill) pill.textContent = game.dirIdx === 4 ? "CLIMB UP" : (game.dirIdx === 5 ? "DIVE DOWN" : "3D STEER");
     } else {
-      sensors = computeSensors();
-      const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
-      const warped = warpSensors(sp, sensors);
-      probs = sp.pilotBrain === "autopilot-v2"
-        ? runPilotStep(warped).probs
-        : runClassicPilotStep(warped, game.env.speed === "TURBO").probs;
-      const target = nearestFood(game.worm[0]);
-      action = shapeBehaviorAction(sp, probs, {
-        tick: game.speciesTick,
-        danger: sensors.slice(0, 3),
-        foodNear: !!target && Math.abs(target.x - game.worm[0].x) + Math.abs(target.y - game.worm[0].y) <= 6,
-      });
-    }
-    if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;
-    else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4;
+      let probs;
+      let action;
+      if (game.pilotOverride) {
+        sensors = game.pilotOverride.sensors();
+        const out = game.pilotOverride.act(sensors);
+        probs = out.probs;
+        action = out.action;
+      } else {
+        sensors = computeSensors();
+        const sp = SPECIES_BY_ID[game.species] || SPECIES_BY_ID.FORAGER;
+        const warped = warpSensors(sp, sensors);
+        probs = sp.pilotBrain === "autopilot-v2"
+          ? runPilotStep(warped).probs
+          : runClassicPilotStep(warped, game.env.speed === "TURBO").probs;
+        const target = nearestFood(game.worm[0]);
+        action = shapeBehaviorAction(sp, probs, {
+          tick: game.speciesTick,
+          danger: sensors.slice(0, 3),
+          foodNear: !!target && Math.abs(target.x - game.worm[0].x) + Math.abs(target.y - game.worm[0].y) <= 6,
+        });
+      }
+      if (action === 1) game.dirIdx = (game.dirIdx + 3) % 4;
+      else if (action === 2) game.dirIdx = (game.dirIdx + 1) % 4;
 
-    const labels = ["STRAIGHT", "TURN LEFT", "TURN RIGHT"];
-    document.getElementById("pilot-action-pill").textContent = labels[action];
-    const pL = Math.round(probs[1] * 100), pS = Math.round(probs[0] * 100), pR = Math.round(probs[2] * 100);
-    document.getElementById("p-left").textContent = pL + "%";
-    document.getElementById("p-straight").textContent = pS + "%";
-    document.getElementById("p-right").textContent = pR + "%";
-    document.getElementById("bar-left").style.width = pL + "%";
-    document.getElementById("bar-straight").style.width = pS + "%";
-    document.getElementById("bar-right").style.width = pR + "%";
-  } else if (game.pendingDir !== null) {
-    if ((game.pendingDir + 2) % 4 !== game.dirIdx) {
-      game.dirIdx = game.pendingDir;
+      const labels = ["STRAIGHT", "TURN LEFT", "TURN RIGHT"];
+      document.getElementById("pilot-action-pill").textContent = labels[action];
+      const pL = Math.round(probs[1] * 100), pS = Math.round(probs[0] * 100), pR = Math.round(probs[2] * 100);
+      document.getElementById("p-left").textContent = pL + "%";
+      document.getElementById("p-straight").textContent = pS + "%";
+      document.getElementById("p-right").textContent = pR + "%";
+      document.getElementById("bar-left").style.width = pL + "%";
+      document.getElementById("bar-straight").style.width = pS + "%";
+      document.getElementById("bar-right").style.width = pR + "%";
     }
+  } else if (game.pendingDir !== null) {
+    const canTurn = cube
+      ? !isOppositeDir3D(game.dirIdx, game.pendingDir)
+      : (game.pendingDir + 2) % 4 !== game.dirIdx;
+    if (canTurn) game.dirIdx = game.pendingDir;
     game.pendingDir = null;
   }
 
@@ -945,7 +953,7 @@ function stepGame() {
 
   const df = dreamFruit();
   if (df && (df.drift || df.glitch)) morphFruits(df);
-  if (game.aiMode && game.stuck) {
+  if (game.aiMode && game.stuck && !cube) {
     const verdict = game.stuck.tick({
       head: game.worm[0],
       dirIdx: game.dirIdx,
@@ -1149,12 +1157,42 @@ function drawGame(ts = 0) {
     }
   }
 
+  const cube2d = isCube3D({ sandbox: game.sandbox, obstacles: game.env.obstacles });
+  if (cube2d) {
+    ctx.save();
+    ctx.strokeStyle = pal.head;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(
+      (CUBE3D_BOUNDS.xMin - vx) * cellSize,
+      (CUBE3D_BOUNDS.yMin - vy) * cellSize,
+      (CUBE3D_BOUNDS.xMax - CUBE3D_BOUNDS.xMin + 1) * cellSize,
+      (CUBE3D_BOUNDS.yMax - CUBE3D_BOUNDS.yMin + 1) * cellSize,
+    );
+    ctx.restore();
+  }
+
+  if (!game.sandbox && game.arena && Array.isArray(game.arena.pendingDrops)) {
+    for (const d of game.arena.pendingDrops) {
+      const urgency = 1 - (d.warnTicks / Math.max(1, d.totalWarn || 5));
+      ctx.save();
+      ctx.strokeStyle = urgency > 0.6 ? "#ef4444" : "#f97316";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeRect((d.x - vx) * cellSize + 3, (d.y - vy) * cellSize + 3, cellSize - 6, cellSize - 6);
+      ctx.restore();
+    }
+  }
+
   ctx.fillStyle = pal.rock;
   for (const r of game.rocks) {
     const pad = 2;
+    ctx.save();
+    if (cube2d) ctx.globalAlpha = 0.45 + 0.07 * (r.z || 0);
     ctx.beginPath();
     ctx.roundRect((r.x - vx) * cellSize + pad, (r.y - vy) * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, 5);
     ctx.fill();
+    ctx.restore();
   }
 
   for (const f of game.foods) {
@@ -1167,21 +1205,30 @@ function drawGame(ts = 0) {
     ctx.beginPath();
     ctx.arc((f.x - vx + 0.5) * cellSize, (f.y - vy + 0.5) * cellSize, rad, 0, Math.PI * 2);
     ctx.fill();
+    if (cube2d) {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 9px monospace";
+      ctx.fillText(`L${f.z || 0}`, (f.x - vx + 0.15) * cellSize, (f.y - vy + 0.9) * cellSize);
+    }
     ctx.restore();
   }
 
+  const fx2d = !game.sandbox ? activeWormFx(game.arena, game.tick) : null;
   for (let i = game.worm.length - 1; i >= 0; i--) {
     const seg = game.worm[i];
     const isHead = i === 0;
     const pad = isHead ? 1.5 : 2.5;
+    const fxStyle = fx2d ? wormFxSegmentStyle(fx2d, i, game.worm.length, ts, pal.head, pal.body) : null;
     ctx.save();
     if (isHead) {
-      ctx.shadowColor = pal.head;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = pal.head;
+      const col = fxStyle ? fxStyle.color : pal.head;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = fxStyle ? 16 : 12;
+      ctx.fillStyle = col;
     } else {
       ctx.globalAlpha = Math.max(0.45, 1 - (i / (game.worm.length + 6)));
-      ctx.fillStyle = pal.body;
+      ctx.fillStyle = fxStyle ? fxStyle.color : pal.body;
     }
     ctx.beginPath();
     ctx.roundRect((seg.x - vx) * cellSize + pad, (seg.y - vy) * cellSize + pad, cellSize - pad * 2, cellSize - pad * 2, isHead ? 7 : 5);
@@ -1191,11 +1238,16 @@ function drawGame(ts = 0) {
     if (isHead) {
       ctx.fillStyle = "#0f172a";
       const cx = (seg.x - vx + 0.5) * cellSize, cy = (seg.y - vy + 0.5) * cellSize;
-      const d = DIRS[game.dirIdx];
+      const d = DIRS[game.dirIdx] || DIRS[0];
       const px = -d.y * (cellSize * 0.18), py = d.x * (cellSize * 0.18);
       const fx = d.x * (cellSize * 0.16), fy = d.y * (cellSize * 0.16);
       ctx.beginPath(); ctx.arc(cx + fx + px, cy + fy + py, 2.3, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(cx + fx - px, cy + fy - py, 2.3, 0, Math.PI * 2); ctx.fill();
+      if (cube2d) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 9px monospace";
+        ctx.fillText(`L${seg.z || 0}`, (seg.x - vx + 0.1) * cellSize, (seg.y - vy + 0.92) * cellSize);
+      }
     }
   }
 

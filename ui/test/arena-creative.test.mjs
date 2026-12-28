@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { layoutRocks, shiftLayoutRocks, createArenaState, applyFruitEffect, speedMultiplier, phaseActive, scoreMultiplier, magnetStep } from "../src/arena.js";
-import { createWorld, stepWorld } from "../src/sim.js";
+import {
+  layoutRocks, createArenaState, applyFruitEffect, speedMultiplier, scoreMultiplier,
+  magnetStep, advanceRockfall, ROCKFALL_CADENCE, ROCKFALL_WARN_TICKS, ROCKFALL_MAX,
+} from "../src/arena.js";
+import { isCube3D, chooseCube3DDir, CUBE3D_BOUNDS, isOppositeDir3D } from "../src/arena-3d.js";
+import { activeWormFx, wormFxSegmentStyle } from "../src/arena-fx.js";
+import { createWorld, stepWorld, isLethal } from "../src/sim.js";
 import { OBSTACLES, FRUIT_SHAPES, FRUIT_EFFECTS } from "../src/data.js";
 
 const worm = [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }];
@@ -14,8 +19,13 @@ const arenaConfig = (overrides = {}) => ({
 
 test("new layouts extend the vocabulary without moving pilot indices", () => {
   assert.deepEqual(OBSTACLES.slice(0, 2), ["CLEAR", "MAZE"]);
-  for (const layout of ["RINGS", "CROSS", "SHIFTING"]) assert.ok(OBSTACLES.includes(layout));
-  for (const shape of Object.keys(FRUIT_SHAPES)) assert.ok(FRUIT_EFFECTS[shape], `missing effect for ${shape}`);
+  for (const layout of ["RINGS", "CROSS", "ROCKFALL", "CUBE3D"]) {
+    assert.ok(OBSTACLES.includes(layout), `missing layout ${layout}`);
+  }
+  for (const shape of Object.keys(FRUIT_SHAPES)) {
+    assert.ok(FRUIT_EFFECTS[shape], `missing effect for ${shape}`);
+    assert.ok(FRUIT_EFFECTS[shape].wormFx, `missing wormFx for ${shape}`);
+  }
 });
 
 test("sim creates the selected sculpted layout", () => {
@@ -23,7 +33,24 @@ test("sim creates the selected sculpted layout", () => {
   assert.deepEqual(state.rocks, layoutRocks("RINGS", state.worm));
 });
 
-test("eating a berry returns and activates its speed effect", () => {
+test("non-sandbox arena obstacles are ALWAYS solid (no rock phasing after datacore or iceCrystal)", () => {
+  for (const fruit of ["datacore", "iceCrystal"]) {
+    const config = arenaConfig({ fruits: [fruit] });
+    const state = createWorld(config);
+    let head = state.worm[0];
+    state.foods = [{ x: head.x + 1, y: head.y, phase: 0, shape: fruit }];
+    const eatOutcome = stepWorld(state, config, 0);
+    assert.equal(eatOutcome.ate, true);
+    head = state.worm[0];
+    state.foods = [];
+    state.rocks = [{ x: head.x + 1, y: head.y }];
+    assert.equal(isLethal(state, config, { x: head.x + 1, y: head.y }), true);
+    const crashOutcome = stepWorld(state, config, 0);
+    assert.equal(crashOutcome.died, true, `${fruit} must not let worm phase through arena rocks`);
+  }
+});
+
+test("eating fruits activates speed, cryo slow, overclock, score, palette shift, and worm FX", () => {
   const config = arenaConfig();
   const state = createWorld(config);
   const head = state.worm[0];
@@ -32,20 +59,35 @@ test("eating a berry returns and activates its speed effect", () => {
   assert.equal(outcome.ate, true);
   assert.equal(outcome.effect.kind, "speed");
   assert.ok(speedMultiplier(state) > 1);
-});
+  assert.equal(activeWormFx(state.arena, state.tick).kind, "turbo");
 
-test("phase fruit lets the next step cross a rock", () => {
-  const config = arenaConfig({ fruits: ["datacore"] });
-  const state = createWorld(config);
-  let head = state.worm[0];
-  state.foods = [{ x: head.x + 1, y: head.y, phase: 0, shape: "datacore" }];
-  stepWorld(state, config, 0);
-  head = state.worm[0];
-  state.foods = [];
-  state.rocks = [{ x: head.x + 1, y: head.y }];
-  const outcome = stepWorld(state, config, 0);
-  assert.equal(outcome.died, false);
-  assert.equal(outcome.moved, true);
+  // Cryo slow + 2x score + frost FX
+  const cryo = applyFruitEffect(state, config, "iceCrystal");
+  assert.equal(cryo.kind, "slow");
+  assert.ok(speedMultiplier(state) < 1);
+  assert.equal(scoreMultiplier(state), 2);
+  assert.equal(activeWormFx(state.arena, state.tick).kind, "frost");
+
+  // Cyber overclock + neon FX
+  const oc = applyFruitEffect(state, config, "datacore");
+  assert.equal(oc.kind, "overclock");
+  assert.ok(speedMultiplier(state) > 1);
+  assert.equal(activeWormFx(state.arena, state.tick).kind, "neon");
+
+  // Cherry chroma shift changes worm palette to another theme
+  const chroma = applyFruitEffect(state, config, "cherry");
+  assert.equal(chroma.kind, "palette");
+  assert.ok(chroma.paletteTheme && chroma.paletteTheme !== config.theme);
+  assert.equal(activeWormFx(state.arena, state.tick).paletteTheme, chroma.paletteTheme);
+
+  // Every wormFx style computes a valid hex color
+  for (const kind of ["rainbow", "gold", "frost", "neon", "turbo", "magnet", "ember", "palette"]) {
+    const style = wormFxSegmentStyle(
+      { kind, label: kind, remaining: 10, progress: 0.8, paletteTheme: "VOLCANO", sparkColor: null, auraColor: null },
+      2, 8, 12345, "#22d3ee", "#06b6d4",
+    );
+    assert.match(style.color, /^#[0-9a-f]{6}$/i, `invalid hex for ${kind}: ${style.color}`);
+  }
 });
 
 test("score fruit multiplies subsequent pickups", () => {
@@ -60,14 +102,33 @@ test("score fruit multiplies subsequent pickups", () => {
   assert.equal(state.score, 40);
 });
 
-test("SHIFTING advances its layout during simulation", () => {
-  const config = arenaConfig({ obstacles: "SHIFTING" });
+test("ROCKFALL telegraphs incoming blocks then drops them top-down with a cap", () => {
+  const config = arenaConfig({ obstacles: "ROCKFALL" });
   const state = createWorld(config);
-  const before = state.rocks.map((r) => ({ ...r }));
-  state.tick = 7;
-  state.foods = [];
-  stepWorld(state, config, 0);
-  assert.notDeepEqual(state.rocks, before);
+  const initialCount = state.rocks.length;
+  assert.equal(initialCount, 4);
+  assert.equal(state.arena.pendingDrops.length, 0);
+
+  // Advance to cadence tick: a pending drop should appear with warnTicks.
+  state.tick = ROCKFALL_CADENCE;
+  advanceRockfall(state, config);
+  assert.equal(state.arena.pendingDrops.length, 1);
+  assert.equal(state.arena.pendingDrops[0].warnTicks, ROCKFALL_WARN_TICKS);
+
+  // Tick down warning ticks until it lands.
+  for (let i = 0; i < ROCKFALL_WARN_TICKS; i++) {
+    state.tick += 1;
+    advanceRockfall(state, config);
+  }
+  assert.equal(state.rocks.length, initialCount + 1);
+  assert.equal(typeof state.rocks[state.rocks.length - 1].spawnTick, "number");
+
+  // Run many cycles and verify rock count stays bounded at ROCKFALL_MAX.
+  for (let t = 0; t < 200; t++) {
+    state.tick += 1;
+    advanceRockfall(state, config);
+  }
+  assert.ok(state.rocks.length <= ROCKFALL_MAX);
 });
 
 test("star pulls nearby fruit one cell toward the worm", () => {
@@ -81,43 +142,35 @@ test("star pulls nearby fruit one cell toward the worm", () => {
   assert.deepEqual(state.foods[0], { x: 13, y: 8, phase: 0, shape: "star" });
 });
 
-test("score, growth and shrink effects have distinct bounded behavior", () => {
-  const state = { tick: 0, worm: worm.map((p) => ({ ...p })), arena: createArenaState() };
-  applyFruitEffect(state, { arenaEffects: true, theme: "DESERT" }, "gem");
-  assert.equal(scoreMultiplier(state), 4);
-  applyFruitEffect(state, { arenaEffects: true, theme: "GARDEN" }, "amberFig");
-  assert.equal(state.arena.growthBonus, 3);
-  applyFruitEffect(state, { arenaEffects: true, theme: "VOLCANO" }, "apple");
-  assert.equal(state.worm.length, 4);
-});
+test("CUBE3D supports vertical movement, 3D rock collision, 3D fruit, and 3D AI pilot", () => {
+  const config = arenaConfig({ obstacles: "CUBE3D", walls: "SOLID" });
+  assert.equal(isCube3D(config), true);
+  const state = createWorld(config);
+  assert.equal(state.worm[0].z, 1);
+  assert.ok(state.rocks.some((r) => r.z > 1));
 
-test("berry grants a timed speed burst", () => {
-  const state = { tick: 4, arena: createArenaState() };
-  const effect = applyFruitEffect(state, { theme: "CYBER", arenaEffects: true }, "berry");
-  assert.equal(effect.kind, "speed");
-  assert.ok(speedMultiplier(state) > 1);
-  state.tick = 100;
-  assert.equal(speedMultiplier(state), 1);
-});
+  // Climb UP (+Z, dir 4) and dive DOWN (-Z, dir 5)
+  state.foods = [];
+  const up = stepWorld(state, config, 4);
+  assert.equal(up.moved, true);
+  assert.equal(state.worm[0].z, 2);
 
-test("datacore grants a timed phase through rocks", () => {
-  const state = { tick: 2, arena: createArenaState() };
-  const effect = applyFruitEffect(state, { theme: "CYBER", arenaEffects: true }, "datacore");
-  assert.equal(effect.kind, "phase");
-  assert.equal(phaseActive(state), true);
-  state.tick = 100;
-  assert.equal(phaseActive(state), false);
-});
+  // Place a rock at same (x, y) but different z: passing over/under is safe!
+  const h = state.worm[0];
+  state.rocks = [{ x: h.x + 1, y: h.y, z: 5 }];
+  assert.equal(isLethal(state, config, { x: h.x + 1, y: h.y, z: 2 }), false);
+  // Same (x, y, z) IS lethal!
+  assert.equal(isLethal(state, config, { x: h.x + 1, y: h.y, z: 5 }), true);
 
-test("SHIFTING moves rocks on a deterministic cadence and protects occupied cells", () => {
-  const rocks = layoutRocks("SHIFTING", worm);
-  assert.ok(rocks.length > 0);
-  assert.deepEqual(shiftLayoutRocks(rocks, 7, worm), rocks);
-  const shifted = shiftLayoutRocks(rocks, 8, worm);
-  assert.notDeepEqual(shifted, rocks);
-  for (const rock of shifted) {
-    assert.ok(!worm.some((s) => s.x === rock.x && s.y === rock.y));
-  }
+  // Out of vertical bounds (z < 0 or z > zMax) is lethal in SOLID mode
+  assert.equal(isLethal(state, config, { x: h.x, y: h.y, z: -1 }), true);
+  assert.equal(isLethal(state, config, { x: h.x, y: h.y, z: CUBE3D_BOUNDS.zMax + 1 }), true);
+
+  // 3D AI pilot chooses a valid non-reversing, non-lethal direction
+  state.foods = [{ x: h.x, y: h.y, z: 4, phase: 0, shape: "gem" }];
+  const aiDir = chooseCube3DDir(state, config, isLethal);
+  assert.ok(aiDir >= 0 && aiDir < 6);
+  assert.equal(isOppositeDir3D(state.dirIdx, aiDir), false);
 });
 
 test("CROSS leaves a readable cross-shaped route with a safe centre", () => {

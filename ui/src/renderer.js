@@ -8,6 +8,9 @@ import { storageKey } from './preview-base.js';
 import { overlayOf, OV } from './chronicle.js';
 import { COAT_CODE } from './world-ledger.js';
 import { game, resetGame, resizeCanvas } from './game.js';
+import { createArena3DRig } from './arena-3d-rig.js';
+import { isCube3D } from './arena-3d.js';
+import { activeWormFx, wormFxSegmentStyle } from './arena-fx.js';
 import { sfx } from './audio.js';
 import { showToast } from './toast.js';
 import { buildThemeDecor } from './decor/index.js';
@@ -393,13 +396,15 @@ const ARENA_CAST_SCALE = 0.8;
       walls.instanceMatrix.needsUpdate = true;
       scene.add(walls);
 
-      const ROCK_MAX = 16;
+      const ROCK_MAX = 64;
       const rocks = new THREE.InstancedMesh(box, matRock, ROCK_MAX);
       rocks.castShadow = true;
       rocks.receiveShadow = true;
       rocks.frustumCulled = false;
       rocks.count = 0;
       scene.add(rocks);
+      const arena3DRig = createArena3DRig(THREE, scene, cx, cz);
+      let fxSparkTimer = 0;
 
       // ---- Sandbox: streaming chunked terrain (per-theme SANDBOX_SKINS) ----
       const SAND_N = SAND_WIN * SAND_WIN;   // SAND_WIN/SAND_HALF live in sandbox.js (shared with weatherfx)
@@ -4594,32 +4599,45 @@ const ARENA_CAST_SCALE = 0.8;
           matPupil.color.setHex(0x241722);
         }
         let bodyCount = 0;
+        const cube3d = isCube3D({ sandbox: game.sandbox, obstacles: game.env.obstacles });
+        const wormFx = !game.sandbox ? activeWormFx(game.arena, game.tick) : null;
+        const headFxStyle = wormFx ? wormFxSegmentStyle(wormFx, 0, Math.max(1, n), ts, pal.head, pal.body) : null;
+        if (headFxStyle && !wormEerie) {
+          matHead.color.set(headFxStyle.color);
+          matHead.emissive.set(headFxStyle.color);
+        } else if (!wormEerie) {
+          matHead.color.set(pal.head);
+          matHead.emissive.set(pal.head);
+        }
         refreshPhaseFlags(); // phase-zone membership for this frame (pooled)
         for (let i = 0; i < n; i++) {
           const seg = game.worm[i];
           const tx = seg.x - cx, tz = seg.y - cz;
-          const gy = strata ? groundYAt(game.seed, seg.x, seg.y, strata) : 0;
+          const gy = (strata ? groundYAt(game.seed, seg.x, seg.y, strata) : 0) + (cube3d ? (seg.z || 0) : 0);
           let sp = segPos[i];
           if (!sp) {
             sp = segPos[i] = new THREE.Vector3(tx, gy, tz);
-          } else if (Math.abs(sp.x - tx) > 2.2 || Math.abs(sp.z - tz) > 2.2) {
+          } else if (Math.abs(sp.x - tx) > 2.2 || Math.abs(sp.z - tz) > 2.2 || Math.abs(sp.y - gy) > 2.2) {
             sp.set(tx, gy, tz);
           } else {
             sp.x += (tx - sp.x) * glide;
             sp.z += (tz - sp.z) * glide;
-            sp.y = gy;   // voxel steps read crisp; only x/z glide
+            sp.y = cube3d ? (sp.y + (gy - sp.y) * glide) : gy;
           }
 
           if (i === 0) {
             head.position.set(sp.x, 0.475 + Math.sin(ts * 0.006) * 0.045 + sp.y, sp.z);
             headLight.position.set(head.position.x, head.position.y + 0.7, head.position.z);
             const d = DIRS[game.dirIdx];
-            const targetYaw = Math.atan2(d.x, d.y);
-            let dyaw = targetYaw - cam.headYaw;
-            while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-            while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-            cam.headYaw += dyaw * (1 - Math.exp(-dt * 14));
+            if (d) {
+              const targetYaw = Math.atan2(d.x, d.y);
+              let dyaw = targetYaw - cam.headYaw;
+              while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+              while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+              cam.headYaw += dyaw * (1 - Math.exp(-dt * 14));
+            }
             head.rotation.y = cam.headYaw;
+            const targetPitch = cube3d ? (game.dirIdx === 4 ? -0.55 : (game.dirIdx === 5 ? 0.55 : 0)) : 0;
             if (wormEerie) {
               // Jerky mechanical head-twitch: rapid tiny yaw/roll snaps that
               // cut back instantly — no easing, no rhythm.
@@ -4643,7 +4661,8 @@ const ARENA_CAST_SCALE = 0.8;
               const bf = eerieHash((((ts * 0.016) | 0) * 17 + 3) | 0);
               headSpot.intensity = bf < 0.07 ? 7 : 52 + bf * 30;
             } else {
-              if (head.rotation.z !== 0 || head.rotation.x !== 0) { head.rotation.z = 0; head.rotation.x = 0; }
+              if (head.rotation.z !== 0) head.rotation.z = 0;
+              if (head.rotation.x !== targetPitch) head.rotation.x += (targetPitch - head.rotation.x) * (1 - Math.exp(-dt * 14));
               if (headSpot.intensity !== 0) headSpot.intensity = 0;
             }
             updateFace(ts, dt);
@@ -4694,6 +4713,10 @@ const ARENA_CAST_SCALE = 0.8;
             }
             // Animatronic pass: bruised tarnish over the glossy palette.
             if (wormEerie) tmpColor.lerp(EERIE_BODY_MUD, 0.82);
+            else if (wormFx) {
+              const segFx = wormFxSegmentStyle(wormFx, i, n, ts, pal.head, pal.body);
+              if (segFx) tmpColor.set(segFx.color);
+            }
             if (phased) {
               if (game.env.theme === "CYBER") {
                 tmpColor.lerp(phaseTintC, 0.55).multiplyScalar(phaseCfg.bodyDim);
@@ -4821,14 +4844,22 @@ const ARENA_CAST_SCALE = 0.8;
           } else cyberRig.state.sparkTimer = 0;
         } else cyberRig.spine.count = 0;
 
-        // Rocks: deterministic per-cell jitter so pillars never shimmer.
+        // Rocks: deterministic per-cell jitter + top-down ROCKFALL drop + CUBE3D glass blocks.
+        const wantTranslucentRock = cube3d;
+        if (matRock.transparent !== wantTranslucentRock) {
+          matRock.transparent = wantTranslucentRock;
+          matRock.opacity = wantTranslucentRock ? 0.42 : 1.0;
+          matRock.depthWrite = !wantTranslucentRock;
+          matRock.needsUpdate = true;
+        }
         let rockCount = 0;
         for (const r of game.rocks) {
           if (rockCount >= ROCK_MAX) break;
           const j = ((r.x * 31 + r.y * 17) % 7) / 7;
-          dummy.position.set(r.x - cx, 0.55, r.y - cz);
-          dummy.rotation.set(0, j * 0.8, 0);
-          dummy.scale.set(0.82 + j * 0.12, 1.05 + j * 0.15, 0.82 + j * 0.12);
+          const ry = arena3DRig.rockDropY(r, game.tick, dt);
+          dummy.position.set(r.x - cx, ry, r.y - cz);
+          dummy.rotation.set(0, cube3d ? 0 : j * 0.8, 0);
+          dummy.scale.set(0.82 + j * 0.12, cube3d ? 0.86 : (1.05 + j * 0.15), 0.82 + j * 0.12);
           dummy.updateMatrix();
           rocks.setMatrixAt(rockCount, dummy.matrix);
           rocks.setColorAt(rockCount, tmpColor.set(pal.rock).multiplyScalar(0.85 + j * 0.3));
@@ -4837,6 +4868,18 @@ const ARENA_CAST_SCALE = 0.8;
         rocks.count = rockCount;
         rocks.instanceMatrix.needsUpdate = true;
         if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+
+        arena3DRig.update(game, pal, n > 0 ? head.position : null, ts, dt);
+        if (wormFx && wormFx.sparkColor && n > 0) {
+          fxSparkTimer -= dt;
+          if (fxSparkTimer <= 0) {
+            fxSparkTimer = 0.09;
+            const tail = game.worm[n - 1];
+            burst(tail.x, tail.y, wormFx.sparkColor, 2, 0.55);
+          }
+        } else {
+          fxSparkTimer = 0;
+        }
 
         // Distance readability: zoomed out, the additive halos swallow the
         const far = Math.max(0, Math.min(1, (cam.dist - 26) / 26));
@@ -4877,7 +4920,7 @@ const ARENA_CAST_SCALE = 0.8;
           // Issue #63 groundY hook: fruit rides the cell's ground height in
           // sandbox; carried (tornado) fruit below goes airborne and
           // overrides fy, so it never double-counts the ground.
-          let fy = Math.sin(ts * 0.004 + f.phase) * 0.05 + (strata ? groundYAt(game.seed, f.x, f.y, strata) : 0);
+          let fy = Math.sin(ts * 0.004 + f.phase) * 0.05 + (strata ? groundYAt(game.seed, f.x, f.y, strata) : 0) + (cube3d ? (f.z || 0) : 0);
           // Tornado interaction: shake near a twister; sandbox twisters close
           // enough catch the fruit and carry it up the funnel to a new spot.
           let carried = null;
@@ -5392,6 +5435,7 @@ const ARENA_CAST_SCALE = 0.8;
         gardenSiteRig.dispose();   // worm#193: cedar site rig (owns + frees its own materials)
         arcologyRig.dispose();   // worm#264: arcology massing rig (owns + frees its own materials)
         headlandRig.dispose();   // worm#194: VOLCANO headland rig (owns + frees its own materials)
+        arena3DRig.dispose();
         box.dispose();
         smoothHeadGeo.dispose();
         smoothBodyGeo.dispose();

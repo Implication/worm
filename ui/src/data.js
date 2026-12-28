@@ -10,7 +10,7 @@ const SPEEDS = ["SLOW", "NORMAL", "TURBO"];
 // wasm's guess.
 const THEMES = ["CYBER", "MATRIX", "GARDEN", "VOLCANO"];
 const WALLS = ["SOLID", "WRAP"];
-const OBSTACLES = ["CLEAR", "MAZE", "RINGS", "CROSS", "SHIFTING"];
+const OBSTACLES = ["CLEAR", "MAZE", "RINGS", "CROSS", "ROCKFALL", "CUBE3D"];
 const FOODS = ["SINGLE", "FEAST", "FRENZY"];
 // World foundation registries. Adding a theme / fruit / weather = adding one
 const THEME_REGISTRY = {
@@ -165,13 +165,13 @@ const THEME_REGISTRY = {
 };
 
 const THEME_ARENA = {
-  CYBER: { label: "Neon phase", phaseBonus: 2 },
+  CYBER: { label: "Neon surge", durationBonus: 4, speedBonus: 0.1 },
   GARDEN: { label: "Garden growth", growthBonus: 1 },
-  VOLCANO: { label: "Magma shrink", shrinkBonus: 1 },
-  ARCTIC: { label: "Frost speed", speedBonus: 0.15 },
+  VOLCANO: { label: "Magma pulse", shrinkBonus: 1, scoreBonus: 1 },
+  ARCTIC: { label: "Frost surge", speedBonus: 0.15 },
   DESERT: { label: "Mirage score", scoreBonus: 1 },
   DUSK: { label: "Twilight magnet", magnetBonus: 2 },
-  CHRISTMAS: { label: "Holiday duration", durationBonus: 2 },
+  CHRISTMAS: { label: "Holiday duration", durationBonus: 4 },
 };
 const ALL_THEMES = Object.keys(THEME_REGISTRY);
 
@@ -324,17 +324,17 @@ const FRUIT_SHAPES = {
 
 // Gameplay is opt-in per run so legacy replay envelopes keep their old rules.
 const FRUIT_EFFECTS = {
-  amberFig: { kind: "grow", amount: 2, label: "Rooted growth" },
-  sunstone: { kind: "score", multiplier: 2, duration: 10, label: "Solar score" },
-  apple: { kind: "shrink", amount: 1, label: "Apple shrink" },
-  cherry: { kind: "score", multiplier: 2, duration: 12, label: "Cherry combo" },
-  star: { kind: "magnet", radius: 5, duration: 12, label: "Star magnet" },
-  gem: { kind: "score", multiplier: 3, duration: 8, label: "Gem combo" },
-  iceCrystal: { kind: "phase", duration: 12, label: "Ice phase" },
-  datacore: { kind: "phase", duration: 10, label: "Data phase" },
-  berry: { kind: "speed", multiplier: 1.25, duration: 16, label: "Berry rush" },
-  gift: { kind: "grow", amount: 3, label: "Gift growth" },
-  candyCane: { kind: "speed", multiplier: 1.4, duration: 14, label: "Candy rush" },
+  amberFig:   { kind: "grow",      amount: 2, duration: 14, wormFx: "ember",   sparkColor: "#fb923c", auraColor: "#f59e0b", label: "Rooted growth" },
+  sunstone:   { kind: "score",     multiplier: 2, duration: 14, wormFx: "gold",    sparkColor: "#fde047", auraColor: "#fbbf24", label: "Solar flare" },
+  apple:      { kind: "shrink",    amount: 1, duration: 14, wormFx: "palette", sparkColor: "#4ade80", auraColor: "#34d399", label: "Crisp morph" },
+  cherry:     { kind: "palette",   multiplier: 2, duration: 16, wormFx: "palette", sparkColor: "#fb7185", auraColor: "#f43f5e", label: "Chroma shift" },
+  star:       { kind: "magnet",    radius: 5, duration: 16, wormFx: "magnet",  sparkColor: "#c084fc", auraColor: "#fde047", label: "Star magnet" },
+  gem:        { kind: "score",     multiplier: 3, duration: 14, wormFx: "rainbow", sparkColor: "#f472b6", auraColor: "#38bdf8", label: "Prism jackpot" },
+  iceCrystal: { kind: "slow",      multiplier: 0.78, scoreMultiplier: 2, duration: 16, wormFx: "frost", sparkColor: "#7dd3fc", auraColor: "#38bdf8", label: "Cryo focus" },
+  datacore:   { kind: "overclock", multiplier: 1.2, scoreMultiplier: 2, duration: 14, wormFx: "neon", sparkColor: "#22d3ee", auraColor: "#f472b6", label: "Cyber overclock" },
+  berry:      { kind: "speed",     multiplier: 1.3, duration: 16, wormFx: "turbo",   sparkColor: "#38bdf8", auraColor: "#f472b6", label: "Turbo rush" },
+  gift:       { kind: "mystery",   amount: 2, duration: 18, wormFx: "rainbow", sparkColor: "#fde047", auraColor: "#f472b6", label: "Mystery prism" },
+  candyCane:  { kind: "speed",     multiplier: 1.4, duration: 16, wormFx: "rainbow", sparkColor: "#fb7185", auraColor: "#fef08a", label: "Sugar prism" },
 };
 
 // Weather is a presentation-layer axis (client-side only; the WASI director
@@ -531,7 +531,8 @@ const WORLD_CUES = [
   [/no (?:rocks|obstacles|hazards|traps)|without (?:rocks|obstacles|hazards|traps)|obstacle-free|free of/i, "obstacles", "CLEAR"],
   [/ring|sculpted|labyrinth garden/i, "obstacles", "RINGS"],
   [/cross|crossroads|plus-shaped/i, "obstacles", "CROSS"],
-  [/shifting|moving rocks|drifting pillars|restless/i, "obstacles", "SHIFTING"],
+  [/rockfall|falling|dropping|meteor|shifting|moving rocks|drifting pillars|restless/i, "obstacles", "ROCKFALL"],
+  [/cube|3d grid|3d box|box mode|vertical|climb/i, "obstacles", "CUBE3D"],
   [/maze|labyrinth|rocky|pillars|hazards|traps|minefield|gauntlet|dodge|spikes|danger/i, "obstacles", "MAZE"],
   [/clear|open|empty|blank|clean|safe|unguarded/i, "obstacles", "CLEAR"],
   // food — negations first so "no apples" reads SINGLE
