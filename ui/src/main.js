@@ -1,6 +1,6 @@
 // App shell: chrome, world controls, environment prompt, boot, debug hook.
 import { WASM_BYTES } from './wasm-binary.js';
-import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, isWeatherSupported, resolveThemeWeather, defaultCutawayOf, meteorStyle } from './data.js';
+import { THEME_REGISTRY, WEATHER_REGISTRY, WORLD_CUES, ALL_THEMES, DREAM_REGISTRY, ENDLESS_MAX_LENGTH, OBSTACLES, isWeatherSupported, resolveThemeWeather, defaultCutawayOf, meteorStyle } from './data.js';
 import { resolveThemeHopWeather } from './world-director.js';
 import { syncWeatherHud } from './weather-hud.js';
 import { initWasm, runWasiDirector } from './pilot.js';
@@ -110,10 +110,9 @@ function syncWorldUI() {
   syncFreeCamBtn();
 }
 
-// Theme and weather buttons are generated from the registries, so a new
-// entry in THEME_REGISTRY / WEATHER_REGISTRY automatically gets a control.
+// Theme, weather and layout buttons are generated from their registries.
 function buildWorldControls() {
-  const sources = { theme: ALL_THEMES, weather: Object.keys(WEATHER_REGISTRY) };
+  const sources = { theme: ALL_THEMES, weather: Object.keys(WEATHER_REGISTRY), obstacles: OBSTACLES };
   for (const [attr, values] of Object.entries(sources)) {
     const row = document.querySelector(`.wc-row[data-attr="${attr}"]`);
     if (!row) continue;
@@ -339,7 +338,12 @@ function applyWorld(patch, showFeedback = true) {
     // renderer's render() check stays as a same-frame fallback.
     if (voxel3D && voxel3D.onThemeHop) voxel3D.onThemeHop();
   }
-  if (prevObs !== game.env.obstacles) spawnRocks();
+  if (prevObs !== game.env.obstacles) {
+    resetGame();
+    if (showFeedback && !game.sandbox && game.env.obstacles === "CUBE3D") {
+      showToast("3D Grid Cube — WASD/Arrows + Q/E to climb or dive");
+    }
+  }
   syncFoodCount();
   syncWorldUI();
   if (showFeedback) {
@@ -1165,8 +1169,13 @@ function syncNpcControls() {
       /** @type {HTMLButtonElement} */ (residentsBtn).disabled = false;
     }
   }
-  const phaseBtn = document.getElementById("btn-phase");
-  if (phaseBtn) phaseBtn.textContent = `Building Phase: ${game.phaseThrough ? "On" : "Off"}`;
+  const phaseBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-phase"));
+  if (phaseBtn) {
+    phaseBtn.disabled = !game.sandbox;
+    phaseBtn.textContent = game.sandbox
+      ? `Building Phase: ${game.phaseThrough ? "On" : "Off"}`
+      : "Building Phase: Sandbox Only";
+  }
   updateEcoStats();
 }
 function syncDirectorControls() {
@@ -1332,6 +1341,10 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   const map = { ArrowRight: 0, d: 0, D: 0, ArrowDown: 1, s: 1, S: 1, ArrowLeft: 2, a: 2, A: 2, ArrowUp: 3, w: 3, W: 3 };
+  if (!game.sandbox && game.env.obstacles === "CUBE3D") {
+    map.q = 4; map.Q = 4; map.PageUp = 4;
+    map.e = 5; map.E = 5; map.PageDown = 5;
+  }
   if (e.key in map && !game.aiMode) {
     e.preventDefault();
     game.pendingDir = map[e.key];

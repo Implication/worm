@@ -53,7 +53,7 @@ export const PUBLIC_BEATS = Object.freeze(["run", "eat", "death", "respawn", "wo
 // Per-beat data allowlist: only these keys travel. Unknown/private fields are
 // stripped at capture and re-sanitized at parse (never trusted from a file).
 const BEAT_FIELDS = Object.freeze({
-  run: ["seed", "sandbox", "walls", "obstacles", "food", "aiMode", "theme"],
+  run: ["seed", "sandbox", "walls", "obstacles", "food", "aiMode", "theme", "arenaEffects"],
   eat: ["score"],
   death: ["score"],
   respawn: [],
@@ -170,6 +170,8 @@ export function buildEnvelope(game) {
       : ["apple"],
     aiMode: !!cfg.aiMode,
     endless: !!cfg.endless,
+    ...(cfg.arenaEffects === true ? { arenaEffects: true } : {}),
+    ...(typeof cfg.theme === "string" ? { theme: cfg.theme } : {}),
   };
   const seed = Number.isFinite(Number(cfg.seed)) ? Math.trunc(Number(cfg.seed)) : 0;
 
@@ -197,6 +199,7 @@ export function buildEnvelope(game) {
   const anchor = sim.createWorld({
     seed, sandbox: config.sandbox, walls: config.walls, obstacles: config.obstacles,
     food: config.food, fruits: config.fruits, aiMode: config.aiMode, endless: config.endless,
+    arenaEffects: config.arenaEffects, theme: config.theme,
     chron: anchorChron, arch, ledger: anchorLedger,
   });
   const initial = {
@@ -339,7 +342,17 @@ function parseConfig(c) {
     }
     fruits = c.fruits.slice();
   }
-  return { ok: true, value: { sandbox: c.sandbox, walls: c.walls, obstacles: c.obstacles, food: c.food, fruits, aiMode: c.aiMode, endless: c.endless } };
+  if (c.arenaEffects !== undefined && typeof c.arenaEffects !== "boolean") {
+    return fail("bad-config", "config.arenaEffects must be a boolean");
+  }
+  if (c.theme !== undefined && !shortStr(c.theme)) {
+    return fail("bad-config", "config.theme must be a short string");
+  }
+  return { ok: true, value: {
+    sandbox: c.sandbox, walls: c.walls, obstacles: c.obstacles, food: c.food, fruits, aiMode: c.aiMode, endless: c.endless,
+    ...(c.arenaEffects === true ? { arenaEffects: true } : {}),
+    ...(typeof c.theme === "string" ? { theme: c.theme } : {}),
+  } };
 }
 
 /**
@@ -518,6 +531,8 @@ export function simConfigFor(envelope, ctx) {
     fruits: c.fruits,
     aiMode: c.aiMode,
     endless: c.endless,
+    ...(c.arenaEffects === true ? { arenaEffects: true } : {}),
+    ...(typeof c.theme === "string" ? { theme: c.theme } : {}),
     chron: ctx ? ctx.chron : null,
     arch: ctx ? ctx.arch : null,
     ledger: ctx ? ctx.ledger : null,

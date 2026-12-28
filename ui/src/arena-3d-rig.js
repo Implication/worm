@@ -1,0 +1,256 @@
+// Dedicated 3D Three.js visual rig for arena creative modes:
+// 1. ROCKFALL: pulsing landing warning rings + top-down block drop animation.
+// 2. CUBE3D: translucent wireframe glass cube, active altitude slice frame
+//    tracking the worm head's Z layer, and vertical plumb-line beacons under
+//    the worm head and 3D fruits so the worm is always readable inside the box.
+// 3. Worm FX: subtle head aura ring matching active fruit buff color.
+
+import { CUBE3D_BOUNDS, isCube3D } from "./arena-3d.js";
+import { activeWormFx } from "./arena-fx.js";
+
+const WARN_MAX = 8;
+const PLUMB_FRUIT_MAX = 8;
+
+/**
+ * Create the arena 3D visual rig and attach its group to `scene`.
+ * @param {any} THREE
+ * @param {any} scene
+ * @param {number} cx
+ * @param {number} cz
+ */
+export function createArena3DRig(THREE, scene, cx, cz) {
+  const root = new THREE.Group();
+  scene.add(root);
+
+  // ---- 1. ROCKFALL landing warning reticles --------------------------------
+  const warnGroup = new THREE.Group();
+  root.add(warnGroup);
+  const warnGeo = new THREE.RingGeometry(0.24, 0.44, 4);
+  warnGeo.rotateX(-Math.PI / 2);
+  warnGeo.rotateY(Math.PI / 4);
+  const warnMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316, transparent: true, opacity: 0.85,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  const warnMeshes = [];
+  for (let i = 0; i < WARN_MAX; i++) {
+    const m = new THREE.Mesh(warnGeo, warnMat.clone());
+    m.visible = false;
+    warnGroup.add(m);
+    warnMeshes.push(m);
+  }
+
+  // ---- 2. CUBE3D translucent glass cage + altitude slice + plumb lines -----
+  const cubeGroup = new THREE.Group();
+  cubeGroup.visible = false;
+  root.add(cubeGroup);
+
+  const wX = CUBE3D_BOUNDS.xMax - CUBE3D_BOUNDS.xMin + 1;
+  const wY = CUBE3D_BOUNDS.yMax - CUBE3D_BOUNDS.yMin + 1;
+  const wZ = CUBE3D_BOUNDS.zMax - CUBE3D_BOUNDS.zMin + 1;
+  const midX = (CUBE3D_BOUNDS.xMin + CUBE3D_BOUNDS.xMax) * 0.5 - cx;
+  const midZ = (CUBE3D_BOUNDS.yMin + CUBE3D_BOUNDS.yMax) * 0.5 - cz;
+
+  // Translucent glass shell (depthWrite: false so interior worm is always clear).
+  const cageBoxGeo = new THREE.BoxGeometry(wX, wZ, wY);
+  const cageGlassMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8, transparent: true, opacity: 0.055,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  const cageGlass = new THREE.Mesh(cageBoxGeo, cageGlassMat);
+  cageGlass.position.set(midX, wZ * 0.5, midZ);
+  cubeGroup.add(cageGlass);
+
+  // Crisp glowing outer wireframe edges.
+  const cageEdgesGeo = new THREE.EdgesGeometry(cageBoxGeo);
+  const cageEdgesMat = new THREE.LineBasicMaterial({
+    color: 0x38bdf8, transparent: true, opacity: 0.65,
+  });
+  const cageEdges = new THREE.LineSegments(cageEdgesGeo, cageEdgesMat);
+  cageEdges.position.copy(cageGlass.position);
+  cubeGroup.add(cageEdges);
+
+  // Active altitude slice frame: horizontal glowing rectangle hugging the cage
+  // walls at the worm head's current vertical layer so height is unmistakable.
+  const sliceBoxGeo = new THREE.BoxGeometry(wX + 0.08, 0.04, wY + 0.08);
+  const sliceEdgesGeo = new THREE.EdgesGeometry(sliceBoxGeo);
+  const sliceMat = new THREE.LineBasicMaterial({
+    color: 0x22d3ee, transparent: true, opacity: 0.9,
+  });
+  const sliceFrame = new THREE.LineSegments(sliceEdgesGeo, sliceMat);
+  sliceFrame.position.set(midX, 1.5, midZ);
+  cubeGroup.add(sliceFrame);
+
+  // Vertical plumb-line + floor shadow disc under the worm head.
+  const plumbGeo = new THREE.CylinderGeometry(0.03, 0.03, 1, 6);
+  const headPlumbMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee, transparent: true, opacity: 0.55, depthWrite: false,
+  });
+  const headPlumb = new THREE.Mesh(plumbGeo, headPlumbMat);
+  cubeGroup.add(headPlumb);
+
+  const shadowDotGeo = new THREE.CircleGeometry(0.36, 16);
+  shadowDotGeo.rotateX(-Math.PI / 2);
+  const headShadowMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee, transparent: true, opacity: 0.55, depthWrite: false,
+  });
+  const headShadow = new THREE.Mesh(shadowDotGeo, headShadowMat);
+  headShadow.position.y = 0.03;
+  cubeGroup.add(headShadow);
+
+  // Plumb-lines + floor markers under each 3D fruit.
+  const fruitPlumbMat = new THREE.MeshBasicMaterial({
+    color: 0xf472b6, transparent: true, opacity: 0.4, depthWrite: false,
+  });
+  const fruitPlumbs = [];
+  const fruitShadows = [];
+  for (let i = 0; i < PLUMB_FRUIT_MAX; i++) {
+    const p = new THREE.Mesh(plumbGeo, fruitPlumbMat);
+    p.visible = false;
+    cubeGroup.add(p);
+    fruitPlumbs.push(p);
+
+    const s = new THREE.Mesh(shadowDotGeo, fruitPlumbMat);
+    s.position.y = 0.035;
+    s.scale.setScalar(0.75);
+    s.visible = false;
+    cubeGroup.add(s);
+    fruitShadows.push(s);
+  }
+
+  // ---- 3. Worm fruit-effect head aura ring ---------------------------------
+  const auraGeo = new THREE.RingGeometry(0.55, 0.78, 24);
+  auraGeo.rotateX(-Math.PI / 2);
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8, transparent: true, opacity: 0.0,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  const auraRing = new THREE.Mesh(auraGeo, auraMat);
+  auraRing.visible = false;
+  root.add(auraRing);
+
+  // Track smoothed drop Y per rock coordinate+spawnTick so newly spawned
+  // ROCKFALL blocks drop cleanly from the sky.
+  const dropAnim = new Map();
+
+  function rockDropY(rock, currentTick, dt) {
+    if (rock.spawnTick == null) return 0.55 + (rock.z || 0);
+    const key = `${rock.x},${rock.y},${rock.spawnTick}`;
+    let cur = dropAnim.get(key);
+    if (cur === undefined) {
+      cur = (currentTick - rock.spawnTick <= 1) ? 8.5 : 0.55;
+    }
+    const target = 0.55 + (rock.z || 0);
+    if (cur > target) {
+      cur = Math.max(target, cur - dt * 26);
+    }
+    dropAnim.set(key, cur);
+    return cur;
+  }
+
+  function update(game, pal, headPos, ts, dt) {
+    const cube = isCube3D({ sandbox: game.sandbox, obstacles: game.env.obstacles });
+    cubeGroup.visible = cube;
+
+    // 1. ROCKFALL warning reticles
+    const drops = (!game.sandbox && game.arena && Array.isArray(game.arena.pendingDrops))
+      ? game.arena.pendingDrops : [];
+    for (let i = 0; i < WARN_MAX; i++) {
+      const m = warnMeshes[i];
+      if (i < drops.length) {
+        const d = drops[i];
+        const urgency = 1 - (d.warnTicks / Math.max(1, d.totalWarn || 5));
+        const pulse = 0.78 + 0.3 * Math.sin(ts * (0.012 + urgency * 0.018));
+        m.visible = true;
+        m.position.set(d.x - cx, 0.05, d.y - cz);
+        m.scale.setScalar(pulse * (0.85 + urgency * 0.25));
+        m.rotation.z = ts * 0.002;
+        m.material.color.set(urgency > 0.6 ? "#ef4444" : "#f97316");
+        m.material.opacity = 0.45 + urgency * 0.45;
+      } else {
+        m.visible = false;
+      }
+    }
+
+    // Prune stale drop animation keys if map grows.
+    if (dropAnim.size > 48) dropAnim.clear();
+
+    // 2. CUBE3D visibility aids
+    if (cube) {
+      cageEdgesMat.color.set(pal.head || "#38bdf8");
+      cageGlassMat.color.set(pal.head || "#38bdf8");
+      sliceMat.color.set(pal.head || "#22d3ee");
+      headPlumbMat.color.set(pal.head || "#22d3ee");
+      headShadowMat.color.set(pal.head || "#22d3ee");
+      fruitPlumbMat.color.set(pal.food || "#f472b6");
+
+      if (headPos) {
+        const hy = Math.max(0.1, headPos.y);
+        sliceFrame.position.y = hy;
+        headPlumb.visible = hy > 0.35;
+        headPlumb.position.set(headPos.x, hy * 0.5, headPos.z);
+        headPlumb.scale.set(1, hy, 1);
+        headShadow.visible = true;
+        headShadow.position.set(headPos.x, 0.03, headPos.z);
+      } else {
+        headPlumb.visible = false;
+        headShadow.visible = false;
+      }
+
+      const foods = game.foods || [];
+      for (let i = 0; i < PLUMB_FRUIT_MAX; i++) {
+        const p = fruitPlumbs[i];
+        const s = fruitShadows[i];
+        if (i < foods.length) {
+          const f = foods[i];
+          const fy = (f.z || 0) + 0.4;
+          const fx = f.x - cx, fz = f.y - cz;
+          p.visible = fy > 0.45;
+          p.position.set(fx, fy * 0.5, fz);
+          p.scale.set(1, fy, 1);
+          s.visible = true;
+          s.position.set(fx, 0.035, fz);
+        } else {
+          p.visible = false;
+          s.visible = false;
+        }
+      }
+    }
+
+    // 3. Worm FX head aura ring
+    const fx = !game.sandbox ? activeWormFx(game.arena, game.tick) : null;
+    if (fx && headPos) {
+      auraRing.visible = true;
+      auraRing.position.set(headPos.x, Math.max(0.06, headPos.y - 0.35), headPos.z);
+      const pulse = 1 + Math.sin(ts * 0.012) * 0.16;
+      auraRing.scale.setScalar(pulse);
+      auraMat.color.set(fx.auraColor || pal.head || "#38bdf8");
+      auraMat.opacity = 0.55 * (0.4 + 0.6 * fx.progress);
+    } else {
+      auraRing.visible = false;
+    }
+  }
+
+  function dispose() {
+    warnGeo.dispose();
+    warnMat.dispose();
+    for (const m of warnMeshes) m.material.dispose();
+    cageBoxGeo.dispose();
+    cageGlassMat.dispose();
+    cageEdgesGeo.dispose();
+    cageEdgesMat.dispose();
+    sliceBoxGeo.dispose();
+    sliceEdgesGeo.dispose();
+    sliceMat.dispose();
+    plumbGeo.dispose();
+    headPlumbMat.dispose();
+    shadowDotGeo.dispose();
+    headShadowMat.dispose();
+    fruitPlumbMat.dispose();
+    auraGeo.dispose();
+    auraMat.dispose();
+    scene.remove(root);
+  }
+
+  return { rockDropY, update, dispose };
+}
