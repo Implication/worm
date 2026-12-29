@@ -103,8 +103,10 @@ export function build(ctx) {
       if (THREE.SRGBColorSpace) oceanTex.colorSpace = THREE.SRGBColorSpace;
     }
   }
-  const oGeo = new THREE.CircleGeometry(580, 72);
-  oGeo.rotateX(-Math.PI / 2);
+  const oGeo = THREE.CircleGeometry
+    ? new THREE.CircleGeometry(580, 72)
+    : new THREE.CylinderGeometry(580, 580, 0.04, 48);
+  if (THREE.CircleGeometry) oGeo.rotateX(-Math.PI / 2);
   const oMat = new THREE.MeshStandardMaterial({
     color: oceanTex ? "#ffffff" : "#1487a4",
     map: oceanTex,
@@ -113,10 +115,22 @@ export function build(ctx) {
     fog: true,
   });
   decorMats.push(oMat);
-  const oMesh = new THREE.Mesh(oGeo, oMat);
+  let oMesh;
+  if (THREE.Mesh) {
+    oMesh = new THREE.Mesh(oGeo, oMat);
+    oMesh.position.y = -0.46;
+  } else {
+    oMesh = new THREE.InstancedMesh(oGeo, oMat, 1);
+    dummy.position.set(0, -0.46, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    oMesh.setMatrixAt(0, dummy.matrix);
+    oMesh.instanceMatrix.needsUpdate = true;
+  }
   oMesh.name = "volcano-ocean-surface";
-  oMesh.position.y = -0.46;
   oMesh.receiveShadow = true;
+  if (!oMesh.userData) oMesh.userData = {};
   oMesh.userData.oceanRadius = 580;
   decorGroup.add(oMesh);
 
