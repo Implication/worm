@@ -4,8 +4,8 @@ const PAL = {
   obsidian: "#141218", basalt: "#221f26", slate: "#35303a", tuff: "#5a3b30", sand: "#1b1a20",
   // Magma & warm light
   ember: "#e86a2c", amber: "#f59e0b", core: "#fde68a", gold: "#fbbf24", crust: "#4a1f1a",
-  // Sea & mist
-  sea: "#0c1e2a", teal: "#163847", foam: "#7ca6b4", aqua: "#2a6f7a", mist: "#9ca3af",
+  // Sea & mist (Caribbean / Bahamas tropical turquoise -> deep cerulean ocean)
+  sea: "#0d5e8c", teal: "#1ca8b0", foam: "#dff6f8", aqua: "#3ad1cf", mist: "#a8c8d4",
   // Flora & timber
   wood: "#6b442a", drift: "#4c372b", fern: "#2d5a3c", frond: "#467a4e", moss: "#7c4a2d",
 };
@@ -79,10 +79,60 @@ export function build(ctx) {
     return mesh;
   };
 
-  // 0. TWILIGHT OCEAN — banded slabs stretching to the fog line. Tops sit
-  db(0, -0.565, 0, 120, 0.06, 96, PAL.teal);            // coastal slate-teal shelf
-  db(0, -0.572, 0, 250, 0.06, 210, PAL.sea);            // deep twilight ocean
-  db(0, -0.578, 0, 430, 0.06, 390, "#0a141c");          // far band, melts into fog/bg
+  // 0. ENDLESS CARIBBEAN OCEAN — single continuous r=580 ocean disc well above
+  //    renderer.js's y=-0.52 horizon plane, shaded with a smooth radial canvas
+  //    gradient (turquoise shallows -> tropical cerulean -> deep open sea) so
+  //    there are zero hard ring seams or outer dry-ground skirts.
+  let oceanTex = null;
+  if (typeof document !== "undefined" && THREE.CanvasTexture) {
+    const oc = document.createElement("canvas");
+    oc.width = 512;
+    oc.height = 512;
+    const octx = oc.getContext("2d");
+    if (octx) {
+      const grad = octx.createRadialGradient(256, 256, 12, 256, 256, 256);
+      grad.addColorStop(0.00, "#24beb9"); // luminous Caribbean coastal shallows
+      grad.addColorStop(0.07, "#1faeb2"); // reef shelf turquoise
+      grad.addColorStop(0.14, "#1487a4"); // mid-shelf tropical teal-blue
+      grad.addColorStop(0.28, "#0e5e8c"); // open cerulean sea
+      grad.addColorStop(0.55, "#0b416e"); // deep tropical ocean
+      grad.addColorStop(1.00, "#093259"); // horizon cobalt
+      octx.fillStyle = grad;
+      octx.fillRect(0, 0, 512, 512);
+      oceanTex = new THREE.CanvasTexture(oc);
+      if (THREE.SRGBColorSpace) oceanTex.colorSpace = THREE.SRGBColorSpace;
+    }
+  }
+  const oGeo = THREE.CircleGeometry
+    ? new THREE.CircleGeometry(580, 72)
+    : new THREE.CylinderGeometry(580, 580, 0.04, 48);
+  if (THREE.CircleGeometry) oGeo.rotateX(-Math.PI / 2);
+  const oMat = new THREE.MeshStandardMaterial({
+    color: oceanTex ? "#ffffff" : "#1487a4",
+    map: oceanTex,
+    roughness: 0.28,
+    metalness: 0.12,
+    fog: true,
+  });
+  decorMats.push(oMat);
+  let oMesh;
+  if (THREE.Mesh) {
+    oMesh = new THREE.Mesh(oGeo, oMat);
+    oMesh.position.y = -0.46;
+  } else {
+    oMesh = new THREE.InstancedMesh(oGeo, oMat, 1);
+    dummy.position.set(0, -0.46, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    oMesh.setMatrixAt(0, dummy.matrix);
+    oMesh.instanceMatrix.needsUpdate = true;
+  }
+  oMesh.name = "volcano-ocean-surface";
+  oMesh.receiveShadow = true;
+  if (!oMesh.userData) oMesh.userData = {};
+  oMesh.userData.oceanRadius = 580;
+  decorGroup.add(oMesh);
 
   // 1. ISLAND SHELVES + WALKWAY RING — the board sits on a basalt plateau
   //    ringed by a raised walkway; outer terraces step up behind the trench.

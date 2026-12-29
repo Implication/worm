@@ -387,6 +387,14 @@ const ARENA_CAST_SCALE = 0.8;
           if (!duskBackdropActive) scene.background = null;
           volcanoBackdropActive = false;
         }
+        // VOLCANO Arena owns its own endless Caribbean ocean surround (r=580);
+        // hide the generic matte horizon plane so no dry outer ground skirt can
+        // ever bleed through or z-fight with the ocean surface.
+        if (volcanoActive && !game.sandbox) {
+          horizon.visible = false;
+        } else if (!active) {
+          horizon.visible = true;
+        }
       }
 
       // Boundary wall ring (SOLID walls only), half a cell outside the grid.
@@ -3276,7 +3284,8 @@ const ARENA_CAST_SCALE = 0.8;
         // skyline stays sharp against the black night. DUSK always keeps
         // horizon fog on decor across every weather state.
         const duskArenaFog = game.env.theme === "DUSK" && !game.sandbox;
-        applyDecorFog(tune.decorFog != null ? tune.decorFog : (duskArenaFog || !!w.decorFog));
+        const volcanoArenaFog = game.env.theme === "VOLCANO" && !game.sandbox;
+        applyDecorFog(tune.decorFog != null ? tune.decorFog : (duskArenaFog || volcanoArenaFog || !!w.decorFog));
         if (sd && sd.emissive) {
           matGround.emissive.set(sd.emissive);
           matGround.emissiveIntensity = sd.eIntensity;
@@ -3455,8 +3464,9 @@ const ARENA_CAST_SCALE = 0.8;
         // behavior. Only the clipping planes stay world-specific — the
         // 280-unit sky dome and 170-unit reach need the extended far plane.
         const dusk = theme === "DUSK" && !sandbox;
-        camera.near = dusk ? 1.0 : CAM_NEAR_BASE;
-        camera.far = dusk ? 420 : CAM_FAR_BASE;
+        const skyDome = dusk || theme === "VOLCANO";
+        camera.near = dusk ? 1.0 : (skyDome ? 0.5 : CAM_NEAR_BASE);
+        camera.far = skyDome ? 420 : CAM_FAR_BASE;
         camera.updateProjectionMatrix();
         // worm#148: a frozen bookmark composition keeps its pose across a
         // theme hop — near/far still follow the world, the pose does not.
