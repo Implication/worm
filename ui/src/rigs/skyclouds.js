@@ -1,18 +1,21 @@
-// Sky cloud rig: dense decks of drifting voxel clouds with cybernetic detail
+// Sky cloud rig: linear wind-drifted volumetric clouds for CYBER (synthetic
+// holographic "fake sky" projection) and GARDEN (natural stepped cumulus).
 import { THEME_PALETTES, WEATHER_REGISTRY } from '../data.js';
 
-// deck: n clouds, y/r bands, angular speed (rad/s), opacity, palette tint mix,
+// CYBER synthetic sky decks: 3 altitude layers drifting linearly with parallax
+// across a 220-unit overhead span (never orbiting in a circle).
+const C_SPAN = 220;
 const DECKS = [
-  { n: 14, y: [4.0, 7.0], r: [68, 80], spd: 0.014, op: 0.95, mix: 0.45, dark: 1.50 },
-  { n: 16, y: [6.5, 10.0], r: [76, 92], spd: 0.010, op: 0.88, mix: 0.32, dark: 1.40 },
-  { n: 18, y: [9.0, 13.5], r: [86, 104], spd: 0.006, op: 0.72, mix: 0.28, dark: 1.35 },
+  { n: 12, y: [13.5, 16.5], spd: 2.1, op: 0.68, mix: 0.38, dark: 1.25 },
+  { n: 14, y: [17.0, 20.5], spd: 3.0, op: 0.58, mix: 0.30, dark: 1.18 },
+  { n: 12, y: [21.0, 25.0], spd: 4.1, op: 0.44, mix: 0.24, dark: 1.12 },
 ];
-const STREAK_N = 7;
+const STREAK_N = 9;
 const DR_N = 56;          // cyberpunk data-rain columns
 const BOLT_POOL = 3;      // concurrent lightning bolts
 const BOLT_SEGS = 96;     // bolt segment instances (3 bolts x ~12 segs + splashes)
 
-// Per-weather drama: wind multiplier, swirl (hurricane), cast darkening and
+// Per-weather drama: wind multiplier, vertical churn, cast darkening and
 // whether voxel lightning strikes. Anything with flash:true gets bolts.
 const DRAMA = {
   STORM: 1.0, HURRICANE: 1.4, SNOWSTORM: 0.55, LAVARAIN: 0.7,
@@ -20,89 +23,111 @@ const DRAMA = {
   AURORA: 0.28, FIREFLIES: 0.18, RAIN: 0.25,
 };
 
+function detHash(i) {
+  let h = (i * 2654435761) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   const WHITE = new THREE.Color("#ffffff");
   const group = new THREE.Group();
   scene.add(group);
 
-  // ---- cloud clusters: 4-6 offset slabs; slab[0] is the main deck.
-  // Per-slab brightness jitter gives the mechanical "panel" read.
+  // ---- CYBER volumetric holographic cloud clusters -------------------------
+  // Each cloud is a stepped 6-puff cumulus volume (broad base, flanking
+  // shoulders, rising crown domes) rendered as a synthetic sky projection with
+  // crisp cyan/magenta scan-ribs rather than flat painted saucers.
   const clouds = [];
+  let seedIdx = 1;
   DECKS.forEach((d, di) => {
     for (let i = 0; i < d.n; i++) {
-      const wide = di === 2 ? 1.5 : 1; // haze deck slabs are broad and flat
-      const sx = (3.2 + Math.random() * 3.3) * wide;
-      const sy = 0.55 + Math.random() * 0.4;
-      const sz = (2.2 + Math.random() * 1.6) * (di === 2 ? 1.4 : 1);
-      const nSlabs = 4 + ((Math.random() * 3) | 0);
-      const slabs = [{ ox: 0, oy: 0, oz: 0, sx, sy, sz }];
-      for (let s = 1; s < nSlabs; s++) {
-        const k = 0.42 + Math.random() * 0.34;
-        slabs.push({
-          ox: (Math.random() - 0.5) * sx * (s === 1 ? 1.15 : 0.95),
-          oy: (Math.random() - 0.5) * 0.8,
-          oz: (Math.random() - 0.5) * sz * 1.2,
-          sx: sx * k, sy: sy * (0.55 + Math.random() * 0.55), sz: sz * k,
-        });
-      }
+      const h1 = detHash(seedIdx++);
+      const h2 = detHash(seedIdx++);
+      const h3 = detHash(seedIdx++);
+      const h4 = detHash(seedIdx++);
+      const wide = di === 2 ? 1.35 : (di === 1 ? 1.1 : 1.0);
+      const sx = (5.4 + h1 * 5.2) * wide;
+      const sy = (1.15 + h2 * 0.85) * (di === 2 ? 0.65 : 1.0);
+      const sz = (3.6 + h3 * 3.4) * wide;
+      const slabs = [
+        // Core stepped cumulus body + underside shadow + rising domes
+        { ox: 0,           oy: 0,           oz: 0,           sx,            sy,            sz,            shade: 0.92 },
+        { ox: -sx * 0.34,  oy: -sy * 0.14,  oz: sz * 0.12,   sx: sx * 0.62, sy: sy * 0.78, sz: sz * 0.72,   shade: 0.82 },
+        { ox: sx * 0.35,   oy: -sy * 0.12,  oz: -sz * 0.10,  sx: sx * 0.58, sy: sy * 0.80, sz: sz * 0.68,   shade: 0.84 },
+        { ox: -sx * 0.12,  oy: sy * 0.48,   oz: -sz * 0.06,  sx: sx * 0.54, sy: sy * 0.72, sz: sz * 0.56,   shade: 1.08 },
+        { ox: sx * 0.18,   oy: sy * 0.38,   oz: sz * 0.14,   sx: sx * 0.44, sy: sy * 0.58, sz: sz * 0.46,   shade: 1.04 },
+        { ox: 0,           oy: -sy * 0.36,  oz: 0,           sx: sx * 0.84, sy: sy * 0.34, sz: sz * 0.80,   shade: 0.72 },
+      ];
       clouds.push({
-        deck: di, idx: clouds.length,
-        a: Math.random() * Math.PI * 2,
-        r: d.r[0] + Math.random() * (d.r[1] - d.r[0]),
-        y: d.y[0] + Math.random() * (d.y[1] - d.y[0]),
-        rot: Math.random() * Math.PI,
-        phase: Math.random() * Math.PI * 2,
+        deck: di,
+        idx: clouds.length,
+        x: (h1 - 0.5) * C_SPAN,
+        z: (h2 - 0.5) * C_SPAN,
+        y: d.y[0] + h3 * (d.y[1] - d.y[0]),
+        spdMul: 0.82 + h4 * 0.36,
+        phase: h4 * Math.PI * 2,
         slabs,
-        beacon: Math.random() < 0.35,
-        mastH: 0.7 + Math.random() * 1.1,
-        blinkPhase: Math.random() * Math.PI * 2,
+        beacon: h3 < 0.28,
+        mastH: 0.65 + h4 * 0.85,
+        blinkPhase: h2 * Math.PI * 2,
       });
     }
   });
   const beaconClouds = clouds.filter(c => c.beacon);
+
+  // Linear sky light-streaks (high-altitude synthetic projection wind lines)
   const streaks = [];
   for (let i = 0; i < STREAK_N; i++) {
+    const h1 = detHash(900 + i * 3);
+    const h2 = detHash(901 + i * 3);
+    const h3 = detHash(902 + i * 3);
     streaks.push({
-      a: Math.random() * Math.PI * 2,
-      r: 58 + Math.random() * 28,
-      y: 8.5 + Math.random() * 6,
-      sx: 6 + Math.random() * 7,
-      spd: 0.04 + Math.random() * 0.03,
-      phase: Math.random() * Math.PI * 2,
-    });
-  }
-  const dataCols = [];
-  for (let i = 0; i < DR_N; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const r = 60 + Math.random() * 32;
-    dataCols.push({
-      x: Math.cos(a) * r, z: Math.sin(a) * r,
-      y: 0.5 + Math.random() * 9.5,
-      spd: 5 + Math.random() * 8,
-      len: 1.8 + Math.random() * 1.4,
+      x: (h1 - 0.5) * C_SPAN,
+      z: (h2 - 0.5) * C_SPAN,
+      y: 15.0 + h3 * 9.0,
+      sx: 9 + h1 * 11,
+      spd: 7.5 + h2 * 5.5,
+      phase: h3 * Math.PI * 2,
     });
   }
 
-  // ---- materials + instanced meshes (10 draw calls, all instanced)
+  const dataCols = [];
+  for (let i = 0; i < DR_N; i++) {
+    const h1 = detHash(1200 + i * 3);
+    const h2 = detHash(1201 + i * 3);
+    const h3 = detHash(1202 + i * 3);
+    const a = h1 * Math.PI * 2;
+    const r = 46 + h2 * 44;
+    dataCols.push({
+      x: Math.cos(a) * r, z: Math.sin(a) * r,
+      y: 0.5 + h3 * 12.5,
+      spd: 5 + h2 * 8,
+      len: 1.8 + h1 * 1.4,
+    });
+  }
+
+  // ---- materials + instanced meshes (fog-integrated holographic clouds) ----
   const bodyMats = DECKS.map(d => new THREE.MeshBasicMaterial({
-    color: 0x101828, fog: false, transparent: true, opacity: d.op,
+    color: 0x101c30, fog: true, transparent: true, opacity: d.op, depthWrite: false,
   }));
+  // Crisp thin holographic underside scan-rim (additive, soft neon edge)
   const glowMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.15,
+    color: 0xffffff, fog: true, transparent: true, opacity: 0.24,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
-  // Crowns use normal blending so weather tints (lava orange, aurora green)
-  // read as their true color instead of shifting on the dark navy body.
+  // Thin holographic projection scan-band (additive, replaces flat painted top saucer)
   const crownMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.45, depthWrite: false,
+    color: 0xffffff, fog: true, transparent: true, opacity: 0.28,
+    blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const streakMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.22,
+    color: 0xffffff, fog: true, transparent: true, opacity: 0.22,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
-  const mastMat = new THREE.MeshBasicMaterial({ color: 0x16202e, fog: false });
+  const mastMat = new THREE.MeshBasicMaterial({ color: 0x162436, fog: true });
   const beaconMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.95,
+    color: 0xffffff, fog: false, transparent: true, opacity: 0.9,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const boltMat = new THREE.MeshBasicMaterial({
@@ -110,9 +135,10 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const dataMat = new THREE.MeshBasicMaterial({
-    color: 0x22d3ee, fog: false, transparent: true, opacity: 0.3,
+    color: 0x22d3ee, fog: true, transparent: true, opacity: 0.28,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
+
   const bodyMeshes = DECKS.map((d, di) => {
     const count = clouds.reduce((s, c) => s + (c.deck === di ? c.slabs.length : 0), 0);
     const m = new THREE.InstancedMesh(box, bodyMats[di], count);
@@ -121,54 +147,54 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     group.add(m);
     return m;
   });
-  // Static per-slab brightness jitter (multiplies the weather body tint).
+  // Per-puff volumetric shading (brighter domes, deeper shaded bases).
   {
     const jc = new THREE.Color();
     const cursor = [0, 0, 0];
     for (const c of clouds) {
       for (const s of c.slabs) {
-        const v = 0.82 + Math.random() * 0.36;
-        bodyMeshes[c.deck].setColorAt(cursor[c.deck]++, jc.setRGB(v, v, v));
+        bodyMeshes[c.deck].setColorAt(cursor[c.deck]++, jc.setRGB(s.shade, s.shade, s.shade));
       }
     }
     for (const m of bodyMeshes) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
-  // Two accent slabs per cloud: an additive underglow (visible from horizon
-  // level) and a normal-blended neon crown on top (visible from the default
-  // top-down play camera, true-color).
+
   const glowMesh = new THREE.InstancedMesh(box, glowMat, clouds.length);
   glowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   glowMesh.frustumCulled = false;
   glowMesh.renderOrder = 1;
   group.add(glowMesh);
+
   const crownMesh = new THREE.InstancedMesh(box, crownMat, clouds.length);
   crownMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   crownMesh.frustumCulled = false;
   crownMesh.renderOrder = 2;
   group.add(crownMesh);
+
   const streakMesh = new THREE.InstancedMesh(box, streakMat, STREAK_N);
   streakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   streakMesh.frustumCulled = false;
   streakMesh.renderOrder = 3;
   group.add(streakMesh);
-  // Beacon masts + warning lights on ~1/3 of the clouds: the cybernetic
-  // "these are structures, not weather" read.
+
   const mastMesh = new THREE.InstancedMesh(box, mastMat, beaconClouds.length);
   mastMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mastMesh.frustumCulled = false;
   group.add(mastMesh);
+
   const beaconMesh = new THREE.InstancedMesh(box, beaconMat, beaconClouds.length);
   beaconMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   beaconMesh.frustumCulled = false;
   beaconMesh.renderOrder = 4;
   group.add(beaconMesh);
-  // Lightning bolts + cyberpunk data rain.
+
   const boltMesh = new THREE.InstancedMesh(box, boltMat, BOLT_SEGS);
   boltMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   boltMesh.frustumCulled = false;
   boltMesh.renderOrder = 5;
   boltMesh.visible = false;
   group.add(boltMesh);
+
   const dataMesh = new THREE.InstancedMesh(box, dataMat, DR_N);
   dataMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   dataMesh.frustumCulled = false;
@@ -177,7 +203,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   group.add(dataMesh);
 
   // ---- GARDEN independent voxel clouds: linear wind-drifted cumulus/stratus
-  // (never orbiting the scene like CYBER), driven directly by weather state.
   const gardenCloudGroup = new THREE.Group();
   gardenCloudGroup.visible = false;
   scene.add(gardenCloudGroup);
@@ -227,15 +252,13 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   };
   let gCloudClock = 0;
 
-  // ---- look state: recomputed when theme or weather changes
+  // ---- look state: recomputed when theme or weather changes ----------------
   let lookKey = "";
-  // HUD toggle (renderer persists the preference). The rig is CYBER-gated
-  // on top of this: other themes never draw clouds, toggle or no toggle.
   let cloudsEnabled = true;
   function setCloudsEnabled(v) { cloudsEnabled = !!v; }
   const baseBody = DECKS.map(() => new THREE.Color());
   const glowTints = clouds.map(() => new THREE.Color());
-  let baseGlowOp = 0.15, baseCrownOp = 0.45, speedMul = 1, sinkY = 0;
+  let baseGlowOp = 0.24, baseCrownOp = 0.28, speedMul = 1, sinkY = 0;
   let drama = 0.1, flashWeather = false, dataRainVis = false;
   let boltColor = new THREE.Color("#ffffff");
   let boltPending = false, boltFlash = 0;
@@ -244,6 +267,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   // Preallocated per-frame scratch colors (zero allocations in update())
   const _bc = new THREE.Color(), _cA = new THREE.Color(), _cB = new THREE.Color(), _cMix = new THREE.Color();
   const _cBodyA = new THREE.Color(), _cBodyB = new THREE.Color();
+  const _vDebug = new THREE.Vector3();
   let dynCloudMode = 0; // 0=static, 1=AURORA, 2=PETALS, 3=FIREFLIES, 4=EMBERFALL, 5=METEORS
 
   function applyLook() {
@@ -252,34 +276,26 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     lookKey = game.env.theme + "|" + game.env.weather;
 
     const bg = new THREE.Color(pal.bg);
-    // Bodies tint from the theme's grid color lifted toward white: a
-    // desaturated storm-steel cast, not a palette-accent wash — the neon
-    // lives in the crowns, the clouds stay heavy and rain-dark.
-    const tint = new THREE.Color(pal.grid || pal.border || pal.bg).lerp(WHITE, 0.14);
+    const tint = new THREE.Color(pal.grid || pal.border || pal.bg).lerp(WHITE, 0.16);
     const accent = new THREE.Color(w.rainColor || pal.head || "#22d3ee");
-    const accent2 = new THREE.Color(pal.border || pal.head || "#22d3ee");
+    const accent2 = new THREE.Color(pal.border || pal.head || "#ec4899");
     const rain = w.rain || 0, fogMul = w.fogMul || 1;
     const glowy = !!w.glow, snowy = !!w.snow, dim = !!w.dim;
     const snowC = new THREE.Color("#dfe8f2");
     drama = DRAMA[game.env.weather] ?? 0.1;
     flashWeather = !!w.flash;
-    if (flashWeather) boltPending = true; // strike soon after a storm switch
+    if (flashWeather) boltPending = true;
 
-    // Bodies: theme-tinted dark slabs, aged by weather — snow whitens, heavy
-    // rain darkens, dense fog pulls them into the murk, eerie dims everything.
-    // Drama darkens the cast further for storm/hurricane weight.
     DECKS.forEach((d, di) => {
       const c = baseBody[di].set(pal.bg).lerp(tint, d.mix).multiplyScalar(d.dark);
-      if (snowy) c.lerp(snowC, 0.32);
-      if (rain > 0.3) c.multiplyScalar(1 - 0.22 * rain);
-      c.multiplyScalar(1 - 0.2 * drama);
+      if (snowy) c.lerp(snowC, 0.34);
+      if (rain > 0.3) c.multiplyScalar(1 - 0.2 * rain);
+      c.multiplyScalar(1 - 0.18 * drama);
       if (fogMul >= 2) c.lerp(bg, Math.min(0.55, (fogMul - 1) / 7));
       if (dim) c.multiplyScalar(0.55);
       bodyMats[di].color.copy(c);
     });
 
-    // Underglow + crown: weather color wins over the palette accent; every
-    // third cloud carries the secondary tint so decks read layered.
     clouds.forEach((c, i) => {
       const t = glowTints[i].copy(i % 3 === 1 ? accent2 : accent);
       if (dim) t.multiplyScalar(0.4);
@@ -288,28 +304,22 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     });
     if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
     if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-    baseGlowOp = dim ? 0.06 : glowy ? 0.4 : rain > 0.5 ? 0.3 : 0.22;
-    baseCrownOp = dim ? 0.1 : glowy ? 0.7 : rain > 0.5 ? 0.55 : 0.45;
+    baseGlowOp = dim ? 0.08 : glowy ? 0.36 : rain > 0.5 ? 0.30 : 0.24;
+    baseCrownOp = dim ? 0.08 : glowy ? 0.42 : rain > 0.5 ? 0.34 : 0.26;
 
-    speedMul = 1 + rain * 1.2 + (w.speed || 0) / 10;
-    sinkY = fogMul >= 2 ? -Math.min(2.2, (fogMul - 1) * 0.7) : 0;
+    speedMul = 1 + rain * 1.15 + (w.speed || 0) / 10;
+    sinkY = fogMul >= 2 ? -Math.min(3.0, (fogMul - 1) * 0.85) : 0;
 
-    // Streaks: cyber data streams take the weather color too.
     streakMat.color.copy(accent);
-    streakMat.opacity = dim ? 0.06 : glowy ? 0.4 : 0.22;
+    streakMat.opacity = dim ? 0.06 : glowy ? 0.34 : 0.20;
 
-    // Lightning color works on ANY palette: the weather's rainColor when it
-    // has one (hurricane steel), else the theme's head accent (cyan on CYBER,
-    // orange on VOLCANO...).
     boltColor.set(w.rainColor || pal.head || "#22d3ee").lerp(WHITE, 0.45);
     boltMat.color.copy(boltColor);
 
-    // Cyberpunk data-rain layer: CYBER only, when it's wet enough.
     dataRainVis = game.env.theme === "CYBER" && rain > 0.15 && !dim;
     dataMat.color.set(pal.head || "#22d3ee");
     dataMat.opacity = 0.1 + 0.26 * rain;
 
-    // Dynamic breathing/animated cloud modes for scenic weather spectacles.
     const wid = game.env.weather;
     dynCloudMode = wid === "AURORA" ? 1
       : wid === "PETALS" ? 2
@@ -322,8 +332,8 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     const b = bolts.find(x => !x.active);
     if (!b) return;
     const c = clouds[(Math.random() * clouds.length) | 0];
-    const cx = Math.cos(c.a) * c.r, cz = Math.sin(c.a) * c.r;
-    const topY = c.y - c.slabs[0].sy * 0.5;
+    const cx = c.x, cz = c.z;
+    const topY = c.y - c.slabs[0].sy * 0.5 + sinkY;
     const jitter = 1.1 + drama * 1.2;
     const nSeg = 7 + ((Math.random() * 4) | 0);
     b.segs = [];
@@ -339,7 +349,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       });
       px = nx; pz = nz;
     }
-    b.segs.push({ mx: px, my: 0.3, mz: pz, len: 0.12, bright: 1, splash: true }); // ground splash
+    b.segs.push({ mx: px, my: 0.3, mz: pz, len: 0.12, bright: 1, splash: true });
     b.active = true;
     b.t = 0;
     b.life = 0.5;
@@ -384,8 +394,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       if (gCloudMesh.instanceColor) gCloudMesh.instanceColor.needsUpdate = true;
     }
 
-    // CYBER-only rig + user toggle: hide the whole group and skip the work
-    // (lookKey goes stale, so re-enabling re-tints on the next frame).
+    // CYBER synthetic sky clouds (linear parallax drift)
     group.visible = game.env.theme === "CYBER" && cloudsEnabled;
     if (!group.visible) return;
     const key = game.env.theme + "|" + game.env.weather;
@@ -394,55 +403,51 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     if (boltPending) { spawnBolt(); boltPending = false; }
     boltFlash = Math.max(0, boltFlash - dt * 3.2);
 
-    // Storm lightning lifts the whole cast; scenic weathers breathe cloud
-    // bodies, underglows, crowns, and streaks in sync with the whole scene.
     const tSec = ts * 0.001;
     if (dynCloudMode === 1) {
-      // AURORA: refined cyan <-> magenta breathing matching CYBER's palette
+      // AURORA: refined cyan <-> magenta holographic breathing
       const breath = 0.5 + 0.5 * Math.sin(tSec * 0.55);
       _cBodyA.set("#0e2438");
       _cBodyB.set("#281030");
       _cA.set("#22d3ee");
       _cB.set("#ec4899");
       for (let di = 0; di < DECKS.length; di++) {
-        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.1);
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.08);
       }
       for (let i = 0; i < clouds.length; i++) {
-        const split = 0.5 + 0.5 * Math.sin(clouds[i].a * 2.0 + tSec * 0.45);
+        const split = 0.5 + 0.5 * Math.sin(clouds[i].x * 0.035 + tSec * 0.45);
         _cMix.copy(_cA).lerp(_cB, split);
         glowMesh.setColorAt(i, _cMix);
         crownMesh.setColorAt(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.36 + 0.16 * breath;
-      crownMat.opacity = 0.56 + 0.14 * breath;
+      glowMat.opacity = 0.30 + 0.14 * breath;
+      crownMat.opacity = 0.32 + 0.12 * breath;
       streakMat.color.copy(_cA).lerp(_cB, 1 - breath);
       streakMat.opacity = 0.24 + 0.10 * breath;
     } else if (dynCloudMode === 2) {
-      // PETALS: soft sakura-pink clouds pulsing gently with wind gusts
       const gust = 0.5 + 0.5 * Math.sin(tSec * 0.9);
       _cBodyA.set("#301630");
       _cBodyB.set("#4c1d45");
       _cA.set("#f9a8d4");
       _cB.set("#fbcfe8");
       for (let di = 0; di < DECKS.length; di++) {
-        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, gust * 0.65 + di * 0.1);
+        bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, gust * 0.65 + di * 0.08);
       }
       for (let i = 0; i < clouds.length; i++) {
-        const wave = 0.5 + 0.5 * Math.sin(clouds[i].a * 1.5 + tSec * 0.7);
+        const wave = 0.5 + 0.5 * Math.sin(clouds[i].x * 0.03 + tSec * 0.7);
         _cMix.copy(_cA).lerp(_cB, wave);
         glowMesh.setColorAt(i, _cMix);
         crownMesh.setColorAt(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.42 + 0.16 * gust;
-      crownMat.opacity = 0.66 + 0.14 * gust;
+      glowMat.opacity = 0.34 + 0.14 * gust;
+      crownMat.opacity = 0.36 + 0.12 * gust;
       streakMat.color.set("#fbcfe8");
-      streakMat.opacity = 0.28 + 0.12 * gust;
+      streakMat.opacity = 0.24 + 0.10 * gust;
     } else if (dynCloudMode === 3) {
-      // FIREFLIES (CYBER): twilight clouds tinted cyan/magenta with warm gold accents
       const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.05);
       _cBodyA.set("#101b30");
       _cBodyB.set("#261233");
@@ -461,12 +466,11 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.42 + 0.20 * pulse;
-      crownMat.opacity = 0.58 + 0.16 * pulse;
+      glowMat.opacity = 0.34 + 0.16 * pulse;
+      crownMat.opacity = 0.34 + 0.14 * pulse;
       streakMat.color.set("#22d3ee").lerp(_cB.set("#ec4899"), pulse);
-      streakMat.opacity = 0.24 + 0.14 * pulse;
+      streakMat.opacity = 0.24 + 0.12 * pulse;
     } else if (dynCloudMode === 4) {
-      // EMBERFALL: dark volcanic clouds underlit with flickering furnace amber-red
       const flick = 0.5 + 0.5 * Math.sin(tSec * 5.2) * Math.cos(tSec * 2.7);
       _cBodyA.set("#210d09");
       _cBodyB.set("#3f150a");
@@ -483,13 +487,11 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.54 + 0.26 * flick;
-      crownMat.opacity = 0.68 + 0.20 * flick;
+      glowMat.opacity = 0.40 + 0.20 * flick;
+      crownMat.opacity = 0.42 + 0.18 * flick;
       streakMat.color.set("#fb923c");
-      streakMat.opacity = 0.34 + 0.16 * flick;
+      streakMat.opacity = 0.30 + 0.14 * flick;
     } else if (dynCloudMode === 5) {
-      // METEORS (CYBER): dark cyber-indigo clouds underlit with cyan/magenta
-      // holographic glow matching the background rock landmark.
       const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.4);
       _cBodyA.set("#121226");
       _cBodyB.set("#26112f");
@@ -506,53 +508,55 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.44 + 0.16 * pulse;
-      crownMat.opacity = 0.60 + 0.14 * pulse;
+      glowMat.opacity = 0.36 + 0.14 * pulse;
+      crownMat.opacity = 0.36 + 0.12 * pulse;
       streakMat.color.copy(_cA).lerp(_cB, pulse);
-      streakMat.opacity = 0.30 + 0.12 * pulse;
+      streakMat.opacity = 0.28 + 0.12 * pulse;
     } else {
       for (let di = 0; di < DECKS.length; di++) {
         bodyMats[di].color.copy(baseBody[di]);
         const lift = f * 0.28 + boltFlash * 0.14;
         if (lift) bodyMats[di].color.lerp(WHITE, lift);
       }
-      glowMat.opacity = baseGlowOp + f * 0.55 + boltFlash * 0.4;
-      crownMat.opacity = baseCrownOp + f * 0.4 + boltFlash * 0.35;
+      glowMat.opacity = baseGlowOp + f * 0.45 + boltFlash * 0.35;
+      crownMat.opacity = baseCrownOp + f * 0.35 + boltFlash * 0.30;
     }
     dataMesh.visible = dataRainVis;
 
-    // Tangential drift + gentle bob; slab offsets ride the cloud's yaw.
-    // Drama adds wind (faster orbits), taller churn and hurricane swirl.
+    // Linear wind-driven parallax drift across the overhead span (no circular orbit).
     const cursor = [0, 0, 0];
-    const windMul = 1 + drama * 1.6;
-    const churn = 0.18 * (1 + drama * 0.9);
-    const swirl = drama >= 1 ? 3.0 : 0;
+    const windMul = 1 + drama * 1.35;
+    const churn = 0.16 * (1 + drama * 0.8);
+    const half = C_SPAN * 0.5;
     for (const c of clouds) {
-      c.a += DECKS[c.deck].spd * speedMul * windMul * dt;
+      const step = DECKS[c.deck].spd * c.spdMul * speedMul * windMul * dt;
+      c.x += step;
+      c.z += step * 0.22;
+      if (c.x > half) c.x -= C_SPAN;
+      if (c.z > half) c.z -= C_SPAN;
+
       const bob = Math.sin(ts * 0.00045 + c.phase) * churn;
-      const rEff = c.r + (swirl ? Math.sin(ts * 0.0016 + c.phase * 2.3) * swirl : 0);
-      const cx = Math.cos(c.a) * rEff, cz = Math.sin(c.a) * rEff, cy = c.y + bob + sinkY;
-      const cosR = Math.cos(c.rot), sinR = Math.sin(c.rot);
+      const cy = c.y + bob + sinkY;
       const mesh = bodyMeshes[c.deck];
       for (const s of c.slabs) {
-        dummy.position.set(
-          cx + s.ox * cosR - s.oz * sinR,
-          cy + s.oy,
-          cz + s.ox * sinR + s.oz * cosR);
-        dummy.rotation.set(0, c.rot, 0);
+        dummy.position.set(c.x + s.ox, cy + s.oy, c.z + s.oz);
+        dummy.rotation.set(0, 0, 0);
         dummy.scale.set(s.sx, s.sy, s.sz);
         dummy.updateMatrix();
         mesh.setMatrixAt(cursor[c.deck]++, dummy.matrix);
       }
-      // Underglow slab rides the main deck's underside; neon crown caps it.
+      // Crisp thin holographic underside scan-rim & drifting mid-level scanline rib
+      // (synthetic projection feel instead of flat painted saucer caps).
       const m0 = c.slabs[0];
-      dummy.position.set(cx, cy + m0.oy - m0.sy / 2 - 0.12, cz);
-      dummy.rotation.set(0, c.rot, 0);
-      dummy.scale.set(m0.sx * 1.06, 0.14, m0.sz * 1.06);
+      dummy.position.set(c.x, cy - m0.sy * 0.54, c.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(m0.sx * 1.02, 0.09, m0.sz * 0.94);
       dummy.updateMatrix();
       glowMesh.setMatrixAt(c.idx, dummy.matrix);
-      dummy.position.set(cx, cy + m0.oy + m0.sy / 2 + 0.06, cz);
-      dummy.scale.set(m0.sx * 0.88, 0.24, m0.sz * 0.88);
+
+      const scanOff = Math.sin(tSec * 0.9 + c.phase) * m0.sy * 0.32;
+      dummy.position.set(c.x, cy + scanOff, c.z);
+      dummy.scale.set(m0.sx * 1.04, 0.07, m0.sz * 1.04);
       dummy.updateMatrix();
       crownMesh.setMatrixAt(c.idx, dummy.matrix);
     }
@@ -560,22 +564,20 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     glowMesh.instanceMatrix.needsUpdate = true;
     crownMesh.instanceMatrix.needsUpdate = true;
 
-    // Beacon masts + blinking warning lights ride their clouds.
+    // Restrained telemetry masts + aviation pulses on a subset of clouds.
     for (let i = 0; i < beaconClouds.length; i++) {
       const c = beaconClouds[i];
-      const cx = Math.cos(c.a) * c.r, cz = Math.sin(c.a) * c.r;
       const m0 = c.slabs[0];
-      const topY = c.y + m0.oy + m0.sy / 2 + sinkY;
-      dummy.position.set(cx, topY + c.mastH / 2, cz);
+      const topY = c.y + m0.sy * 0.85 + sinkY;
+      dummy.position.set(c.x, topY + c.mastH * 0.5, c.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(0.09, c.mastH, 0.09);
+      dummy.scale.set(0.08, c.mastH, 0.08);
       dummy.updateMatrix();
       mastMesh.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(cx, topY + c.mastH + 0.09, cz);
-      dummy.scale.set(0.18, 0.18, 0.18);
+      dummy.position.set(c.x, topY + c.mastH + 0.09, c.z);
+      dummy.scale.set(0.16, 0.16, 0.16);
       dummy.updateMatrix();
       beaconMesh.setMatrixAt(i, dummy.matrix);
-      // Sharp aviation-style pulse: mostly dark, snaps bright.
       const pulse = Math.sin(ts * 0.003 + c.blinkPhase) > 0.72 ? 1 : 0.12;
       beaconMesh.setColorAt(i, _bc.copy(boltColor).multiplyScalar(pulse));
     }
@@ -583,8 +585,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     beaconMesh.instanceMatrix.needsUpdate = true;
     if (beaconMesh.instanceColor) beaconMesh.instanceColor.needsUpdate = true;
 
-    // Lightning: double-blink envelope, additive segments along a jagged
-    // cloud-to-street path. Schedule only for flash weathers.
+    // Lightning bolts from linear clouds
     let boltCount = 0;
     if (flashWeather) {
       if (ts / 1000 > nextBoltAt) {
@@ -617,26 +618,31 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       if (boltMesh.instanceColor) boltMesh.instanceColor.needsUpdate = true;
     }
 
+    // Linear wind-stream streaks (aligned with the cloud wind vector)
     if (streakMesh.visible) {
+      const windYaw = -Math.atan2(0.22, 1);
       for (let i = 0; i < STREAK_N; i++) {
         const s = streaks[i];
-        s.a += s.spd * speedMul * windMul * dt;
-        dummy.position.set(Math.cos(s.a) * s.r, s.y + Math.sin(ts * 0.0006 + s.phase) * 0.3, Math.sin(s.a) * s.r);
-        dummy.rotation.set(0, -s.a, 0); // tangential to the orbit
-        dummy.scale.set(s.sx, 0.07, 0.22);
+        const step = s.spd * speedMul * windMul * dt;
+        s.x += step;
+        s.z += step * 0.22;
+        if (s.x > half) s.x -= C_SPAN;
+        if (s.z > half) s.z -= C_SPAN;
+        dummy.position.set(s.x, s.y + Math.sin(ts * 0.0006 + s.phase) * 0.28 + sinkY, s.z);
+        dummy.rotation.set(0, windYaw, 0);
+        dummy.scale.set(s.sx, 0.06, 0.18);
         dummy.updateMatrix();
         streakMesh.setMatrixAt(i, dummy.matrix);
       }
       streakMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Cyberpunk data rain: thin light columns falling from the deck band to
-    // the streets, speed and density scale with the weather's wetness.
+    // Cyberpunk data rain
     if (dataMesh.visible) {
       for (let i = 0; i < DR_N; i++) {
         const d = dataCols[i];
         d.y -= d.spd * (0.5 + drama * 0.6 + 0.5) * dt;
-        if (d.y < 0.3) d.y = 8.5 + Math.random() * 2.5;
+        if (d.y < 0.3) d.y = 12.5 + detHash(i + 77) * 3.0;
         dummy.position.set(d.x, d.y, d.z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(0.07, d.len, 0.07);
@@ -648,8 +654,8 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   }
 
   function debug() {
-    // Screen-space audit: project the first few crowns + report material state.
     const out = {
+      driftMode: "linear",
       crownOp: +crownMat.opacity.toFixed(3), glowOp: +glowMat.opacity.toFixed(3),
       streakVis: streakMesh.visible, dataRainVis: dataMesh.visible,
       cloudCount: clouds.length, beaconCount: beaconClouds.length,
@@ -657,15 +663,15 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       boltsActive: bolts.filter(b => b.active).length,
       cloudsEnabled, groupVisible: group.visible,
       crownColors: [], onScreen: 0, total: clouds.length,
+      samplePos: clouds.length ? { x: +clouds[0].x.toFixed(2), y: +clouds[0].y.toFixed(2), z: +clouds[0].z.toFixed(2) } : null,
     };
-    const v = new THREE.Vector3();
     for (let i = 0; i < clouds.length; i++) {
       const c = clouds[i];
       if (i < 6) out.crownColors.push('#' + glowTints[i].getHexString());
-      v.set(Math.cos(c.a) * c.r, c.y + c.slabs[0].sy / 2 + 0.06, Math.sin(c.a) * c.r);
+      _vDebug.set(c.x, c.y + c.slabs[0].sy * 0.5, c.z);
       if (camera) {
-        v.project(camera);
-        if (v.x >= -1 && v.x <= 1 && v.y >= -1 && v.z < 1) out.onScreen++;
+        _vDebug.project(camera);
+        if (_vDebug.x >= -1 && _vDebug.x <= 1 && _vDebug.y >= -1 && _vDebug.z < 1) out.onScreen++;
       }
     }
     return out;
