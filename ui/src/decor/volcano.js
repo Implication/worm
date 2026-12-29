@@ -4,8 +4,8 @@ const PAL = {
   obsidian: "#141218", basalt: "#221f26", slate: "#35303a", tuff: "#5a3b30", sand: "#1b1a20",
   // Magma & warm light
   ember: "#e86a2c", amber: "#f59e0b", core: "#fde68a", gold: "#fbbf24", crust: "#4a1f1a",
-  // Sea & mist
-  sea: "#0c1e2a", teal: "#163847", foam: "#7ca6b4", aqua: "#2a6f7a", mist: "#9ca3af",
+  // Sea & mist (Caribbean / Bahamas tropical turquoise -> deep cerulean ocean)
+  sea: "#0d5e8c", teal: "#1ca8b0", foam: "#dff6f8", aqua: "#3ad1cf", mist: "#a8c8d4",
   // Flora & timber
   wood: "#6b442a", drift: "#4c372b", fern: "#2d5a3c", frond: "#467a4e", moss: "#7c4a2d",
 };
@@ -79,10 +79,31 @@ export function build(ctx) {
     return mesh;
   };
 
-  // 0. TWILIGHT OCEAN — banded slabs stretching to the fog line. Tops sit
-  db(0, -0.565, 0, 120, 0.06, 96, PAL.teal);            // coastal slate-teal shelf
-  db(0, -0.572, 0, 250, 0.06, 210, PAL.sea);            // deep twilight ocean
-  db(0, -0.578, 0, 430, 0.06, 390, "#0a141c");          // far band, melts into fog/bg
+  // 0. ENDLESS CARIBBEAN OCEAN — concentric circular ocean discs well clear of
+  //    renderer.js's y=-0.52 horizon plane (no z-fighting or outer dry skirt).
+  //    Coastal turquoise shallows transition cleanly into cerulean & deep blue.
+  const oceanBands = [
+    { name: "volcano-ocean-shallows", r: 58,  y: -0.455, color: "#1fb8b8", rough: 0.22, metal: 0.14 },
+    { name: "volcano-ocean-mid",      r: 155, y: -0.468, color: "#0e6c9e", rough: 0.26, metal: 0.12 },
+    { name: "volcano-ocean-deep",     r: 580, y: -0.480, color: "#0a3b66", rough: 0.34, metal: 0.08 },
+  ];
+  for (const band of oceanBands) {
+    const oGeo = new THREE.CircleGeometry(band.r, 64);
+    oGeo.rotateX(-Math.PI / 2);
+    const oMat = new THREE.MeshStandardMaterial({
+      color: band.color,
+      roughness: band.rough,
+      metalness: band.metal,
+      fog: true,
+    });
+    decorMats.push(oMat);
+    const oMesh = new THREE.Mesh(oGeo, oMat);
+    oMesh.name = band.name;
+    oMesh.position.y = band.y;
+    oMesh.receiveShadow = true;
+    oMesh.userData.oceanRadius = band.r;
+    decorGroup.add(oMesh);
+  }
 
   // 1. ISLAND SHELVES + WALKWAY RING — the board sits on a basalt plateau
   //    ringed by a raised walkway; outer terraces step up behind the trench.

@@ -367,6 +367,14 @@ const ARENA_CAST_SCALE = 0.8;
           duskBackdropActive = false;
         }
         syncDuskLighting(active);
+        // VOLCANO Arena owns its own endless Caribbean ocean surround (r=580);
+        // hide the generic matte horizon plane so no dry outer ground skirt can
+        // ever bleed through or z-fight with the ocean surface.
+        if (game.env.theme === "VOLCANO" && !game.sandbox) {
+          horizon.visible = false;
+        } else if (!active) {
+          horizon.visible = true;
+        }
       }
 
       // Boundary wall ring (SOLID walls only), half a cell outside the grid.
