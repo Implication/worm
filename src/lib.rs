@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod autopilot_selftest;
 mod brains;
+mod cluster_status;
 /// Bounded landmark clock (worm#172): pure state + reducer for the epic H
 pub mod landmark;
 mod weights;
@@ -136,6 +137,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
         }
         ("GET", "/healthz") => json(200, serde_json::json!({"status": "ok", "app": "worm-lab-spin"})),
         ("GET", "/llm-status") => llm_status(engine_of(req.uri().query())).await,
+        ("GET", "/cluster-status") => json(200, cluster_status::cluster_status().await),
         ("GET", "/api") => {
             stats::bump(&stats::HTML);
             html(API_PAGE)
@@ -154,6 +156,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                     "GET /            game UI — theme-driven voxel client",
                     "GET /healthz     liveness",
                     "GET /llm-status  inference activity proxy — ?engine=strix|vllm|all (default all)",
+                    "GET /cluster-status live Alertmanager/Prometheus fault proxy",
                     "GET /api         this page",
                     "GET /api/meta    model card",
                     "POST /api/step   {sensors:[12]} -> {action,label,probs} (12-dim v2 contract; 8-dim v1 callers dropped per #64)",
@@ -268,7 +271,7 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
             }))
         }
         // Bundled client (esbuild output, embedded at compile time).
-        ("GET", "/dist/bundle.js") => {
+        ("GET", "/dist/bundle.js") | ("GET", "/bundle.js") => {
             stats::bump(&stats::OTHER);
             resp(200, "text/javascript; charset=utf-8", UI_BUNDLE.to_string())
         }
@@ -910,3 +913,81 @@ fn json(status: u16, value: serde_json::Value) -> anyhow::Result<WasipResponse> 
 // silence unused warnings for helpers kept for parity with the template shape
 #[allow(dead_code)]
 fn _unused(_: StatusCode) {}
+
+#[cfg(test)]
+mod cluster_status_tests {
+    use super::cluster_status;
+
+    #[test]
+    fn parses_firing_alertmanager_alerts_into_fault_payloads() {
+        let body = r#"[
+          {
+            "labels": {"alertname": "HighMemoryPressure"},
+            "annotations": {"summary": "memory pressure"},
+            "status": {"state": "firing"}
+          },
+          {
+            "labels": {"alertname": "ResolvedAlert"},
+            "annotations": {"summary": "resolved"},
+            "status": {"state": "resolved"}
+          }
+        ]"#;
+        let faults = cluster_status::parse_alertmanager(body).unwrap();
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0]["signal"], "alertmanager");
+        assert_eq!(faults[0]["detail"], "HighMemoryPressure: memory pressure");
+    }
+
+    #[test]
+    fn parses_alertmanager_v2_active_state() {
+        let body = serde_json::json!([{
+            "labels": { "alertname": "TargetDown" },
+            "status": { "state": "active" },
+            "annotations": { "summary": "target unavailable" }
+        }]).to_string();
+        let faults = cluster_status::parse_alertmanager(&body).unwrap();
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0]["name"], "TargetDown");
+    }
+
+    #[test]
+    fn parses_prometheus_faults_with_identity_and_rates() {
+        let crash = r#"{"data":{"result":[{"metric":{"namespace":"worm","pod":"api-abc","container":"api"},"value":[123,"2"]}]}}"#;
+        let crashes = cluster_status::parse_prometheus(crash, "pod_crash").unwrap();
+        assert_eq!(crashes[0]["signal"], "pod_crash");
+        assert_eq!(crashes[0]["detail"], "worm/api-abc/api restarted 2 times");
+
+        let oom = r#"{"data":{"result":[{"metric":{"namespace":"worm","pod":"api-abc","container":"api"},"value":[123,"1"]}]}}"#;
+        let ooms = cluster_status::parse_prometheus(oom, "oom").unwrap();
+        assert_eq!(ooms[0]["signal"], "oom");
+        assert_eq!(ooms[0]["detail"], "worm/api-abc/api OOMKilled");
+
+        let errors = r#"{"data":{"result":[{"metric":{"service":"strix"},"value":[123,"0.25"]}]}}"#;
+        let sustained = cluster_status::parse_prometheus(errors, "sustained_errors").unwrap();
+        assert_eq!(sustained[0]["signal"], "sustained_errors");
+        assert_eq!(sustained[0]["detail"], "strix: 0.25 errors/s");
+    }
+
+    #[test]
+    fn sustained_errors_keep_model_identity() {
+        let body = r#"{"data":{"result":[{"metric":{"model_name":"qwen4","engine":"0"},"value":[123,"0.25"]}]}}"#;
+        let faults = cluster_status::parse_prometheus(body, "sustained_errors").unwrap();
+        assert_eq!(faults[0]["key"], "errors:qwen4");
+        assert!(faults[0]["detail"].as_str().unwrap().starts_with("qwen4:"));
+    }
+
+    #[test]
+    fn upstream_failures_are_recorded_without_discarding_other_faults() {
+        let mut status = cluster_status::empty_status();
+        cluster_status::record_error(&mut status, "prometheus", "unreachable");
+        assert_eq!(status["ok"], false);
+        assert_eq!(status["errors"][0], "prometheus: unreachable");
+        assert_eq!(status["alertmanager"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn prometheus_query_urls_escape_promql() {
+        let url = cluster_status::prometheus_query_url("rate(http_requests_total[5m]) > 0");
+        assert!(url.contains("rate%28http_requests_total%5B5m%5D%29%20%3E%200"));
+    }
+}

@@ -339,15 +339,7 @@ export function initReactive(opts = {}) {
       if (nextTop && (!prevTop || nextTop.key !== prevTop.key)) {
         applySceneReaction(nextTop.evt, nextTop.reaction, false);
       } else if (!nextTop) {
-        const vx = vox();
-        if (vx && vx.setMood && heldMood && vx.mood && vx.mood.id === heldMood) vx.setMood(null);
-        heldMood = null;
-        if (baseline && !g.dream && baseline.theme === g.env.theme) {
-          g.env.weather = baseline.weather;
-          syncWeatherPill(baseline.weather, g.env.theme);
-          if (vx && vx.scene && vx.scene.fog && baseline.fog) vx.scene.fog.color.set(baseline.fog);
-          syncFrame();
-        }
+        clearSceneReaction();
       }
       scheduleExpiry(nowTick);
       notify();
@@ -396,6 +388,18 @@ export function initReactive(opts = {}) {
     if (v && v.render) v.render(performance.now(), 1 / 60);
   }
 
+  function clearSceneReaction() {
+    const v = vox();
+    if (v && v.setMood && heldMood && v.mood && v.mood.id === heldMood) v.setMood(null);
+    heldMood = null;
+    if (baseline && !g.dream && baseline.theme === g.env.theme) {
+      g.env.weather = baseline.weather;
+      syncWeatherPill(baseline.weather, g.env.theme);
+      if (v && v.scene && v.scene.fog && baseline.fog) v.scene.fog.color.set(baseline.fog);
+      syncFrame();
+    }
+  }
+
   function applySceneReaction(evt, r, withImpact = true) {
     const v = vox();
     if (!v || !v.scene) return false;
@@ -442,7 +446,7 @@ export function initReactive(opts = {}) {
     const r = reactionFor(evt, table);
     const signal = evt.payload?.signal || null;
     const tax = signal ? SIGNAL_TAXONOMY[signal] : null;
-    const severity = tax ? tax.severity : (evt.severity || "info");
+    const severity = evt.payload?.resolved ? "info" : (tax ? tax.severity : (evt.severity || "info"));
     const category = evt.payload?.category || (tax ? tax.category : (severity === "info" ? "workload" : "fault"));
     const detail = eventDetail(evt, r);
 
@@ -458,6 +462,30 @@ export function initReactive(opts = {}) {
     if (history.length > HISTORY_CAP) history.length = HISTORY_CAP;
 
     if (!enabled) { notify(); return; }    // OFF: logged in history; world ignores it
+    if (evt.payload?.resolved) {
+      const source = evt.source || "bus";
+      const faultKey = evt.payload.key;
+      const resolvedKey = `${source}:${signal}${faultKey ? `:${faultKey}` : ""}`;
+      const previousTop = sortedActive(now)[0] || null;
+      let removed = false;
+      for (const [key, entry] of activeEvents.entries()) {
+        if (key === resolvedKey || (!faultKey && entry.source === source && entry.signal === signal)) {
+          activeEvents.delete(key);
+          removed = true;
+        }
+      }
+      if (removed && !g.dream) {
+        const nextTop = sortedActive(now)[0] || null;
+        if (nextTop && nextTop.key !== previousTop?.key) {
+          applySceneReaction(nextTop.evt, nextTop.reaction, false);
+        } else if (!nextTop) {
+          clearSceneReaction();
+        }
+        scheduleExpiry(now);
+      }
+      notify();
+      return;
+    }
     if (evt.source === "dream" || g.dream) { notify(); return; }
     if (baseline && baseline.theme !== g.env.theme) baseline = null;
 
@@ -465,7 +493,7 @@ export function initReactive(opts = {}) {
     if (!v || !v.scene) { notify(); return; }
 
     pruneExpired(now);
-    const key = `${evt.source || "bus"}:${signal || severity}`;
+    const key = `${evt.source || "bus"}:${signal || severity}${evt.payload?.key ? `:${evt.payload.key}` : ""}`;
     const entry = {
       key,
       signal: signal || severity,
