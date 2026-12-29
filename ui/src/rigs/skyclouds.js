@@ -2,14 +2,15 @@
 // holographic "fake sky" projection) and GARDEN (natural stepped cumulus).
 import { THEME_PALETTES, WEATHER_REGISTRY } from '../data.js';
 
-// CYBER synthetic sky decks: 3 high-altitude layers drifting linearly with
-// parallax across a 280-unit sky span — high enough to frame the skyline
-// without ever obstructing the camera's view of the worm.
-const C_SPAN = 280;
+// CYBER synthetic sky decks: 3 skyline-framing layers drifting linearly with
+// parallax across a 240-unit span. Sits right above the skyscraper roofline
+// while fading smoothly out of the central arena sightline so clouds frame the
+// city without ever obstructing the worm.
+const C_SPAN = 240;
 const DECKS = [
-  { n: 12, y: [25.0, 29.5], spd: 2.0, op: 0.64, mix: 0.36, dark: 1.24 },
-  { n: 14, y: [30.0, 35.0], spd: 2.9, op: 0.54, mix: 0.30, dark: 1.18 },
-  { n: 12, y: [35.5, 41.0], spd: 3.9, op: 0.42, mix: 0.24, dark: 1.12 },
+  { n: 14, y: [16.5, 20.0], spd: 2.0, op: 0.68, mix: 0.36, dark: 1.24 },
+  { n: 16, y: [20.0, 24.0], spd: 2.8, op: 0.58, mix: 0.30, dark: 1.18 },
+  { n: 14, y: [24.0, 28.5], spd: 3.7, op: 0.46, mix: 0.24, dark: 1.12 },
 ];
 const RIBS_PER_CLOUD = 3; // stepped base, shoulder, and dome contour outlines
 const STREAK_N = 9;
@@ -118,14 +119,15 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   const bodyMats = DECKS.map(d => new THREE.MeshBasicMaterial({
     color: 0x101c30, fog: true, transparent: true, opacity: d.op, depthWrite: false,
   }));
-  // Subtle 3-tier holographic cloud-silhouette contour ribs (additive)
+  // Subtle 3-tier holographic cloud-silhouette contour ribs (fog:false keeps
+  // the stepped cloud outline subtly legible even in dark STORM/EERIE weather).
   const glowMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: true, transparent: true, opacity: 0.22,
+    color: 0xffffff, fog: false, transparent: true, opacity: 0.24,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
   // Soft inner dome rim highlight (additive)
   const crownMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: true, transparent: true, opacity: 0.20,
+    color: 0xffffff, fog: false, transparent: true, opacity: 0.20,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const streakMat = new THREE.MeshBasicMaterial({
@@ -534,10 +536,15 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       const bob = Math.sin(ts * 0.00045 + c.phase) * churn;
       const cy = c.y + bob + sinkY;
 
+      // Smoothly clear both the central arena sightline (r < 40) and immediate
+      // camera proximity (dCam < 28) so clouds frame the skyline without ever
+      // passing over or blocking the player's view of the worm.
       let visScale = 1;
+      const rArena = Math.hypot(c.x, c.z);
+      if (rArena < 42) visScale = Math.min(visScale, Math.max(0, (rArena - 28) / 14));
       if (camPos) {
         const dCam = Math.hypot(c.x - camPos.x, cy - camPos.y, c.z - camPos.z);
-        if (dCam < 30) visScale = Math.max(0, (dCam - 18) / 12);
+        if (dCam < 28) visScale = Math.min(visScale, Math.max(0, (dCam - 16) / 12));
       }
 
       const mesh = bodyMeshes[c.deck];

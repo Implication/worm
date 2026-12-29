@@ -84,7 +84,7 @@ test("CYBER clouds drift linearly with wind rather than orbiting in a circle", (
   const p0 = dbg.samplePos;
   assert.equal(dbg.driftMode, "linear");
   assert.equal(dbg.beaconCount, 0, "antenna masts/beacons must be removed");
-  assert.ok(dbg.minAltitude >= 25, `clouds must stay high above play camera, got ${dbg.minAltitude}`);
+  assert.ok(dbg.minAltitude >= 16 && dbg.minAltitude <= 20, `clouds should frame skyline altitude 16..20, got ${dbg.minAltitude}`);
   assert.equal(dbg.outlineTiers, 3, "clouds should have 3-tier stepped silhouette outlines");
   assert.ok(p0 && Number.isFinite(p0.x) && Number.isFinite(p0.z));
 
