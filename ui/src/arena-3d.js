@@ -3,6 +3,7 @@
 // vertical layers (z: 0..9) so the whole arena is the 3D box.
 
 import { COLS, ROWS } from "./data.js";
+import { runCube3DPilotStep } from "./cube3d-pilot.js";
 
 export const CUBE3D_BOUNDS = Object.freeze({
   xMin: 0, xMax: COLS - 1,
@@ -124,72 +125,125 @@ function wrapDelta(delta, span) {
   return d;
 }
 
-// Deterministic 3D flood-fill + anti-spin pilot for CUBE3D (until dedicated
-// 3D MLP weights are trained in a follow-up issue).
-export function chooseCube3DDir(state, config, isLethalFn) {
-  if (!state.worm || !state.worm.length) return state.dirIdx || 0;
+function cube3DSpans() {
+  return [
+    CUBE3D_BOUNDS.xMax - CUBE3D_BOUNDS.xMin + 1,
+    CUBE3D_BOUNDS.yMax - CUBE3D_BOUNDS.yMin + 1,
+    CUBE3D_BOUNDS.zMax - CUBE3D_BOUNDS.zMin + 1,
+  ];
+}
+
+function nearestCube3DFood(state, config, head) {
+  const wrap = config.walls === "WRAP";
+  const spans = cube3DSpans();
+  let target = null;
+  let bestDist = Infinity;
+  for (const food of state.foods || []) {
+    if (isCube3DOutOfBounds(food)) continue;
+    const delta = [food.x - head.x, food.y - head.y, (food.z || 0) - (head.z || 0)];
+    if (wrap) {
+      for (let axis = 0; axis < 3; axis++) delta[axis] = wrapDelta(delta[axis], spans[axis]);
+    }
+    const distance = Math.abs(delta[0]) + Math.abs(delta[1]) + Math.abs(delta[2]);
+    if (distance < bestDist) {
+      bestDist = distance;
+      target = { food, delta, distance };
+    }
+  }
+  return target;
+}
+
+/**
+ * Absolute-direction sensor contract shared with train/build_cube3d_brain.py.
+ * Indexes 0..5 are danger, 6..11 normalized flood-fill open area, and
+ * 12..17 the signed L1-normalized wrap-aware fruit direction projection.
+ */
+export function computeCube3DSensors(state, config, isLethalFn) {
+  if (!state.worm || !state.worm.length) return new Array(18).fill(0);
+  const head = state.worm[0];
+  const wrap = config.walls === "WRAP";
+  const sensors = new Array(18).fill(0);
+  for (let d = 0; d < 6; d++) {
+    const next = stepCube3DPos(head, d, wrap);
+    sensors[d] = isLethalFn(state, config, next) ? 1 : 0;
+    sensors[6 + d] = Math.fround(Math.min(1, openArea3D(state, config, head, d, isLethalFn) / CUBE3D_FLOOD_CAP));
+  }
+  const target = nearestCube3DFood(state, config, head);
+  if (target && target.distance > 0) {
+    for (let d = 0; d < 6; d++) {
+      const direction = DIRS_3D[d];
+      const delta = [direction.x, direction.y, direction.z];
+      const projection = (delta[0] * target.delta[0] + delta[1] * target.delta[1]
+        + delta[2] * target.delta[2]) / target.distance;
+      sensors[12 + d] = Math.fround(projection);
+    }
+  }
+  return sensors;
+}
+
+function recentCube3DCells(state, head) {
+  const arena = state.arena;
+  if (!arena) return null;
+  if (!arena._cubeRecent) arena._cubeRecent = [];
+  if (arena._cubeScore !== state.score) {
+    arena._cubeScore = state.score;
+    arena._cubeRecent.length = 0;
+  }
+  const key = `${head.x},${head.y},${head.z || 0}`;
+  arena._cubeRecent.push(key);
+  if (arena._cubeRecent.length > 18) arena._cubeRecent.shift();
+  return arena._cubeRecent;
+}
+
+// Lightweight safety and loop-breaker fallback. It is deliberately smaller
+// than the old heuristic and is used only when the MLP choice is unsafe or
+// would re-enter a recently visited cell.
+function cube3DFallbackDir(state, config, isLethalFn, recent, target) {
   const head = state.worm[0];
   const curDir = state.dirIdx || 0;
   const wrap = config.walls === "WRAP";
-  const wx = CUBE3D_BOUNDS.xMax - CUBE3D_BOUNDS.xMin + 1;
-  const wy = CUBE3D_BOUNDS.yMax - CUBE3D_BOUNDS.yMin + 1;
-  const wz = CUBE3D_BOUNDS.zMax - CUBE3D_BOUNDS.zMin + 1;
-
-  // Pick nearest reachable fruit strictly inside CUBE3D_BOUNDS.
-  let target = null;
-  let bestFoodDist = Infinity;
-  for (const f of state.foods || []) {
-    if (isCube3DOutOfBounds(f)) continue;
-    const dx = wrap ? Math.abs(wrapDelta(f.x - head.x, wx)) : Math.abs(f.x - head.x);
-    const dy = wrap ? Math.abs(wrapDelta(f.y - head.y, wy)) : Math.abs(f.y - head.y);
-    const dz = wrap ? Math.abs(wrapDelta((f.z || 0) - (head.z || 0), wz)) : Math.abs((f.z || 0) - (head.z || 0));
-    const d = dx + dy + dz;
-    if (d < bestFoodDist) { bestFoodDist = d; target = f; }
-  }
-
-  // Track recent head cells since last score change to break any 3D loops.
-  const arena = state.arena;
-  let recent = null;
-  if (arena) {
-    if (!arena._cubeRecent) arena._cubeRecent = [];
-    if (arena._cubeScore !== state.score) {
-      arena._cubeScore = state.score;
-      arena._cubeRecent.length = 0;
-    }
-    const hKey = `${head.x},${head.y},${head.z || 0}`;
-    arena._cubeRecent.push(hKey);
-    if (arena._cubeRecent.length > 18) arena._cubeRecent.shift();
-    recent = arena._cubeRecent;
-  }
-
+  const spans = cube3DSpans();
   let bestDir = curDir;
-  let bestScore = -Infinity;
-
+  let bestKey = null;
   for (let d = 0; d < 6; d++) {
     if (isOppositeDir3D(curDir, d)) continue;
-    const np = stepCube3DPos(head, d, wrap);
-    if (isLethalFn(state, config, np)) continue;
-
-    const area = openArea3D(state, config, head, d, isLethalFn);
-    let score = (area / CUBE3D_FLOOD_CAP) * 18.0;
-    if (area < 6) score -= 20.0;
-
+    const next = stepCube3DPos(head, d, wrap);
+    if (isLethalFn(state, config, next)) continue;
+    const area = openArea3D(state, config, head, d, isLethalFn) / CUBE3D_FLOOD_CAP;
+    let distance = 0;
     if (target) {
-      const dx = wrap ? Math.abs(wrapDelta(target.x - np.x, wx)) : Math.abs(target.x - np.x);
-      const dy = wrap ? Math.abs(wrapDelta(target.y - np.y, wy)) : Math.abs(target.y - np.y);
-      const dz = wrap ? Math.abs(wrapDelta((target.z || 0) - np.z, wz)) : Math.abs((target.z || 0) - np.z);
-      score -= (dx + dy + dz) * 1.6;
+      const delta = [target.food.x - next.x, target.food.y - next.y, (target.food.z || 0) - (next.z || 0)];
+      if (wrap) {
+        for (let axis = 0; axis < 3; axis++) delta[axis] = wrapDelta(delta[axis], spans[axis]);
+      }
+      distance = Math.abs(delta[0]) + Math.abs(delta[1]) + Math.abs(delta[2]);
     }
-
-    if (recent && recent.includes(`${np.x},${np.y},${np.z}`)) {
-      score -= 6.5;
-    }
-    if (d === curDir) score += 0.25;
-
-    if (score > bestScore) {
-      bestScore = score;
+    const key = `${next.x},${next.y},${next.z || 0}`;
+    const candidate = [!recent?.includes(key), area * 5 - distance * 1.8, area, -d];
+    if (!bestKey || candidate[0] > bestKey[0]
+      || (candidate[0] === bestKey[0] && candidate[1] > bestKey[1])
+      || (candidate[0] === bestKey[0] && candidate[1] === bestKey[1] && candidate[2] > bestKey[2])
+      || (candidate[0] === bestKey[0] && candidate[1] === bestKey[1]
+        && candidate[2] === bestKey[2] && candidate[3] > bestKey[3])) {
+      bestKey = candidate;
       bestDir = d;
     }
   }
   return bestDir;
+}
+
+// Deterministic 3D MLP pilot with a bounded loop-breaker fallback.
+export function chooseCube3DDir(state, config, isLethalFn) {
+  if (!state.worm || !state.worm.length) return state.dirIdx || 0;
+  const head = state.worm[0];
+  const curDir = state.dirIdx || 0;
+  const recent = recentCube3DCells(state, head);
+  const target = nearestCube3DFood(state, config, head);
+  const sensors = computeCube3DSensors(state, config, isLethalFn);
+  const action = runCube3DPilotStep(sensors).action;
+  const next = stepCube3DPos(head, action, config.walls === "WRAP");
+  const key = `${next.x},${next.y},${next.z || 0}`;
+  if (!isOppositeDir3D(curDir, action) && !isLethalFn(state, config, next)
+      && !recent?.includes(key)) return action;
+  return cube3DFallbackDir(state, config, isLethalFn, recent, target);
 }

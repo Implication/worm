@@ -267,8 +267,9 @@ async fn handle(req: Request) -> anyhow::Result<WasipResponse> {
                 "prompt_board": PROMPTS.lock().unwrap().len()
             }))
         }
-        // Bundled client (esbuild output, embedded at compile time).
-        ("GET", "/dist/bundle.js") => {
+        // Bundled client (esbuild output, embedded at compile time). Keep the
+        // documented /bundle.js alias alongside the UI's /dist/bundle.js URL.
+        ("GET", "/dist/bundle.js") | ("GET", "/bundle.js") => {
             stats::bump(&stats::OTHER);
             resp(200, "text/javascript; charset=utf-8", UI_BUNDLE.to_string())
         }
