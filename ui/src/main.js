@@ -29,6 +29,7 @@ import { initTuner } from './tuner.js';
 import { initReactive } from './reactive.js';
 import { mountReactiveMenu } from './reactive-menu.js';
 import { setLlmEnabled, setLlmEngine, llmState } from './llm-source.js';
+import { setClusterEnabled, onClusterSnapshot, clusterState } from './cluster-source.js';
 import { createScrubber, mountScrubberUI } from './chronicle-scrubber.js';
 import {
   buildEnvelope, parseEnvelope, parseReplayText, resolveHistoryContext,
@@ -632,7 +633,7 @@ if (masterVolEl) {
 
 // Reactive world: bus-driven theme-native scene reactions (worm#348 — every
 // active theme has its own reaction table), default OFF.
-// Pulse fires demo events so the lane is visible before the cluster source lands.
+// Pulse fires demo events for manual reactive-lane checks.
 const PULSE_CYCLE = [
   { severity: "critical", signal: "alertmanager", category: "fault", detail: "Alertmanager: HighMemoryPressure firing" },
   { severity: "warn", signal: "engine_down", category: "fault", detail: "Strix inference engine unreachable" },
@@ -642,6 +643,7 @@ let pulseIdx = 0;
 document.getElementById("btn-reactive").addEventListener("click", () => {
   const on = !window.__reactiveState().enabled;
   window.__reactiveToggle(on);
+  setClusterEnabled(on);
   const btn = document.getElementById("btn-reactive");
   btn.textContent = on ? "Reactive: On" : "Reactive: Off";
   btn.classList.toggle("w-btn-primary", on);
@@ -2076,6 +2078,8 @@ window.onload = async () => {
     if (b instanceof HTMLElement) b.click();
   };
   window.__llmState = llmState;
+  window.__clusterSnapshot = onClusterSnapshot;
+  window.__clusterState = clusterState;
   window.__wormHead = () => ({ ...game.worm[0] });
   // worm#156 (A7 soak): expose the worm#64 benchmark seam so a headless
   window.__pilotOverride = (policy) => {

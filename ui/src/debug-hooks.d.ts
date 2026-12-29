@@ -9,6 +9,8 @@ interface Window {
   __llmToggle?: () => any;
   __llmEngine?: (id: string) => any;
   __llmState?: () => any;
+  __clusterSnapshot?: (snapshot: Record<string, any>) => void;
+  __clusterState?: () => any;
   __wormHead?: () => { x: number, y: number };
   __duskBackdropDebug?: () => any;
   __duskRigDebug?: () => any;

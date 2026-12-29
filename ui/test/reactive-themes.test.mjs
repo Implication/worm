@@ -50,6 +50,7 @@ globalThis.cancelAnimationFrame = () => {};
 const { THEME_REACTIONS, initReactive } = await import("../src/reactive.js");
 const { THEME_REGISTRY, MOODS, isWeatherSupported, resolveThemeWeather } = await import("../src/data.js");
 const { createEventBus } = await import("../src/eventbus.js");
+const { createClusterSource } = await import("../src/cluster-source.js");
 const { SHAKE } = await import("../src/camera-shake.js");
 
 const ACTIVE = ["CYBER", "GARDEN", "VOLCANO", "ARCTIC", "DESERT", "DUSK", "CHRISTMAS"];
@@ -421,4 +422,35 @@ test("multi-event priority keeps highest severity driving the scene while queuin
   assert.equal(r.state().history.length, 0);
   assert.equal(r.state().lastEvent, null);
   assert.equal(g.env.weather, "CLEAR");
+});
+
+test("cluster fault keys preserve concurrent faults and resolve only recovered entries", () => {
+  const { g, bus, vox } = setup("CYBER", "CLEAR");
+  const reactive = initReactive({ game: g, bus, voxel3D: vox });
+  enable();
+  const source = createClusterSource({ emit: (event) => bus.emit(event) });
+  source.onSnapshot({
+    ok: true,
+    alertmanager: [{ key: "alert:HighMemoryPressure", detail: "HighMemoryPressure: memory pressure" }],
+    oom: [
+      { key: "oom:worm/api", detail: "worm/api OOMKilled" },
+      { key: "oom:worm/worker", detail: "worm/worker OOMKilled" },
+    ],
+  });
+  bus.emit({ source: "llm", severity: "info", payload: { signal: "throughput", detail: "strix: 4 workers" } });
+
+  let state = reactive.state();
+  assert.equal(state.active.length, 4);
+  assert.equal(state.driving.severity, "critical");
+  assert.equal(state.active.at(-1).signal, "throughput");
+  assert.equal(state.active.at(-1).driving, false);
+
+  source.onSnapshot({
+    ok: true,
+    oom: [{ key: "oom:worm/worker", detail: "worm/worker OOMKilled" }],
+  });
+  state = reactive.state();
+  assert.equal(state.active.filter((entry) => entry.signal === "oom").length, 1);
+  assert.equal(state.active.some((entry) => entry.signal === "alertmanager"), false);
+  assert.equal(state.active.some((entry) => entry.signal === "throughput"), true);
 });
