@@ -68,19 +68,13 @@ test("VOLCANO endless Caribbean ocean sits cleanly above horizon y=-0.52 and spa
   build({ THREE, box: {}, dummy, decorGroup, decorMats, tmpColor, volcanoSeasons });
 
   const oceanMeshes = children.filter((m) => m.name && m.name.startsWith("volcano-ocean-"));
-  assert.equal(oceanMeshes.length, 3, "expected shallows, mid, and deep ocean bands");
+  assert.equal(oceanMeshes.length, 1, "expected a single continuous radial-gradient ocean disc (zero ring seams)");
+  const ocean = oceanMeshes[0];
 
-  const shallows = oceanMeshes.find((m) => m.name === "volcano-ocean-shallows");
-  const deep = oceanMeshes.find((m) => m.name === "volcano-ocean-deep");
-  assert.ok(shallows && deep);
-
-  // Every ocean disc sits cleanly above renderer.js horizon y=-0.52 (margin >= 0.03)
-  for (const m of oceanMeshes) {
-    assert.ok(m.position.y >= -0.49, `${m.name} y=${m.position.y} too close to horizon y=-0.52`);
-  }
+  // Ocean disc sits cleanly above renderer.js horizon y=-0.52 (margin >= 0.04)
+  assert.ok(ocean.position.y >= -0.48, `${ocean.name} y=${ocean.position.y} too close to horizon y=-0.52`);
   // Outer ocean completely swallows the 600x600 horizon skirt
-  assert.ok(deep.userData.oceanRadius >= 500, `expected deep ocean radius >= 500, got ${deep.userData.oceanRadius}`);
-  // Coastal shallows are brighter turquoise-cyan than deep ocean blue
-  assert.ok(shallows.material.color.g > deep.material.color.g, "shallows should be brighter turquoise than deep ocean");
-  assert.ok(shallows.material.color.b > shallows.material.color.r, "ocean shallows must read cyan/blue, not desert");
+  assert.ok(ocean.userData.oceanRadius >= 500, `expected ocean radius >= 500, got ${ocean.userData.oceanRadius}`);
+  // Ocean reads tropical teal/blue, not brown desert
+  assert.ok(ocean.material.color.b > ocean.material.color.r, "ocean must read cyan/blue, not desert");
 });

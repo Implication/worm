@@ -79,31 +79,46 @@ export function build(ctx) {
     return mesh;
   };
 
-  // 0. ENDLESS CARIBBEAN OCEAN — concentric circular ocean discs well clear of
-  //    renderer.js's y=-0.52 horizon plane (no z-fighting or outer dry skirt).
-  //    Coastal turquoise shallows transition cleanly into cerulean & deep blue.
-  const oceanBands = [
-    { name: "volcano-ocean-shallows", r: 58,  y: -0.455, color: "#1fb8b8", rough: 0.22, metal: 0.14 },
-    { name: "volcano-ocean-mid",      r: 155, y: -0.468, color: "#0e6c9e", rough: 0.26, metal: 0.12 },
-    { name: "volcano-ocean-deep",     r: 580, y: -0.480, color: "#0a3b66", rough: 0.34, metal: 0.08 },
-  ];
-  for (const band of oceanBands) {
-    const oGeo = new THREE.CircleGeometry(band.r, 64);
-    oGeo.rotateX(-Math.PI / 2);
-    const oMat = new THREE.MeshStandardMaterial({
-      color: band.color,
-      roughness: band.rough,
-      metalness: band.metal,
-      fog: true,
-    });
-    decorMats.push(oMat);
-    const oMesh = new THREE.Mesh(oGeo, oMat);
-    oMesh.name = band.name;
-    oMesh.position.y = band.y;
-    oMesh.receiveShadow = true;
-    oMesh.userData.oceanRadius = band.r;
-    decorGroup.add(oMesh);
+  // 0. ENDLESS CARIBBEAN OCEAN — single continuous r=580 ocean disc well above
+  //    renderer.js's y=-0.52 horizon plane, shaded with a smooth radial canvas
+  //    gradient (turquoise shallows -> tropical cerulean -> deep open sea) so
+  //    there are zero hard ring seams or outer dry-ground skirts.
+  let oceanTex = null;
+  if (typeof document !== "undefined" && THREE.CanvasTexture) {
+    const oc = document.createElement("canvas");
+    oc.width = 512;
+    oc.height = 512;
+    const octx = oc.getContext("2d");
+    if (octx) {
+      const grad = octx.createRadialGradient(256, 256, 12, 256, 256, 256);
+      grad.addColorStop(0.00, "#24beb9"); // luminous Caribbean coastal shallows
+      grad.addColorStop(0.07, "#1faeb2"); // reef shelf turquoise
+      grad.addColorStop(0.14, "#1487a4"); // mid-shelf tropical teal-blue
+      grad.addColorStop(0.28, "#0e5e8c"); // open cerulean sea
+      grad.addColorStop(0.55, "#0b416e"); // deep tropical ocean
+      grad.addColorStop(1.00, "#093259"); // horizon cobalt
+      octx.fillStyle = grad;
+      octx.fillRect(0, 0, 512, 512);
+      oceanTex = new THREE.CanvasTexture(oc);
+      if (THREE.SRGBColorSpace) oceanTex.colorSpace = THREE.SRGBColorSpace;
+    }
   }
+  const oGeo = new THREE.CircleGeometry(580, 72);
+  oGeo.rotateX(-Math.PI / 2);
+  const oMat = new THREE.MeshStandardMaterial({
+    color: oceanTex ? "#ffffff" : "#1487a4",
+    map: oceanTex,
+    roughness: 0.28,
+    metalness: 0.12,
+    fog: true,
+  });
+  decorMats.push(oMat);
+  const oMesh = new THREE.Mesh(oGeo, oMat);
+  oMesh.name = "volcano-ocean-surface";
+  oMesh.position.y = -0.46;
+  oMesh.receiveShadow = true;
+  oMesh.userData.oceanRadius = 580;
+  decorGroup.add(oMesh);
 
   // 1. ISLAND SHELVES + WALKWAY RING — the board sits on a basalt plateau
   //    ringed by a raised walkway; outer terraces step up behind the trench.

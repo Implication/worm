@@ -61,17 +61,17 @@ const VOLCANO_SKY_FRAG = /* glsl */ `
     vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.015, 0.16, up));
     col = mix(col, uZenithColor, smoothstep(0.14, 0.52, up));
 
-    // Directional warm tropical sun glow & disc positioned cleanly above the visible horizon.
+    // Directional warm tropical sun glow & disc (restrained so upper sky stays rich blue).
     vec3 sunDir = normalize(uSunDir);
     float sunDot = max(dot(dir, sunDir), 0.0);
     float sunAz = max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0);
-    float horizonGlow = pow(sunAz, 2.0) * exp(-pow((h - 0.055) / 0.075, 2.0)) * 0.42;
-    float sunHalo = pow(sunDot, 10.0) * 0.38 + pow(sunDot, 54.0) * 0.65;
-    float sunDisc = smoothstep(0.9986, 0.9996, sunDot);
-    vec3 sunWarm = vec3(1.0, 0.86, 0.64);
-    vec3 peachHaze = vec3(0.96, 0.72, 0.54);
+    float horizonGlow = pow(sunAz, 2.2) * exp(-pow((h - 0.055) / 0.070, 2.0)) * 0.18;
+    float sunHalo = pow(sunDot, 12.0) * 0.20 + pow(sunDot, 64.0) * 0.36;
+    float sunDisc = smoothstep(0.9988, 0.9997, sunDot);
+    vec3 sunWarm = vec3(1.0, 0.88, 0.68);
+    vec3 peachHaze = vec3(0.94, 0.72, 0.56);
     col += peachHaze * horizonGlow * uSunStrength;
-    col += sunWarm * (sunHalo + sunDisc * 1.5) * uSunStrength;
+    col += sunWarm * (sunHalo + sunDisc * 1.1) * uSunStrength;
 
     // Trade-wind tropical cloud bands visible from the standard horizon tilt.
     float cloudMask = smoothstep(0.018, 0.068, h) * (1.0 - smoothstep(0.28, 0.60, h));
