@@ -17,6 +17,7 @@ import { buildThemeDecor } from './decor/index.js';
 import { duskDiorama, disposeDuskDiorama } from './decor/dusk.js';
 import { makeDuskAnchors, resetDuskAnchors, clearDuskAnchorPools } from './decor/dusk-anchors.js';
 import { createDuskSkyDome } from './decor/dusk-sky.js';
+import { createVolcanoSkyDome } from './decor/volcano-sky.js';
 import { createDuskHillGeometry } from './decor/dusk-hills.js';
 import { ISLAND, duskWideFogScale } from './decor/dusk-composition.js';
 import { VOLCANO_SEASONS, DEFAULT_VOLCANO_SEASON, volcanoSeasonFromSearch } from './volcano-seasons.js';
@@ -267,6 +268,8 @@ const ARENA_CAST_SCALE = 0.8;
 
       let duskSkyDome = null;
       let duskBackdropActive = false;
+      let volcanoSkyDome = null;
+      let volcanoBackdropActive = false;
       function syncDuskPoolPositions() {
         if (arenaDuskAnchors.gen === duskPoolGen) return;
         duskPoolGen = arenaDuskAnchors.gen;
@@ -367,6 +370,23 @@ const ARENA_CAST_SCALE = 0.8;
           duskBackdropActive = false;
         }
         syncDuskLighting(active);
+        const volcanoActive = game.env.theme === "VOLCANO";
+        if (volcanoActive) {
+          if (!volcanoSkyDome) {
+            volcanoSkyDome = createVolcanoSkyDome(THREE);
+            if (volcanoSkyDome && volcanoSkyDome.mesh) scene.add(volcanoSkyDome.mesh);
+          }
+          if (volcanoSkyDome && volcanoSkyDome.mesh) {
+            volcanoSkyDome.mesh.visible = true;
+            volcanoSkyDome.mesh.position.copy(camera.position);
+          }
+          scene.background = scene.fog.color;
+          volcanoBackdropActive = true;
+        } else if (volcanoBackdropActive) {
+          if (volcanoSkyDome && volcanoSkyDome.mesh) volcanoSkyDome.mesh.visible = false;
+          if (!duskBackdropActive) scene.background = null;
+          volcanoBackdropActive = false;
+        }
       }
 
       // Boundary wall ring (SOLID walls only), half a cell outside the grid.
@@ -5424,6 +5444,9 @@ const ARENA_CAST_SCALE = 0.8;
         if (duskBackdropActive && duskSkyDome) {
           duskSkyDome.update(dt, scene.fog.color, game.env.weather);
         }
+        if (volcanoBackdropActive && volcanoSkyDome) {
+          volcanoSkyDome.update(dt, scene.fog.color, game.env.weather);
+        }
         // Post-processing (worm#60): weather/mood grading sync + composed
         // render. Bypasses to a plain renderer.render under software GL /
         // missing WebGL2 / ?postfx=0 / runtime pipeline failure.
@@ -5440,7 +5463,12 @@ const ARENA_CAST_SCALE = 0.8;
           duskSkyDome.dispose();
           duskSkyDome = null;
         }
-        if (duskBackdropActive) scene.background = null;
+        if (volcanoSkyDome) {
+          if (volcanoSkyDome.mesh) scene.remove(volcanoSkyDome.mesh);
+          volcanoSkyDome.dispose();
+          volcanoSkyDome = null;
+        }
+        if (duskBackdropActive || volcanoBackdropActive) scene.background = null;
         renderer.dispose();
         for (const m of [matGround, matWall, matRock, matBody, matHead, matKoiCrest, matApple, matAppleLite, matAppleStem, matLeaf, matGold, matDust, matMote, matPocketCone, matPocketFlake, matHorizon, matSclera, matPupil, matMouth, matSand, matSandGlow, matTowerCut, matCap, matPlume, matGarden, matGardenGlow, matDuskMist, glowMat, ...decorMats, ...cyberRig.mats, ...cyberWorksRig.mats, ...cityLife.mats, ...gardenRig.mats, ...gardenWorksRig.mats, ...volcanoRig.mats, ...skyClouds.mats, ...hurricane.mats, ...weatherFx.mats]) m.dispose();
         releaseIslandBatches();

@@ -71,7 +71,7 @@ const THEME_REGISTRY = {
     // red cores + ember trails, NOT CYBER's neon cyber-meteor styling).
     weatherSupport: ["CLEAR", "EMBERFALL", "ASHFALL", "LAVARAIN", "METEORS", "FOG", "RAIN", "STORM", "EERIE"],
     weatherOverrides: {
-      CLEAR: { wind: 0.38, fogColor: "#302539", colorBlend: 0.22 },
+      CLEAR: { wind: 0.38, fogColor: "#7ab5cc", colorBlend: 0.85, lightTint: "#fff3df", lightBlend: 0.28, fillTint: "#ffd09b", fillBlend: 0.30, lightMul: 1.12 },
       // `strikes: true` (worm#221): this weather's projectiles physically
       EMBERFALL: { fogColor: "#442936", colorBlend: 0.52, fillTint: "#fbbf59", lightTint: "#f8cfaa", rainColor: "#fbbf59", lightMul: 1.04, wind: 1.5, strikes: true },
       // VOLCANO meteor: crimson/molten re-entry over the harbor — red fog
