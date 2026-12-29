@@ -51,6 +51,14 @@ const CASES = [
   { name: "sandbox-garden", theme: "GARDEN", mode: "sandbox", weather: "RAIN", steps: SIM_STEPS },
   { name: "sandbox-volcano", theme: "VOLCANO", mode: "sandbox", weather: "EMBERFALL", steps: SIM_STEPS },
   { name: "arena-arctic", theme: "ARCTIC", mode: "arena", weather: "AURORA", steps: SIM_STEPS },
+  { name: "arena-cube-cyber", theme: "CYBER", mode: "arena", weather: "CLEAR", obstacles: "CUBE3D", steps: 0,
+    camera: { az: 0.72, el: 0.72, dist: 46, target: [0, 4, 0] } },
+  { name: "arena-cube-garden", theme: "GARDEN", mode: "arena", weather: "RAIN", obstacles: "CUBE3D", steps: 0,
+    camera: { az: 0.72, el: 0.72, dist: 46, target: [0, 4, 0] } },
+  { name: "arena-cube-volcano", theme: "VOLCANO", mode: "arena", weather: "EMBERFALL", obstacles: "CUBE3D", steps: 0,
+    camera: { az: 0.72, el: 0.72, dist: 46, target: [0, 4, 0] } },
+  { name: "arena-cube-arctic", theme: "ARCTIC", mode: "arena", weather: "SNOW", obstacles: "CUBE3D", steps: 0,
+    camera: { az: 0.72, el: 0.72, dist: 46, target: [0, 4, 0] } },
   { name: "sandbox-arctic", theme: "ARCTIC", mode: "sandbox", weather: "AURORA", steps: SIM_STEPS },
   { name: "sandbox-dusk", theme: "DUSK", mode: "sandbox", weather: "FOG", steps: SIM_STEPS,
     cameraAfterSettle: { az: 0.66, el: 0.72, dist: 46, target: [0, 2, -8] } },
@@ -285,6 +293,9 @@ async function applyCaseSetup(page, spec) {
   }
   await domClick(page, `[data-attr="theme"] [data-val="${spec.theme}"]`);
   await domClick(page, `[data-attr="weather"] [data-val="${spec.weather}"]`);
+  if (spec.obstacles) {
+    await domClick(page, `[data-attr="obstacles"] [data-val="${spec.obstacles}"]`);
+  }
   await settleUi(page);
   // Pin seed last because theme hops and mode flips re-roll the world seed.
   await page.evaluate((seed) => {
@@ -346,6 +357,7 @@ async function pumpAndProbe(page, spec) {
       dusk: dbg.dusk,
       sandbox: window.__sandboxState(),
       badge: (document.getElementById("renderer-badge") || {}).textContent || "",
+      obstacles: (document.getElementById("pill-obstacles") || {}).textContent || "",
       gameoverVisible: !document.getElementById("gameover-overlay").classList.contains("hidden"),
     };
   });
@@ -357,6 +369,7 @@ async function runCase(browser, spec, opts, outDir) {
     theme: spec.theme,
     mode: spec.mode,
     weather: spec.weather,
+    obstacles: spec.obstacles || null,
     viewport: spec.viewport || VIEWPORT,
     camera: spec.camera || spec.cameraAfterSettle || spec.focusAnchor || null,
     wormCell: spec.wormCell || null,
@@ -407,6 +420,7 @@ async function runCase(browser, spec, opts, outDir) {
         : null,
       gameoverVisible: probe.gameoverVisible,
       badge: probe.badge,
+      obstacles: probe.obstacles,
       cameraPose: probe.cameraPose,
       scene: probe.scene,
       decorBatches: probe.decorBatches,
@@ -421,6 +435,9 @@ async function runCase(browser, spec, opts, outDir) {
     }
     if (probe.dbg.theme !== spec.theme || probe.dbg.weather !== spec.weather) {
       entry.failures.push(`world contract: theme=${probe.dbg.theme} weather=${probe.dbg.weather} (expected ${spec.theme}/${spec.weather})`);
+    }
+    if (spec.obstacles && probe.obstacles !== spec.obstacles) {
+      entry.failures.push(`layout contract: obstacles=${probe.obstacles} (expected ${spec.obstacles})`);
     }
     if (probe.sandbox.on !== (spec.mode === "sandbox") || probe.sandbox.seed !== (spec.seed ?? WORLD_SEED)) {
       entry.failures.push(`mode contract: sandbox=${probe.sandbox.on} seed=${probe.sandbox.seed} (expected ${spec.mode}/${spec.seed ?? WORLD_SEED})`);

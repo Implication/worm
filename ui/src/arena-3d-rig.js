@@ -6,6 +6,7 @@
 // 3. Worm FX: subtle head aura ring matching active fruit buff color.
 
 import { CUBE3D_BOUNDS, isCube3D } from "./arena-3d.js";
+import { createArena3DEnclosure, resolveArena3DTheme } from "./arena-3d-themes.js";
 import { activeWormFx, powerupFruitVisual } from "./arena-fx.js";
 
 const WARN_MAX = 8;
@@ -41,35 +42,40 @@ export function createArena3DRig(THREE, scene, cx, cz) {
     warnMeshes.push(m);
   }
 
-  // ---- 2. CUBE3D translucent glass cage + altitude slice + plumb lines -----
+  // ---- 2. CUBE3D theme enclosure + altitude slice + plumb lines -----------
   const cubeGroup = new THREE.Group();
+  cubeGroup.name = "arena-3d-cube";
   cubeGroup.visible = false;
   root.add(cubeGroup);
+
+  let enclosure = null;
+  let enclosureTheme = null;
+  function syncEnclosure(themeId, active) {
+    if (!active) {
+      if (enclosure) {
+        cubeGroup.remove(enclosure.group);
+        enclosure.dispose();
+        enclosure = null;
+        enclosureTheme = null;
+      }
+      return;
+    }
+    const spec = resolveArena3DTheme(themeId);
+    if (enclosure && enclosureTheme === spec.id) return;
+    if (enclosure) {
+      cubeGroup.remove(enclosure.group);
+      enclosure.dispose();
+    }
+    enclosure = createArena3DEnclosure(THREE, spec.id, { cx, cz });
+    enclosureTheme = spec.id;
+    cubeGroup.add(enclosure.group);
+  }
 
   const wX = CUBE3D_BOUNDS.xMax - CUBE3D_BOUNDS.xMin + 1;
   const wY = CUBE3D_BOUNDS.yMax - CUBE3D_BOUNDS.yMin + 1;
   const wZ = CUBE3D_BOUNDS.zMax - CUBE3D_BOUNDS.zMin + 1;
   const midX = (CUBE3D_BOUNDS.xMin + CUBE3D_BOUNDS.xMax) * 0.5 - cx;
   const midZ = (CUBE3D_BOUNDS.yMin + CUBE3D_BOUNDS.yMax) * 0.5 - cz;
-
-  // Translucent glass shell (depthWrite: false so interior worm is always clear).
-  const cageBoxGeo = new THREE.BoxGeometry(wX, wZ, wY);
-  const cageGlassMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8, transparent: true, opacity: 0.055,
-    side: THREE.DoubleSide, depthWrite: false,
-  });
-  const cageGlass = new THREE.Mesh(cageBoxGeo, cageGlassMat);
-  cageGlass.position.set(midX, wZ * 0.5, midZ);
-  cubeGroup.add(cageGlass);
-
-  // Crisp glowing outer wireframe edges.
-  const cageEdgesGeo = new THREE.EdgesGeometry(cageBoxGeo);
-  const cageEdgesMat = new THREE.LineBasicMaterial({
-    color: 0x38bdf8, transparent: true, opacity: 0.65,
-  });
-  const cageEdges = new THREE.LineSegments(cageEdgesGeo, cageEdgesMat);
-  cageEdges.position.copy(cageGlass.position);
-  cubeGroup.add(cageEdges);
 
   // Active altitude slice frame: horizontal glowing rectangle hugging the cage
   // walls at the worm head's current vertical layer so height is unmistakable.
@@ -185,6 +191,7 @@ export function createArena3DRig(THREE, scene, cx, cz) {
 
   function update(game, pal, headPos, ts, dt) {
     const cube = isCube3D({ sandbox: game.sandbox, obstacles: game.env.obstacles });
+    syncEnclosure(game.env.theme, cube);
     cubeGroup.visible = cube;
 
     // 1. ROCKFALL warning reticles
@@ -212,12 +219,11 @@ export function createArena3DRig(THREE, scene, cx, cz) {
 
     // 2. CUBE3D visibility aids
     if (cube) {
-      cageEdgesMat.color.set(pal.head || "#38bdf8");
-      cageGlassMat.color.set(pal.head || "#38bdf8");
-      sliceMat.color.set(pal.head || "#22d3ee");
-      headPlumbMat.color.set(pal.head || "#22d3ee");
-      headShadowMat.color.set(pal.head || "#22d3ee");
-      fruitPlumbMat.color.set(pal.food || "#f472b6");
+      const themeColors = enclosure ? enclosure.spec.colors : {};
+      sliceMat.color.set(themeColors.accent || pal.head || "#22d3ee");
+      headPlumbMat.color.set(themeColors.plumb || pal.head || "#22d3ee");
+      headShadowMat.color.set(themeColors.plumb || pal.head || "#22d3ee");
+      fruitPlumbMat.color.set(themeColors.fruit || pal.food || "#f472b6");
 
       if (headPos) {
         const hy = Math.max(0.1, headPos.y);
@@ -340,10 +346,12 @@ export function createArena3DRig(THREE, scene, cx, cz) {
     warnGeo.dispose();
     warnMat.dispose();
     for (const m of warnMeshes) m.material.dispose();
-    cageBoxGeo.dispose();
-    cageGlassMat.dispose();
-    cageEdgesGeo.dispose();
-    cageEdgesMat.dispose();
+    if (enclosure) {
+      cubeGroup.remove(enclosure.group);
+      enclosure.dispose();
+      enclosure = null;
+      enclosureTheme = null;
+    }
     sliceBoxGeo.dispose();
     sliceEdgesGeo.dispose();
     sliceMat.dispose();
