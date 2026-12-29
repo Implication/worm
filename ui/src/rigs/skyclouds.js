@@ -2,14 +2,16 @@
 // holographic "fake sky" projection) and GARDEN (natural stepped cumulus).
 import { THEME_PALETTES, WEATHER_REGISTRY } from '../data.js';
 
-// CYBER synthetic sky decks: 3 altitude layers drifting linearly with parallax
-// across a 220-unit overhead span (never orbiting in a circle).
-const C_SPAN = 220;
+// CYBER synthetic sky decks: 3 high-altitude layers drifting linearly with
+// parallax across a 280-unit sky span — high enough to frame the skyline
+// without ever obstructing the camera's view of the worm.
+const C_SPAN = 280;
 const DECKS = [
-  { n: 12, y: [13.5, 16.5], spd: 2.1, op: 0.68, mix: 0.38, dark: 1.25 },
-  { n: 14, y: [17.0, 20.5], spd: 3.0, op: 0.58, mix: 0.30, dark: 1.18 },
-  { n: 12, y: [21.0, 25.0], spd: 4.1, op: 0.44, mix: 0.24, dark: 1.12 },
+  { n: 12, y: [25.0, 29.5], spd: 2.0, op: 0.64, mix: 0.36, dark: 1.24 },
+  { n: 14, y: [30.0, 35.0], spd: 2.9, op: 0.54, mix: 0.30, dark: 1.18 },
+  { n: 12, y: [35.5, 41.0], spd: 3.9, op: 0.42, mix: 0.24, dark: 1.12 },
 ];
+const RIBS_PER_CLOUD = 3; // stepped base, shoulder, and dome contour outlines
 const STREAK_N = 9;
 const DR_N = 56;          // cyberpunk data-rain columns
 const BOLT_POOL = 3;      // concurrent lightning bolts
@@ -35,9 +37,9 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   scene.add(group);
 
   // ---- CYBER volumetric holographic cloud clusters -------------------------
-  // Each cloud is a stepped 6-puff cumulus volume (broad base, flanking
-  // shoulders, rising crown domes) rendered as a synthetic sky projection with
-  // crisp cyan/magenta scan-ribs rather than flat painted saucers.
+  // 7-puff sculpted cumulus silhouettes with 3-tier stepped contour outlines so
+  // every cloud reads unmistakably as a cloud (never a lone floating square),
+  // even in dark weathers like EERIE or STORM.
   const clouds = [];
   let seedIdx = 1;
   DECKS.forEach((d, di) => {
@@ -46,18 +48,26 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       const h2 = detHash(seedIdx++);
       const h3 = detHash(seedIdx++);
       const h4 = detHash(seedIdx++);
-      const wide = di === 2 ? 1.35 : (di === 1 ? 1.1 : 1.0);
-      const sx = (5.4 + h1 * 5.2) * wide;
-      const sy = (1.15 + h2 * 0.85) * (di === 2 ? 0.65 : 1.0);
-      const sz = (3.6 + h3 * 3.4) * wide;
+      const wide = di === 2 ? 1.3 : (di === 1 ? 1.12 : 1.0);
+      const sx = (6.0 + h1 * 5.2) * wide;
+      const sy = (1.3 + h2 * 0.85) * (di === 2 ? 0.7 : 1.0);
+      const sz = (3.8 + h3 * 3.2) * wide;
       const slabs = [
-        // Core stepped cumulus body + underside shadow + rising domes
+        // Core stepped cumulus body + flanks + two rising domes + soft underside
         { ox: 0,           oy: 0,           oz: 0,           sx,            sy,            sz,            shade: 0.92 },
-        { ox: -sx * 0.34,  oy: -sy * 0.14,  oz: sz * 0.12,   sx: sx * 0.62, sy: sy * 0.78, sz: sz * 0.72,   shade: 0.82 },
-        { ox: sx * 0.35,   oy: -sy * 0.12,  oz: -sz * 0.10,  sx: sx * 0.58, sy: sy * 0.80, sz: sz * 0.68,   shade: 0.84 },
-        { ox: -sx * 0.12,  oy: sy * 0.48,   oz: -sz * 0.06,  sx: sx * 0.54, sy: sy * 0.72, sz: sz * 0.56,   shade: 1.08 },
-        { ox: sx * 0.18,   oy: sy * 0.38,   oz: sz * 0.14,   sx: sx * 0.44, sy: sy * 0.58, sz: sz * 0.46,   shade: 1.04 },
-        { ox: 0,           oy: -sy * 0.36,  oz: 0,           sx: sx * 0.84, sy: sy * 0.34, sz: sz * 0.80,   shade: 0.72 },
+        { ox: -sx * 0.36,  oy: -sy * 0.14,  oz: sz * 0.12,   sx: sx * 0.60, sy: sy * 0.78, sz: sz * 0.72,   shade: 0.82 },
+        { ox: sx * 0.37,   oy: -sy * 0.12,  oz: -sz * 0.10,  sx: sx * 0.56, sy: sy * 0.80, sz: sz * 0.68,   shade: 0.84 },
+        { ox: -sx * 0.15,  oy: sy * 0.50,   oz: -sz * 0.06,  sx: sx * 0.54, sy: sy * 0.76, sz: sz * 0.58,   shade: 1.08 },
+        { ox: sx * 0.20,   oy: sy * 0.40,   oz: sz * 0.14,   sx: sx * 0.42, sy: sy * 0.60, sz: sz * 0.48,   shade: 1.04 },
+        { ox: -sx * 0.04,  oy: sy * 0.82,   oz: sz * 0.02,   sx: sx * 0.32, sy: sy * 0.48, sz: sz * 0.36,   shade: 1.12 },
+        { ox: 0,           oy: -sy * 0.36,  oz: 0,           sx: sx * 0.82, sy: sy * 0.34, sz: sz * 0.78,   shade: 0.74 },
+      ];
+      // Stepped 3-tier contour ribs tracing the cloud's silhouette (wide base,
+      // mid-shoulder, and upper dome crown) so dark weathers keep a subtle cloud outline.
+      const ribs = [
+        { ox: 0,           oy: -sy * 0.46, oz: 0,          sx: sx * 1.04, sy: 0.09, sz: sz * 0.92 },
+        { ox: -sx * 0.06,  oy: sy * 0.22,  oz: sz * 0.04,  sx: sx * 0.72, sy: 0.08, sz: sz * 0.66 },
+        { ox: -sx * 0.04,  oy: sy * 0.76,  oz: sz * 0.02,  sx: sx * 0.38, sy: 0.07, sz: sz * 0.40 },
       ];
       clouds.push({
         deck: di,
@@ -68,13 +78,10 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
         spdMul: 0.82 + h4 * 0.36,
         phase: h4 * Math.PI * 2,
         slabs,
-        beacon: h3 < 0.28,
-        mastH: 0.65 + h4 * 0.85,
-        blinkPhase: h2 * Math.PI * 2,
+        ribs,
       });
     }
   });
-  const beaconClouds = clouds.filter(c => c.beacon);
 
   // Linear sky light-streaks (high-altitude synthetic projection wind lines)
   const streaks = [];
@@ -85,9 +92,9 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     streaks.push({
       x: (h1 - 0.5) * C_SPAN,
       z: (h2 - 0.5) * C_SPAN,
-      y: 15.0 + h3 * 9.0,
-      sx: 9 + h1 * 11,
-      spd: 7.5 + h2 * 5.5,
+      y: 28.0 + h3 * 12.0,
+      sx: 10 + h1 * 12,
+      spd: 7.0 + h2 * 5.0,
       phase: h3 * Math.PI * 2,
     });
   }
@@ -111,23 +118,18 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   const bodyMats = DECKS.map(d => new THREE.MeshBasicMaterial({
     color: 0x101c30, fog: true, transparent: true, opacity: d.op, depthWrite: false,
   }));
-  // Crisp thin holographic underside scan-rim (additive, soft neon edge)
+  // Subtle 3-tier holographic cloud-silhouette contour ribs (additive)
   const glowMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: true, transparent: true, opacity: 0.24,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  // Thin holographic projection scan-band (additive, replaces flat painted top saucer)
-  const crownMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: true, transparent: true, opacity: 0.28,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  const streakMat = new THREE.MeshBasicMaterial({
     color: 0xffffff, fog: true, transparent: true, opacity: 0.22,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
-  const mastMat = new THREE.MeshBasicMaterial({ color: 0x162436, fog: true });
-  const beaconMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, fog: false, transparent: true, opacity: 0.9,
+  // Soft inner dome rim highlight (additive)
+  const crownMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff, fog: true, transparent: true, opacity: 0.20,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const streakMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff, fog: true, transparent: true, opacity: 0.20,
     blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const boltMat = new THREE.MeshBasicMaterial({
@@ -147,7 +149,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     group.add(m);
     return m;
   });
-  // Per-puff volumetric shading (brighter domes, deeper shaded bases).
   {
     const jc = new THREE.Color();
     const cursor = [0, 0, 0];
@@ -159,7 +160,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     for (const m of bodyMeshes) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
 
-  const glowMesh = new THREE.InstancedMesh(box, glowMat, clouds.length);
+  const glowMesh = new THREE.InstancedMesh(box, glowMat, clouds.length * RIBS_PER_CLOUD);
   glowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   glowMesh.frustumCulled = false;
   glowMesh.renderOrder = 1;
@@ -176,17 +177,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   streakMesh.frustumCulled = false;
   streakMesh.renderOrder = 3;
   group.add(streakMesh);
-
-  const mastMesh = new THREE.InstancedMesh(box, mastMat, beaconClouds.length);
-  mastMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mastMesh.frustumCulled = false;
-  group.add(mastMesh);
-
-  const beaconMesh = new THREE.InstancedMesh(box, beaconMat, beaconClouds.length);
-  beaconMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  beaconMesh.frustumCulled = false;
-  beaconMesh.renderOrder = 4;
-  group.add(beaconMesh);
 
   const boltMesh = new THREE.InstancedMesh(box, boltMat, BOLT_SEGS);
   boltMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -258,17 +248,24 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   function setCloudsEnabled(v) { cloudsEnabled = !!v; }
   const baseBody = DECKS.map(() => new THREE.Color());
   const glowTints = clouds.map(() => new THREE.Color());
-  let baseGlowOp = 0.24, baseCrownOp = 0.28, speedMul = 1, sinkY = 0;
+  let baseGlowOp = 0.22, baseCrownOp = 0.20, speedMul = 1, sinkY = 0;
   let drama = 0.1, flashWeather = false, dataRainVis = false;
   let boltColor = new THREE.Color("#ffffff");
   let boltPending = false, boltFlash = 0;
   let nextBoltAt = 1.2;
   const bolts = Array.from({ length: BOLT_POOL }, () => ({ active: false, t: 0, life: 0.5, segs: [] }));
-  // Preallocated per-frame scratch colors (zero allocations in update())
   const _bc = new THREE.Color(), _cA = new THREE.Color(), _cB = new THREE.Color(), _cMix = new THREE.Color();
   const _cBodyA = new THREE.Color(), _cBodyB = new THREE.Color();
   const _vDebug = new THREE.Vector3();
-  let dynCloudMode = 0; // 0=static, 1=AURORA, 2=PETALS, 3=FIREFLIES, 4=EMBERFALL, 5=METEORS
+  let dynCloudMode = 0;
+
+  function paintCloudOutlines(i, color) {
+    const baseIdx = i * RIBS_PER_CLOUD;
+    glowMesh.setColorAt(baseIdx, color);
+    glowMesh.setColorAt(baseIdx + 1, color);
+    glowMesh.setColorAt(baseIdx + 2, color);
+    crownMesh.setColorAt(i, color);
+  }
 
   function applyLook() {
     const w = WEATHER_REGISTRY[game.env.weather] || WEATHER_REGISTRY.CLEAR;
@@ -276,7 +273,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     lookKey = game.env.theme + "|" + game.env.weather;
 
     const bg = new THREE.Color(pal.bg);
-    const tint = new THREE.Color(pal.grid || pal.border || pal.bg).lerp(WHITE, 0.16);
+    const tint = new THREE.Color(pal.grid || pal.border || pal.bg).lerp(WHITE, 0.18);
     const accent = new THREE.Color(w.rainColor || pal.head || "#22d3ee");
     const accent2 = new THREE.Color(pal.border || pal.head || "#ec4899");
     const rain = w.rain || 0, fogMul = w.fogMul || 1;
@@ -289,36 +286,38 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
     DECKS.forEach((d, di) => {
       const c = baseBody[di].set(pal.bg).lerp(tint, d.mix).multiplyScalar(d.dark);
       if (snowy) c.lerp(snowC, 0.34);
-      if (rain > 0.3) c.multiplyScalar(1 - 0.2 * rain);
-      c.multiplyScalar(1 - 0.18 * drama);
-      if (fogMul >= 2) c.lerp(bg, Math.min(0.55, (fogMul - 1) / 7));
-      if (dim) c.multiplyScalar(0.55);
+      if (rain > 0.3) c.multiplyScalar(1 - 0.18 * rain);
+      c.multiplyScalar(1 - 0.14 * drama);
+      if (fogMul >= 2) c.lerp(bg, Math.min(0.45, (fogMul - 1) / 8));
+      // Keep a soft minimum visibility floor in dim/dark weather so the
+      // stepped cloud body never vanishes into a lone floating square.
+      if (dim) c.multiplyScalar(0.68);
       bodyMats[di].color.copy(c);
     });
 
     clouds.forEach((c, i) => {
       const t = glowTints[i].copy(i % 3 === 1 ? accent2 : accent);
-      if (dim) t.multiplyScalar(0.4);
-      glowMesh.setColorAt(i, t);
-      crownMesh.setColorAt(i, t);
+      if (dim) t.multiplyScalar(0.62);
+      paintCloudOutlines(i, t);
     });
     if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
     if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-    baseGlowOp = dim ? 0.08 : glowy ? 0.36 : rain > 0.5 ? 0.30 : 0.24;
-    baseCrownOp = dim ? 0.08 : glowy ? 0.42 : rain > 0.5 ? 0.34 : 0.26;
+    // Always preserve a subtle outline floor (>= 0.16) even in dark weather.
+    baseGlowOp = dim ? 0.18 : glowy ? 0.30 : rain > 0.5 ? 0.25 : 0.22;
+    baseCrownOp = dim ? 0.16 : glowy ? 0.30 : rain > 0.5 ? 0.24 : 0.20;
 
-    speedMul = 1 + rain * 1.15 + (w.speed || 0) / 10;
-    sinkY = fogMul >= 2 ? -Math.min(3.0, (fogMul - 1) * 0.85) : 0;
+    speedMul = 1 + rain * 1.1 + (w.speed || 0) / 10;
+    sinkY = fogMul >= 2 ? -Math.min(2.2, (fogMul - 1) * 0.65) : 0;
 
     streakMat.color.copy(accent);
-    streakMat.opacity = dim ? 0.06 : glowy ? 0.34 : 0.20;
+    streakMat.opacity = dim ? 0.08 : glowy ? 0.30 : 0.18;
 
     boltColor.set(w.rainColor || pal.head || "#22d3ee").lerp(WHITE, 0.45);
     boltMat.color.copy(boltColor);
 
     dataRainVis = game.env.theme === "CYBER" && rain > 0.15 && !dim;
     dataMat.color.set(pal.head || "#22d3ee");
-    dataMat.opacity = 0.1 + 0.26 * rain;
+    dataMat.opacity = 0.1 + 0.24 * rain;
 
     const wid = game.env.weather;
     dynCloudMode = wid === "AURORA" ? 1
@@ -394,7 +393,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       if (gCloudMesh.instanceColor) gCloudMesh.instanceColor.needsUpdate = true;
     }
 
-    // CYBER synthetic sky clouds (linear parallax drift)
+    // CYBER synthetic sky clouds (high-altitude linear parallax drift)
     group.visible = game.env.theme === "CYBER" && cloudsEnabled;
     if (!group.visible) return;
     const key = game.env.theme + "|" + game.env.weather;
@@ -405,7 +404,6 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
 
     const tSec = ts * 0.001;
     if (dynCloudMode === 1) {
-      // AURORA: refined cyan <-> magenta holographic breathing
       const breath = 0.5 + 0.5 * Math.sin(tSec * 0.55);
       _cBodyA.set("#0e2438");
       _cBodyB.set("#281030");
@@ -415,17 +413,16 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
         bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, breath).multiplyScalar(0.95 + di * 0.08);
       }
       for (let i = 0; i < clouds.length; i++) {
-        const split = 0.5 + 0.5 * Math.sin(clouds[i].x * 0.035 + tSec * 0.45);
+        const split = 0.5 + 0.5 * Math.sin(clouds[i].x * 0.03 + tSec * 0.45);
         _cMix.copy(_cA).lerp(_cB, split);
-        glowMesh.setColorAt(i, _cMix);
-        crownMesh.setColorAt(i, _cMix);
+        paintCloudOutlines(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.30 + 0.14 * breath;
-      crownMat.opacity = 0.32 + 0.12 * breath;
+      glowMat.opacity = 0.26 + 0.10 * breath;
+      crownMat.opacity = 0.24 + 0.10 * breath;
       streakMat.color.copy(_cA).lerp(_cB, 1 - breath);
-      streakMat.opacity = 0.24 + 0.10 * breath;
+      streakMat.opacity = 0.22 + 0.08 * breath;
     } else if (dynCloudMode === 2) {
       const gust = 0.5 + 0.5 * Math.sin(tSec * 0.9);
       _cBodyA.set("#301630");
@@ -436,17 +433,16 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
         bodyMats[di].color.copy(_cBodyA).lerp(_cBodyB, gust * 0.65 + di * 0.08);
       }
       for (let i = 0; i < clouds.length; i++) {
-        const wave = 0.5 + 0.5 * Math.sin(clouds[i].x * 0.03 + tSec * 0.7);
+        const wave = 0.5 + 0.5 * Math.sin(clouds[i].x * 0.028 + tSec * 0.7);
         _cMix.copy(_cA).lerp(_cB, wave);
-        glowMesh.setColorAt(i, _cMix);
-        crownMesh.setColorAt(i, _cMix);
+        paintCloudOutlines(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.34 + 0.14 * gust;
-      crownMat.opacity = 0.36 + 0.12 * gust;
+      glowMat.opacity = 0.28 + 0.10 * gust;
+      crownMat.opacity = 0.26 + 0.10 * gust;
       streakMat.color.set("#fbcfe8");
-      streakMat.opacity = 0.24 + 0.10 * gust;
+      streakMat.opacity = 0.22 + 0.08 * gust;
     } else if (dynCloudMode === 3) {
       const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.05);
       _cBodyA.set("#101b30");
@@ -461,15 +457,14 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
           _cA.set("#22d3ee"); _cB.set("#ec4899");
           _cMix.copy(_cA).lerp(_cB, (i & 1) ? wave : 1 - wave);
         }
-        glowMesh.setColorAt(i, _cMix);
-        crownMesh.setColorAt(i, _cMix);
+        paintCloudOutlines(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.34 + 0.16 * pulse;
-      crownMat.opacity = 0.34 + 0.14 * pulse;
+      glowMat.opacity = 0.26 + 0.12 * pulse;
+      crownMat.opacity = 0.24 + 0.10 * pulse;
       streakMat.color.set("#22d3ee").lerp(_cB.set("#ec4899"), pulse);
-      streakMat.opacity = 0.24 + 0.12 * pulse;
+      streakMat.opacity = 0.22 + 0.10 * pulse;
     } else if (dynCloudMode === 4) {
       const flick = 0.5 + 0.5 * Math.sin(tSec * 5.2) * Math.cos(tSec * 2.7);
       _cBodyA.set("#210d09");
@@ -482,15 +477,14 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       for (let i = 0; i < clouds.length; i++) {
         const wv = 0.5 + 0.5 * Math.sin(tSec * 3.4 + clouds[i].phase * 2.1);
         _cMix.copy(_cA).lerp(_cB, wv);
-        glowMesh.setColorAt(i, _cMix);
-        crownMesh.setColorAt(i, _cMix);
+        paintCloudOutlines(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.40 + 0.20 * flick;
-      crownMat.opacity = 0.42 + 0.18 * flick;
+      glowMat.opacity = 0.30 + 0.14 * flick;
+      crownMat.opacity = 0.28 + 0.12 * flick;
       streakMat.color.set("#fb923c");
-      streakMat.opacity = 0.30 + 0.14 * flick;
+      streakMat.opacity = 0.26 + 0.10 * flick;
     } else if (dynCloudMode === 5) {
       const pulse = 0.5 + 0.5 * Math.sin(tSec * 1.4);
       _cBodyA.set("#121226");
@@ -503,31 +497,33 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
       for (let i = 0; i < clouds.length; i++) {
         const wv = 0.5 + 0.5 * Math.sin(tSec * 1.2 + clouds[i].phase);
         _cMix.copy(_cA).lerp(_cB, wv);
-        glowMesh.setColorAt(i, _cMix);
-        crownMesh.setColorAt(i, _cMix);
+        paintCloudOutlines(i, _cMix);
       }
       if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      glowMat.opacity = 0.36 + 0.14 * pulse;
-      crownMat.opacity = 0.36 + 0.12 * pulse;
+      glowMat.opacity = 0.28 + 0.10 * pulse;
+      crownMat.opacity = 0.26 + 0.10 * pulse;
       streakMat.color.copy(_cA).lerp(_cB, pulse);
-      streakMat.opacity = 0.28 + 0.12 * pulse;
+      streakMat.opacity = 0.24 + 0.10 * pulse;
     } else {
       for (let di = 0; di < DECKS.length; di++) {
         bodyMats[di].color.copy(baseBody[di]);
         const lift = f * 0.28 + boltFlash * 0.14;
         if (lift) bodyMats[di].color.lerp(WHITE, lift);
       }
-      glowMat.opacity = baseGlowOp + f * 0.45 + boltFlash * 0.35;
-      crownMat.opacity = baseCrownOp + f * 0.35 + boltFlash * 0.30;
+      glowMat.opacity = baseGlowOp + f * 0.36 + boltFlash * 0.28;
+      crownMat.opacity = baseCrownOp + f * 0.30 + boltFlash * 0.24;
     }
     dataMesh.visible = dataRainVis;
 
-    // Linear wind-driven parallax drift across the overhead span (no circular orbit).
+    // Linear wind-driven parallax drift across the high sky span.
+    // Smoothly shrink any cloud that gets close to the camera so clouds never
+    // block the player's view of the worm.
     const cursor = [0, 0, 0];
     const windMul = 1 + drama * 1.35;
     const churn = 0.16 * (1 + drama * 0.8);
     const half = C_SPAN * 0.5;
+    const camPos = camera && camera.position ? camera.position : null;
     for (const c of clouds) {
       const step = DECKS[c.deck].spd * c.spdMul * speedMul * windMul * dt;
       c.x += step;
@@ -537,53 +533,44 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
 
       const bob = Math.sin(ts * 0.00045 + c.phase) * churn;
       const cy = c.y + bob + sinkY;
+
+      let visScale = 1;
+      if (camPos) {
+        const dCam = Math.hypot(c.x - camPos.x, cy - camPos.y, c.z - camPos.z);
+        if (dCam < 30) visScale = Math.max(0, (dCam - 18) / 12);
+      }
+
       const mesh = bodyMeshes[c.deck];
       for (const s of c.slabs) {
-        dummy.position.set(c.x + s.ox, cy + s.oy, c.z + s.oz);
+        dummy.position.set(c.x + s.ox * visScale, cy + s.oy * visScale, c.z + s.oz * visScale);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(s.sx, s.sy, s.sz);
+        dummy.scale.set(s.sx * visScale, s.sy * visScale, s.sz * visScale);
         dummy.updateMatrix();
         mesh.setMatrixAt(cursor[c.deck]++, dummy.matrix);
       }
-      // Crisp thin holographic underside scan-rim & drifting mid-level scanline rib
-      // (synthetic projection feel instead of flat painted saucer caps).
-      const m0 = c.slabs[0];
-      dummy.position.set(c.x, cy - m0.sy * 0.54, c.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(m0.sx * 1.02, 0.09, m0.sz * 0.94);
-      dummy.updateMatrix();
-      glowMesh.setMatrixAt(c.idx, dummy.matrix);
 
-      const scanOff = Math.sin(tSec * 0.9 + c.phase) * m0.sy * 0.32;
-      dummy.position.set(c.x, cy + scanOff, c.z);
-      dummy.scale.set(m0.sx * 1.04, 0.07, m0.sz * 1.04);
+      // 3-tier stepped cloud-silhouette contour ribs (base, shoulder, dome).
+      const ribBase = c.idx * RIBS_PER_CLOUD;
+      for (let ri = 0; ri < RIBS_PER_CLOUD; ri++) {
+        const rb = c.ribs[ri];
+        dummy.position.set(c.x + rb.ox * visScale, cy + rb.oy * visScale, c.z + rb.oz * visScale);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(rb.sx * visScale, rb.sy * visScale, rb.sz * visScale);
+        dummy.updateMatrix();
+        glowMesh.setMatrixAt(ribBase + ri, dummy.matrix);
+      }
+
+      // Subtle mid-cloud holographic scan shimmer
+      const m0 = c.slabs[0];
+      const scanOff = Math.sin(tSec * 0.85 + c.phase) * m0.sy * 0.28;
+      dummy.position.set(c.x, cy + scanOff * visScale, c.z);
+      dummy.scale.set(m0.sx * 0.92 * visScale, 0.06 * visScale, m0.sz * 0.86 * visScale);
       dummy.updateMatrix();
       crownMesh.setMatrixAt(c.idx, dummy.matrix);
     }
     for (const m of bodyMeshes) m.instanceMatrix.needsUpdate = true;
     glowMesh.instanceMatrix.needsUpdate = true;
     crownMesh.instanceMatrix.needsUpdate = true;
-
-    // Restrained telemetry masts + aviation pulses on a subset of clouds.
-    for (let i = 0; i < beaconClouds.length; i++) {
-      const c = beaconClouds[i];
-      const m0 = c.slabs[0];
-      const topY = c.y + m0.sy * 0.85 + sinkY;
-      dummy.position.set(c.x, topY + c.mastH * 0.5, c.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(0.08, c.mastH, 0.08);
-      dummy.updateMatrix();
-      mastMesh.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(c.x, topY + c.mastH + 0.09, c.z);
-      dummy.scale.set(0.16, 0.16, 0.16);
-      dummy.updateMatrix();
-      beaconMesh.setMatrixAt(i, dummy.matrix);
-      const pulse = Math.sin(ts * 0.003 + c.blinkPhase) > 0.72 ? 1 : 0.12;
-      beaconMesh.setColorAt(i, _bc.copy(boltColor).multiplyScalar(pulse));
-    }
-    mastMesh.instanceMatrix.needsUpdate = true;
-    beaconMesh.instanceMatrix.needsUpdate = true;
-    if (beaconMesh.instanceColor) beaconMesh.instanceColor.needsUpdate = true;
 
     // Lightning bolts from linear clouds
     let boltCount = 0;
@@ -656,9 +643,11 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   function debug() {
     const out = {
       driftMode: "linear",
+      minAltitude: DECKS[0].y[0],
       crownOp: +crownMat.opacity.toFixed(3), glowOp: +glowMat.opacity.toFixed(3),
       streakVis: streakMesh.visible, dataRainVis: dataMesh.visible,
-      cloudCount: clouds.length, beaconCount: beaconClouds.length,
+      cloudCount: clouds.length, beaconCount: 0,
+      outlineTiers: RIBS_PER_CLOUD,
       drama, flashWeather,
       boltsActive: bolts.filter(b => b.active).length,
       cloudsEnabled, groupVisible: group.visible,
@@ -678,7 +667,7 @@ export function createSkyClouds(THREE, { box, dummy, scene, game, camera }) {
   }
 
   return {
-    group, gardenCloudGroup, mats: [...bodyMats, glowMat, crownMat, streakMat, mastMat, beaconMat, boltMat, dataMat, gCloudMat],
+    group, gardenCloudGroup, mats: [...bodyMats, glowMat, crownMat, streakMat, boltMat, dataMat, gCloudMat],
     update, debug, forceBolt: spawnBolt, setCloudsEnabled,
     get cloudsEnabled() { return cloudsEnabled; },
   };

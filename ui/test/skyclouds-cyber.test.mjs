@@ -80,17 +80,29 @@ test("CYBER clouds drift linearly with wind rather than orbiting in a circle", (
   const rig = createSkyClouds(THREE, { box: {}, dummy, scene, game, camera: null });
 
   rig.update(0.1, 1000, 0);
-  const p0 = rig.debug().samplePos;
-  assert.equal(rig.debug().driftMode, "linear");
+  const dbg = rig.debug();
+  const p0 = dbg.samplePos;
+  assert.equal(dbg.driftMode, "linear");
+  assert.equal(dbg.beaconCount, 0, "antenna masts/beacons must be removed");
+  assert.ok(dbg.minAltitude >= 25, `clouds must stay high above play camera, got ${dbg.minAltitude}`);
+  assert.equal(dbg.outlineTiers, 3, "clouds should have 3-tier stepped silhouette outlines");
   assert.ok(p0 && Number.isFinite(p0.x) && Number.isFinite(p0.z));
 
-  rig.update(1.0, 2000, 0);
+  // Even in dark EERIE weather, subtle silhouette outline stays visible (>= 0.16)
+  game.env.weather = "EERIE";
+  rig.update(0.1, 1100, 0);
+  assert.ok(rig.debug().glowOp >= 0.16, "dark weather must preserve subtle cloud outline");
+  game.env.weather = "CLEAR";
+  rig.update(0.1, 1200, 0);
+  const p0b = rig.debug().samplePos;
+
+  rig.update(1.0, 2200, 0);
   const p1 = rig.debug().samplePos;
-  rig.update(1.0, 3000, 0);
+  rig.update(1.0, 3200, 0);
   const p2 = rig.debug().samplePos;
 
   // Constant linear velocity vector (dx1 == dx2, dz1 == dz2) when not wrapping
-  const dx1 = p1.x - p0.x, dz1 = p1.z - p0.z;
+  const dx1 = p1.x - p0b.x, dz1 = p1.z - p0b.z;
   const dx2 = p2.x - p1.x, dz2 = p2.z - p1.z;
   assert.ok(dx1 > 0.5, `expected positive linear X drift, got ${dx1}`);
   assert.ok(Math.abs(dx2 - dx1) < 0.05, `expected linear X velocity, got ${dx1} vs ${dx2}`);
